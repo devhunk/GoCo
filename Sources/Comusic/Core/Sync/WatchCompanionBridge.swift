@@ -60,6 +60,22 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private static let storedStateKey = "comusic.watch.storedTrackHashes.v1"
     private static let storedStateDatesKey = "comusic.watch.storedTrackDates.v1"
     private static let lastInventoryDateKey = "comusic.watch.lastInventoryDate.v1"
+    /// The persisted transfer queue: tasks and failures survive a relaunch so
+    /// "传到手表" is a request, not something the next app kill forgets.
+    private static let transferTasksKey = "comusic.watch.transferTasks.v1"
+    /// Tracks the watch said it holds, even without a hash (adopted or
+    /// hash-less files). Used for "手表已存 N 首" and the GC keep-set.
+    private static let watchStoredIDsKey = "comusic.watch.storedTrackIDs.v1"
+    /// Tracks the watch's resume point still names; the sweep keeps their
+    /// bytes even when no playlist lists them.
+    private static let watchCheckpointIDsKey = "comusic.watch.checkpointTrackIDs.v1"
+    /// The version the bridge last put on the wire for each track.
+    ///
+    /// The playlist manifest and the audio must name the *same* version, or
+    /// the watch can never count the member ready. For an imported file that
+    /// version is derived from the library hash and the transfer encoding,
+    /// not from the transcoded bytes, so it is stable across re-sends.
+    private static let sentTrackVersionsKey = "comusic.watch.sentTrackVersions.v1"
 
     /// Summarize the watch's confirmed state for the UI: a track is only
     /// "已在手表" when a receipt or the inventory matches its `assetHash`.
@@ -105,12 +121,24 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// The version of each playlist GoCo last sent, so the UI can tell
     /// "等待手表确认" from "已确认旧版本".
     @Published public private(set) var sentPlaylistVersions: [Int: Int] = [:]
+    /// The persisted queue (tasks) and failures, ordered on every read.
+    @Published public private(set) var transferTasks: WatchTransferTaskSnapshot = WatchTransferTaskSnapshot()
+    /// The watch's membership key set as it last reported it, hash or not.
+    /// `watchInventory.storedHashes` carries the hashes; this carries the
+    /// count, including a file adopted after a lost receipt.
+    @Published public private(set) var watchStoredTrackIDs: Set<Int> = []
+    /// The tracks the watch's resume point names. Their playback needs the
+    /// files at the next cold start, so they are pinned for the sweep.
+    @Published public private(set) var watchCheckpointTrackIDs: Set<Int> = []
+    /// `trackID -> version` last sent to the watch, for the per-member
+    /// readiness the playlist UI renders. Narrowed to the version the
+    /// manifest carries, so a quality change reads as a new row version.
+    @Published public private(set) var sentTrackVersions: [Int: String] = [:]
 
     private var playerSubscriptions: Set<AnyCancellable> = []
     private var lastStatePushDate: Date = .distantPast
     private var activeFileTransfers: [String: WCSessionFileTransfer] = [:]
     private var progressObservations: [String: NSKeyValueObservation] = [:]
-    private var failedTrackBacklog: [(track: Track, playlistID: Int?, playlistName: String?)] = []
     /// The playlist sync that prepares and sends platform tracks.
     private var offlinePushTask: Task<Void, Never>?
     /// The library push the user asked for; kept apart from the sync task so
@@ -119,20 +147,56 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private var isObservingPlayer = false
     /// `trackID -> assetHash` the watch has confirmed; `nil` hash = unknown.
     private var persistedStoredState: [Int: String?] = [:]
+    /// `playlistID -> version` of the manifest the watch has confirmed it
+    /// applied, from its own playlist status. A dirty re-send at the same
+    /// version is a duplicate delivery, not an edit.
+    private var lastAppliedPlaylistVersions: [Int: Int] = [:]
+    /// `playlistID -> manifest version still waiting to travel` (an edit made
+    /// this launch, or a dirty one re-sent by catch-up).
+    private var pendingPlaylistVersions: [Int: Int] = [:]
+    /// `playlistID -> version` the watch's status already named while the
+    /// manifest's queued delivery may still be in flight: catch-up treats it
+    /// as sent rather than creating a second, duplicate delivery.
+    private var handedOffPlaylistVersions: [Int: Int] = [:]
     /// `trackID -> storedAt` of the latest stored receipt or inventory applied,
     /// so a late message for an older version cannot overwrite a newer result.
     private var storedStateDates: [Int: Date] = [:]
     /// The `updatedAt` of the latest inventory applied.
     private var lastInventoryDate: Date = .distantPast
-    /// Tracks waiting behind an in-flight transfer or in a frozen push batch.
-    private var queuedTrackIDs: Set<Int> = []
-    /// A push batch that found a track already transferring; drained when the
-    /// in-flight transfer finishes.
-    private var transferQueue: [(track: Track, playlistID: Int?, playlistName: String?)] = []
-    /// True from the moment a batch task starts until it returns. A task
+    /// Tasks the system is currently carrying, by track id, so a
+    /// system-level failure can put the exact request back into the queue.
+    private var inFlightTasks: [Int: WatchPendingTransfer] = [:]
+    /// True from the moment a drain task starts until it returns. A task
     /// cancelled while an await was suspended still has to notice; new starts
-    /// wait for it so two batches never pass the in-flight check together.
+    /// wait for it so two drains never pass the in-flight check together.
     private var isTransferBatchRunning = false
+    /// Track ids whose `WCSessionFileTransfer` this bridge cancelled on
+    /// purpose. Their `didFinish(error:)` callback is expected, so it must not
+    /// become a failure the user sees.
+    private var cancelledTrackIDs: Set<Int> = []
+    /// A task was refused by the capacity pre-check. The verdict is against
+    /// an inventory that is now stale, so the queue must not retry it until
+    /// the watch reports movement (an import or cleanup landed).
+    private var needsFreshInventoryBeforeRetry = false
+
+    /// The watch reported movement (a receipt or a new inventory): a space
+    /// verdict made against the old state may no longer hold, so the tasks it
+    /// held back get another turn.
+    private func mayRetrySpaceFailures() {
+        guard needsFreshInventoryBeforeRetry else { return }
+        needsFreshInventoryBeforeRetry = false
+        retryFailedTransfers(only: .insufficientSpace)
+    }
+
+    /// One request to put a track on the watch. Priority decides which task
+    /// the serial queue prepares next; a duplicate request for a track
+    /// replaces the older one instead of sending the file twice.
+    struct TransferRequest {
+        let track: Track
+        var playlistID: Int?
+        var playlistName: String?
+        var priority: Int
+    }
 
     private override init() {
         if let data = UserDefaults.standard.data(forKey: Self.configDefaultsKey),
@@ -143,6 +207,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
         super.init()
         loadStoredState()
+        loadTransferTasks()
+        loadWatchStateSnapshot()
+        loadDirtyPlaylists()
+        loadPlaylistIntent()
     }
 
     // MARK: - Lifecycle
@@ -162,6 +230,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             refreshSessionFlags(session)
         }
         reconcileOutstandingTransfers(session)
+        cancelStaleOutstandingTransfers(session)
+        // A request the user made before quitting resumes here rather than
+        // disappearing with the process.
         drainTransferQueue()
 
         Task {
@@ -180,6 +251,157 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         isPaired = session.isPaired
         isWatchAppInstalled = session.isWatchAppInstalled
         isReachable = session.isReachable
+    }
+
+    // MARK: - Persisted Tasks & Watch State
+
+    private func loadTransferTasks() {
+        guard let data = UserDefaults.standard.data(forKey: Self.transferTasksKey),
+              let snapshot = try? JSONDecoder().decode(WatchTransferTaskSnapshot.self, from: data) else { return }
+        transferTasks = snapshot
+        // The persisted failures are what "重试" acts on; the row explanations
+        // read from the same list so a relaunch explains the same thing.
+        for failure in snapshot.failures {
+            if let detail = failure.failureDetail ?? failure.failureReason?.shortText {
+                watchFailures[failure.trackID] = detail
+            }
+        }
+    }
+
+    private func persistTransferTasks() {
+        transferTasks.savedAt = Date()
+        UserDefaults.standard.set(
+            try? JSONEncoder().encode(transferTasks),
+            forKey: Self.transferTasksKey
+        )
+    }
+
+    private func loadWatchStateSnapshot() {
+        if let data = UserDefaults.standard.data(forKey: Self.watchStoredIDsKey),
+           let ids = try? JSONDecoder().decode(Set<Int>.self, from: data) {
+            watchStoredTrackIDs = ids
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.watchCheckpointIDsKey),
+           let ids = try? JSONDecoder().decode(Set<Int>.self, from: data) {
+            watchCheckpointTrackIDs = ids
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.sentTrackVersionsKey),
+           let versions = try? JSONDecoder().decode([Int: String].self, from: data) {
+            sentTrackVersions = versions
+        }
+        Task { await GoCoPinnedPlaylistCache.refresh() }
+    }
+
+    /// Remembers which tracks the watch said it holds (hash or not), so the
+    /// keep-set survives a relaunch and the home screen can name them.
+    private func persistWatchState() {
+        UserDefaults.standard.set(
+            try? JSONEncoder().encode(watchStoredTrackIDs),
+            forKey: Self.watchStoredIDsKey
+        )
+        UserDefaults.standard.set(
+            try? JSONEncoder().encode(watchCheckpointTrackIDs),
+            forKey: Self.watchCheckpointIDsKey
+        )
+        UserDefaults.standard.set(
+            try? JSONEncoder().encode(sentTrackVersions),
+            forKey: Self.sentTrackVersionsKey
+        )
+    }
+
+    // MARK: - Versions & Readiness
+
+    /// The version string a playlist manifest and the audio transfer must
+    /// agree on for an imported file.
+    ///
+    /// Folding the transfer encoding into the identity means a 256k → 128k
+    /// switch reads as a new version. The library hash is fixed at import, so
+    /// both sides can name this version *before* the transcode runs — which a
+    /// hash of the output bytes could not.
+    public func watchVersionHash(forLocalAssetHash hash: String) -> String {
+        "\(syncConfig.qualityPolicy.transferEncoding.rawValue)-\(hash)"
+    }
+
+    /// Why a member is not on the watch yet, for a row. Composed from the
+    /// failed task, the queue, the in-flight transfer and the watch's own
+    /// confirmed inventory, in that order of specificity.
+    public func watchReadiness(
+        trackID: Int,
+        title: String,
+        artist: String,
+        localAssetHash: String?
+    ) -> WatchTrackReadiness {
+        let expectedVersion = localAssetHash.map(watchVersionHash(forLocalAssetHash:))
+        let progress = transfers.first { $0.trackID == trackID && !$0.isFinished }?.progress
+
+        func readiness(_ reason: WatchTrackReadinessReason, detail: String? = nil) -> WatchTrackReadiness {
+            WatchTrackReadiness(
+                trackID: trackID,
+                title: title,
+                artist: artist,
+                reason: reason,
+                detail: detail,
+                progress: reason == .transferring ? progress : nil,
+                assetHash: expectedVersion
+            )
+        }
+
+        if localAssetHash == nil {
+            return readiness(.noLocalFile)
+        }
+        if let expectedVersion, isStoredOnWatch(trackID: trackID, assetHash: expectedVersion) {
+            return readiness(.ready)
+        }
+        if let failure = transferTasks.failures.first(where: { $0.trackID == trackID }) {
+            return readiness(failure.failureReason ?? .sendFailed, detail: failure.failureDetail)
+        }
+        if progress != nil || inFlightTasks[trackID] != nil {
+            return readiness(.transferring)
+        }
+        if transferTasks.tasks.contains(where: { $0.trackID == trackID }) {
+            return readiness(.awaitingConfirmation)
+        }
+        if persistedStoredState[trackID] != nil {
+            // The watch holds a file for this track, but not this version.
+            return readiness(.replacingVersion)
+        }
+        if sentTrackVersions[trackID] != nil {
+            // We sent a version the watch no longer reports: deleted or
+            // evicted there, or the receipt was never heard.
+            return readiness(.evicted)
+        }
+        if !isPaired || !isWatchAppInstalled {
+            return readiness(.watchUnavailable)
+        }
+        // Nothing queued, no failure on record, no version on the wire: the
+        // track was never handed to the watch at all.
+        return readiness(.notQueued)
+    }
+
+    // MARK: - Stale Transfers
+
+    /// Cancels system file transfers that can no longer be the right file:
+    /// the version is already confirmed, or a newer version is what this
+    /// bridge intends to send. Their FIFO slots must not delay the queue.
+    private func cancelStaleOutstandingTransfers(_ session: WCSession) {
+        for transfer in session.outstandingFileTransfers {
+            guard let manifest = WatchOfflineTransferManifest.fromTransferMetadata(transfer.file.metadata) else { continue }
+            let trackID = manifest.track.id
+            let confirmed = manifest.assetHash.map {
+                isStoredOnWatch(trackID: trackID, assetHash: $0)
+            } ?? false
+            // A version the bridge no longer intends (the setting changed, or
+            // a newer task was queued) is stale even when unconfirmed.
+            let superseded = manifest.assetHash.flatMap { hash in
+                sentTrackVersions[trackID].map { $0 != hash }
+            } ?? false
+            guard confirmed || superseded else { continue }
+            transfer.cancel()
+            cancelledTrackIDs.insert(trackID)
+            activeFileTransfers[transfer.file.fileURL.lastPathComponent]?.cancel()
+            activeFileTransfers[transfer.file.fileURL.lastPathComponent] = nil
+            inFlightTasks.removeValue(forKey: trackID)
+        }
     }
 
     // MARK: - Account Sync
@@ -320,24 +542,147 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
     }
 
+    /// Cancels one transfer row. The task it belonged to leaves the queue
+    /// too: a cancelled send is not something the next drain should restart.
     public func cancelTransfer(id: String) {
+        let trackID = transfers.first { $0.id == id }?.trackID
         if let transfer = activeFileTransfers[id] {
             transfer.cancel()
+            if let trackID { cancelledTrackIDs.insert(trackID) }
         }
         progressObservations[id]?.invalidate()
         progressObservations[id] = nil
         activeFileTransfers[id] = nil
         transfers.removeAll { $0.id == id }
+        if let trackID {
+            inFlightTasks.removeValue(forKey: trackID)
+            transferTasks.remove(trackIDs: [trackID])
+            watchFailures[trackID] = nil
+            persistTransferTasks()
+        }
+    }
+
+    /// Drops queued work for these tracks without explaining it as a failure.
+    /// The row's own "空间不足" is enough; a cancelled task must not come
+    /// back on the next drain.
+    public func cancelQueuedTransfers(trackIDs: Set<Int>) {
+        guard !trackIDs.isEmpty else { return }
+        cancelledTrackIDs.formUnion(trackIDs)
+        for id in transfers.filter({ trackIDs.contains($0.trackID) }).map(\.id) {
+            activeFileTransfers[id]?.cancel()
+            progressObservations[id]?.invalidate()
+            progressObservations[id] = nil
+            activeFileTransfers[id] = nil
+            transfers.removeAll { $0.id == id }
+        }
+        inFlightTasks = inFlightTasks.filter { !trackIDs.contains($0.key) }
+        transferTasks.remove(trackIDs: trackIDs)
+        for trackID in trackIDs { watchFailures[trackID] = nil }
+        persistTransferTasks()
+    }
+
+    /// A playlist was deleted on the iPhone. Only tasks that exist because
+    /// of that playlist go; a track another playlist still wants stays queued.
+    ///
+    /// The intent table says which playlists want a track (a snapshot task
+    /// carries only one of them), so it is what decides whether a task outlives
+    /// the playlist that queued it.
+    public func cancelQueuedTransfers(playlistID: Int) {
+        var orphaned: Set<Int> = []
+        for trackID in playlistIntent.keys where playlistIntent[trackID]?[playlistID] != nil {
+            playlistIntent[trackID]?.removeValue(forKey: playlistID)
+            if playlistIntent[trackID]?.isEmpty == true {
+                playlistIntent[trackID] = nil
+                orphaned.insert(trackID)
+            }
+        }
+        persistPlaylistIntent()
+        guard !orphaned.isEmpty else { return }
+        let queued = Set(
+            transferTasks.tasks.filter { orphaned.contains($0.trackID) }.map(\.trackID)
+                + transferTasks.failures.filter { orphaned.contains($0.trackID) }.map(\.trackID)
+        )
+        guard !queued.isEmpty else { return }
+        // A file already confirmed on the watch is not in flight to lose.
+        let stored = queued.filter {
+            isStoredOnWatch(trackID: $0, assetHash: sentTrackVersions[$0])
+        }
+        let toCancel = queued.subtracting(stored)
+        guard !toCancel.isEmpty else { return }
+        cancelQueuedTransfers(trackIDs: toCancel)
+    }
+
+    /// GoCo → watch: the playlist is gone from the iPhone. A queued
+    /// `transferUserInfo` is the reliable channel; `applicationContext` would
+    /// be overwritten by the next manifest push before the watch launched.
+    public func sendPlaylistDeletion(playlistID: Int) {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard let data = try? WatchWireEnvelope.playlistDeletion(
+            WatchPlaylistDeletion(playlistID: playlistID)
+        ).encoded() else { return }
+        if session.activationState == .activated, session.isReachable {
+            session.sendMessageData(data, replyHandler: nil) { _ in
+                session.transferUserInfo([Self.legacyEnvelopeKey: data])
+            }
+        } else {
+            session.transferUserInfo([Self.legacyEnvelopeKey: data])
+        }
+        sentPlaylistVersions.removeValue(forKey: playlistID)
+        playlistStatuses.removeValue(forKey: playlistID)
+    }
+
+    /// The row says "手表空间不足": ask the watch to drop unpinned files (the
+    /// resume point stays), then retry the tasks that failed for that reason
+    /// once its fresh inventory shows the freed space.
+    public func requestWatchCleanup() async {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        let data = try? WatchWireEnvelope.offlineCleanupRequest(WatchOfflineCleanupRequest()).encoded()
+        guard let data else { return }
+        if session.isReachable {
+            session.sendMessageData(data, replyHandler: nil, errorHandler: nil)
+        } else {
+            session.transferUserInfo([Self.legacyEnvelopeKey: data])
+        }
+        // The fresh inventory arrives asynchronously. Retrying against the
+        // space figure we already hold would fail the pre-check again, so the
+        // retry waits for the watch's next inventory, which the cleanup itself
+        // sends once the files are gone.
+        needsFreshInventoryBeforeRetry = true
+    }
+
+    /// The user pinned or unpinned a GoCo playlist. Re-derive the cache the
+    /// enqueue path reads, and move tasks already waiting for that playlist
+    /// into (or out of) the pinned band so the next drain honors the change.
+    public func notePinnedPlaylistsChanged() async {
+        await GoCoPinnedPlaylistCache.refresh()
+        let pinned = GoCoPinnedPlaylistCache.ids
+        for index in transferTasks.tasks.indices {
+            guard let playlistID = transferTasks.tasks[index].playlistID,
+                  transferTasks.tasks[index].priority < WatchPendingTransfer.Priority.userRequest
+            else { continue }
+            let isPinned = pinned.contains(playlistID)
+            transferTasks.tasks[index].priority = isPinned
+                ? WatchPendingTransfer.Priority.pinnedPlaylist
+                : WatchPendingTransfer.Priority.playlist
+        }
+        persistTransferTasks()
+        drainTransferQueue()
     }
 
     public func cancelAllTransfers() {
         offlinePushTask?.cancel()
         localPushTask?.cancel()
-        transferQueue.removeAll()
-        queuedTrackIDs.removeAll()
+        cancelledTrackIDs.formUnion(transferTasks.tasks.map(\.trackID))
+        cancelledTrackIDs.formUnion(inFlightTasks.keys)
+        transferTasks.removeAll()
+        persistTransferTasks()
         for (_, transfer) in activeFileTransfers {
             transfer.cancel()
         }
+        inFlightTasks.removeAll()
         for (_, obs) in progressObservations {
             obs.invalidate()
         }
@@ -347,39 +692,225 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         isPushingOfflineTracks = false
     }
 
-    public func retryFailedTransfers() {
-        let retryList = failedTrackBacklog
-        failedTrackBacklog.removeAll()
-        // Silent transfer failures join the backlog too, so their reason
-        // leaves the badge once the user asks to retry.
-        for entry in retryList {
-            watchFailures[entry.track.id] = nil
+    /// Puts every stored failure back in the queue at the priority it had.
+    /// A failure the user has not asked to retry stays in the snapshot so it
+    /// is still explained after a relaunch.
+    public func retryFailedTransfers(trackIDs: Set<Int>? = nil) {
+        retryFailedTransfers(trackIDs: trackIDs, only: nil)
+    }
+
+    /// Retries a subset: the row's own action (all failures) or the space
+    /// cleanup, which only moves the tasks whose reason is `insufficientSpace`.
+    func retryFailedTransfers(trackIDs: Set<Int>? = nil, only reason: WatchTrackReadinessReason?) {
+        let selected = transferTasks.failures.filter { task in
+            guard trackIDs?.contains(task.trackID) ?? true else { return false }
+            return reason.map { task.failureReason == $0 } ?? true
         }
-        guard !retryList.isEmpty else { return }
-        offlinePushTask?.cancel()
-        localPushTask?.cancel()
-        startTransferBatch(retryList)
+        guard !selected.isEmpty else { return }
+        let ids = Set(selected.map(\.trackID))
+        for trackID in ids {
+            watchFailures[trackID] = nil
+        }
+        transferTasks.requeueFailures(only: ids)
+        persistTransferTasks()
+        drainTransferQueue()
+    }
+
+    /// Enqueue one track or playlist for the watch. A request for a track
+    /// already queued replaces it: the newest intent (higher priority or a
+    /// newer version) wins without sending the file twice.
+    func enqueueTransfers(_ requests: [TransferRequest]) async {
+        let pinnedPlaylists = GoCoPinnedPlaylistCache.ids
+        var seen: Set<Int> = []
+        for request in requests where seen.insert(request.track.id).inserted {
+            let task = WatchPendingTransfer(
+                track: request.track,
+                playlistID: request.playlistID,
+                playlistName: request.playlistName,
+                encoding: syncConfig.qualityPolicy.transferEncoding.rawValue,
+                // A pinned playlist outranks an ordinary one; a task the
+                // caller marked as a user tap keeps its top band.
+                priority: (request.playlistID.map { pinnedPlaylists.contains($0) } == true)
+                    ? max(request.priority, WatchPendingTransfer.Priority.pinnedPlaylist)
+                    : request.priority,
+                failureReason: nil,
+                failureDetail: nil
+            )
+            // The version is computed here, so the capacity pre-check and the
+            // skip-if-confirmed below know it before the first drain.
+            var stamped = task
+            if let record = await LocalTrackLibrary.shared.record(for: task.trackID) {
+                stamped.assetHash = watchVersionHash(forLocalAssetHash: record.contentHash)
+            }
+            // A fresh request overrides an earlier cancellation: "传到手表"
+            // tapped after a cancel must send again, not be skipped.
+            cancelledTrackIDs.remove(task.trackID)
+            transferTasks.upsert(stamped)
+            watchFailures[task.trackID] = nil
+            // An already-confirmed version does not need another send.
+            if let hash = stamped.assetHash, isStoredOnWatch(trackID: task.trackID, assetHash: hash) {
+                transferTasks.remove(trackIDs: [task.trackID])
+            }
+            if let hash = stamped.assetHash {
+                notePlaylistIntent(trackID: task.trackID, playlistID: request.playlistID,
+                                   version: hash, audioNeeded: !isStoredOnWatch(trackID: task.trackID, assetHash: hash))
+            }
+        }
+        persistTransferTasks()
+        drainTransferQueue()
+    }
+
+    /// Which playlist(s) want a track's audio, read by the queue's promotion
+    /// step; each entry carries the version wanted and whether the file is
+    /// still missing on the watch.
+    struct PlaylistIntent: Codable, Equatable, Sendable {
+        var version: String
+        var audioNeeded: Bool
+    }
+
+    /// `trackID -> playlistID -> what that playlist wants`, persisted with
+    /// the task snapshot so a relaunch still knows which playlist an edit
+    /// belongs to and which member's audio is already on the watch.
+    private(set) var playlistIntent: [Int: [Int: PlaylistIntent]] = [:]
+
+    private static let playlistIntentKey = "goco.playlistIntent"
+
+    private func notePlaylistIntent(trackID: Int, playlistID: Int?, version: String, audioNeeded: Bool) {
+        guard let playlistID else { return }
+        var perPlaylist = playlistIntent[trackID] ?? [:]
+        perPlaylist[playlistID] = PlaylistIntent(version: version, audioNeeded: audioNeeded)
+        playlistIntent[trackID] = perPlaylist
+        persistPlaylistIntent()
+    }
+
+    private func persistPlaylistIntent() {
+        UserDefaults.standard.set(
+            try? JSONEncoder().encode(playlistIntent),
+            forKey: Self.playlistIntentKey
+        )
+    }
+
+    private func loadPlaylistIntent() {
+        guard let data = UserDefaults.standard.data(forKey: Self.playlistIntentKey),
+              let decoded = try? JSONDecoder().decode([Int: [Int: PlaylistIntent]].self, from: data) else { return }
+        playlistIntent = decoded
+    }
+
+    /// A member left a playlist: forget what that playlist wanted for it, and
+    /// drop the queued task when no playlist still needs its audio.
+    public func noteMemberRemoved(trackID: Int, from playlistID: Int) {
+        forgetPlaylistIntent(trackID: trackID, playlistID: playlistID)
+    }
+
+    private func forgetPlaylistIntent(trackID: Int, playlistID: Int) {
+        playlistIntent[trackID]?.removeValue(forKey: playlistID)
+        if playlistIntent[trackID]?.isEmpty == true {
+            playlistIntent[trackID] = nil
+        }
+        guard playlistIntent[trackID] == nil else { return }
+        guard !isStoredOnWatch(
+            trackID: trackID,
+            assetHash: transferTasks.tasks.first(where: { $0.trackID == trackID })?.assetHash
+                ?? sentTrackVersions[trackID]
+        ) else {
+            // Already stored: there is nothing in flight to stop, and the
+            // watch may keep the file for another playlist or the checkpoint.
+            return
+        }
+        guard transferTasks.tasks.contains(where: { $0.trackID == trackID }) else { return }
+        cancelQueuedTransfers(trackIDs: [trackID])
+    }
+
+    /// The playlists edited since the last drain. The watch keeps them up to
+    /// date at the next opportunity anyway; following an edit immediately is
+    /// only right while the user is in the app, so a failed send leaves the
+    /// change in `dirtyPlaylistIDs` for the next launch or foreground.
+    @Published public private(set) var dirtyPlaylistIDs: Set<Int> = []
+
+    private static let dirtyPlaylistsDefaultsKey = "goco.dirtyPlaylistIDs"
+
+    public func markPlaylistDirty(_ playlistID: Int) {
+        dirtyPlaylistIDs.insert(playlistID)
+        UserDefaults.standard.set(
+            dirtyPlaylistIDs.map(String.init).joined(separator: ","),
+            forKey: Self.dirtyPlaylistsDefaultsKey
+        )
+    }
+
+    public func markPlaylistClean(_ playlistID: Int) {
+        dirtyPlaylistIDs.remove(playlistID)
+        UserDefaults.standard.set(
+            dirtyPlaylistIDs.map(String.init).joined(separator: ","),
+            forKey: Self.dirtyPlaylistsDefaultsKey
+        )
+    }
+
+    private func loadDirtyPlaylists() {
+        guard let raw = UserDefaults.standard.string(forKey: Self.dirtyPlaylistsDefaultsKey), !raw.isEmpty else { return }
+        dirtyPlaylistIDs = Set(raw.split(separator: ",").compactMap { Int($0) })
+    }
+
+    /// Foreground / launch catch-up: re-send every playlist edited while the
+    /// watchers may not have been running. Audio is only queued where the
+    /// intent table says a member's file is still missing.
+    public func syncDirtyPlaylists() async {
+        // Any playlist whose manifest reached the transfer queue is handed
+        // over; each drain then completes in the background.
+        drainTransferQueue()
+        guard !dirtyPlaylistIDs.isEmpty else { return }
+        let all = await GoCoPlaylistStore.shared.all()
+        for playlist in all where dirtyPlaylistIDs.contains(playlist.id) {
+            let version = await manifestForWatch(playlist).version
+            // The watch's status already names this exact version: a queued
+            // delivery that landed is no longer an edit to re-send.
+            if pendingPlaylistVersions[playlist.id] == nil,
+               lastAppliedPlaylistVersions[playlist.id] == version {
+                markPlaylistClean(playlist.id)
+                continue
+            }
+            // Still delivering: handing it over again would put two copies
+            // into the system's queue. The mark stays for the status receipt.
+            if handedOffPlaylistVersions[playlist.id] == version {
+                continue
+            }
+            await pushPlaylistToWatch(playlist, includeAudio: true, catchUp: true)
+            handedOffPlaylistVersions[playlist.id] = version
+        }
+        // A playlist deleted while dirty has no record left to send.
+        for missing in dirtyPlaylistIDs.subtracting(Set(all.map(\.id))) {
+            markPlaylistClean(missing)
+        }
     }
 
     /// Send the imported library to the watch, one file per track. Tracks
-    /// already confirmed with the same `assetHash` are skipped.
+    /// already confirmed with the same version are skipped by the queue.
+    /// A selection joins the queue above what is already waiting; it never
+    /// discards another playlist's pending work.
     public func pushLocalTracksToWatch(trackIDs: [Int]? = nil) {
-        // The new push replaces whatever was waiting behind the previous one.
-        transferQueue.removeAll()
-        queuedTrackIDs.removeAll()
-        localPushTask?.cancel()
+        let requested = trackIDs
         localPushTask = Task { [weak self] in
             guard let self else { return }
-            await self.waitForRunningBatch()
-            guard !Task.isCancelled else { return }
             let records = await LocalTrackLibrary.shared.all()
-            let selected = trackIDs.map { ids in records.filter { ids.contains($0.track.id) } } ?? records
-            let batch = selected.map { record -> (track: Track, playlistID: Int?, playlistName: String?) in
-                let attribution = selected.count == records.count ? String(localized: "本地导入") : nil
-                return (record.track, nil, attribution)
-            }
-            await self.transferTrackBatch(batch)
+            let selected = requested.map { ids in records.filter { ids.contains($0.track.id) } } ?? records
+            let attribution = requested == nil ? String(localized: "本地导入") : nil
+            await self.enqueueTransfers(selected.map { record in
+                TransferRequest(
+                    track: record.track,
+                    playlistID: nil,
+                    playlistName: attribution,
+                    priority: WatchPendingTransfer.Priority.userRequest
+                )
+            })
         }
+    }
+
+    /// The tracks the watch may still need, so the iPhone's own cold-start
+    /// sweep never deletes a file the watch would resume.
+    public func watchKeepTrackIDs() -> Set<Int> {
+        var keep = watchCheckpointTrackIDs
+        keep.formUnion(transferTasks.tasks.map(\.trackID))
+        keep.formUnion(transferTasks.failures.map(\.trackID))
+        return keep
     }
 
     private func runOfflineSyncPush() async {
@@ -394,12 +925,17 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         lastSyncError = nil
         defer { isPushingOfflineTracks = false }
 
-        var batch: [(track: Track, playlistID: Int?, playlistName: String?)] = []
+        var batch: [TransferRequest] = []
         var seenTrackIDs: Set<Int> = []
 
         func appendUnique(_ tracks: [Track], playlistID: Int?, playlistName: String?) {
             for track in tracks where seenTrackIDs.insert(track.id).inserted {
-                batch.append((track, playlistID, playlistName))
+                batch.append(TransferRequest(
+                    track: track,
+                    playlistID: playlistID,
+                    playlistName: playlistName,
+                    priority: WatchPendingTransfer.Priority.playlist
+                ))
             }
         }
 
@@ -428,7 +964,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             appendUnique(recent, playlistID: nil, playlistName: "最近播放")
         }
 
-        await transferTrackBatch(batch)
+        await enqueueTransfers(batch)
     }
 
     private func fetchTracks(for playlist: WatchPinnedPlaylist) async throws -> [Track] {
@@ -440,7 +976,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
     }
 
-    private func transferTrackBatch(_ batch: [(track: Track, playlistID: Int?, playlistName: String?)]) async {
+    private func transferTrackBatch(_ batch: [TransferRequest]) async {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
@@ -460,17 +996,44 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         for entry in batch {
             guard !Task.isCancelled else { return }
             let trackID = entry.track.id
-            // This batch is the push the user just asked for; a track in it
-            // is no longer "queued behind" anything.
-            queuedTrackIDs.remove(trackID)
-            defer { queuedTrackIDs.remove(trackID) }
+            // The snapshot this batch was built from can be older than the
+            // queue: a cancel (playlist delete, member removal, a row's own
+            // cancel) must not be undone by a stale entry re-sending, and an
+            // entry whose task another batch already took belongs to that
+            // batch, not this one.
+            //
+            // A cancel also names the version it stopped. If the queued task
+            // now carries a different version (a re-encode, or the stale-send
+            // sweep cancelling an old file), the cancel does not apply to it.
+            if cancelledTrackIDs.contains(trackID) {
+                let queued = transferTasks.tasks.first { $0.trackID == trackID }
+                let superseded = queued?.assetHash != nil
+                    && queued?.assetHash != sentTrackVersions[trackID]
+                if superseded {
+                    cancelledTrackIDs.remove(trackID)
+                } else {
+                    continue
+                }
+            }
+            // A track whose request was taken out of the queue belongs to
+            // another batch now; only a track whose in-flight send the stale
+            // snapshot missed is worth checking against the session.
+            if !transferTasks.tasks.contains(where: { $0.trackID == trackID }),
+               inFlightTasks[trackID] == nil, sentTrackVersions[trackID] == nil {
+                continue
+            }
+            // The request this loop is acting on leaves the queue now; it
+            // comes back (with its failure reason) if anything goes wrong.
+            transferTasks.remove(trackIDs: [trackID])
+            persistTransferTasks()
             do {
                 // One file per track in flight at a time: a second tap while
                 // the system is still carrying the first must not start a
                 // duplicate transfer the watch would import twice.
                 if hasTransferInFlight(for: trackID, session: session) {
-                    transferQueue.append(entry)
-                    queuedTrackIDs.insert(trackID)
+                    // The in-flight send is already this task's version (or
+                    // an older one the receipt path supersedes); a second file
+                    // would make the watch import twice.
                     continue
                 }
                 let prepared = try await prepareTransfer(for: entry.track, quality: targetQuality)
@@ -480,16 +1043,47 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     prepared.cleanUp()
                     continue
                 }
+                // Capacity pre-check: the watch reported its free space, and
+                // queued files have not taken theirs yet. A track that cannot
+                // fit waits with a reason instead of failing on the watch
+                // after a long Bluetooth send.
+                if !WatchCapacityPrecheck.fits(
+                    size,
+                    in: watchInventory?.availableBytes,
+                    queuedBytes: queuedPendingBytes(excluding: trackID)
+                ) {
+                    var failed = pendingTransfer(for: entry)
+                    failed?.byteCount = size
+                    failed?.failureReason = .insufficientSpace
+                    failed?.failureDetail = "手表剩余空间约 \(Self.formatBytes(watchInventory?.availableBytes))，这首歌需要 \(Self.formatBytes(size))"
+                    if let failed { transferTasks.recordFailure(failed) }
+                    persistTransferTasks()
+                    prepared.cleanUp()
+                    // Re-checking against the inventory we already hold would
+                    // fail again; only a fresh one can change the verdict. The
+                    // watch sends it after it lands an import or finishes a
+                    // cleanup, so nothing is asked of it here — the queue
+                    // resumes when a new inventory arrives.
+                    needsFreshInventoryBeforeRetry = true
+                    continue
+                }
                 let lyrics = await fetchLyrics(for: entry.track)
                 var originatesLocally = false
                 if entry.track.platformSong == nil {
                     originatesLocally = await LocalTrackLibrary.shared.record(for: entry.track.id) != nil
                 }
-                // The version the watch must confirm: the output hash plus
-                // the encoding. An imported file is no longer identified by
-                // its library hash alone, because what travels is a
-                // transcoded copy, not the original bytes.
-                let hash = prepared.versionHash
+                // The version the watch must confirm. An imported file folds
+                // the encoding into its library hash, which the playlist
+                // manifest names too — the hash of the transcoded output
+                // cannot be known before the transcode runs, so it can never
+                // match a manifest the iPhone sent earlier. A platform track
+                // has no such manifest-side version and keeps the output hash.
+                let hash: String
+                if originatesLocally, let record = await LocalTrackLibrary.shared.record(for: trackID) {
+                    hash = watchVersionHash(forLocalAssetHash: record.assetHash)
+                } else {
+                    hash = prepared.versionHash
+                }
                 // Already confirmed at this exact version: leave the watch as is.
                 if isStoredOnWatch(trackID: trackID, assetHash: hash) {
                     prepared.cleanUp()
@@ -535,8 +1129,23 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     artworkFileURL: prepared.artworkURL,
                     session: session
                 )
+                // Remember what is on the wire so a system-level failure can
+                // put this exact request back into the persisted queue.
+                sentTrackVersions[trackID] = hash
+                if var sent = pendingTransfer(for: entry, failure: .transferring) {
+                    sent.byteCount = size
+                    inFlightTasks[trackID] = sent
+                    var queued = sent
+                    queued.assetHash = hash
+                    transferTasks.upsert(queued)
+                    persistTransferTasks()
+                }
+                persistWatchState()
             } catch {
-                failedTrackBacklog.append(entry)
+                var failed = pendingTransfer(for: entry, failure: .sendFailed)
+                failed?.failureDetail = error.localizedDescription
+                if let failed { transferTasks.recordFailure(failed) }
+                persistTransferTasks()
                 watchFailures[trackID] = error.localizedDescription
                 let failedID = "failed-\(entry.track.id)-\(UUID().uuidString)"
                 transfers.append(WatchOfflineTransferStatus(
@@ -550,6 +1159,43 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 ))
             }
         }
+    }
+
+    /// The task shape a batch entry turns into, at the band it was queued
+    /// under. `nil` only when the track id cannot be represented.
+    private func pendingTransfer(for entry: TransferRequest, failure: WatchTrackReadinessReason? = nil) -> WatchPendingTransfer? {
+        let pinned = entry.playlistID.map { GoCoPinnedPlaylistCache.ids.contains($0) } ?? false
+        let priority = max(
+            entry.priority,
+            pinned ? WatchPendingTransfer.Priority.pinnedPlaylist : WatchPendingTransfer.Priority.playlist
+        )
+        return WatchPendingTransfer(
+            track: entry.track,
+            playlistID: entry.playlistID,
+            playlistName: entry.playlistName,
+            encoding: syncConfig.qualityPolicy.transferEncoding.rawValue,
+            priority: priority,
+            queuedAt: Date(),
+            failureReason: failure
+        )
+    }
+
+    /// Bytes the queue is still waiting on, minus the track currently being
+    /// checked: the watch has not taken them yet, so they must come out of
+    /// the free space before the next track is admitted.
+    private func queuedPendingBytes(excluding trackID: Int) -> Int64 {
+        WatchCapacityPrecheck.pendingBytes(
+            tasks: transferTasks.tasks,
+            inFlight: inFlightTasks,
+            excluding: trackID
+        )
+    }
+
+    static func formatBytes(_ bytes: Int64?) -> String {
+        guard let bytes else { return String(localized: "未知") }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
     }
 
     private func preferredWatchOfflineQuality() -> AudioQuality {
@@ -825,18 +1471,38 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     /// Starts the most recent queued push batch. A batch the user asked to
     /// cancel is dropped, not resumed.
+    /// Runs the persisted queue in priority order. The watch-facing loop is
+    /// serial, so one drain at a time is enough; a drain requested while one
+    /// of the same queue is still working is a no-op.
     private func drainTransferQueue() {
-        guard !transferQueue.isEmpty else { return }
+        let ordered = transferTasks.ordered
+        // Every task left is waiting for room the inventory we hold says it
+        // does not have. Re-running it now would only fail it again; the next
+        // inventory (the watch's reply after a cleanup or an import) clears
+        // the flag and resumes the queue.
+        if needsFreshInventoryBeforeRetry, !ordered.isEmpty {
+            let failures = transferTasks.failures
+            let waitingForSpace = ordered.allSatisfy { task in
+                failures.contains { $0.trackID == task.trackID && $0.failureReason == .insufficientSpace }
+            }
+            if waitingForSpace { return }
+        }
+        guard !ordered.isEmpty else { return }
         guard !isPushingOfflineTracks, !isTransferBatchRunning else { return }
-        let batch = transferQueue
-        transferQueue.removeAll()
-        startTransferBatch(batch)
+        startTransferBatch(ordered.map { task in
+            TransferRequest(
+                track: task.track,
+                playlistID: task.playlistID,
+                playlistName: task.playlistName,
+                priority: task.priority
+            )
+        })
     }
 
     /// Runs `batch` only after any batch still winding down has returned.
     /// Cancelling a task suspends it where it awaits, so the old batch can
     /// still be mid-send; starting the new one there would double-send.
-    private func startTransferBatch(_ batch: [(track: Track, playlistID: Int?, playlistName: String?)]) {
+    private func startTransferBatch(_ batch: [TransferRequest]) {
         offlinePushTask = Task { [weak self] in
             guard let self else { return }
             await self.waitForRunningBatch()
@@ -970,19 +1636,30 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
         case .offlineReceipt(let receipt):
             applyWatchReceipt(receipt)
+            mayRetrySpaceFailures()
             return nil
 
         case .offlineInventory(let summary):
             watchInventory = summary
             reconcileStoredState(with: summary)
+            // A verdict made against an older free-space figure is stale now;
+            // the tasks held back by it get their turn again.
+            mayRetrySpaceFailures()
+            return nil
+
+        case .offlineTransferState(let state):
+            applyOfflineTransferState(state)
             return nil
 
         case .playlistStatus(let statuses):
             applyPlaylistStatuses(statuses)
             return nil
 
+        // The watch never sends these back; a cleanup request it echoes is
+        // not ours to run.
         case .accountTransfer, .accountBundle, .remoteState, .offlineManifest,
-             .customUnblockResponse, .ack, .playlistManifest:
+             .customUnblockResponse, .ack, .playlistManifest, .offlineCleanupRequest,
+             .playlistDeletion:
             return nil
         }
     }
@@ -995,60 +1672,180 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 continue
             }
             playlistStatuses[status.playlistID] = status
+            // Applied: neither an edit is waiting to travel nor a handover
+            // still pending.
+            handedOffPlaylistVersions.removeValue(forKey: status.playlistID)
+            lastAppliedPlaylistVersions[status.playlistID] = status.version
+            if pendingPlaylistVersions[status.playlistID] == status.version {
+                pendingPlaylistVersions.removeValue(forKey: status.playlistID)
+            }
+            // A durable answer (queued or live) clears a dirty mark even
+            // when the app that sent it is no longer reachable.
+            if status.version >= (sentPlaylistVersions[status.playlistID] ?? 0) {
+                markPlaylistClean(status.playlistID)
+            }
         }
+    }
+
+    /// Maps the watch's machine-readable failure to the row explanation.
+    private static func readinessReason(forFailureKind kind: WatchOfflineReceipt.FailureKind?) -> WatchTrackReadinessReason {
+        switch kind {
+        case .insufficientSpace: return .insufficientSpace
+        case .unreadable: return .watchFailed
+        case .other, nil: return .watchFailed
+        }
+    }
+
+    /// The watch's whole offline story: the files it holds and the resume
+    /// point it names. Membership is kept even for a file adopted without a
+    /// hash, so the iPhone's sweep keep-set and home counts are right.
+    private func applyOfflineTransferState(_ state: WatchWireEnvelope.WatchOfflineTransferState) {
+        watchStoredTrackIDs = state.storedTrackIDs
+        watchCheckpointTrackIDs = state.checkpointTrackIDs
+        persistWatchState()
     }
 
     /// Sends one playlist's ordered membership to the watch.
     ///
-    /// The manifest rides `transferUserInfo` (the only channel for a
-    /// GoCo→watch payload that is not a file) and is also mirrored into
-    /// `applicationContext`, which keeps the newest manifest until the watch
-    /// app next launches. Audio files are sent separately, so the watch may
-    /// see either first and reconciles readiness by track id.
-    public func sendPlaylistManifest(_ manifest: WatchPlaylistManifest) {
+    /// A manifest that fits one wire payload rides `transferUserInfo` (the
+    /// only channel for a GoCo→watch payload that is not a file) and is also
+    /// mirrored into `applicationContext`, which keeps the newest manifest
+    /// until the watch app next launches. A larger manifest goes as a file:
+    /// the wire ceiling would otherwise cut its tail, and the file channel
+    /// carries the whole ordered list. Audio files are sent separately, so the
+    /// watch may see either first and reconciles readiness by track id.
+    public func sendPlaylistManifest(_ manifest: WatchPlaylistManifest, markDelivered: Bool = true) {
         guard WCSession.isSupported() else { return }
-        let payload: Data
-        do {
-            payload = try WatchWireEnvelope.playlistManifest(manifest).encoded()
-        } catch {
-            // A manifest over the wire limit is truncated by the model before
-            // it gets here; an encode failure would otherwise be silent.
-            lastSyncError = error.localizedDescription
-            return
-        }
         let session = WCSession.default
-        // Merge, never replace: the context also carries the watch's accounts
-        // and its sync config, which must not be erased by a manifest push.
-        var context = session.applicationContext
-        context[Self.playlistContextKey] = payload
-        try? session.updateApplicationContext(context)
-        if session.activationState == .activated, session.isReachable {
-            session.sendMessageData(payload, replyHandler: nil) { [weak self] _ in
-                session.transferUserInfo([Self.playlistContextKey: payload])
-                Task { @MainActor in
-                    self?.sentPlaylistVersions[manifest.playlistID] = manifest.version
+        let payload: Data?
+        if let encoded = try? WatchWireEnvelope.playlistManifest(manifest).encoded() {
+            payload = encoded
+        } else {
+            payload = nil
+        }
+        if let payload, payload.count <= Self.manifestFileThresholdBytes {
+            // Merge, never replace: the context also carries the watch's
+            // accounts and its sync config, which must not be erased by a
+            // manifest push.
+            var context = session.applicationContext
+            context[Self.playlistContextKey] = payload
+            try? session.updateApplicationContext(context)
+            if session.activationState == .activated, session.isReachable {
+                session.sendMessageData(payload, replyHandler: nil) { _ in
+                    session.transferUserInfo([Self.playlistContextKey: payload])
                 }
+            } else {
+                session.transferUserInfo([Self.playlistContextKey: payload])
             }
         } else {
-            session.transferUserInfo([Self.playlistContextKey: payload])
+            sendPlaylistFile(manifest, session: session)
         }
         sentPlaylistVersions[manifest.playlistID] = manifest.version
+        // A fresh version replaces whatever handover was pending before.
+        pendingPlaylistVersions[manifest.playlistID] = manifest.version
+        handedOffPlaylistVersions.removeValue(forKey: manifest.playlistID)
+        // A queued delivery is not a promise the watch applied it (it may
+        // never launch), so the edit stays dirty and the next foreground or
+        // launch re-sends it; only a reachable send clears the mark. Even a
+        // reachable send is not proof the applicationContext is not needed:
+        // a dirty mark is cleared when the watch's own status names the
+        // version (`applyPlaylistStatuses`), which is the only real receipt.
+        if markDelivered, session.isReachable {
+            markPlaylistClean(manifest.playlistID)
+        } else {
+            markPlaylistDirty(manifest.playlistID)
+        }
+    }
+
+    /// A manifest payload above this size travels as a file. The system caps
+    /// `sendMessageData`/`transferUserInfo` at 60 KB and the envelope adds
+    /// some framing; staying well below leaves room for the watch's reply.
+    private static let manifestFileThresholdBytes = 48_000
+
+    private func sendPlaylistFile(_ manifest: WatchPlaylistManifest, session: WCSession) {
+        let stagingRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+            .appendingPathComponent("playlists", isDirectory: true)
+        let envelope = WatchPlaylistFileEnvelope(manifest: manifest)
+        do {
+            let url = try envelope.stage(manifest, in: stagingRoot)
+            let metadata = try envelope.toTransferMetadata()
+            _ = session.transferFile(url, metadata: metadata)
+        } catch {
+            lastSyncError = error.localizedDescription
+        }
     }
 
     /// Recomputes member hashes and titles from the library before sending,
     /// pushes the manifest, then asks for each member's audio. Tracks already
     /// stored at this hash are skipped by `transferTrackBatch`, so an
     /// unchanged playlist costs one manifest and no file traffic.
-    public func pushPlaylistToWatch(_ playlist: GoCoPlaylist) async {
+    /// `includeAudio: false` is the follow-the-edit path (a reorder, a rename,
+    /// a removal): the membership travels, but no file is queued — every
+    /// member that needs audio is already queued or stored from the first
+    /// send. The user's explicit "传到手表" passes `true`.
+    public func pushPlaylistToWatch(_ playlist: GoCoPlaylist, includeAudio: Bool = true, catchUp: Bool = false) async {
+        let refreshed = await refreshedPlaylist(playlist)
+        // The whole ordered list, not the wire-sized prefix: a long playlist
+        // travels as a file rather than losing its tail.
+        let manifest = WatchPlaylistManifest.complete(playlist: refreshed)
+        sendPlaylistManifest(manifest)
+        guard includeAudio else { return }
+        let records = await LocalTrackLibrary.shared.all()
+        let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        let requests = refreshed.members.compactMap { member -> TransferRequest? in
+            guard let record = byID[member.trackID] else { return nil }
+            // Foreground/launch catch-up only queues what the intent table
+            // still marks missing and what no queue entry already carries:
+            // a file queued this launch needs no second task, and a version
+            // that changed since (re-import, re-encode) is one the watch
+            // does not have even if the old intent said it did.
+            if catchUp {
+                let hash = watchVersionHash(forLocalAssetHash: record.contentHash)
+                if transferTasks.tasks.contains(where: { $0.trackID == member.trackID && $0.assetHash == hash }) {
+                    return nil
+                }
+                if let wanted = playlistIntent[member.trackID]?[playlist.id],
+                   !wanted.audioNeeded, wanted.version == hash {
+                    return nil
+                }
+            }
+            return TransferRequest(
+                track: record.track,
+                playlistID: playlist.id,
+                playlistName: playlist.name,
+                priority: WatchPendingTransfer.Priority.userRequest
+            )
+        }
+        await enqueueTransfers(requests)
+    }
+
+    /// The playlist as the watch must see it: member hashes folded with the
+    /// transfer encoding, so the manifest and the audio transfer name the
+    /// same version, and titles refreshed from the library.
+    public func manifestForWatch(_ playlist: GoCoPlaylist) async -> WatchPlaylistManifest {
+        WatchPlaylistManifest.complete(playlist: await refreshedPlaylist(playlist))
+    }
+
+    private func refreshedPlaylist(_ playlist: GoCoPlaylist) async -> GoCoPlaylist {
         let records = await LocalTrackLibrary.shared.all()
         let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
         var refreshed = playlist
         refreshed.members = GoCoPlaylistStore.refreshedMembers(playlist.members, records: byID)
-        let manifest = WatchPlaylistManifest(playlist: refreshed)
-        sendPlaylistManifest(manifest)
-        pushLocalTracksToWatch(trackIDs: refreshed.members.compactMap { member in
-            member.provider == nil ? member.trackID : nil
-        })
+        // The manifest must name the same version the audio transfer does.
+        // For an imported file that version folds the transfer encoding into
+        // the library hash, so both sides can compute it before the transcode.
+        refreshed.members = refreshed.members.map { member in
+            guard member.provider == nil, let record = byID[member.trackID] else { return member }
+            return GoCoPlaylistMember(
+                trackID: member.trackID,
+                provider: nil,
+                assetHash: watchVersionHash(forLocalAssetHash: record.assetHash),
+                title: member.title,
+                artistNames: member.artistNames
+            )
+        }
+        return refreshed
     }
 
     /// A receipt is the watch saying the file is really stored and playable;
@@ -1065,8 +1862,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         switch receipt.status {
         case .stored:
             // The receipt names the exact file version the watch stored. A
-            // stored receipt for another version must not mark this version
-            // as ready; the watch will confirm the newer send in turn.
+            // hash-less receipt (an older watch build) cannot vouch for a
+            // version this sender named: adopting it would mark a newer
+            // transfer as stored without any evidence.
+            if receipt.assetHash == nil, inFlightTasks[trackID] != nil || sentTrackVersions[trackID] != nil {
+                return
+            }
             watchFailures[trackID] = nil
             for index in transfers.indices where transfers[index].trackID == trackID {
                 if let hash = receipt.assetHash, let own = transfers[index].assetHash, hash != own {
@@ -1076,14 +1877,38 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 transfers[index].progress = 1
                 transfers[index].isFinished = true
             }
-            queuedTrackIDs.remove(trackID)
+            inFlightTasks.removeValue(forKey: trackID)
+            transferTasks.remove(trackIDs: [trackID])
             persistedStoredState[trackID] = receipt.assetHash
+            watchStoredTrackIDs.insert(trackID)
+            if let hash = receipt.assetHash, !hash.isEmpty {
+                sentTrackVersions[trackID] = hash
+                if var perPlaylist = playlistIntent[trackID] {
+                    for (playlistID, wanted) in perPlaylist where wanted.version == hash {
+                        perPlaylist[playlistID]?.audioNeeded = false
+                    }
+                    playlistIntent[trackID] = perPlaylist
+                    persistPlaylistIntent()
+                }
+            }
+            persistTransferTasks()
         case .failed:
             watchFailures[trackID] = receipt.failureReason ?? String(localized: "手表未能保存")
+            if var failed = inFlightTasks.removeValue(forKey: trackID) ?? transferTasks.tasks.first(where: { $0.trackID == trackID }) {
+                failed.assetHash = receipt.assetHash ?? failed.assetHash
+                failed.failureReason = Self.readinessReason(forFailureKind: receipt.failureKind)
+                failed.failureDetail = receipt.failureReason
+                failed.byteCount = receipt.byteCount > 0 ? receipt.byteCount : failed.byteCount
+                transferTasks.recordFailure(failed)
+                persistTransferTasks()
+            }
             // A file the watch stored earlier is removed by its import to make
             // room; confirmation is checked again from the inventory, so the
             // older version is not still claimed as "已在手表".
             persistedStoredState[trackID] = nil
+            watchStoredTrackIDs.remove(trackID)
+            storedStateDates[trackID] = receipt.storedAt
+            persistWatchState()
         }
         storedStateDates[trackID] = receipt.storedAt
         persistStoredState()
@@ -1102,6 +1927,8 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         guard summary.updatedAt >= lastInventoryDate else { return }
         lastInventoryDate = summary.updatedAt
         let stored = summary.storedHashes
+        watchStoredTrackIDs = summary.storedTrackIDs
+        persistWatchState()
         for (trackID, hash) in stored {
             // A receipt that arrived after this snapshot was taken named a
             // newer version; a queued inventory must not undo it.
@@ -1202,6 +2029,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             }
         case .requestStateSnapshot:
             break
+        case .handoffToIPhone(let tracks, let startIndex):
+            // The watch had no playable copy; the iPhone plays it instead of
+            // the watch showing "还没有传到手表".
+            guard !tracks.isEmpty else { return }
+            let startTrack = tracks.indices.contains(startIndex) ? tracks[startIndex] : tracks[0]
+            player.play(tracks: tracks, source: .none, startAt: startTrack)
         }
     }
 
@@ -1253,6 +2086,17 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         context[key] = envelopeData
         context["updated_at"] = Date().timeIntervalSince1970
         try session.updateApplicationContext(context)
+    }
+}
+
+/// The pinned GoCo playlists, cached on the main actor so the transfer loop
+/// can rank a task without awaiting the store for every file.
+@MainActor
+enum GoCoPinnedPlaylistCache {
+    static private(set) var ids: Set<Int> = []
+
+    static func refresh() async {
+        ids = await GoCoPlaylistStore.shared.pinnedPlaylistIDs()
     }
 }
 
@@ -1341,13 +2185,41 @@ extension WatchCompanionBridge: WCSessionDelegate {
                 self.transfers[index].errorMessage = message
             }
             // A system-level failure never reaches the watch, so no receipt
-            // will arrive to explain it: put it in the retry backlog and say
-            // why in the row and in the library badge.
+            // will arrive to explain it: put the exact request back into the
+            // persisted failures and say why in the row and the badge.
             if let error, let manifest {
-                self.watchFailures[manifest.track.id] = error.localizedDescription
-                if !self.failedTrackBacklog.contains(where: { $0.track.id == manifest.track.id }) {
-                    self.failedTrackBacklog.append((manifest.track, manifest.playlistID, manifest.playlistName))
+                let trackID = manifest.track.id
+                let wasCancelled = self.cancelledTrackIDs.remove(trackID) != nil
+                guard !wasCancelled else {
+                    // A send this bridge cancelled on purpose (stale version,
+                    // explicit cancel) is not a failure to explain.
+                    self.drainTransferQueue()
+                    return
                 }
+                self.watchFailures[trackID] = error.localizedDescription
+                // Keep the band the task was queued under: a user tap or a
+                // pinned playlist must not drop to the ordinary band because
+                // the system failed the send.
+                let queuedPriority = self.transferTasks.tasks
+                    .first(where: { $0.trackID == trackID })?.priority
+                    ?? WatchPendingTransfer.Priority.playlist
+                let request = self.pendingTransfer(
+                    for: TransferRequest(
+                        track: manifest.track,
+                        playlistID: manifest.playlistID,
+                        playlistName: manifest.playlistName,
+                        priority: queuedPriority
+                    ),
+                    failure: .sendFailed
+                )
+                if var failed = request {
+                    failed.assetHash = manifest.assetHash
+                    failed.failureDetail = error.localizedDescription
+                    failed.byteCount = manifest.byteCount > 0 ? manifest.byteCount : nil
+                    self.transferTasks.recordFailure(failed)
+                    self.persistTransferTasks()
+                }
+                self.inFlightTasks.removeValue(forKey: trackID)
             }
             self.drainTransferQueue()
         }

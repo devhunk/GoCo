@@ -12,6 +12,13 @@ final class GoCoPlaylistModel: ObservableObject {
 
     private let store = GoCoPlaylistStore.shared
     private let library = LocalTrackLibrary.shared
+    /// Whether edits follow through to the watch as they happen, or wait for
+    /// the next foreground / launch (`syncDirtyPlaylists`).
+    private let updateWatch: Bool
+
+    init(updateWatch: Bool = true) {
+        self.updateWatch = updateWatch
+    }
 
     func reload() async {
         playlists = await store.all()
@@ -36,34 +43,84 @@ final class GoCoPlaylistModel: ObservableObject {
     }
 
     func rename(_ playlist: GoCoPlaylist, to name: String) async {
-        await store.rename(id: playlist.id, to: name)
+        let renamed = await store.rename(id: playlist.id, to: name)
         await reload()
+        // The name is part of the manifest: follow the rename to the watch.
+        if let renamed, renamed.name != playlist.name {
+            await followUp(playlistID: playlist.id, sendsAudio: false)
+        }
     }
 
     func delete(_ playlist: GoCoPlaylist) async {
         await store.delete(id: playlist.id)
         await reload()
+        // Nothing on the watch should still be queued, and the watch's copy
+        // of the membership goes with it; the audio it already stores stays.
+        // Tasks that exist only because of this playlist leave the queue too:
+        // another playlist still wanting a track keeps it.
+        WatchCompanionBridge.shared.cancelQueuedTransfers(playlistID: playlist.id)
+        await WatchCompanionBridge.shared.sendPlaylistDeletion(playlistID: playlist.id)
     }
 
+    /// Add, remove and reorder all follow through to the watch without the
+    /// user asking: the whole membership is re-sent whenever it changed, and
+    /// the audio behind new members is queued at playlist priority.
     func add(_ record: LocalTrackRecord, to playlist: GoCoPlaylist) async {
-        let member = GoCoPlaylistMember(record: record)
-        await store.addMembers(id: playlist.id, [member])
+        await add([record], to: playlist)
+    }
+
+    /// Adds a multi-select batch and follows it with exactly one push, not
+    /// one per song.
+    func add(_ records: [LocalTrackRecord], to playlist: GoCoPlaylist) async {
+        guard !records.isEmpty else { return }
+        let members = records.map(GoCoPlaylistMember.init(record:))
+        await store.addMembers(id: playlist.id, members)
         await reload()
+        await followUp(playlistID: playlist.id)
     }
 
     func remove(_ member: GoCoPlaylistMember, from playlist: GoCoPlaylist) async {
         await store.removeMembers(id: playlist.id, trackIDs: [member.trackID])
         await reload()
+        // A member taken out of this playlist does not need to finish its
+        // transfer; its slot goes back to the members that remain.
+        WatchCompanionBridge.shared.noteMemberRemoved(trackID: member.trackID, from: playlist.id)
+        await followUp(playlistID: playlist.id, sendsAudio: false)
     }
 
     func move(_ playlist: GoCoPlaylist, from source: IndexSet, to destination: Int) async {
         guard let sourceIndex = source.first else { return }
         await store.moveMember(id: playlist.id, from: sourceIndex, to: destination)
         await reload()
+        // A reorder changes only the manifest: every member's audio is
+        // already queued or stored.
+        await followUp(playlistID: playlist.id, sendsAudio: false)
+    }
+
+    func refresh() async {
+        await reload()
     }
 
     func playlist(id: Int) -> GoCoPlaylist? {
         playlists.first { $0.id == id }
+    }
+
+    /// Pushes the edited membership to the watch. `sendsAudio: false` is for
+    /// changes to order, name or a removal: the manifest goes, but every
+    /// member's audio is already queued or stored.
+    private func followUp(playlistID: Int, sendsAudio: Bool = true) async {
+        guard let updated = playlist(id: playlistID) else { return }
+        if updateWatch {
+            await WatchCompanionBridge.shared.pushPlaylistToWatch(updated, includeAudio: sendsAudio)
+        } else {
+            // The watch sees this edit at the next foreground or launch; only
+            // the membership travels now, and the edit stays marked so the
+            // catch-up cannot miss it if that queued delivery is lost.
+            let bridge = WatchCompanionBridge.shared
+            let refreshed = await bridge.manifestForWatch(updated)
+            bridge.sendPlaylistManifest(refreshed, markDelivered: false)
+            bridge.markPlaylistDirty(playlistID)
+        }
     }
 }
 
@@ -74,6 +131,9 @@ public struct GoCoPlaylistListView: View {
     @State private var isNamingNew = false
     @State private var newName = ""
     @State private var confirmDeletion: GoCoPlaylist?
+    /// Playlists pinned for transfer priority. Pinned audio goes ahead of
+    /// ordinary playlists; pinning never changes the playlist's version.
+    @State private var pinnedIDs: Set<Int> = []
 
     public init() {}
 
@@ -111,6 +171,15 @@ public struct GoCoPlaylistListView: View {
                             }
                             .tint(.indigo)
                         }
+                        .swipeActions(edge: .leading) {
+                            Button {
+                                Task { await togglePin(playlist) }
+                            } label: {
+                                Label(pinnedIDs.contains(playlist.id) ? "取消优先" : "优先传输",
+                                      systemImage: pinnedIDs.contains(playlist.id) ? "pin.slash" : "pin")
+                            }
+                            .tint(.orange)
+                        }
                     }
                 } header: {
                     Text("歌单 · \(model.playlists.count)")
@@ -131,7 +200,10 @@ public struct GoCoPlaylistListView: View {
                 }
             }
         }
-        .task { await model.reload() }
+        .task {
+            await model.reload()
+            pinnedIDs = await GoCoPlaylistStore.shared.pinnedPlaylistIDs()
+        }
         .alert("新建歌单", isPresented: $isNamingNew) {
             TextField("歌单名称", text: $newName)
             Button("创建") {
@@ -158,9 +230,17 @@ public struct GoCoPlaylistListView: View {
 
     private func row(_ playlist: GoCoPlaylist) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(playlist.name)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
+            HStack(spacing: 6) {
+                if pinnedIDs.contains(playlist.id) {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("优先传输")
+                }
+                Text(playlist.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+            }
             HStack(spacing: 6) {
                 Text("\(playlist.members.count) 首")
                     .font(.caption)
@@ -168,7 +248,7 @@ public struct GoCoPlaylistListView: View {
                 if let status = bridge.playlistStatuses[playlist.id] {
                     Text("· 已在手表 \(status.readyCount)/\(status.memberCount)")
                         .font(.caption)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(status.readyCount == status.memberCount ? .green : .secondary)
                 } else if let sent = bridge.sentPlaylistVersions[playlist.id] {
                     Text(sent < playlist.version ? "· 有改动未传" : "· 已传到手表")
                         .font(.caption)
@@ -183,6 +263,13 @@ public struct GoCoPlaylistListView: View {
         await model.reload()
         guard let refreshed = model.playlist(id: playlist.id) else { return }
         await bridge.pushPlaylistToWatch(refreshed)
+    }
+
+    private func togglePin(_ playlist: GoCoPlaylist) async {
+        let pinned = !pinnedIDs.contains(playlist.id)
+        _ = await GoCoPlaylistStore.shared.setPinned(pinned, id: playlist.id)
+        pinnedIDs = await GoCoPlaylistStore.shared.pinnedPlaylistIDs()
+        await bridge.notePinnedPlaylistsChanged()
     }
 }
 
@@ -275,9 +362,8 @@ public struct GoCoPlaylistDetailView: View {
         .sheet(isPresented: $isAddingSongs) {
             GoCoAddSongsSheet(records: model.records) { selected in
                 Task {
-                    for record in selected {
-                        await model.add(record, to: model.playlist(id: playlistID) ?? GoCoPlaylist(id: playlistID, name: ""))
-                    }
+                    guard let playlist else { return }
+                    await model.add(selected, to: playlist)
                 }
             }
         }
@@ -334,8 +420,17 @@ public struct GoCoPlaylistDetailView: View {
         .padding(.vertical, 4)
     }
 
+    /// Each member explains itself with the bridge's readiness: ready,
+    /// transferring (with progress), or the exact reason it is not playable —
+    /// plus the one next step that reason allows.
     private func memberRow(_ member: GoCoPlaylistMember) -> some View {
         let record = model.record(for: member.trackID)
+        let readiness = bridge.watchReadiness(
+            trackID: member.trackID,
+            title: member.title,
+            artist: member.artistNames,
+            localAssetHash: record?.contentHash
+        )
         return HStack(spacing: 12) {
             ZStack {
                 Color.secondary.opacity(0.15)
@@ -353,20 +448,57 @@ public struct GoCoPlaylistDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if let reasonText = readiness.reason.shortText {
+                    Text(reasonText + (readiness.detail.map { " · \($0)" } ?? ""))
+                        .font(.caption2)
+                        .foregroundStyle(readiness.reason.isReady ? .green : .orange)
+                        .lineLimit(2)
+                }
             }
             Spacer(minLength: 0)
-            if record == nil {
-                Text("不在本机")
+            statusIcon(for: readiness)
+            if let action = readiness.reason.actionText, readiness.reason != .watchUnavailable {
+                Button(action) { performMemberAction(member, readiness: readiness) }
                     .font(.caption2)
-                    .foregroundStyle(.orange)
-            } else if let hash = member.assetHash,
-                      bridge.isStoredOnWatch(trackID: member.trackID, assetHash: hash) {
-                Image(systemName: "applewatch")
-                    .font(.caption)
-                    .foregroundStyle(.green)
-            } else if let transfer = bridge.transfers.first(where: { $0.trackID == member.trackID }), !transfer.isFinished {
-                ProgressView(value: transfer.progress)
-                    .frame(width: 40)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func statusIcon(for readiness: WatchTrackReadiness) -> some View {
+        switch readiness.reason {
+        case .ready:
+            Image(systemName: "applewatch")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .transferring, .awaitingConfirmation:
+            ProgressView(value: readiness.progress ?? 0)
+                .frame(width: 40)
+        case .noLocalFile, .notQueued:
+            Image(systemName: readiness.reason.symbolName)
+                .font(.caption)
+                .foregroundStyle(.orange)
+        default:
+            Image(systemName: readiness.reason.symbolName)
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    private func performMemberAction(_ member: GoCoPlaylistMember, readiness: WatchTrackReadiness) {
+        switch readiness.reason {
+        case .insufficientSpace:
+            Task { await bridge.requestWatchCleanup() }
+        case .watchUnavailable:
+            bridge.activate()
+        default:
+            if bridge.transferTasks.failures.contains(where: { $0.trackID == member.trackID }) {
+                bridge.retryFailedTransfers(trackIDs: [member.trackID])
+            } else if let record = model.record(for: member.trackID) {
+                // Not queued (or evicted): send just this member now.
+                bridge.pushLocalTracksToWatch(trackIDs: [record.id])
             }
         }
     }

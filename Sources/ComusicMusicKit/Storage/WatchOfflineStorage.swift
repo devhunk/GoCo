@@ -121,6 +121,35 @@ public struct WatchPlaylistMemberReadiness: Equatable, Sendable {
 ///   before `discardWatchPreparation`.
 /// - `acquireOfflinePlayback` returns a lease whose release NEVER deletes an active offline file.
 /// - Enforces configurable storage quotas with LRU eviction of unpinned tracks only.
+/// What the watch's cold-start Mark-and-Sweep found and removed.
+public struct WatchOfflineCollectionReport: Equatable, Sendable {
+    /// Files whose track has no record but is still named by a playlist
+    /// manifest or the playback checkpoint. They were adopted, not removed.
+    public let adoptedTrackIDs: [Int]
+    /// Files removed because nothing references their track any more.
+    public let removedFileNames: [String]
+    /// Records whose audio file was missing; the record was dropped so no
+    /// playlist keeps a promise the file cannot keep.
+    public let droppedTrackIDs: [Int]
+    public let reclaimedBytes: Int64
+
+    public init(
+        adoptedTrackIDs: [Int],
+        removedFileNames: [String],
+        droppedTrackIDs: [Int],
+        reclaimedBytes: Int64
+    ) {
+        self.adoptedTrackIDs = adoptedTrackIDs
+        self.removedFileNames = removedFileNames
+        self.droppedTrackIDs = droppedTrackIDs
+        self.reclaimedBytes = reclaimedBytes
+    }
+
+    public var isEmpty: Bool {
+        adoptedTrackIDs.isEmpty && removedFileNames.isEmpty && droppedTrackIDs.isEmpty
+    }
+}
+
 public actor WatchOfflineStore {
     public static let defaultMinimumFreeBytes: Int64 = 256_000_000
 
@@ -604,6 +633,7 @@ public actor WatchOfflineStore {
 
     public func removePlaylist(playlistID: Int) throws {
         let db = try preparedDatabase()
+        try db.removePlaylistRecord(playlistID: playlistID)
         for var item in try db.allItems() where item.playlistIDs.contains(playlistID) {
             item.playlistIDs.remove(playlistID)
             if item.playlistIDs.isEmpty {
@@ -611,6 +641,21 @@ public actor WatchOfflineStore {
             } else {
                 try db.save(item)
             }
+        }
+    }
+
+    /// A playlist was deleted on the iPhone, or its record here is being
+    /// removed. The manifest goes, and so does every stored item's tag for
+    /// it: a tag naming a playlist that no longer exists would keep showing
+    /// under a group the watch can never open. The audio itself is not
+    /// touched — it may still be another playlist's member or the resume
+    /// point's current track; the sweep and the quota reclaim it later.
+    public func removePlaylistMembership(playlistID: Int) throws {
+        let db = try preparedDatabase()
+        try db.removePlaylistRecord(playlistID: playlistID)
+        for var item in try db.allItems() where item.playlistIDs.contains(playlistID) {
+            item.playlistIDs.remove(playlistID)
+            try db.save(item)
         }
     }
 
@@ -687,12 +732,235 @@ public actor WatchOfflineStore {
         try protect(url)
     }
 
+    /// The file names an active playback lease still reads. A sweep must
+    /// never unlink one of these even when its record has not caught up.
+    public func leasedFileNames() throws -> Set<String> {
+        guard !activeLeases.isEmpty else { return [] }
+        let db = try preparedDatabase()
+        var names: Set<String> = []
+        for trackID in activeLeases.values {
+            if let item = try db.item(trackID: trackID) {
+                names.insert(item.fileName)
+            }
+            names.formUnion(previousFiles[trackID] ?? [])
+        }
+        return names
+    }
+
+    // MARK: - Cold-Start Mark-and-Sweep
+
+    /// Sweeps orphan files on a cold start.
+    ///
+    /// A deletion requested while a track played is finished on the lease's
+    /// release; if the app is killed first, the bytes stay behind with no
+    /// record. This is the backstop the PLAN asks for: one light pass that
+    /// removes audio/artwork/lyrics/staging files nothing references.
+    ///
+    /// - `keepingTrackIDs`: tracks named by a playlist manifest or the
+    ///   playback checkpoint. A file for one of these that has no record is
+    ///   adopted (its record is rebuilt from the file name and manifest, with
+    ///   a hash of `nil` until the iPhone confirms a version), not deleted.
+    /// - `keepingFileNames`: files a running playback lease still reads.
+    /// - Leases and pending deletions are never touched.
+    ///
+    /// A record whose audio file is missing is dropped, so a playlist cannot
+    /// keep counting a member the watch cannot play.
+    @discardableResult
+    public func collectOrphans(
+        keepingTrackIDs: Set<Int> = [],
+        keepingFileNames: Set<String> = []
+    ) throws -> WatchOfflineCollectionReport {
+        let db = try preparedDatabase()
+        var adopted: [Int] = []
+        var removedFiles: [String] = []
+        var dropped: [Int] = []
+        var reclaimed: Int64 = 0
+
+        // 1. Records without a readable file.
+        for item in try db.allItems() where !pendingDeletion.contains(item.id) {
+            let url = audioDirectory.appendingPathComponent(item.fileName)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                dropped.append(item.id)
+                try db.remove(trackID: item.id)
+                let lyric = lyricsURL(trackID: item.id)
+                if FileManager.default.fileExists(atPath: lyric.path) {
+                    try? FileManager.default.removeItem(at: lyric)
+                }
+                if let artwork = item.artworkFileName {
+                    try? FileManager.default.removeItem(
+                        at: artworkDirectory.appendingPathComponent(artwork))
+                }
+                continue
+            }
+            if item.hasLyrics, !FileManager.default.fileExists(atPath: lyricsURL(trackID: item.id).path) {
+                // The lyric file is gone; the record must say so rather than
+                // claim a lyric the player cannot show. The audio stays.
+                var repaired = item
+                repaired.hasLyrics = false
+                try db.save(repaired)
+            }
+        }
+
+        // 2. Files with no record.
+        var records = try db.allItems()
+        var knownNames = Set(records.map(\.fileName))
+        knownNames.formUnion(previousFiles.values.flatMap { $0 })
+        knownNames.formUnion(keepingFileNames)
+        var recordedIDs = Set(records.map(\.id))
+        let manifestMembers = try db.allPlaylists()
+            .flatMap(\.members)
+            .reduce(into: [Int: WatchPlaylistMember]()) { result, member in
+                result[member.trackID] = result[member.trackID] ?? member
+            }
+        for entry in try fileEntries(in: audioDirectory, filetypes: ["mp3", "m4a", "flac"]) {
+            if knownNames.contains(entry.name) { continue }
+            guard let trackID = Self.trackID(fromFileName: entry.name) else {
+                // A name this store never wrote: not ours to keep.
+                try? FileManager.default.removeItem(at: entry.url)
+                removedFiles.append(entry.name)
+                reclaimed += entry.byteCount
+                continue
+            }
+            if keepingTrackIDs.contains(trackID), !recordedIDs.contains(trackID) {
+                // Referenced by a playlist or the checkpoint: adopt it so the
+                // player has an index, with an unknown version until the next
+                // manifest or receipt names it. The checkpoint names a track
+                // no manifest member may carry, so a file it keeps is never
+                // deleted for lacking display metadata.
+                let member = manifestMembers[trackID]
+                let adoptedItem = Self.adoptedItem(
+                    trackID: trackID,
+                    fileName: entry.name,
+                    format: OfflineAudioFormat(rawValue: entry.url.pathExtension.lowercased()) ?? .m4a,
+                    byteCount: entry.byteCount,
+                    member: member
+                )
+                try db.save(adoptedItem)
+                adopted.append(trackID)
+                knownNames.insert(entry.name)
+                recordedIDs.insert(trackID)
+                records.append(adoptedItem)
+                continue
+            }
+            dropped.append(trackID)
+            try? FileManager.default.removeItem(at: entry.url)
+            removedFiles.append(entry.name)
+            reclaimed += entry.byteCount
+        }
+
+        // 3. Artwork and lyrics with no record, and files an interrupted
+        //    import left in staging.
+        let liveRecords = try db.allItems()
+        let liveArtwork = Set(liveRecords.compactMap(\.artworkFileName))
+        for entry in try fileEntries(in: artworkDirectory, filetypes: nil) where !liveArtwork.contains(entry.name) {
+            try? FileManager.default.removeItem(at: entry.url)
+            removedFiles.append(entry.name)
+            reclaimed += entry.byteCount
+        }
+        let liveLyrics = Set(liveRecords.filter(\.hasLyrics).map { "\($0.id).json" })
+        for entry in try fileEntries(in: lyricsDirectory, filetypes: nil) where !liveLyrics.contains(entry.name) {
+            try? FileManager.default.removeItem(at: entry.url)
+            removedFiles.append(entry.name)
+            reclaimed += entry.byteCount
+        }
+        for entry in try fileEntries(in: stagingDirectory, filetypes: nil) {
+            try? FileManager.default.removeItem(at: entry.url)
+            removedFiles.append(entry.name)
+            reclaimed += entry.byteCount
+        }
+
+        return WatchOfflineCollectionReport(
+            adoptedTrackIDs: adopted,
+            removedFileNames: removedFiles,
+            droppedTrackIDs: Array(Set(dropped)).sorted(),
+            reclaimedBytes: reclaimed
+        )
+    }
+
+    /// `\<trackID>-<uuid>.<ext>` is how `importAudio` names every file; the
+    /// legacy `\<trackID>.<ext>` belongs to records stored before per-version
+    /// names, so it is adopted rather than swept.
+    ///
+    /// A GoCo file import's track ID is negative (`-<hash prefix>`), so the
+    /// name starts with `-` and `<id>-<uuid>.<ext>` reads as `--<digits>-…`.
+    /// Splitting with `split(separator:)` would drop the empty leading piece
+    /// and read `--123-<uuid>` as `123`, so a leading `-` is put back before
+    /// the number is parsed.
+    static func trackID(fromFileName name: String) -> Int? {
+        let base = (name as NSString).deletingPathExtension
+        // Split at the separator that follows the whole ID. A negative ID
+        // puts a `-` at the start, so the search begins after it.
+        let searchStart = base.hasPrefix("-") ? base.index(after: base.startIndex) : base.startIndex
+        let end = base[searchStart...].firstIndex(of: "-") ?? base.endIndex
+        return Int(base[..<end])
+    }
+
+    private struct FileEntry {
+        let url: URL
+        let name: String
+        let byteCount: Int64
+    }
+
+    private func fileEntries(in directory: URL, filetypes: [String]?) throws -> [FileEntry] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        var urls = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        )
+        if let filetypes {
+            urls = urls.filter { filetypes.contains($0.pathExtension.lowercased()) }
+        }
+        return urls.compactMap { url in
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            return FileEntry(url: url, name: url.lastPathComponent, byteCount: Int64(size))
+        }
+    }
+
+    private static func adoptedItem(
+        trackID: Int,
+        fileName: String,
+        format: OfflineAudioFormat,
+        byteCount: Int64,
+        member: WatchPlaylistMember?
+    ) -> WatchOfflineItem {
+        let title = member?.title ?? "未命名曲目"
+        let track = Track(
+            id: trackID,
+            localTitle: title,
+            artists: member.map { [ArtistRef(id: 0, name: $0.artistNames)] } ?? [],
+            album: AlbumRef(id: 0, name: "", picUrl: nil),
+            duration: 0
+        )
+        return WatchOfflineItem(
+            track: track,
+            provider: member?.provider,
+            sourceName: LocalTrackSource.sourceName,
+            quality: AudioQuality.standard.rawValue,
+            format: format,
+            byteCount: byteCount,
+            duration: 0,
+            assetHash: nil,
+            isPinned: false,
+            fileName: fileName
+        )
+    }
+
     private func deleteFilesAndRecord(trackID: Int) throws {
         let db = try preparedDatabase()
         if let item = try db.item(trackID: trackID) {
             let audio = audioDirectory.appendingPathComponent(item.fileName)
             if FileManager.default.fileExists(atPath: audio.path) {
                 try FileManager.default.removeItem(at: audio)
+            }
+            // The cover travels beside the audio; removing the record must
+            // reclaim it too, or every delete leaks one artwork file.
+            if let artwork = item.artworkFileName {
+                let url = artworkDirectory.appendingPathComponent(artwork)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try? FileManager.default.removeItem(at: url)
+                }
             }
         }
         replacedAssetHashes.removeValue(forKey: trackID)

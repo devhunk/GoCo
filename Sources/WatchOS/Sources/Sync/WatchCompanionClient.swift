@@ -345,8 +345,26 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             }
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
 
+        case .offlineCleanupRequest(let request):
+            // The iPhone asked the watch to make room now; the cleanup sends
+            // its own fresh inventory, so no reply is needed here.
+            Task { @MainActor in
+                await WatchOfflineManager.shared.runCleanupRequest(request)
+            }
+            return (nil, false)
+
+        case .playlistDeletion(let deletion):
+            // The playlist is gone on the iPhone: drop its membership here
+            // too. Its audio stays until a sweep or quota pass reclaims it,
+            // so a resume point's current track is never yanked mid-launch.
+            Task { @MainActor in
+                await WatchOfflineManager.shared.dropPlaylistFromIPhone(playlistID: deletion.playlistID)
+            }
+            return (nil, false)
+
         case .remoteCommand, .offlineManifest, .customUnblockRequest, .customUnblockResponse,
-             .syncRequest, .ack, .offlineReceipt, .offlineInventory, .playlistStatus:
+             .syncRequest, .ack, .offlineReceipt, .offlineInventory, .playlistStatus,
+             .offlineTransferState:
             return (nil, false)
         }
     }
@@ -368,6 +386,14 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// Send one receipt after a file is stored (or failed) on the watch.
     public func sendOfflineReceipt(_ receipt: WatchOfflineReceipt) {
         guard let data = try? WatchWireEnvelope.offlineReceipt(receipt).encoded() else { return }
+        sendReliably(data)
+    }
+
+    /// Tell the iPhone which tracks the watch still holds and which ones its
+    /// resume point names, so its cold-start keep-set can be checked even for
+    /// files the watch adopted without a hash.
+    public func sendOfflineTransferState(_ state: WatchWireEnvelope.WatchOfflineTransferState) {
+        guard let data = try? WatchWireEnvelope.offlineTransferState(state).encoded() else { return }
         sendReliably(data)
     }
 
@@ -430,7 +456,8 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         trackID: Int,
         sourceName: String = LocalTrackSource.sourceName,
         assetHash: String? = nil,
-        reason: String
+        reason: String,
+        kind: WatchOfflineReceipt.FailureKind = .other
     ) {
         sendOfflineReceipt(WatchOfflineReceipt(
             trackID: trackID,
@@ -438,8 +465,24 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             assetHash: assetHash,
             status: .failed,
             byteCount: 0,
-            failureReason: reason
+            failureReason: reason,
+            failureKind: kind
         ))
+    }
+
+    /// Map an import error onto the two decisions the iPhone can offer: free
+    /// space (clean up) versus anything a retry might solve.
+    private static func failureKind(for error: Error) -> WatchOfflineReceipt.FailureKind {
+        switch error {
+        case OfflineAudioError.insufficientSpace:
+            return .insufficientSpace
+        case OfflineAudioError.invalidAudio, OfflineAudioError.incomplete,
+             OfflineAudioError.checksumMismatch, OfflineAudioError.changedResource,
+             OfflineAudioError.invalidResource:
+            return .unreadable
+        default:
+            return .other
+        }
     }
 
     private func applyRemoteState(_ state: WatchRemotePlaybackState) {
@@ -553,6 +596,24 @@ extension WatchCompanionClient: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        // A large playlist manifest travels as a file (it cannot fit one
+        // wire payload). The body names its own playlist and version; the
+        // envelope is only a descriptor, but a mismatch means a corrupt
+        // send, so both must agree before anything is applied.
+        if let envelope = WatchPlaylistFileEnvelope.fromTransferMetadata(file.metadata),
+           let stagedURL = Self.stageReceivedFile(file) {
+            Task { @MainActor in
+                defer { try? FileManager.default.removeItem(at: stagedURL) }
+                guard let manifest = WatchPlaylistFileEnvelope.readManifest(from: stagedURL, matching: envelope) else {
+                    return
+                }
+                await WatchOfflineManager.shared.applyPlaylistManifest(manifest)
+                if let inventory = await WatchOfflineManager.shared.inventorySummary() {
+                    sendOfflineInventory(inventory)
+                }
+            }
+            return
+        }
         // A cover travels on its own transfer, beside the audio. It is filed
         // against the audio version named in the sidecar and never counts
         // toward readiness.
@@ -575,7 +636,8 @@ extension WatchCompanionClient: WCSessionDelegate {
                     sendFailureReceipt(
                         trackID: trackID,
                         sourceName: "unknown",
-                        reason: String(localized: "手表无法读取传输文件"))
+                        reason: String(localized: "手表无法读取传输文件"),
+                        kind: .unreadable)
                 }
             }
             return
@@ -595,7 +657,8 @@ extension WatchCompanionClient: WCSessionDelegate {
                                        reason: String(localized: "该曲目正在手表上播放并被删除，本次传输未保存"))
                 } else {
                     sendFailureReceipt(trackID: manifest.track.id, assetHash: manifest.assetHash,
-                                       reason: error.localizedDescription)
+                                       reason: error.localizedDescription,
+                                       kind: Self.failureKind(for: error))
                 }
             }
             if let inventory = await WatchOfflineManager.shared.inventorySummary() {

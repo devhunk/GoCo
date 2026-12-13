@@ -121,6 +121,32 @@ public struct WatchPlaylistManifest: Codable, Equatable, Sendable, Identifiable 
         self = full.fittingWirePayload(limit: WatchWireEnvelope.maxPayloadBytes) ?? build(0, true)
     }
 
+    /// The complete wire form, without the per-payload size probe.
+    ///
+    /// The file channel (a large manifest written to a file and sent with
+    /// `transferFile`) has no wire-size ceiling, so a long playlist can travel
+    /// whole instead of being cut into a truncated prefix. Titles are still
+    /// clipped and the member count still honours `maximumMembers`.
+    public static func complete(
+        playlist: GoCoPlaylist,
+        maximumMembers: Int = WatchPlaylistManifest.maximumMembers
+    ) -> WatchPlaylistManifest {
+        let isCapped = playlist.members.count > maximumMembers
+        let ordered = Array(playlist.members.prefix(maximumMembers))
+        let clipped = isCapped || ordered.contains { $0.title.count > 60 || $0.artistNames.count > 40 }
+        return WatchPlaylistManifest(
+            playlistID: playlist.id,
+            kind: .goCo,
+            name: playlist.name,
+            version: playlist.version,
+            members: ordered.enumerated().map { index, member in
+                WatchPlaylistMember(member: member, position: index, clipped: clipped)
+            },
+            isTruncated: isCapped,
+            updatedAt: playlist.updatedAt
+        )
+    }
+
     /// The longest prefix of this manifest that encodes within `limit`.
     /// `nil` when even one member does not fit (a pathological title).
     func fittingWirePayload(limit: Int) -> WatchPlaylistManifest? {

@@ -7,7 +7,7 @@ M3 的验收目标是「混合歌单与传表管线」：资料库、基础播�
 ## 本轮范围与偏差
 
 - **平台歌单成员本轮未接入**：GoCo 不登录平台账号，自建歌单成员全部来自本地导入文件；`GoCoPlaylistMember.provider` 与 `WatchPlaylistMember.provider` 字段已保留，平台歌单成员（负 id 之外的正 id 歌单）留给后续里程碑。因此清单协议的 `kind = .platform` 分支与混排模型已就位，但尚无平台账号来源填充它。
-- **大歌单清单仍走 `transferUserInfo` / `applicationContext`**：单个信封上限 60 KB，`WatchPlaylistManifest` 按实际编码长度二分截断（文本越长，携带成员越少），`isTruncated` 标记；清单按 `transferFile` 整体传输（PLAN §5 提到的超大清单文件通道）留到 M4。
+- **大歌单清单仍走 `transferUserInfo` / `applicationContext`**：单个信封上限 60 KB，`WatchPlaylistManifest` 按实际编码长度二分截断（文本越长，携带成员越少），`isTruncated` 标记；清单按 `transferFile` 整体传输（PLAN §5 提到的超大清单文件通道）留到 M4（M4 已补齐，见 [M4 验证记录](goco-m4-validation.md)）。
 - **手表封面显示**：只覆盖离线曲目（随音频传输的 300×300 JPEG）；平台曲目继续用 CDN URL。
 
 ## 已在本机验证

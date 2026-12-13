@@ -235,7 +235,24 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         return await store.artworkFileURL(for: item)
     }
 
+    /// Marks a received file as one the user expects on the watch, so the
+    /// next cold-start sweep adopts it instead of reclaiming it. A file
+    /// still in transit when the app is killed has no record yet; a bare
+    /// re-send would only be needed on the iPhone's next drain.
+    private var receivedTrackIDs: Set<Int> = []
+
+    /// Tracks this launch has imported from the iPhone. They join the
+    /// cold-start keep-set so a manifest that has not arrived yet (or a
+    /// receipt the iPhone never read) cannot make the sweep delete a file
+    /// the watch just finished storing.
+    public var recentlyImportedTrackIDs: Set<Int> { receivedTrackIDs }
+
+    /// The tracks the resume point names, provided by the playback
+    /// coordinator. A cleanup must never reclaim their bytes.
+    public var currentCheckpointTrackIDs: (() -> Set<Int>)?
+
     public func importTransferredFile(at fileURL: URL, manifest: WatchOfflineTransferManifest) async throws {
+        receivedTrackIDs.insert(manifest.track.id)
         _ = try await store.importAudio(
             from: fileURL,
             track: manifest.track,
@@ -252,6 +269,53 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             storageLimit: config.storageLimit
         )
         await refreshState()
+        reportPlaylistStatuses()
+        reportInventory()
+    }
+
+    /// Tells the iPhone what the watch holds (including files adopted without
+    /// a hash) and which tracks its resume point still names, so the iPhone's
+    /// keep-set never drops a file the watch would resume. The inventory
+    /// carries the hashes; this carries the membership.
+    public func reportOfflineTransferState(checkpointTrackIDs: Set<Int>) async {
+        guard let summary = await inventorySummary() else { return }
+        WatchCompanionClient.shared.sendOfflineInventory(summary)
+        let state = WatchWireEnvelope.WatchOfflineTransferState(
+            storedTrackIDs: summary.storedTrackIDs,
+            checkpointTrackIDs: checkpointTrackIDs
+        )
+        WatchCompanionClient.shared.sendOfflineTransferState(state)
+    }
+
+    /// Whether an audio this size can be stored right now: the watch's own
+    /// copy of the iPhone's admission rule (free space minus the import
+    /// guard band). The iPhone pre-checks before queueing, but the watch
+    /// answers the real question, and a receipt naming insufficient space is
+    /// what makes the row offer clean-up instead of a silent queue.
+    public func canStore(bytes: Int64) -> Bool {
+        guard bytes > 0,
+              let values = try? URL(fileURLWithPath: NSHomeDirectory())
+                  .resourceValues(forKeys: [.volumeAvailableCapacityKey]),
+              let available = values.volumeAvailableCapacity.map(Int64.init)
+        else { return true }
+        return available - bytes >= WatchOfflineStore.defaultMinimumFreeBytes
+    }
+
+    /// The cold-start Mark-and-Sweep. `keepingTrackIDs` are the tracks a
+    /// playlist manifest or the playback checkpoint names; files for those
+    /// without a record are adopted, everything else is reclaimed.
+    public func collectOrphans(keepingTrackIDs: Set<Int>) async {
+        let leasedFileNames = (try? await store.leasedFileNames()) ?? []
+        let report = (try? await store.collectOrphans(
+            keepingTrackIDs: keepingTrackIDs,
+            keepingFileNames: leasedFileNames
+        )) ?? WatchOfflineCollectionReport(
+            adoptedTrackIDs: [], removedFileNames: [], droppedTrackIDs: [], reclaimedBytes: 0)
+        guard !report.isEmpty else { return }
+        await refreshState()
+        // The iPhone must stop claiming what this sweep removed, and a
+        // playlist whose count changed must report its new readiness.
+        reportInventory()
         reportPlaylistStatuses()
     }
 
@@ -326,10 +390,58 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         reportPlaylistStatuses()
     }
 
+    /// The iPhone deleted a playlist. The watch's copy of the membership goes,
+    /// and so does each stored item's tag for it, so the offline view cannot
+    /// keep listing a playlist the watch can never open. The audio is left
+    /// alone: a file may still be the resume point's current track, so the
+    /// cold-start sweep / quota reclaims it later.
+    public func dropPlaylistFromIPhone(playlistID: Int) async {
+        try? await store.removePlaylistMembership(playlistID: playlistID)
+        await refreshState()
+        reportPlaylistStatuses()
+    }
+
     public func clearUnpinnedCache() async {
         _ = try? await store.clearUnpinned()
         await refreshState()
         reportInventory()
+    }
+
+    /// The iPhone's "清理手表" on an "空间不足" row. The resume point is kept:
+    /// its files are pinned before anything is dropped, so the next cold start
+    /// can still continue where it left off. The pins stay until that resume
+    /// point is dropped or the cleanup runs again, because a second cleanup
+    /// this launch must not free the file the first one protected — and a
+    /// snapshot of the checkpoint is stale after the next 15-second tick.
+    /// A fresh inventory (with the new free space) lets the iPhone retry.
+    public func runCleanupRequest(_ request: WatchOfflineCleanupRequest) async {
+        switch request.scope {
+        case .unpinned:
+            // Read first, pin second: a tick in progress between the two
+            // steps can only add to the pin list, never remove from it.
+            let checkpointIDs = currentCheckpointTrackIDs?() ?? Set<Int>()
+            await pinResumeTracks(checkpointIDs)
+            _ = try? await store.clearUnpinned()
+        }
+        await refreshState()
+        reportInventory()
+        reportPlaylistStatuses()
+    }
+
+    /// Tracks this launch's cleanup must never reclaim. Written through to the
+    /// store's `isPinned` so `clearUnpinned` and the quota pass both honor it.
+    private var resumePins: Set<Int> = []
+
+    /// Pins the resume point's tracks (never unpins, so concurrent callers
+    /// cannot undo each other). Only newly seen tracks are written, so the
+    /// 15-second checkpoint tick does not rewrite the whole queue.
+    public func pinResumeTracks(_ trackIDs: Set<Int>) async {
+        let added = trackIDs.subtracting(resumePins)
+        guard !added.isEmpty else { return }
+        resumePins.formUnion(added)
+        for trackID in added {
+            try? await store.setPinned(true, for: trackID)
+        }
     }
 
     /// Deletions and the storage-limit check can remove files without the

@@ -349,6 +349,22 @@ public enum WatchRemoteCommand: Codable, Equatable, Sendable {
     case setRepeatMode(RepeatMode)
     case setShuffle(Bool)
     case requestStateSnapshot
+    /// Watch → iPhone: the watch app has no copy of these tracks, so play
+    /// them on the iPhone instead of failing with "还没有传到手表".
+    case handoffToIPhone(tracks: [Track], startIndex: Int)
+
+    /// The payload some commands carry is capped to what one wire message
+    /// can hold; a longer queue is trimmed around the current track.
+    public func fittingPayload() -> WatchRemoteCommand {
+        guard case .handoffToIPhone(let tracks, let startIndex) = self,
+              tracks.count > WatchRemotePlaybackState.defaultMaxQueueWindow
+        else { return self }
+        let capped = WatchRemotePlaybackState.cappedWindow(
+            queue: tracks, currentIndex: startIndex,
+            maxCount: WatchRemotePlaybackState.defaultMaxQueueWindow
+        )
+        return .handoffToIPhone(tracks: capped.tracks, startIndex: capped.relativeIndex)
+    }
 }
 
 public struct WatchRemotePlaybackState: Codable, Equatable, Sendable {
@@ -637,6 +653,15 @@ public struct WatchOfflineReceipt: Codable, Equatable, Sendable {
     /// `stored` is confirmed and readable; `failed` carries a reason.
     public enum Status: String, Codable, Sendable { case stored, failed }
 
+    /// The machine-readable half of a failure. The human text stays in
+    /// `failureReason`; this decides whether the iPhone offers "清理手表"
+    /// (insufficient space) or "重试" (everything else).
+    public enum FailureKind: String, Codable, Equatable, Sendable {
+        case insufficientSpace
+        case unreadable
+        case other
+    }
+
     public let trackID: Int
     public let sourceName: String
     public let assetHash: String?
@@ -644,6 +669,8 @@ public struct WatchOfflineReceipt: Codable, Equatable, Sendable {
     public let byteCount: Int64
     public let storedAt: Date
     public let failureReason: String?
+    /// `nil` for older watch builds; the failure then reads as `.other`.
+    public let failureKind: FailureKind?
 
     public init(
         trackID: Int,
@@ -652,7 +679,8 @@ public struct WatchOfflineReceipt: Codable, Equatable, Sendable {
         status: Status,
         byteCount: Int64 = 0,
         storedAt: Date = Date(),
-        failureReason: String? = nil
+        failureReason: String? = nil,
+        failureKind: FailureKind? = nil
     ) {
         self.trackID = trackID
         self.sourceName = sourceName
@@ -661,16 +689,24 @@ public struct WatchOfflineReceipt: Codable, Equatable, Sendable {
         self.byteCount = byteCount
         self.storedAt = storedAt
         self.failureReason = failureReason
+        self.failureKind = failureKind
     }
 
-    public init(manifest: WatchOfflineTransferManifest, status: Status, byteCount: Int64, failureReason: String? = nil) {
+    public init(
+        manifest: WatchOfflineTransferManifest,
+        status: Status,
+        byteCount: Int64,
+        failureReason: String? = nil,
+        failureKind: FailureKind? = nil
+    ) {
         self.init(
             trackID: manifest.track.id,
             sourceName: manifest.sourceName,
             assetHash: manifest.assetHash,
             status: status,
             byteCount: byteCount,
-            failureReason: failureReason
+            failureReason: failureReason,
+            failureKind: failureKind
         )
     }
 }
@@ -826,6 +862,37 @@ public struct WatchAccountCloudPayload: Codable, Equatable, Sendable {
     }
 }
 
+/// GoCo → watch: free space on the watch so a queued transfer that failed
+/// with "空间不足" can be retried instead of staying a dead row.
+/// GoCo → watch: a playlist was deleted on the iPhone. The watch drops its
+/// copy of the membership; audio that only that playlist referenced is
+/// reclaimed by the next cold-start sweep or quota pass, so deleting a
+/// playlist never destroys bytes a player might still be reading.
+public struct WatchPlaylistDeletion: Codable, Equatable, Sendable {
+    public let playlistID: Int
+    public let deletedAt: Date
+
+    public init(playlistID: Int, deletedAt: Date = Date()) {
+        self.playlistID = playlistID
+        self.deletedAt = deletedAt
+    }
+}
+
+public struct WatchOfflineCleanupRequest: Codable, Equatable, Sendable {
+    public enum Scope: String, Codable, Sendable {
+        /// Drop files the user did not pin; the resume point is kept.
+        case unpinned
+    }
+
+    public let scope: Scope
+    public let requestedAt: Date
+
+    public init(scope: Scope = .unpinned, requestedAt: Date = Date()) {
+        self.scope = scope
+        self.requestedAt = requestedAt
+    }
+}
+
 // MARK: - Wire Envelope (with v1 WatchAccountTransfer fallback)
 
 public enum WatchWireEnvelope: Equatable, Sendable {
@@ -852,6 +919,17 @@ public enum WatchWireEnvelope: Equatable, Sendable {
     /// Watch → GoCo: readiness of every known playlist, recomputed after each
     /// import, deletion or eviction.
     case playlistStatus([WatchPlaylistStatus])
+    /// Watch → GoCo: what it actually holds and where its resume point is.
+    /// The inventory carries hashes; this carries membership even for files
+    /// adopted without one, and lets the iPhone's cold-start GC know which
+    /// tracks the watch still needs.
+    case offlineTransferState(WatchOfflineTransferState)
+    /// GoCo → watch: free space now (drop unpinned files) so a task that
+    /// failed with "空间不足" can retry.
+    case offlineCleanupRequest(WatchOfflineCleanupRequest)
+    /// GoCo → watch: the playlist was deleted on the iPhone; drop its copy
+    /// of the membership. The audio stays until a sweep or quota reclaims it.
+    case playlistDeletion(WatchPlaylistDeletion)
 
     public enum EnvelopeError: LocalizedError, Equatable {
         case payloadTooLarge(Int)
@@ -887,6 +965,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case playlistManifest
         /// Watch → GoCo: how much of each playlist is actually playable here.
         case playlistStatus
+        /// Watch → GoCo: stored membership plus the resume checkpoint.
+        case offlineTransferState
+        /// GoCo → watch: make room now.
+        case offlineCleanupRequest
+        /// GoCo → watch: drop a deleted playlist's membership.
+        case playlistDeletion
     }
 
     private struct WireFrame: Codable {
@@ -908,6 +992,31 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         /// keep compiling while new kinds carry their own payloads.
         var playlistManifest: WatchPlaylistManifest?
         var playlistStatus: [WatchPlaylistStatus]?
+        var offlineTransferState: WatchOfflineTransferState?
+        var offlineCleanupRequest: WatchOfflineCleanupRequest?
+        var playlistDeletion: WatchPlaylistDeletion?
+    }
+
+    /// The watch's whole offline story in one small payload. `storedTrackIDs`
+    /// is the membership key set (hash or not); `checkpointTrackIDs` are the
+    /// tracks its resume point (queue and current track) still names.
+    public struct WatchOfflineTransferState: Codable, Equatable, Sendable {
+        public let storedTrackIDs: Set<Int>
+        public let checkpointTrackIDs: Set<Int>
+        public let pendingTrackIDs: Set<Int>
+        public let updatedAt: Date
+
+        public init(
+            storedTrackIDs: Set<Int>,
+            checkpointTrackIDs: Set<Int> = [],
+            pendingTrackIDs: Set<Int> = [],
+            updatedAt: Date = Date()
+        ) {
+            self.storedTrackIDs = storedTrackIDs
+            self.checkpointTrackIDs = checkpointTrackIDs
+            self.pendingTrackIDs = pendingTrackIDs
+            self.updatedAt = updatedAt
+        }
     }
 
     public func encoded() throws -> Data {
@@ -926,8 +1035,9 @@ public enum WatchWireEnvelope: Equatable, Sendable {
                               customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .remoteCommand(let v):
+            let bounded = v.fittingPayload()
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .remoteCommand,
-                              accountTransfer: nil, accountBundle: nil, remoteCommand: v, remoteState: nil,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: bounded, remoteState: nil,
                               offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
                               customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
@@ -998,6 +1108,24 @@ public enum WatchWireEnvelope: Equatable, Sendable {
                               offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
                               customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
                               playlistStatus: v)
+        case .offlineTransferState(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .offlineTransferState,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              offlineTransferState: v)
+        case .offlineCleanupRequest(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .offlineCleanupRequest,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              offlineCleanupRequest: v)
+        case .playlistDeletion(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .playlistDeletion,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              playlistDeletion: v)
         }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= Self.maxPayloadBytes else {
@@ -1057,6 +1185,15 @@ public enum WatchWireEnvelope: Equatable, Sendable {
             case .playlistStatus:
                 guard let value = frame.playlistStatus else { throw EnvelopeError.invalidPayload }
                 return .playlistStatus(value)
+            case .offlineTransferState:
+                guard let value = frame.offlineTransferState else { throw EnvelopeError.invalidPayload }
+                return .offlineTransferState(value)
+            case .offlineCleanupRequest:
+                guard let value = frame.offlineCleanupRequest else { throw EnvelopeError.invalidPayload }
+                return .offlineCleanupRequest(value)
+            case .playlistDeletion:
+                guard let value = frame.playlistDeletion else { throw EnvelopeError.invalidPayload }
+                return .playlistDeletion(value)
             }
         }
         // v1 fallback: raw WatchAccountTransfer payload

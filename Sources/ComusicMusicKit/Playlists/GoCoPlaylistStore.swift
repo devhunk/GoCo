@@ -91,6 +91,27 @@ public actor GoCoPlaylistStore {
         /// The next negative id. `-1` is the first playlist.
         var nextSequence: Int
         var playlists: [GoCoPlaylist]
+        /// Playlists the user pinned for transfer priority. Order is not
+        /// significant; the bridge ranks every pinned playlist above the rest.
+        var pinnedPlaylistIDs: Set<Int> = []
+
+        private enum CodingKeys: String, CodingKey {
+            case nextSequence, playlists, pinnedPlaylistIDs
+        }
+
+        init(nextSequence: Int, playlists: [GoCoPlaylist], pinnedPlaylistIDs: Set<Int> = []) {
+            self.nextSequence = nextSequence
+            self.playlists = playlists
+            self.pinnedPlaylistIDs = pinnedPlaylistIDs
+        }
+
+        /// Older indexes carry no pins: an untouched file must still load.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            nextSequence = (try? c.decode(Int.self, forKey: .nextSequence)) ?? 1
+            playlists = (try? c.decode([GoCoPlaylist].self, forKey: .playlists)) ?? []
+            pinnedPlaylistIDs = (try? c.decode(Set<Int>.self, forKey: .pinnedPlaylistIDs)) ?? []
+        }
     }
 
     public init(directory: URL = ComusicPaths.applicationSupport.appendingPathComponent("GoCoPlaylists", isDirectory: true)) {
@@ -191,8 +212,35 @@ public actor GoCoPlaylistStore {
         loadIfNeeded()
         guard var state else { return }
         state.playlists.removeAll { $0.id == id }
+        state.pinnedPlaylistIDs.remove(id)
         self.state = state
         persist()
+    }
+
+    /// Pins or unpins a playlist for transfer priority. Pinning does not
+    /// change the playlist version: the watch membership is the same, only
+    /// the order GoCo sends the remaining audio in.
+    @discardableResult
+    public func setPinned(_ pinned: Bool, id: Int) -> Bool {
+        loadIfNeeded()
+        guard var state, state.playlists.contains(where: { $0.id == id }) else { return false }
+        let changed = pinned
+            ? state.pinnedPlaylistIDs.insert(id).inserted
+            : state.pinnedPlaylistIDs.remove(id) != nil
+        guard changed else { return false }
+        self.state = state
+        persist()
+        return true
+    }
+
+    public func isPinned(id: Int) -> Bool {
+        loadIfNeeded()
+        return state?.pinnedPlaylistIDs.contains(id) == true
+    }
+
+    public func pinnedPlaylistIDs() -> Set<Int> {
+        loadIfNeeded()
+        return state?.pinnedPlaylistIDs ?? []
     }
 
     // MARK: - Helpers

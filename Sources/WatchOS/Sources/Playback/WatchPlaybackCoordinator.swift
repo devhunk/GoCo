@@ -228,6 +228,20 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         self.lyricsController.offlineLyricsProvider = { trackID in
             WatchOfflineManager.shared.offlineLyrics(for: trackID)
         }
+        // A cleanup the iPhone asks for must know the resume point before it
+        // decides what "unpinned" means. Read the file when nothing has been
+        // restored this launch yet; a cleanup can arrive before the next cold
+        // start puts the checkpoint on screen.
+        WatchOfflineManager.shared.currentCheckpointTrackIDs = { [weak self] in
+            guard let self else { return Set<Int>() }
+            let checkpoint = self.restorableCheckpoint ?? self.readLocalCheckpoint()
+            guard let checkpoint else { return Set<Int>() }
+            // The current track is the actual resume point; a queue run that
+            // lost its file no longer needs guarding against a cleanup.
+            let playable = Set(WatchOfflineManager.shared.items.map(\.id))
+            guard playable.isEmpty || playable.contains(checkpoint.currentTrack.id) else { return Set<Int>() }
+            return Self.trackIDs(of: checkpoint)
+        }
 
         bindSubEngines()
         syncMirroredState(forceWidgetCheck: false)
@@ -252,7 +266,29 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         refreshQuickPlaySnapshot()
         Task { [weak self] in
             await self?.restoreCloudCheckpointIfNeeded()
+            await self?.sweepOfflineStorageOnColdStart()
         }
+    }
+
+    /// The cold-start Mark-and-Sweep the plan asks for: one light pass that
+    /// reclaims bytes no playlist or resume point names, then tells the
+    /// iPhone what the watch actually holds. A deletion requested while a
+    /// track played is finished on the lease's release; if the app was killed
+    /// first, those bytes and files left by an interrupted import are only
+    /// findable here.
+    private func sweepOfflineStorageOnColdStart() async {
+        let manifests = await WatchOfflineManager.shared.playlists()
+        var keep = Set(manifests.flatMap(\.members).map(\.trackID))
+        // The resume point needs its files at the next launch even when no
+        // manifest lists them any more.
+        keep.formUnion(checkpointTrackIDs)
+        // Files this launch has already imported belong to the watch even
+        // when the manifest that named them never made it here.
+        keep.formUnion(WatchOfflineManager.shared.recentlyImportedTrackIDs)
+        await WatchOfflineManager.shared.collectOrphans(keepingTrackIDs: keep)
+        await WatchOfflineManager.shared.reportOfflineTransferState(
+            checkpointTrackIDs: checkpointTrackIDs
+        )
     }
 
     /// Forces a fresh connectivity evaluation, e.g. when the watch app comes
@@ -550,7 +586,44 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
     }
 
-    // MARK: - Cloud Checkpoint Save & Restore
+    // MARK: - Checkpoint Save & Restore
+
+    /// The checkpoint as it was last written. GoCo has no cloud, so its only
+    /// store is this device: the file is written beside the offline library
+    /// (atomically, excluded from backup) and read on the next cold start.
+    static let localCheckpointFilename = "playback-checkpoint.json"
+
+    private var localCheckpointURL: URL? {
+        // The offline directory lives in Application Support, never Caches,
+        // so a low-space purge cannot take the resume point with it.
+        guard let root = appGroupDirectoryOverride
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        else { return nil }
+        return root.appendingPathComponent(ComusicIdentity.namespace, isDirectory: true)
+            .appendingPathComponent("WatchOffline", isDirectory: true)
+            .appendingPathComponent(Self.localCheckpointFilename)
+    }
+
+    private func writeLocalCheckpoint(_ checkpoint: WatchPlaybackCheckpoint) {
+        guard let url = localCheckpointURL else { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var fileURL = url
+            try fileURL.setResourceValues(values)
+            try JSONEncoder().encode(checkpoint).write(to: url, options: .atomic)
+        } catch {
+            // A checkpoint that cannot be written today is retried on the
+            // next tick; nothing else depends on this file.
+        }
+    }
+
+    private func readLocalCheckpoint() -> WatchPlaybackCheckpoint? {
+        guard let url = localCheckpointURL, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(WatchPlaybackCheckpoint.self, from: data)
+    }
 
     func saveCloudCheckpoint() async {
         guard let track = currentTrack else { return }
@@ -570,18 +643,65 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             updatedAt: Date()
         )
         lastCheckpointSavedAt = Date()
+        writeLocalCheckpoint(checkpoint)
         if CloudSyncEngine.shared.isEnabled {
             try? await CloudSyncEngine.shared.pushPlaybackCheckpoint(checkpoint)
         }
+        // The tracks this queue names may change (manual skip, autoplay of
+        // the next track); the iPhone's sweep keep-set follows. A queue that
+        // runs ahead of the last tick must also pin the new tracks before a
+        // cleanup can read the checkpoint.
+        let resumeIDs = Self.trackIDs(of: checkpoint)
+        await WatchOfflineManager.shared.pinResumeTracks(resumeIDs)
+        reportCheckpointTrackIDs(resumeIDs)
     }
 
     @discardableResult
     func restoreCloudCheckpointIfNeeded() async -> WatchPlaybackCheckpoint? {
         guard localPlayer.currentTrack == nil else { return nil }
-        guard CloudSyncEngine.shared.isEnabled,
-              let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() else { return nil }
-        restorableCheckpoint = checkpoint
-        return checkpoint
+        if CloudSyncEngine.shared.isEnabled,
+           let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() {
+            restorableCheckpoint = checkpoint
+            return checkpoint
+        }
+        // No cloud (GoCo): the local copy is the resume point. Only a
+        // checkpoint this queue can still reach counts; a track removed
+        // since it was written leaves no "继续播放" card.
+        guard let local = readLocalCheckpoint(), local.currentTrack.id != 0 else { return nil }
+        // The manager loads its items in its own startup task; restore must
+        // not read an empty list as "the file is gone" and drop the card.
+        if WatchOfflineManager.shared.items.isEmpty {
+            await WatchOfflineManager.shared.refreshState()
+        }
+        let playable = Set(WatchOfflineManager.shared.items.map(\.id))
+        guard playable.contains(local.currentTrack.id) else { return nil }
+        restorableCheckpoint = local
+        return local
+    }
+
+    /// Tracks the "继续播放" checkpoint still names: the sweep keeps their
+    /// bytes even when no playlist lists them.
+    var checkpointTrackIDs: Set<Int> {
+        restorableCheckpoint.map(Self.trackIDs(of:)) ?? []
+    }
+
+    /// The tracks one checkpoint names, whether it was restored this launch
+    /// or is only on disk.
+    static func trackIDs(of checkpoint: WatchPlaybackCheckpoint) -> Set<Int> {
+        var ids = Set(checkpoint.queue.map(\.id))
+        ids.insert(checkpoint.currentTrack.id)
+        return ids
+    }
+
+    /// Tells the iPhone which tracks this resume point still names. Their
+    /// bytes are pinned against the sweep, and the iPhone's keep-set uses the
+    /// same list so neither device deletes a file the other would resume.
+    func reportCheckpointTrackIDs(_ ids: Set<Int>? = nil) {
+        let ids = ids ?? checkpointTrackIDs
+        guard !ids.isEmpty else { return }
+        Task {
+            await WatchOfflineManager.shared.reportOfflineTransferState(checkpointTrackIDs: ids)
+        }
     }
 
     func applyRestoredCheckpoint(_ checkpoint: WatchPlaybackCheckpoint, autoplay: Bool = false) {
