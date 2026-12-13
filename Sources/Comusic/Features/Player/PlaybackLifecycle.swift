@@ -1,3 +1,4 @@
+import ComusicMusicKit
 import SwiftUI
 
 struct PlaybackLifecycle: ViewModifier {
@@ -5,7 +6,13 @@ struct PlaybackLifecycle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task { await SyncService.shared.start() }
+            // The folder-based iCloud Drive sync belongs to Comusic; GoCo's
+            // first version keeps accounts and files local until its own
+            // repository format is designed.
+            .task {
+                guard !ComusicIdentity.isGoCo else { return }
+                await SyncService.shared.start()
+            }
             #if os(macOS)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { PlayerService.shared.refreshPlaybackPresentation() }

@@ -140,7 +140,7 @@ struct SyncTests {
         let connection = UUID()
         let bookmark = try await repository.connect(to: root, connectionID: connection)
         await repository.disconnect(connectionID: connection)
-        let folder = root.appendingPathComponent("Comusic")
+        let folder = root.appendingPathComponent(ComusicIdentity.syncDirectoryName)
         var saved = bookmark
         switch failure {
         case "invalid-bookmark": saved = Data("invalid bookmark".utf8)
@@ -159,7 +159,7 @@ struct SyncTests {
         await service.connect(to: replacement)
         #expect(service.connected && service.enabled && service.errorMessage == nil)
         #expect(defaults.data(forKey: "sync.directoryBookmark") != saved)
-        #expect(FileManager.default.fileExists(atPath: replacement.appendingPathComponent("Comusic/repository.json").path))
+        #expect(FileManager.default.fileExists(atPath: replacement.appendingPathComponent(ComusicIdentity.syncDirectoryName + "/repository.json").path))
         await service.disable()
     }
 
@@ -188,7 +188,7 @@ struct SyncTests {
         await service.connect(to: root)
         #expect(service.sessions.count == 1 && service.logins.count == 1)
         let bookmark = defaults.data(forKey: "sync.directoryBookmark")
-        let folder = root.appendingPathComponent("Comusic")
+        let folder = root.appendingPathComponent(ComusicIdentity.syncDirectoryName)
         try FileManager.default.removeItem(at: folder)
         if replacedWithFile { try Data("not a directory".utf8).write(to: folder) }
         await service.synchronizeNow()
@@ -1012,14 +1012,14 @@ struct SyncTests {
         let record = SyncRecord(revision: .init(counter: 5, deviceID: UUID()), deviceName: "Mac", payload: SyncedPreferences())
         try await repository.write(record, domain: .preferences, connectionID: firstConnection)
         await repository.disconnect(connectionID: firstConnection)
-        let original = root.appendingPathComponent("Comusic")
+        let original = root.appendingPathComponent(ComusicIdentity.syncDirectoryName)
         let renamed = root.appendingPathComponent("Renamed")
         try FileManager.default.moveItem(at: original, to: renamed)
         let connection = UUID()
         _ = try await repository.connect(to: renamed, connectionID: connection)
         let records = try await repository.read(.preferences, as: SyncedPreferences.self, connectionID: connection)
         #expect(records.map(\.id) == [record.id])
-        #expect(!FileManager.default.fileExists(atPath: renamed.appendingPathComponent("Comusic").path))
+        #expect(!FileManager.default.fileExists(atPath: renamed.appendingPathComponent(ComusicIdentity.syncDirectoryName).path))
 
         let file = renamed.appendingPathComponent("Devices").appendingPathComponent(record.id.uuidString)
             .appendingPathComponent("preferences.json")

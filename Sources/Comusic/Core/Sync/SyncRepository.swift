@@ -290,11 +290,13 @@ actor SyncRepository {
             if FileManager.default.fileExists(atPath: url.path) {
                 do {
                     let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url))
-                    guard manifest.application == "Comusic" else { throw SyncError.invalidRecord }
+                    guard manifest.application == ComusicIdentity.syncRepositoryApplication else {
+                        throw SyncError.invalidRecord
+                    }
                     guard manifest.schemaVersion == 1 else { throw SyncError.newerVersion }
                 } catch is DecodingError { throw SyncError.invalidRecord }
             } else {
-                let manifest = Manifest(application: "Comusic", schemaVersion: 1)
+                let manifest = Manifest(application: ComusicIdentity.syncRepositoryApplication, schemaVersion: 1)
                 try JSONEncoder().encode(manifest).write(to: url, options: .atomic)
             }
         }

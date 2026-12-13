@@ -14,8 +14,25 @@ struct ComusicIdentityTests {
         #expect(ComusicIdentity.namespace(for: "com.iodevo.comusic.dev2") == "com.iodevo.comusic.dev")
         #expect(ComusicIdentity.namespace(for: "com.iodevo.comusic.dev2.watchkitapp") == "com.iodevo.comusic.dev")
         #expect(ComusicIdentity.namespace(for: "com.iodevo.comusic.dev2.watchkitapp.widgets") == "com.iodevo.comusic.dev")
-        #expect(ComusicIdentity.namespace(for: "sb.moe.kumone.dev") == "com.iodevo.comusic")
-        #expect(ComusicIdentity.namespace(for: nil) == "com.iodevo.comusic")
+        // GoCo is a separate product: its own namespace, sync folder, and keychain service.
+        #expect(ComusicIdentity.namespace(for: "com.iodevo.goco") == "com.iodevo.goco")
+        #expect(ComusicIdentity.namespace(for: "com.iodevo.goco.watchkitapp") == "com.iodevo.goco")
+        #expect(ComusicIdentity.namespace(for: "com.iodevo.goco.widgets") == "com.iodevo.goco")
+        #expect(ComusicIdentity.namespace(for: "com.iodevo.goco.dev") == "com.iodevo.goco.dev")
+        #expect(ComusicIdentity.namespace(for: "com.iodevo.goco.dev.watchkitapp.widgets") == "com.iodevo.goco.dev")
+        #expect(ComusicIdentity.namespace(for: "com.iodevo.goco.dev") != "com.iodevo.comusic.dev")
+        #expect(ComusicIdentity.syncDirectoryName(for: "com.iodevo.goco") == "GoCo")
+        #expect(ComusicIdentity.syncDirectoryName(for: "com.iodevo.goco.dev") == "GoCo Dev")
+        #expect(ComusicIdentity.syncDirectoryName(for: "com.iodevo.comusic") == "Comusic")
+        #expect(ComusicIdentity.syncDirectoryName(for: "com.iodevo.comusic.dev") == "Comusic Dev")
+        #expect(ComusicIdentity.keychainService("icloud-sync", for: "com.iodevo.goco") != ComusicIdentity.keychainService("icloud-sync", for: "com.iodevo.comusic"))
+        // Fail-closed: a bundle identifier the product table does not know gets
+        // its own namespace instead of being folded into the release one, and a
+        // process with no identifier at all is never the release namespace.
+        #expect(ComusicIdentity.namespace(for: "sb.moe.kumone.dev") == "sb.moe.kumone.dev")
+        #expect(ComusicIdentity.namespace(for: nil) == "com.iodevo.comusic.tests")
+        #expect(ComusicIdentity.namespace(for: "sb.moe.kumone.dev") != "com.iodevo.comusic")
+        #expect(ComusicIdentity.namespace(for: nil) != "com.iodevo.comusic")
         #expect(ComusicPaths.applicationSupport.lastPathComponent == ComusicIdentity.namespace)
         #expect(ComusicPaths.imageCache.path.contains(ComusicIdentity.namespace + "/images"))
     }

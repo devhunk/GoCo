@@ -69,6 +69,11 @@ public final class CloudSyncEngine: ObservableObject {
     @Published public private(set) var lastErrorMessage: String?
 
     public let containerIdentifier: String
+    /// Product switch (Info.plist `ComusicCloudSyncEnabled`, expanded from
+    /// Config/AppIdentity.xcconfig). GoCo ships with it off: no KVS observer,
+    /// no CloudKit container, and every entry point below is a no-op, so the
+    /// process neither reads nor writes another product's cloud account data.
+    public let isEnabled: Bool
     private let cloudKitEnabled: Bool
     private let keychainStore: SynchronizableKeychainStore
     private let kvs: NSUbiquitousKeyValueStore?
@@ -84,12 +89,14 @@ public final class CloudSyncEngine: ObservableObject {
         containerIdentifier: String = ComusicAppGroup.cloudContainerIdentifier,
         cloudKitEnabled: Bool? = nil,
         useKVS: Bool = true,
-        keychainService: String = ComusicIdentity.keychainService("icloud-sync")
+        keychainService: String = ComusicIdentity.keychainService("icloud-sync"),
+        isEnabled: Bool = ComusicIdentity.cloudSyncEnabled
     ) {
         self.containerIdentifier = containerIdentifier
-        self.cloudKitEnabled = cloudKitEnabled ?? Self.canUseCloudKitInCurrentProcess()
+        self.isEnabled = isEnabled
+        self.cloudKitEnabled = isEnabled && (cloudKitEnabled ?? Self.canUseCloudKitInCurrentProcess())
         self.keychainStore = SynchronizableKeychainStore(service: keychainService)
-        self.kvs = useKVS ? NSUbiquitousKeyValueStore.default : nil
+        self.kvs = (useKVS && isEnabled) ? NSUbiquitousKeyValueStore.default : nil
 
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
@@ -123,6 +130,10 @@ public final class CloudSyncEngine: ObservableObject {
 
     @discardableResult
     public func checkAvailability() async -> Bool {
+        guard isEnabled else {
+            isCloudAvailable = false
+            return false
+        }
         guard let container = resolvedContainer() else {
             isCloudAvailable = false
             return false
@@ -142,7 +153,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func handleRemoteNotification(_ userInfo: [AnyHashable: Any]) async -> Bool {
-        guard cloudKitEnabled,
+        guard isEnabled, cloudKitEnabled,
               let notification = CKNotification(fromRemoteNotificationDictionary: userInfo),
               notification.notificationType == .database else {
             return false
@@ -154,6 +165,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Account Credentials (Synchronizable Keychain + Private CloudKit)
 
     public func pushAccounts(_ payload: WatchAccountCloudPayload) async throws {
+        guard isEnabled else { throw CloudSyncError.unavailable }
         isSyncing = true
         defer { isSyncing = false }
 
@@ -199,6 +211,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullAccounts(sanitizeForWatch: Bool = false) async throws -> WatchAccountCloudPayload? {
+        guard isEnabled else { return nil }
         isSyncing = true
         defer { isSyncing = false }
 
@@ -232,6 +245,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func clearSyncedAccounts() async {
+        guard isEnabled else { return }
         keychainStore.delete(account: KeychainAccount.accountBundle)
         if await checkAvailability() {
             await deletePrivateRecord(name: RecordName.accountCredential)
@@ -241,6 +255,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Playback Checkpoint
 
     public func pushPlaybackCheckpoint(_ checkpoint: WatchPlaybackCheckpoint) async throws {
+        guard isEnabled else { return }
         guard let data = try? encoder.encode(checkpoint) else {
             throw CloudSyncError.encodingFailed
         }
@@ -261,6 +276,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullPlaybackCheckpoint() async throws -> WatchPlaybackCheckpoint? {
+        guard isEnabled else { return nil }
         var candidates: [WatchPlaybackCheckpoint] = []
 
         if let data = kvs?.data(forKey: KVSKey.playbackCheckpoint),
@@ -283,6 +299,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Watch Pin List
 
     public func pushPinList(_ pinList: WatchPinList) async throws {
+        guard isEnabled else { return }
         guard let data = try? encoder.encode(pinList) else {
             throw CloudSyncError.encodingFailed
         }
@@ -303,6 +320,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullPinList() async throws -> WatchPinList? {
+        guard isEnabled else { return nil }
         var candidates: [WatchPinList] = []
 
         if let data = kvs?.data(forKey: KVSKey.watchPinList),
@@ -325,6 +343,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Watch Offline Sync Config
 
     public func pushOfflineSyncConfig(_ config: WatchOfflineSyncConfig) async throws {
+        guard isEnabled else { return }
         guard let data = try? encoder.encode(config) else {
             throw CloudSyncError.encodingFailed
         }
@@ -345,6 +364,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullOfflineSyncConfig() async throws -> WatchOfflineSyncConfig? {
+        guard isEnabled else { return nil }
         var candidates: [WatchOfflineSyncConfig] = []
 
         if let data = kvs?.data(forKey: KVSKey.watchOfflineSyncConfig),
@@ -380,7 +400,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     private func resolvedContainer() -> CKContainer? {
-        guard cloudKitEnabled else { return nil }
+        guard isEnabled, cloudKitEnabled else { return nil }
         if let container { return container }
         let created = CKContainer(identifier: containerIdentifier)
         container = created

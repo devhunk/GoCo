@@ -1,12 +1,19 @@
 import SwiftUI
 import ComusicCore
+import ComusicMusicKit
 
 @main
 struct ComusicIOSApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
     var body: some Scene {
         WindowGroup {
-            IOSMainWindow()
+            // GoCo and Comusic are built from the same sources and differ only
+            // by the identity their configuration selects.
+            if ComusicIdentity.isGoCo {
+                GoCoRootView()
+            } else {
+                IOSMainWindow()
+            }
         }
     }
 }
@@ -14,6 +21,12 @@ struct ComusicIOSApp: App {
 final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // GoCo has no cloud account sync and no Live Activity in its first
+        // version; only the GoCo watch companion session is activated.
+        guard !ComusicIdentity.isGoCo else {
+            WatchCompanionBridge.shared.activate()
+            return true
+        }
         ShakeOrientationController.shared.activate()
         WatchCompanionBridge.shared.activate()
         PlaybackLiveActivityController.shared.activate()
