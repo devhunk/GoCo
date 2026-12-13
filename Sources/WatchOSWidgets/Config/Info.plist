@@ -9,5 +9,7 @@
     </dict>
     <key>ComusicAppGroup</key>
     <string>$(COMUSIC_APP_GROUP)</string>
+    <key>ComusicWatchWidgetKindPrefix</key>
+    <string>$(COMUSIC_WATCH_WIDGET_KIND_PREFIX)</string>
 </dict>
 </plist>

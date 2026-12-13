@@ -7,57 +7,57 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		00C02AB724FFC5191AA4C239 /* WatchDesignComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE8EC707FD561BAA9571FD7 /* WatchDesignComponents.swift */; };
 		018939DFACECD43F19F99604 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FED36709216540C4DFEF8F94 /* Assets.xcassets */; };
-		041D58730FBD3DEDF46D6D1F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6940834E55444F2CDD892E83 /* PrivacyInfo.xcprivacy */; };
-		1CC24EA5F92F0A571EDD5763 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6940834E55444F2CDD892E83 /* PrivacyInfo.xcprivacy */; };
-		20C244908B0004FA6A6FCB2D /* WatchOfflineDownloadHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A55699B77CEDD779851168A /* WatchOfflineDownloadHelper.swift */; };
+		0BA51EF4D283BC6FA1EF95EE /* WatchLocalPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 642D37E1F236363BF766C86D /* WatchLocalPlayer.swift */; };
+		0F2C6B7F8452A773A1DBBB1D /* WatchLyricsPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C749F14B78DEA3D2539A25 /* WatchLyricsPageView.swift */; };
+		12C3438A070AE0EFB832E3E2 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = C0592EB488A5A14BBB4FA53D /* LICENSE */; };
+		17E74EAD360AE6A40C15A991 /* WatchPlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 757AA04B61EEB2ECFA342665 /* WatchPlaybackIntents.swift */; };
+		1C1F756B5E0B5A582C6EA247 /* WatchRemotePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8700F24D015125318C47ED4D /* WatchRemotePlayer.swift */; };
 		20D26FF35A0B9B6AE8D74CB0 /* ComusicMusicKit in Frameworks */ = {isa = PBXBuildFile; productRef = 826E118DF9C5E61272516F1E /* ComusicMusicKit */; };
-		2F84A75F13BD28D07A91D703 /* WatchDesignComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A784966AEDA35FE3865538C /* WatchDesignComponents.swift */; };
+		21CF942B0F8D4A1BB73557DA /* WatchLyricsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E498F8C0A06054627C1B1A68 /* WatchLyricsController.swift */; };
+		2AAF5BDC0F88936BBE323379 /* COPYING in Resources */ = {isa = PBXBuildFile; fileRef = 97A01BD3AF0219F914D29DC4 /* COPYING */; };
 		36033885EFA5E8277A54BE09 /* ComusicWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = DF6E36335D4AF69D48BEFEA5 /* ComusicWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		37794D8A5D0F98E44C9B13A1 /* WatchQueueOutputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF5CA8F7123D90E407B10C99 /* WatchQueueOutputView.swift */; };
-		3A9BCB119772BD20B9AF9D52 /* WatchLyricsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53810C6116E8EEA26A4B49F3 /* WatchLyricsController.swift */; };
-		495A2D327D5005234AC56221 /* ComusicWatchShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC9614EC4724D6BD3C84DF3C /* ComusicWatchShortcuts.swift */; };
+		40DE3FFAEEBD85500DFC4CF8 /* WatchAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A164797D658DAF29CAE0642 /* WatchAccountStore.swift */; };
+		4294E1DE58EF6F8D9D1AF0D6 /* WatchLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16C49A25D269F3027515AB03 /* WatchLibraryView.swift */; };
+		43DDFF7563E16AD4E89BEBEB /* ComusicIOSWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F910E6489BAD11800F9B2239 /* ComusicIOSWidgetsBundle.swift */; };
+		47D109CD4184B28EC1C003D4 /* WatchOfflineDownloadHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 304097FBAC18BB55863A315C /* WatchOfflineDownloadHelper.swift */; };
+		4F676865C2AC155D09E66C6A /* WatchCompanionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBA247E951D7CE18255AA7D6 /* WatchCompanionClient.swift */; };
+		50817F7D87FEE6F4CC4EE2EC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4BBCC6B22E2D77F7A6B295DE /* Assets.xcassets */; };
 		527E065A2BAF5FC56683F5B8 /* ComusicCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3421D41AA98D8EE1FF46FE98 /* ComusicCore */; };
-		587FD477B881E1B5BF7F5B7A /* WatchSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440CFCC3789001DD9CC96826 /* WatchSearchView.swift */; };
-		5EDBF028EDDB67D78CDD2568 /* WatchOfflineAndAccountsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10418CE9F99AEA757AAFB88C /* WatchOfflineAndAccountsViews.swift */; };
-		6260EE98E9183275C716F9A9 /* WatchLocalPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488DFA29408E97541423F881 /* WatchLocalPlayer.swift */; };
-		6606B4CD474B99CF86077F2A /* NowPlayingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB0484369FE6AD4A61694CD /* NowPlayingWidget.swift */; };
+		528195B7B4E4DD44FD4050C7 /* ThirdPartyNotices in Resources */ = {isa = PBXBuildFile; fileRef = 2CC0E762CD9FF014008EF195 /* ThirdPartyNotices */; };
+		5FF7FD36F36592F698E60F17 /* ComusicWatchShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26F9B37F8E702D78A4A06692 /* ComusicWatchShortcuts.swift */; };
+		611564EEE920B4619C2E041B /* WatchQueueOutputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40D0AF560FE2A9A1216E3ED /* WatchQueueOutputView.swift */; };
 		6872F92FABEFA8F6A43D45D8 /* ComusicIOSWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0A285453FA46DD6A3A66155C /* ComusicIOSWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		6D1BFA8190D26BF6B7282D95 /* QuickPlayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80B090C7C88BFEC93CC093D8 /* QuickPlayWidget.swift */; };
-		714A18D3567FA5398A8B5A33 /* WatchPlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33C53DBEEF87A06ADA2E5F42 /* WatchPlaybackIntents.swift */; };
-		76611104A70B43F1806C8C03 /* WatchPlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33C53DBEEF87A06ADA2E5F42 /* WatchPlaybackIntents.swift */; };
-		77B41FF1FBE5BBAA01749DE9 /* ComusicIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0E1B906B44D1D13A98B860 /* ComusicIOSApp.swift */; };
-		7ECFF50545C279C9F91F41AE /* WatchOfflineManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87558CACBBDE3742103314D6 /* WatchOfflineManager.swift */; };
-		838892A1667CE738F62652EA /* WatchLyricsPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50D39C0F3DE08F0D664B2F91 /* WatchLyricsPageView.swift */; };
-		89033369484D58A34E8B94EF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3248B76579B4974B4F1F0162 /* Assets.xcassets */; };
-		8D707C3302D924F246A713A9 /* ComusicWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51E58D924407CD0C4DCD551C /* ComusicWatchApp.swift */; };
-		8DCFB270E8B1A3D6E337586F /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 4FA933AA41D0F009B8F3C290 /* LICENSE */; };
-		909C425FBD95E51FC1B151FF /* WatchPlaybackCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218FB0F233A10FF8E93768E1 /* WatchPlaybackCoordinator.swift */; };
+		69924C5B16AD76F98C7D5440 /* ComusicIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B7F9741EDFF8C43A8B447A /* ComusicIOSApp.swift */; };
+		75CC7ED622991C1BF3128F3D /* ComusicWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05880FC72C5813777A3974BF /* ComusicWatchApp.swift */; };
+		82A6AD64E0157D0FC6514708 /* ComusicWatchShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26F9B37F8E702D78A4A06692 /* ComusicWatchShortcuts.swift */; };
+		89FC5C578FB4BF184FBDFBA0 /* CarPlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F45001F5D9406CCBBCD9FC /* CarPlayTests.swift */; };
 		911DDE803F1E2DF540471CF4 /* ComusicMusicKit in Frameworks */ = {isa = PBXBuildFile; productRef = D2105208205929E6A9F5A583 /* ComusicMusicKit */; };
-		91F1C9A6436E0098AE360361 /* WatchNowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93342157C6823584FBEF3F92 /* WatchNowPlayingView.swift */; };
-		9237F19D9439024AFD0C91B7 /* ComusicPlaybackLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6498C0E43D7C587ACEE06570 /* ComusicPlaybackLiveActivityWidget.swift */; };
-		92DD560E28FC685B10CF769F /* WatchDiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 004138C7DE512F6691D5FFF5 /* WatchDiscoverView.swift */; };
+		9202B386217D60384BF010FF /* IOSPlaybackLiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 216BCC63323368C43EF034C1 /* IOSPlaybackLiveActivityIntents.swift */; };
+		922BDFD5425CFB5E3845567B /* WatchMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB3A16C36206DBEDE1589FD7 /* WatchMainView.swift */; };
+		9736F1EA355D7E007BECF2A3 /* WidgetHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC419A844E43B8184DCC978C /* WidgetHelpers.swift */; };
 		983C9AB786EDFD94B2CE0C77 /* ComusicIOSUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7F1360154596DBEF41CC6BA /* ComusicIOSUITests.swift */; };
+		9AD9FFD350902F08E52BB77E /* WatchDiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500588CFCE312C061F1FD478 /* WatchDiscoverView.swift */; };
 		9EA7D123484052624710AA8C /* ComusicMusicKit in Frameworks */ = {isa = PBXBuildFile; productRef = 2D5D3892476C4D8FB83AF398 /* ComusicMusicKit */; };
-		A3AC26541E630F583591B76A /* ThirdPartyNotices in Resources */ = {isa = PBXBuildFile; fileRef = 9B5F721793D06854482F9722 /* ThirdPartyNotices */; };
-		B63B320E7630607F305AFE03 /* IOSPlaybackLiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62BFDB3CE111FCFD63FBE6CB /* IOSPlaybackLiveActivityIntents.swift */; };
-		B6747C07BF0784E48802032E /* CarPlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38DA449BD345F43AC36DA269 /* CarPlayTests.swift */; };
-		BAF996C7F663C0D8B2108FDF /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6940834E55444F2CDD892E83 /* PrivacyInfo.xcprivacy */; };
-		C11CF6376A3ACB72CECC9B4C /* IOSPlaybackLiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62BFDB3CE111FCFD63FBE6CB /* IOSPlaybackLiveActivityIntents.swift */; };
-		C1E92621C128C2DD2CD54D5E /* WatchLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E87A3BF0A2917A86ED9E18 /* WatchLibraryView.swift */; };
-		C282434F86D30468036CDE41 /* ComusicIOSWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCA7972EE0018CCD3F96FA82 /* ComusicIOSWidgetsBundle.swift */; };
-		CD2D1D3C95B009EA2BD32A68 /* ComusicWatchWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DFCDCAA3A5DE6249A930614 /* ComusicWatchWidgetsBundle.swift */; };
+		9EF2C153B842B931E257504A /* WatchPlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 757AA04B61EEB2ECFA342665 /* WatchPlaybackIntents.swift */; };
+		A1280FDE7A7087146018D401 /* ComusicWatchWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CCBC62D506FAA9C78C11680 /* ComusicWatchWidgetsBundle.swift */; };
+		A1B667DE5CBA1D1D9732ED6D /* WatchPlaybackCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145563BD9C2522868E9FA6C9 /* WatchPlaybackCoordinator.swift */; };
+		A9D7103ADEA2995A9EAD197D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */; };
+		B45188218E275D9C6A04B243 /* WatchOfflineManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C30088E48A13BD4D58A7743 /* WatchOfflineManager.swift */; };
+		C9D7980B6CBC64781ECBF1F4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */; };
 		D17187D54823D4F42039A59E /* ComusicWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 08ABD8816F37C3EDD4D732CB /* ComusicWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		D5AE744E3D1E270B04205145 /* WidgetHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10885D2B91514F0A95738BC /* WidgetHelpers.swift */; };
-		D622A301449B3D06D924DC3D /* ComusicWatchShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC9614EC4724D6BD3C84DF3C /* ComusicWatchShortcuts.swift */; };
-		D6D3C38168C4B43635248F8A /* COPYING in Resources */ = {isa = PBXBuildFile; fileRef = 83D5DF2DD69003E944FAB32B /* COPYING */; };
-		EBB258D078B27F0B115E6677 /* WatchCompanionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2BA2E8C68A9737B6E3F585 /* WatchCompanionClient.swift */; };
-		EBC0B44C03738E789673C9EF /* WatchAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B0760977E6B460B16D566AD /* WatchAccountStore.swift */; };
-		ECB13DDC41E9297BF3411CD0 /* WatchRemotePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC52BF06FCD05F9212948E5A /* WatchRemotePlayer.swift */; };
+		D598BC7251DF35E5A58F24C5 /* QuickPlayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0794C6513D39422300C986 /* QuickPlayWidget.swift */; };
+		D90ABC7DD7238B19E6751066 /* WatchNowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD4816C09488C21F517EB47 /* WatchNowPlayingView.swift */; };
+		D9B01B32A30B26F9B1C6BF63 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */; };
+		DE8B513CC151EBF552FB7720 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */; };
+		E28A26F4E15EDCE2395F93AB /* WatchMusicCatalogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF205D77A1BD4615F76F0868 /* WatchMusicCatalogService.swift */; };
+		E5D05E8743171F43725AD64D /* IOSPlaybackLiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 216BCC63323368C43EF034C1 /* IOSPlaybackLiveActivityIntents.swift */; };
 		EFB0EB83999E37341DD9906B /* ComusicCore in Frameworks */ = {isa = PBXBuildFile; productRef = 418924652AE4E200C804E808 /* ComusicCore */; };
-		F05FF2BCE384787763FCF76A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6940834E55444F2CDD892E83 /* PrivacyInfo.xcprivacy */; };
-		FA193F620FDDD9192B206765 /* WatchMusicCatalogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21515FA3379044A2CAD1AAB9 /* WatchMusicCatalogService.swift */; };
-		FEEE45A93669325F3A706FEC /* WatchMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 818CCFB4B9D4E9A059F292AA /* WatchMainView.swift */; };
+		F58FD69E14D7BCF38D58D19D /* WatchOfflineAndAccountsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8C0F14E1B99A0B2377C7078 /* WatchOfflineAndAccountsViews.swift */; };
+		F9A19C0B6633B59D43FCADB7 /* ComusicPlaybackLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDDC04BBB6DA347FEEEFBA0B /* ComusicPlaybackLiveActivityWidget.swift */; };
+		FC6E72F44ED38B69251B77CD /* WatchSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B3FB0B55458A85E4E81D117 /* WatchSearchView.swift */; };
+		FCFD3C95AC8E02F3B9B06E1F /* NowPlayingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1712462B829159A2A3C2B5 /* NowPlayingWidget.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -128,56 +128,62 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		004138C7DE512F6691D5FFF5 /* WatchDiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDiscoverView.swift; sourceTree = "<group>"; };
+		05880FC72C5813777A3974BF /* ComusicWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicWatchApp.swift; sourceTree = "<group>"; };
 		08ABD8816F37C3EDD4D732CB /* ComusicWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ComusicWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		09C749F14B78DEA3D2539A25 /* WatchLyricsPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLyricsPageView.swift; sourceTree = "<group>"; };
 		0A285453FA46DD6A3A66155C /* ComusicIOSWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ComusicIOSWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		10418CE9F99AEA757AAFB88C /* WatchOfflineAndAccountsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineAndAccountsViews.swift; sourceTree = "<group>"; };
-		1A784966AEDA35FE3865538C /* WatchDesignComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDesignComponents.swift; sourceTree = "<group>"; };
-		21515FA3379044A2CAD1AAB9 /* WatchMusicCatalogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMusicCatalogService.swift; sourceTree = "<group>"; };
-		218FB0F233A10FF8E93768E1 /* WatchPlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPlaybackCoordinator.swift; sourceTree = "<group>"; };
+		145563BD9C2522868E9FA6C9 /* WatchPlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPlaybackCoordinator.swift; sourceTree = "<group>"; };
+		16C49A25D269F3027515AB03 /* WatchLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLibraryView.swift; sourceTree = "<group>"; };
+		216BCC63323368C43EF034C1 /* IOSPlaybackLiveActivityIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPlaybackLiveActivityIntents.swift; sourceTree = "<group>"; };
+		21A1BA96484F8A0E5BB2EAC4 /* GoCoIOSWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = GoCoIOSWidgets.xcconfig; sourceTree = "<group>"; };
 		22FB5B602C6207E8A05D100E /* ComusicIOSUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ComusicIOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		2794560543530DA07037432A /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
-		2A55699B77CEDD779851168A /* WatchOfflineDownloadHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineDownloadHelper.swift; sourceTree = "<group>"; };
-		315556F5E3B1F31A861AF5AC /* WatchRelease.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchRelease.xcconfig; sourceTree = "<group>"; };
-		3248B76579B4974B4F1F0162 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		33C53DBEEF87A06ADA2E5F42 /* WatchPlaybackIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPlaybackIntents.swift; sourceTree = "<group>"; };
-		38DA449BD345F43AC36DA269 /* CarPlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayTests.swift; sourceTree = "<group>"; };
-		440CFCC3789001DD9CC96826 /* WatchSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSearchView.swift; sourceTree = "<group>"; };
-		488DFA29408E97541423F881 /* WatchLocalPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLocalPlayer.swift; sourceTree = "<group>"; };
-		4FA933AA41D0F009B8F3C290 /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
-		50D39C0F3DE08F0D664B2F91 /* WatchLyricsPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLyricsPageView.swift; sourceTree = "<group>"; };
-		51E58D924407CD0C4DCD551C /* ComusicWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicWatchApp.swift; sourceTree = "<group>"; };
-		53810C6116E8EEA26A4B49F3 /* WatchLyricsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLyricsController.swift; sourceTree = "<group>"; };
-		61C15F67A3DF1DFFA8D5E380 /* Coda */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Coda; path = ..; sourceTree = SOURCE_ROOT; };
-		62BFDB3CE111FCFD63FBE6CB /* IOSPlaybackLiveActivityIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPlaybackLiveActivityIntents.swift; sourceTree = "<group>"; };
-		6498C0E43D7C587ACEE06570 /* ComusicPlaybackLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicPlaybackLiveActivityWidget.swift; sourceTree = "<group>"; };
-		6940834E55444F2CDD892E83 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		6B0760977E6B460B16D566AD /* WatchAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAccountStore.swift; sourceTree = "<group>"; };
-		6BE79290B7ACC4EF99413035 /* WatchWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchWidgets.xcconfig; sourceTree = "<group>"; };
-		6DFCDCAA3A5DE6249A930614 /* ComusicWatchWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicWatchWidgetsBundle.swift; sourceTree = "<group>"; };
-		80B090C7C88BFEC93CC093D8 /* QuickPlayWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPlayWidget.swift; sourceTree = "<group>"; };
-		818CCFB4B9D4E9A059F292AA /* WatchMainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMainView.swift; sourceTree = "<group>"; };
-		83D5DF2DD69003E944FAB32B /* COPYING */ = {isa = PBXFileReference; path = COPYING; sourceTree = "<group>"; };
+		26F9B37F8E702D78A4A06692 /* ComusicWatchShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicWatchShortcuts.swift; sourceTree = "<group>"; };
+		28942A03D7AD5A3B6FE7ED67 /* WatchDebug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchDebug.xcconfig; sourceTree = "<group>"; };
+		2CC0E762CD9FF014008EF195 /* ThirdPartyNotices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ThirdPartyNotices; path = ../ThirdPartyNotices; sourceTree = SOURCE_ROOT; };
+		3029549248C65E2AC5A75CAF /* GoCoRelease.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = GoCoRelease.xcconfig; sourceTree = "<group>"; };
+		304097FBAC18BB55863A315C /* WatchOfflineDownloadHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineDownloadHelper.swift; sourceTree = "<group>"; };
+		3EE8EC707FD561BAA9571FD7 /* WatchDesignComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDesignComponents.swift; sourceTree = "<group>"; };
+		3F3999808E7AA4FCDF90E64A /* IOSWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = IOSWidgets.xcconfig; sourceTree = "<group>"; };
+		4BBCC6B22E2D77F7A6B295DE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		500588CFCE312C061F1FD478 /* WatchDiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDiscoverView.swift; sourceTree = "<group>"; };
+		642D37E1F236363BF766C86D /* WatchLocalPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLocalPlayer.swift; sourceTree = "<group>"; };
+		69A77B425EBBFD4224AE2669 /* GoCoDebug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = GoCoDebug.xcconfig; sourceTree = "<group>"; };
+		6B3FB0B55458A85E4E81D117 /* WatchSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSearchView.swift; sourceTree = "<group>"; };
+		6CCBC62D506FAA9C78C11680 /* ComusicWatchWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicWatchWidgetsBundle.swift; sourceTree = "<group>"; };
+		6DAF1E751FDB29B3AAE32F6D /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		70B7F9741EDFF8C43A8B447A /* ComusicIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicIOSApp.swift; sourceTree = "<group>"; };
+		757AA04B61EEB2ECFA342665 /* WatchPlaybackIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPlaybackIntents.swift; sourceTree = "<group>"; };
+		78CACB04FCAA4DEF5A540A02 /* goco-offline-music */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "goco-offline-music"; path = ..; sourceTree = SOURCE_ROOT; };
+		7A164797D658DAF29CAE0642 /* WatchAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAccountStore.swift; sourceTree = "<group>"; };
+		7D1712462B829159A2A3C2B5 /* NowPlayingWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingWidget.swift; sourceTree = "<group>"; };
 		863E1C5391FADE7FE6740764 /* ComusicIOSCoreTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ComusicIOSCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		87558CACBBDE3742103314D6 /* WatchOfflineManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineManager.swift; sourceTree = "<group>"; };
-		93342157C6823584FBEF3F92 /* WatchNowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNowPlayingView.swift; sourceTree = "<group>"; };
-		94EBE9BDEA13C9B659796790 /* WatchDebug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchDebug.xcconfig; sourceTree = "<group>"; };
-		9B5F721793D06854482F9722 /* ThirdPartyNotices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ThirdPartyNotices; path = ../ThirdPartyNotices; sourceTree = SOURCE_ROOT; };
-		A10885D2B91514F0A95738BC /* WidgetHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetHelpers.swift; sourceTree = "<group>"; };
-		AC5C716A468C21D520DD3FD2 /* Tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Tests.xcconfig; sourceTree = "<group>"; };
-		B7E87A3BF0A2917A86ED9E18 /* WatchLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLibraryView.swift; sourceTree = "<group>"; };
-		BC52BF06FCD05F9212948E5A /* WatchRemotePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRemotePlayer.swift; sourceTree = "<group>"; };
-		BF5CA8F7123D90E407B10C99 /* WatchQueueOutputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchQueueOutputView.swift; sourceTree = "<group>"; };
+		8700F24D015125318C47ED4D /* WatchRemotePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRemotePlayer.swift; sourceTree = "<group>"; };
+		97A01BD3AF0219F914D29DC4 /* COPYING */ = {isa = PBXFileReference; path = COPYING; sourceTree = "<group>"; };
+		9C30088E48A13BD4D58A7743 /* WatchOfflineManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineManager.swift; sourceTree = "<group>"; };
+		AF0794C6513D39422300C986 /* QuickPlayWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPlayWidget.swift; sourceTree = "<group>"; };
+		B1E3BE0B897EA8323B66DAF1 /* GoCoWatchDebug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = GoCoWatchDebug.xcconfig; sourceTree = "<group>"; };
+		B484440D43ED9E99072D4671 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		B60A94CF3577768D05EEF19F /* GoCoWatchRelease.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = GoCoWatchRelease.xcconfig; sourceTree = "<group>"; };
+		B8C0F14E1B99A0B2377C7078 /* WatchOfflineAndAccountsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineAndAccountsViews.swift; sourceTree = "<group>"; };
+		B928883F3CD2EF0660210422 /* WatchRelease.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchRelease.xcconfig; sourceTree = "<group>"; };
+		BB3A16C36206DBEDE1589FD7 /* WatchMainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMainView.swift; sourceTree = "<group>"; };
+		C0592EB488A5A14BBB4FA53D /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		C4B1C47CEBBAFCB6456421C8 /* ComusicIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ComusicIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		C5BE68B43B891B5BB3B96FB1 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
-		CC2BA2E8C68A9737B6E3F585 /* WatchCompanionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCompanionClient.swift; sourceTree = "<group>"; };
-		CCA7972EE0018CCD3F96FA82 /* ComusicIOSWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicIOSWidgetsBundle.swift; sourceTree = "<group>"; };
-		DB0E1B906B44D1D13A98B860 /* ComusicIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicIOSApp.swift; sourceTree = "<group>"; };
+		CC419A844E43B8184DCC978C /* WidgetHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetHelpers.swift; sourceTree = "<group>"; };
+		D40D0AF560FE2A9A1216E3ED /* WatchQueueOutputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchQueueOutputView.swift; sourceTree = "<group>"; };
+		DBA247E951D7CE18255AA7D6 /* WatchCompanionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCompanionClient.swift; sourceTree = "<group>"; };
 		DF6E36335D4AF69D48BEFEA5 /* ComusicWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ComusicWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		DFB0484369FE6AD4A61694CD /* NowPlayingWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingWidget.swift; sourceTree = "<group>"; };
+		E498F8C0A06054627C1B1A68 /* WatchLyricsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLyricsController.swift; sourceTree = "<group>"; };
+		E4F45001F5D9406CCBBCD9FC /* CarPlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayTests.swift; sourceTree = "<group>"; };
+		E53E5A70AF5C5F146E3B416D /* GoCoWatchWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = GoCoWatchWidgets.xcconfig; sourceTree = "<group>"; };
 		E7F1360154596DBEF41CC6BA /* ComusicIOSUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicIOSUITests.swift; sourceTree = "<group>"; };
-		EC9614EC4724D6BD3C84DF3C /* ComusicWatchShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicWatchShortcuts.swift; sourceTree = "<group>"; };
-		FCFACEDF4A1810A41BD1D3C1 /* IOSWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = IOSWidgets.xcconfig; sourceTree = "<group>"; };
+		EDDC04BBB6DA347FEEEFBA0B /* ComusicPlaybackLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicPlaybackLiveActivityWidget.swift; sourceTree = "<group>"; };
+		EF205D77A1BD4615F76F0868 /* WatchMusicCatalogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMusicCatalogService.swift; sourceTree = "<group>"; };
+		F3AB3F0F50750D25CE039863 /* WatchWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchWidgets.xcconfig; sourceTree = "<group>"; };
+		F50A92B92CED8C3F246E81E5 /* Tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Tests.xcconfig; sourceTree = "<group>"; };
+		F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		F910E6489BAD11800F9B2239 /* ComusicIOSWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicIOSWidgetsBundle.swift; sourceTree = "<group>"; };
+		FDD4816C09488C21F517EB47 /* WatchNowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNowPlayingView.swift; sourceTree = "<group>"; };
 		FED36709216540C4DFEF8F94 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -225,29 +231,13 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		0FF3083C770F5FA1A5147ECA /* Views */ = {
+		105EFF5230B2CE9D1A3B206E /* Config */ = {
 			isa = PBXGroup;
 			children = (
-				1A784966AEDA35FE3865538C /* WatchDesignComponents.swift */,
-				004138C7DE512F6691D5FFF5 /* WatchDiscoverView.swift */,
-				B7E87A3BF0A2917A86ED9E18 /* WatchLibraryView.swift */,
-				50D39C0F3DE08F0D664B2F91 /* WatchLyricsPageView.swift */,
-				818CCFB4B9D4E9A059F292AA /* WatchMainView.swift */,
-				93342157C6823584FBEF3F92 /* WatchNowPlayingView.swift */,
-				10418CE9F99AEA757AAFB88C /* WatchOfflineAndAccountsViews.swift */,
-				2A55699B77CEDD779851168A /* WatchOfflineDownloadHelper.swift */,
-				BF5CA8F7123D90E407B10C99 /* WatchQueueOutputView.swift */,
-				440CFCC3789001DD9CC96826 /* WatchSearchView.swift */,
+				E53E5A70AF5C5F146E3B416D /* GoCoWatchWidgets.xcconfig */,
+				F3AB3F0F50750D25CE039863 /* WatchWidgets.xcconfig */,
 			);
-			path = Views;
-			sourceTree = "<group>";
-		};
-		136E2441BA917399EB9CC9F6 /* Tests */ = {
-			isa = PBXGroup;
-			children = (
-				E030A3D255CC645AFA3A3611 /* ComusicIOSCoreTests */,
-			);
-			path = Tests;
+			path = Config;
 			sourceTree = "<group>";
 		};
 		1795F0EEA2FC371DC91DB8A7 /* ComusicIOSUITests */ = {
@@ -256,20 +246,6 @@
 				E7F1360154596DBEF41CC6BA /* ComusicIOSUITests.swift */,
 			);
 			path = ComusicIOSUITests;
-			sourceTree = "<group>";
-		};
-		18E68743691F058192EBB267 /* Sources */ = {
-			isa = PBXGroup;
-			children = (
-				51E58D924407CD0C4DCD551C /* ComusicWatchApp.swift */,
-				B795B3026E26B834E08A1794 /* Intents */,
-				D979C906514E6FD0380EC888 /* Offline */,
-				DB36D2A4EDB4AE69BAB1E64D /* Playback */,
-				39531E4D8085984C2897B97A /* Services */,
-				BFA38A1483BFB0775E775853 /* Sync */,
-				0FF3083C770F5FA1A5147ECA /* Views */,
-			);
-			path = Sources;
 			sourceTree = "<group>";
 		};
 		26A8B4B194E799CBAFFD558A /* Products */ = {
@@ -285,123 +261,159 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		3006D4CF4CA8DB3B57115E07 /* iOSWidgets */ = {
+		2A1107FC6F1863CD88E23CDC /* ComusicIOSCoreTests */ = {
 			isa = PBXGroup;
 			children = (
-				B177E058B71E40F954EDB309 /* Config */,
-				7A2C4E0958138676183423D5 /* Intents */,
-				C76A0F496E416D85CA80E49E /* Sources */,
+				E4F45001F5D9406CCBBCD9FC /* CarPlayTests.swift */,
 			);
-			path = iOSWidgets;
+			path = ComusicIOSCoreTests;
 			sourceTree = "<group>";
 		};
-		39531E4D8085984C2897B97A /* Services */ = {
+		2BA9D408AD2E83A7001C0793 /* goco-offline-music */ = {
 			isa = PBXGroup;
 			children = (
-				21515FA3379044A2CAD1AAB9 /* WatchMusicCatalogService.swift */,
+				97A01BD3AF0219F914D29DC4 /* COPYING */,
+				C0592EB488A5A14BBB4FA53D /* LICENSE */,
+				2CC0E762CD9FF014008EF195 /* ThirdPartyNotices */,
+				4FE502FFB0282A9C82B478EB /* Sources */,
+				E775B1FEB18F8672F3768C91 /* Tests */,
 			);
-			path = Services;
+			name = "goco-offline-music";
+			path = ..;
 			sourceTree = "<group>";
 		};
-		43CA3ECA182BD42AE197E9AA /* Comusic */ = {
+		3B41D42F8E8B5AD70B51CA1C /* Intents */ = {
 			isa = PBXGroup;
 			children = (
-				CE57529F811A2697D4856A18 /* Resources */,
+				26F9B37F8E702D78A4A06692 /* ComusicWatchShortcuts.swift */,
+				757AA04B61EEB2ECFA342665 /* WatchPlaybackIntents.swift */,
 			);
-			path = Comusic;
+			path = Intents;
 			sourceTree = "<group>";
 		};
-		6E359DDEFC7E579D5FD35731 /* Config */ = {
+		3DCFAEBC4791DE80E36FD99A /* Sync */ = {
 			isa = PBXGroup;
 			children = (
-				94EBE9BDEA13C9B659796790 /* WatchDebug.xcconfig */,
-				315556F5E3B1F31A861AF5AC /* WatchRelease.xcconfig */,
+				7A164797D658DAF29CAE0642 /* WatchAccountStore.swift */,
+				DBA247E951D7CE18255AA7D6 /* WatchCompanionClient.swift */,
+			);
+			path = Sync;
+			sourceTree = "<group>";
+		};
+		4CB21D247B155B4D6D94944E /* iOS&iPadOS */ = {
+			isa = PBXGroup;
+			children = (
+				70B7F9741EDFF8C43A8B447A /* ComusicIOSApp.swift */,
+				CC15E4557A983FE288705246 /* Config */,
+			);
+			path = "iOS&iPadOS";
+			sourceTree = "<group>";
+		};
+		4FE502FFB0282A9C82B478EB /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				D17A82424E008697068BEA3B /* Comusic */,
+				4CB21D247B155B4D6D94944E /* iOS&iPadOS */,
+				DA3F93EE60F9AA313E794A33 /* iOSWidgets */,
+				E5427BBD91F81B82B63E8BBE /* WatchOS */,
+				747CF7E4D70A1127583FDB16 /* WatchOSWidgets */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		653CA868368821BE54F4F63C /* Offline */ = {
+			isa = PBXGroup;
+			children = (
+				9C30088E48A13BD4D58A7743 /* WatchOfflineManager.swift */,
+			);
+			path = Offline;
+			sourceTree = "<group>";
+		};
+		747CF7E4D70A1127583FDB16 /* WatchOSWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				105EFF5230B2CE9D1A3B206E /* Config */,
+				D9E4CA55AAF057B0038F83AF /* Sources */,
+			);
+			path = WatchOSWidgets;
+			sourceTree = "<group>";
+		};
+		748D07B6E6D09982D361A8D4 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				B1E3BE0B897EA8323B66DAF1 /* GoCoWatchDebug.xcconfig */,
+				B60A94CF3577768D05EEF19F /* GoCoWatchRelease.xcconfig */,
+				28942A03D7AD5A3B6FE7ED67 /* WatchDebug.xcconfig */,
+				B928883F3CD2EF0660210422 /* WatchRelease.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
 		};
-		7A2C4E0958138676183423D5 /* Intents */ = {
+		757B4A32CAD4630F5F9FBAFD /* Sources */ = {
 			isa = PBXGroup;
 			children = (
-				62BFDB3CE111FCFD63FBE6CB /* IOSPlaybackLiveActivityIntents.swift */,
+				05880FC72C5813777A3974BF /* ComusicWatchApp.swift */,
+				3B41D42F8E8B5AD70B51CA1C /* Intents */,
+				653CA868368821BE54F4F63C /* Offline */,
+				F444AF503FFEEF1A4424E7FF /* Playback */,
+				B903BD4AE6AA9DA8ABDD2155 /* Services */,
+				3DCFAEBC4791DE80E36FD99A /* Sync */,
+				AA1AF73E4D2BC93CDD24F6DB /* Views */,
 			);
-			path = Intents;
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		8722B7677D22481045EA8627 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				21A1BA96484F8A0E5BB2EAC4 /* GoCoIOSWidgets.xcconfig */,
+				3F3999808E7AA4FCDF90E64A /* IOSWidgets.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 		87D4A4C89CF6FB324E9A2AC7 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				61C15F67A3DF1DFFA8D5E380 /* Coda */,
+				78CACB04FCAA4DEF5A540A02 /* goco-offline-music */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
 		};
-		A2AFDF68F2B6ACAF60727185 /* WatchOS */ = {
+		AA1AF73E4D2BC93CDD24F6DB /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				3248B76579B4974B4F1F0162 /* Assets.xcassets */,
-				6E359DDEFC7E579D5FD35731 /* Config */,
-				18E68743691F058192EBB267 /* Sources */,
+				3EE8EC707FD561BAA9571FD7 /* WatchDesignComponents.swift */,
+				500588CFCE312C061F1FD478 /* WatchDiscoverView.swift */,
+				16C49A25D269F3027515AB03 /* WatchLibraryView.swift */,
+				09C749F14B78DEA3D2539A25 /* WatchLyricsPageView.swift */,
+				BB3A16C36206DBEDE1589FD7 /* WatchMainView.swift */,
+				FDD4816C09488C21F517EB47 /* WatchNowPlayingView.swift */,
+				B8C0F14E1B99A0B2377C7078 /* WatchOfflineAndAccountsViews.swift */,
+				304097FBAC18BB55863A315C /* WatchOfflineDownloadHelper.swift */,
+				D40D0AF560FE2A9A1216E3ED /* WatchQueueOutputView.swift */,
+				6B3FB0B55458A85E4E81D117 /* WatchSearchView.swift */,
 			);
-			path = WatchOS;
-			sourceTree = "<group>";
-		};
-		A335D293D60584F3BD54B6D2 /* Sources */ = {
-			isa = PBXGroup;
-			children = (
-				43CA3ECA182BD42AE197E9AA /* Comusic */,
-				AD1211DFD63F1E35A47103C9 /* iOS&iPadOS */,
-				3006D4CF4CA8DB3B57115E07 /* iOSWidgets */,
-				A2AFDF68F2B6ACAF60727185 /* WatchOS */,
-				C68D1C97A6E5AAC5494D3742 /* WatchOSWidgets */,
-			);
-			path = Sources;
-			sourceTree = "<group>";
-		};
-		AD1211DFD63F1E35A47103C9 /* iOS&iPadOS */ = {
-			isa = PBXGroup;
-			children = (
-				DB0E1B906B44D1D13A98B860 /* ComusicIOSApp.swift */,
-				FF1F10A79070BD97EF0E42CB /* Config */,
-			);
-			path = "iOS&iPadOS";
+			path = Views;
 			sourceTree = "<group>";
 		};
 		AEDA02BDE92B181B387F1235 = {
 			isa = PBXGroup;
 			children = (
-				D714F2E2EF7EAE26B8D51814 /* Coda */,
 				C20D1E54017E1C9747232A98 /* ComusicIOS */,
 				1795F0EEA2FC371DC91DB8A7 /* ComusicIOSUITests */,
+				2BA9D408AD2E83A7001C0793 /* goco-offline-music */,
 				87D4A4C89CF6FB324E9A2AC7 /* Packages */,
 				26A8B4B194E799CBAFFD558A /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		B177E058B71E40F954EDB309 /* Config */ = {
+		B903BD4AE6AA9DA8ABDD2155 /* Services */ = {
 			isa = PBXGroup;
 			children = (
-				FCFACEDF4A1810A41BD1D3C1 /* IOSWidgets.xcconfig */,
+				EF205D77A1BD4615F76F0868 /* WatchMusicCatalogService.swift */,
 			);
-			path = Config;
-			sourceTree = "<group>";
-		};
-		B795B3026E26B834E08A1794 /* Intents */ = {
-			isa = PBXGroup;
-			children = (
-				EC9614EC4724D6BD3C84DF3C /* ComusicWatchShortcuts.swift */,
-				33C53DBEEF87A06ADA2E5F42 /* WatchPlaybackIntents.swift */,
-			);
-			path = Intents;
-			sourceTree = "<group>";
-		};
-		BFA38A1483BFB0775E775853 /* Sync */ = {
-			isa = PBXGroup;
-			children = (
-				6B0760977E6B460B16D566AD /* WatchAccountStore.swift */,
-				CC2BA2E8C68A9737B6E3F585 /* WatchCompanionClient.swift */,
-			);
-			path = Sync;
+			path = Services;
 			sourceTree = "<group>";
 		};
 		C20D1E54017E1C9747232A98 /* ComusicIOS */ = {
@@ -412,99 +424,99 @@
 			path = ComusicIOS;
 			sourceTree = "<group>";
 		};
-		C68D1C97A6E5AAC5494D3742 /* WatchOSWidgets */ = {
+		CAD7B63E2371D5A4566F9025 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
-				EE7CA7F677A6892187037B59 /* Config */,
-				E7AC870F0F56F12DAE0F6FD9 /* Sources */,
-			);
-			path = WatchOSWidgets;
-			sourceTree = "<group>";
-		};
-		C76A0F496E416D85CA80E49E /* Sources */ = {
-			isa = PBXGroup;
-			children = (
-				CCA7972EE0018CCD3F96FA82 /* ComusicIOSWidgetsBundle.swift */,
-				6498C0E43D7C587ACEE06570 /* ComusicPlaybackLiveActivityWidget.swift */,
+				F910E6489BAD11800F9B2239 /* ComusicIOSWidgetsBundle.swift */,
+				EDDC04BBB6DA347FEEEFBA0B /* ComusicPlaybackLiveActivityWidget.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
 		};
-		CE57529F811A2697D4856A18 /* Resources */ = {
+		CC15E4557A983FE288705246 /* Config */ = {
 			isa = PBXGroup;
 			children = (
-				6940834E55444F2CDD892E83 /* PrivacyInfo.xcprivacy */,
+				6DAF1E751FDB29B3AAE32F6D /* Debug.xcconfig */,
+				69A77B425EBBFD4224AE2669 /* GoCoDebug.xcconfig */,
+				3029549248C65E2AC5A75CAF /* GoCoRelease.xcconfig */,
+				B484440D43ED9E99072D4671 /* Release.xcconfig */,
+				F50A92B92CED8C3F246E81E5 /* Tests.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		D17A82424E008697068BEA3B /* Comusic */ = {
+			isa = PBXGroup;
+			children = (
+				D86B3AB9EA7E194ADFC377EA /* Resources */,
+			);
+			path = Comusic;
+			sourceTree = "<group>";
+		};
+		D86B3AB9EA7E194ADFC377EA /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
 		};
-		D714F2E2EF7EAE26B8D51814 /* Coda */ = {
+		D9E4CA55AAF057B0038F83AF /* Sources */ = {
 			isa = PBXGroup;
 			children = (
-				83D5DF2DD69003E944FAB32B /* COPYING */,
-				4FA933AA41D0F009B8F3C290 /* LICENSE */,
-				9B5F721793D06854482F9722 /* ThirdPartyNotices */,
-				A335D293D60584F3BD54B6D2 /* Sources */,
-				136E2441BA917399EB9CC9F6 /* Tests */,
-			);
-			name = Coda;
-			path = ..;
-			sourceTree = "<group>";
-		};
-		D979C906514E6FD0380EC888 /* Offline */ = {
-			isa = PBXGroup;
-			children = (
-				87558CACBBDE3742103314D6 /* WatchOfflineManager.swift */,
-			);
-			path = Offline;
-			sourceTree = "<group>";
-		};
-		DB36D2A4EDB4AE69BAB1E64D /* Playback */ = {
-			isa = PBXGroup;
-			children = (
-				488DFA29408E97541423F881 /* WatchLocalPlayer.swift */,
-				53810C6116E8EEA26A4B49F3 /* WatchLyricsController.swift */,
-				218FB0F233A10FF8E93768E1 /* WatchPlaybackCoordinator.swift */,
-				BC52BF06FCD05F9212948E5A /* WatchRemotePlayer.swift */,
-			);
-			path = Playback;
-			sourceTree = "<group>";
-		};
-		E030A3D255CC645AFA3A3611 /* ComusicIOSCoreTests */ = {
-			isa = PBXGroup;
-			children = (
-				38DA449BD345F43AC36DA269 /* CarPlayTests.swift */,
-			);
-			path = ComusicIOSCoreTests;
-			sourceTree = "<group>";
-		};
-		E7AC870F0F56F12DAE0F6FD9 /* Sources */ = {
-			isa = PBXGroup;
-			children = (
-				6DFCDCAA3A5DE6249A930614 /* ComusicWatchWidgetsBundle.swift */,
-				DFB0484369FE6AD4A61694CD /* NowPlayingWidget.swift */,
-				80B090C7C88BFEC93CC093D8 /* QuickPlayWidget.swift */,
-				A10885D2B91514F0A95738BC /* WidgetHelpers.swift */,
+				6CCBC62D506FAA9C78C11680 /* ComusicWatchWidgetsBundle.swift */,
+				7D1712462B829159A2A3C2B5 /* NowPlayingWidget.swift */,
+				AF0794C6513D39422300C986 /* QuickPlayWidget.swift */,
+				CC419A844E43B8184DCC978C /* WidgetHelpers.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
 		};
-		EE7CA7F677A6892187037B59 /* Config */ = {
+		DA3F93EE60F9AA313E794A33 /* iOSWidgets */ = {
 			isa = PBXGroup;
 			children = (
-				6BE79290B7ACC4EF99413035 /* WatchWidgets.xcconfig */,
+				8722B7677D22481045EA8627 /* Config */,
+				F4C76A28FFD8E64737BCF5E9 /* Intents */,
+				CAD7B63E2371D5A4566F9025 /* Sources */,
 			);
-			path = Config;
+			path = iOSWidgets;
 			sourceTree = "<group>";
 		};
-		FF1F10A79070BD97EF0E42CB /* Config */ = {
+		E5427BBD91F81B82B63E8BBE /* WatchOS */ = {
 			isa = PBXGroup;
 			children = (
-				C5BE68B43B891B5BB3B96FB1 /* Debug.xcconfig */,
-				2794560543530DA07037432A /* Release.xcconfig */,
-				AC5C716A468C21D520DD3FD2 /* Tests.xcconfig */,
+				4BBCC6B22E2D77F7A6B295DE /* Assets.xcassets */,
+				748D07B6E6D09982D361A8D4 /* Config */,
+				757B4A32CAD4630F5F9FBAFD /* Sources */,
 			);
-			path = Config;
+			path = WatchOS;
+			sourceTree = "<group>";
+		};
+		E775B1FEB18F8672F3768C91 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				2A1107FC6F1863CD88E23CDC /* ComusicIOSCoreTests */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		F444AF503FFEEF1A4424E7FF /* Playback */ = {
+			isa = PBXGroup;
+			children = (
+				642D37E1F236363BF766C86D /* WatchLocalPlayer.swift */,
+				E498F8C0A06054627C1B1A68 /* WatchLyricsController.swift */,
+				145563BD9C2522868E9FA6C9 /* WatchPlaybackCoordinator.swift */,
+				8700F24D015125318C47ED4D /* WatchRemotePlayer.swift */,
+			);
+			path = Playback;
+			sourceTree = "<group>";
+		};
+		F4C76A28FFD8E64737BCF5E9 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				216BCC63323368C43EF034C1 /* IOSPlaybackLiveActivityIntents.swift */,
+			);
+			path = Intents;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -661,6 +673,7 @@
 					AC541D6DAA96A8AA0A05CAB1 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
+						TestTargetID = E4EDC7D661C505674EDC63B3;
 					};
 					E4EDC7D661C505674EDC63B3 = {
 						DevelopmentTeam = J63VS8PU4Q;
@@ -700,7 +713,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				1CC24EA5F92F0A571EDD5763 /* PrivacyInfo.xcprivacy in Resources */,
+				DE8B513CC151EBF552FB7720 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -709,10 +722,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				018939DFACECD43F19F99604 /* Assets.xcassets in Resources */,
-				D6D3C38168C4B43635248F8A /* COPYING in Resources */,
-				8DCFB270E8B1A3D6E337586F /* LICENSE in Resources */,
-				F05FF2BCE384787763FCF76A /* PrivacyInfo.xcprivacy in Resources */,
-				A3AC26541E630F583591B76A /* ThirdPartyNotices in Resources */,
+				2AAF5BDC0F88936BBE323379 /* COPYING in Resources */,
+				12C3438A070AE0EFB832E3E2 /* LICENSE in Resources */,
+				C9D7980B6CBC64781ECBF1F4 /* PrivacyInfo.xcprivacy in Resources */,
+				528195B7B4E4DD44FD4050C7 /* ThirdPartyNotices in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -720,8 +733,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				89033369484D58A34E8B94EF /* Assets.xcassets in Resources */,
-				041D58730FBD3DEDF46D6D1F /* PrivacyInfo.xcprivacy in Resources */,
+				50817F7D87FEE6F4CC4EE2EC /* Assets.xcassets in Resources */,
+				D9B01B32A30B26F9B1C6BF63 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -729,7 +742,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BAF996C7F663C0D8B2108FDF /* PrivacyInfo.xcprivacy in Resources */,
+				A9D7103ADEA2995A9EAD197D /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -740,7 +753,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B6747C07BF0784E48802032E /* CarPlayTests.swift in Sources */,
+				89FC5C578FB4BF184FBDFBA0 /* CarPlayTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -748,12 +761,12 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				495A2D327D5005234AC56221 /* ComusicWatchShortcuts.swift in Sources */,
-				CD2D1D3C95B009EA2BD32A68 /* ComusicWatchWidgetsBundle.swift in Sources */,
-				6606B4CD474B99CF86077F2A /* NowPlayingWidget.swift in Sources */,
-				6D1BFA8190D26BF6B7282D95 /* QuickPlayWidget.swift in Sources */,
-				76611104A70B43F1806C8C03 /* WatchPlaybackIntents.swift in Sources */,
-				D5AE744E3D1E270B04205145 /* WidgetHelpers.swift in Sources */,
+				5FF7FD36F36592F698E60F17 /* ComusicWatchShortcuts.swift in Sources */,
+				A1280FDE7A7087146018D401 /* ComusicWatchWidgetsBundle.swift in Sources */,
+				FCFD3C95AC8E02F3B9B06E1F /* NowPlayingWidget.swift in Sources */,
+				D598BC7251DF35E5A58F24C5 /* QuickPlayWidget.swift in Sources */,
+				17E74EAD360AE6A40C15A991 /* WatchPlaybackIntents.swift in Sources */,
+				9736F1EA355D7E007BECF2A3 /* WidgetHelpers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -769,27 +782,27 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				8D707C3302D924F246A713A9 /* ComusicWatchApp.swift in Sources */,
-				D622A301449B3D06D924DC3D /* ComusicWatchShortcuts.swift in Sources */,
-				EBC0B44C03738E789673C9EF /* WatchAccountStore.swift in Sources */,
-				EBB258D078B27F0B115E6677 /* WatchCompanionClient.swift in Sources */,
-				2F84A75F13BD28D07A91D703 /* WatchDesignComponents.swift in Sources */,
-				92DD560E28FC685B10CF769F /* WatchDiscoverView.swift in Sources */,
-				C1E92621C128C2DD2CD54D5E /* WatchLibraryView.swift in Sources */,
-				6260EE98E9183275C716F9A9 /* WatchLocalPlayer.swift in Sources */,
-				3A9BCB119772BD20B9AF9D52 /* WatchLyricsController.swift in Sources */,
-				838892A1667CE738F62652EA /* WatchLyricsPageView.swift in Sources */,
-				FEEE45A93669325F3A706FEC /* WatchMainView.swift in Sources */,
-				FA193F620FDDD9192B206765 /* WatchMusicCatalogService.swift in Sources */,
-				91F1C9A6436E0098AE360361 /* WatchNowPlayingView.swift in Sources */,
-				5EDBF028EDDB67D78CDD2568 /* WatchOfflineAndAccountsViews.swift in Sources */,
-				20C244908B0004FA6A6FCB2D /* WatchOfflineDownloadHelper.swift in Sources */,
-				7ECFF50545C279C9F91F41AE /* WatchOfflineManager.swift in Sources */,
-				909C425FBD95E51FC1B151FF /* WatchPlaybackCoordinator.swift in Sources */,
-				714A18D3567FA5398A8B5A33 /* WatchPlaybackIntents.swift in Sources */,
-				37794D8A5D0F98E44C9B13A1 /* WatchQueueOutputView.swift in Sources */,
-				ECB13DDC41E9297BF3411CD0 /* WatchRemotePlayer.swift in Sources */,
-				587FD477B881E1B5BF7F5B7A /* WatchSearchView.swift in Sources */,
+				75CC7ED622991C1BF3128F3D /* ComusicWatchApp.swift in Sources */,
+				82A6AD64E0157D0FC6514708 /* ComusicWatchShortcuts.swift in Sources */,
+				40DE3FFAEEBD85500DFC4CF8 /* WatchAccountStore.swift in Sources */,
+				4F676865C2AC155D09E66C6A /* WatchCompanionClient.swift in Sources */,
+				00C02AB724FFC5191AA4C239 /* WatchDesignComponents.swift in Sources */,
+				9AD9FFD350902F08E52BB77E /* WatchDiscoverView.swift in Sources */,
+				4294E1DE58EF6F8D9D1AF0D6 /* WatchLibraryView.swift in Sources */,
+				0BA51EF4D283BC6FA1EF95EE /* WatchLocalPlayer.swift in Sources */,
+				21CF942B0F8D4A1BB73557DA /* WatchLyricsController.swift in Sources */,
+				0F2C6B7F8452A773A1DBBB1D /* WatchLyricsPageView.swift in Sources */,
+				922BDFD5425CFB5E3845567B /* WatchMainView.swift in Sources */,
+				E28A26F4E15EDCE2395F93AB /* WatchMusicCatalogService.swift in Sources */,
+				D90ABC7DD7238B19E6751066 /* WatchNowPlayingView.swift in Sources */,
+				F58FD69E14D7BCF38D58D19D /* WatchOfflineAndAccountsViews.swift in Sources */,
+				47D109CD4184B28EC1C003D4 /* WatchOfflineDownloadHelper.swift in Sources */,
+				B45188218E275D9C6A04B243 /* WatchOfflineManager.swift in Sources */,
+				A1B667DE5CBA1D1D9732ED6D /* WatchPlaybackCoordinator.swift in Sources */,
+				9EF2C153B842B931E257504A /* WatchPlaybackIntents.swift in Sources */,
+				611564EEE920B4619C2E041B /* WatchQueueOutputView.swift in Sources */,
+				1C1F756B5E0B5A582C6EA247 /* WatchRemotePlayer.swift in Sources */,
+				FC6E72F44ED38B69251B77CD /* WatchSearchView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -797,9 +810,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C282434F86D30468036CDE41 /* ComusicIOSWidgetsBundle.swift in Sources */,
-				9237F19D9439024AFD0C91B7 /* ComusicPlaybackLiveActivityWidget.swift in Sources */,
-				C11CF6376A3ACB72CECC9B4C /* IOSPlaybackLiveActivityIntents.swift in Sources */,
+				43DDFF7563E16AD4E89BEBEB /* ComusicIOSWidgetsBundle.swift in Sources */,
+				F9A19C0B6633B59D43FCADB7 /* ComusicPlaybackLiveActivityWidget.swift in Sources */,
+				9202B386217D60384BF010FF /* IOSPlaybackLiveActivityIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -807,8 +820,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				77B41FF1FBE5BBAA01749DE9 /* ComusicIOSApp.swift in Sources */,
-				B63B320E7630607F305AFE03 /* IOSPlaybackLiveActivityIntents.swift in Sources */,
+				69924C5B16AD76F98C7D5440 /* ComusicIOSApp.swift in Sources */,
+				E5D05E8743171F43725AD64D /* IOSPlaybackLiveActivityIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -838,11 +851,56 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		01106448F64C3F39C1BCC041 /* GoCoDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TEST_TARGET_NAME = ComusicIOS;
+			};
+			name = GoCoDebug;
+		};
+		02C56E3718CEDAE321131CD8 /* GoCoRelease */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 21A1BA96484F8A0E5BB2EAC4 /* GoCoIOSWidgets.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) COMUSIC_IOS_WIDGET_EXTENSION";
+				SWIFT_VERSION = 5.0;
+			};
+			name = GoCoRelease;
+		};
+		0980DBE04B69A9EB20369B53 /* GoCoDebug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B1E3BE0B897EA8323B66DAF1 /* GoCoWatchDebug.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				GENERATE_INFOPLIST_FILE = YES;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = GoCoDebug;
+		};
 		0F0344A8349FE80DFAE74F55 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 2794560543530DA07037432A /* Release.xcconfig */;
+			baseConfigurationReference = B484440D43ED9E99072D4671 /* Release.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
 				ENABLE_PREVIEWS = YES;
@@ -871,9 +929,58 @@
 			};
 			name = Debug;
 		};
+		275FC137B3285B465DFF1A9B /* GoCoDebug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 21A1BA96484F8A0E5BB2EAC4 /* GoCoIOSWidgets.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) COMUSIC_IOS_WIDGET_EXTENSION";
+				SWIFT_VERSION = 5.0;
+			};
+			name = GoCoDebug;
+		};
+		297F4DCE4CD8BAEC3BDE0A67 /* GoCoRelease */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B60A94CF3577768D05EEF19F /* GoCoWatchRelease.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				GENERATE_INFOPLIST_FILE = YES;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = GoCoRelease;
+		};
+		2A1B61B8B6F43076ABAC1793 /* GoCoRelease */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_ENTITLEMENTS = "";
+				INFOPLIST_FILE = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(COMUSIC_BUNDLE_IDENTIFIER).coretests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+			};
+			name = GoCoRelease;
+		};
 		2D7AA531619267A19AC1D873 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = C5BE68B43B891B5BB3B96FB1 /* Debug.xcconfig */;
+			baseConfigurationReference = 6DAF1E751FDB29B3AAE32F6D /* Debug.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -935,7 +1042,7 @@
 		};
 		3794B60F786C7A6DF6AC56A6 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 6BE79290B7ACC4EF99413035 /* WatchWidgets.xcconfig */;
+			baseConfigurationReference = F3AB3F0F50750D25CE039863 /* WatchWidgets.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
@@ -954,7 +1061,7 @@
 		};
 		3B74786CC5911F9B49C16E51 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 315556F5E3B1F31A861AF5AC /* WatchRelease.xcconfig */;
+			baseConfigurationReference = B928883F3CD2EF0660210422 /* WatchRelease.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
@@ -967,7 +1074,7 @@
 		};
 		3DBD734B8C8012F6EA8C0324 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 2794560543530DA07037432A /* Release.xcconfig */;
+			baseConfigurationReference = B484440D43ED9E99072D4671 /* Release.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -1022,7 +1129,7 @@
 		};
 		3E9B0464A64E6CB700DE6D31 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 94EBE9BDEA13C9B659796790 /* WatchDebug.xcconfig */;
+			baseConfigurationReference = 28942A03D7AD5A3B6FE7ED67 /* WatchDebug.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
@@ -1033,11 +1140,91 @@
 			};
 			name = Debug;
 		};
+		49BBBA432BC41D4DF9641889 /* GoCoDebug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 69A77B425EBBFD4224AE2669 /* GoCoDebug.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = GoCoDebug;
+		};
+		51E713D309A7236BC41C24C8 /* GoCoRelease */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E53E5A70AF5C5F146E3B416D /* GoCoWatchWidgets.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) COMUSIC_WATCH_WIDGET_EXTENSION";
+				SWIFT_VERSION = 5.0;
+			};
+			name = GoCoRelease;
+		};
 		54B26E27F1BB45BF97206000 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = C5BE68B43B891B5BB3B96FB1 /* Debug.xcconfig */;
+			baseConfigurationReference = 6DAF1E751FDB29B3AAE32F6D /* Debug.xcconfig */;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
 				ENABLE_PREVIEWS = YES;
@@ -1049,9 +1236,53 @@
 			};
 			name = Debug;
 		};
+		5629051AE09C0F272D8E4726 /* GoCoRelease */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3029549248C65E2AC5A75CAF /* GoCoRelease.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				ENABLE_PREVIEWS = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+			};
+			name = GoCoRelease;
+		};
+		572AC738A10C682184D70202 /* GoCoRelease */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TEST_TARGET_NAME = ComusicIOS;
+			};
+			name = GoCoRelease;
+		};
+		5B0AB62C9C96E0E0B31DB550 /* GoCoDebug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 69A77B425EBBFD4224AE2669 /* GoCoDebug.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				ENABLE_PREVIEWS = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+			};
+			name = GoCoDebug;
+		};
 		6D54F150622541E2232B0BEC /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = FCFACEDF4A1810A41BD1D3C1 /* IOSWidgets.xcconfig */;
+			baseConfigurationReference = 3F3999808E7AA4FCDF90E64A /* IOSWidgets.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
@@ -1087,7 +1318,7 @@
 		};
 		767E8E4B1028709E142B7D1E /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = FCFACEDF4A1810A41BD1D3C1 /* IOSWidgets.xcconfig */;
+			baseConfigurationReference = 3F3999808E7AA4FCDF90E64A /* IOSWidgets.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
@@ -1106,7 +1337,7 @@
 		};
 		CA3CF670E0C8B74A097FA3BB /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = AC5C716A468C21D520DD3FD2 /* Tests.xcconfig */;
+			baseConfigurationReference = F50A92B92CED8C3F246E81E5 /* Tests.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1118,9 +1349,45 @@
 			};
 			name = Release;
 		};
+		CDFA5B1A5D4F6993BD444586 /* GoCoDebug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_ENTITLEMENTS = "";
+				INFOPLIST_FILE = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(COMUSIC_BUNDLE_IDENTIFIER).coretests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+			};
+			name = GoCoDebug;
+		};
+		D208F23084417A6A0DCC83D9 /* GoCoDebug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = E53E5A70AF5C5F146E3B416D /* GoCoWatchWidgets.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J63VS8PU4Q;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) COMUSIC_WATCH_WIDGET_EXTENSION";
+				SWIFT_VERSION = 5.0;
+			};
+			name = GoCoDebug;
+		};
 		DC70F35E5CDC3C394F31BD97 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 6BE79290B7ACC4EF99413035 /* WatchWidgets.xcconfig */;
+			baseConfigurationReference = F3AB3F0F50750D25CE039863 /* WatchWidgets.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = J63VS8PU4Q;
@@ -1139,7 +1406,7 @@
 		};
 		E058DB83E3EFFE481B090035 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = AC5C716A468C21D520DD3FD2 /* Tests.xcconfig */;
+			baseConfigurationReference = F50A92B92CED8C3F246E81E5 /* Tests.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1151,6 +1418,61 @@
 			};
 			name = Debug;
 		};
+		F4BA95C46D789AE209DE41ED /* GoCoRelease */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3029549248C65E2AC5A75CAF /* GoCoRelease.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = GoCoRelease;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1158,6 +1480,8 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				2D7AA531619267A19AC1D873 /* Debug */,
+				49BBBA432BC41D4DF9641889 /* GoCoDebug */,
+				F4BA95C46D789AE209DE41ED /* GoCoRelease */,
 				3DBD734B8C8012F6EA8C0324 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1167,6 +1491,8 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DC70F35E5CDC3C394F31BD97 /* Debug */,
+				D208F23084417A6A0DCC83D9 /* GoCoDebug */,
+				51E713D309A7236BC41C24C8 /* GoCoRelease */,
 				3794B60F786C7A6DF6AC56A6 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1176,6 +1502,8 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				3E9B0464A64E6CB700DE6D31 /* Debug */,
+				0980DBE04B69A9EB20369B53 /* GoCoDebug */,
+				297F4DCE4CD8BAEC3BDE0A67 /* GoCoRelease */,
 				3B74786CC5911F9B49C16E51 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1185,6 +1513,8 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1DFDA554B92E6A79568006D4 /* Debug */,
+				CDFA5B1A5D4F6993BD444586 /* GoCoDebug */,
+				2A1B61B8B6F43076ABAC1793 /* GoCoRelease */,
 				75F1055D9E577D6E24003952 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1194,6 +1524,8 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				54B26E27F1BB45BF97206000 /* Debug */,
+				5B0AB62C9C96E0E0B31DB550 /* GoCoDebug */,
+				5629051AE09C0F272D8E4726 /* GoCoRelease */,
 				0F0344A8349FE80DFAE74F55 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1203,6 +1535,8 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				767E8E4B1028709E142B7D1E /* Debug */,
+				275FC137B3285B465DFF1A9B /* GoCoDebug */,
+				02C56E3718CEDAE321131CD8 /* GoCoRelease */,
 				6D54F150622541E2232B0BEC /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -1212,6 +1546,8 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				E058DB83E3EFFE481B090035 /* Debug */,
+				01106448F64C3F39C1BCC041 /* GoCoDebug */,
+				572AC738A10C682184D70202 /* GoCoRelease */,
 				CA3CF670E0C8B74A097FA3BB /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;

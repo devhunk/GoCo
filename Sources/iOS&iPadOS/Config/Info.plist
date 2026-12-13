@@ -46,6 +46,14 @@
     <string>$(COMUSIC_APP_GROUP)</string>
     <key>ComusicCloudContainerIdentifier</key>
     <string>$(COMUSIC_ICLOUD_CONTAINER)</string>
+    <key>ComusicCloudSyncEnabled</key>
+    <string>$(COMUSIC_CLOUD_SYNC_ENABLED)</string>
+    <key>ComusicWatchURLScheme</key>
+    <string>$(COMUSIC_WATCH_URL_SCHEME)</string>
+    <key>ComusicWatchWidgetKindPrefix</key>
+    <string>$(COMUSIC_WATCH_WIDGET_KIND_PREFIX)</string>
+    <key>ComusicWatchBackgroundSessionIdentifier</key>
+    <string>$(COMUSIC_WATCH_BACKGROUND_SESSION_ID)</string>
     <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
          CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected
          into a generated copy of this plist by `make configure-carplay`, because the

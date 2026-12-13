@@ -1,0 +1,5 @@
+// GoCoWatchRelease.xcconfig — the GoCo watch app in Release.
+#include "WatchRelease.xcconfig"
+#include "../../../Config/GoCoIdentity.xcconfig"
+
+CODE_SIGN_ENTITLEMENTS = $(SRCROOT)/../Sources/WatchOS/Config/GoCoWatch.entitlements

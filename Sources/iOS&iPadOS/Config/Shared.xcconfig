@@ -6,7 +6,10 @@
 // ==========================================
 // Project Identity
 // ==========================================
-#include "../../../Config/AppIdentity.xcconfig"
+// The identity file is included BEFORE this file by every configuration
+// wrapper (Debug, Release, Watch, widgets, and their GoCo counterparts).
+// xcconfig expands $(…) while parsing, so defining the identity first is what
+// makes the derived settings below pick up the selected product.
 COMUSIC_IOS_CONFIG_DIR = $(SRCROOT)/../Sources/iOS&iPadOS/Config
 PRODUCT_NAME = ComusicIOS
 PRODUCT_BUNDLE_IDENTIFIER = $(COMUSIC_BUNDLE_IDENTIFIER)
@@ -19,13 +22,19 @@ CURRENT_PROJECT_VERSION = 1
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
 
+// Product identity at runtime. Every value is expanded from
+// Config/AppIdentity.xcconfig (or its GoCo counterpart) into the Info.plist,
+// so sources never spell an identifier by hand.
+COMUSIC_CLOUD_SYNC_ENABLED_PLIST = $(COMUSIC_CLOUD_SYNC_ENABLED)
+
 // ==========================================
 // Platform Configuration
 // ==========================================
 IPHONEOS_DEPLOYMENT_TARGET = 16.0
+ASSETCATALOG_COMPILER_APPICON_NAME = $(COMUSIC_APPICON_NAME)
 
 // (1 == iPhone, 2 == iPad)
-TARGETED_DEVICE_FAMILY = 1,2 
+TARGETED_DEVICE_FAMILY = 1,2
 
 // ==========================================
 // Info PLIST

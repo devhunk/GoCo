@@ -1,4 +1,9 @@
 // Shared product identity. Do not put signing credentials in this file.
+//
+// Every identifier that tells one installation apart from another lives here.
+// A second product (GoCo) selects a different identity file via its own
+// configuration wrappers (Config/GoCoIdentity.xcconfig), so no identifier is
+// spelled by hand in sources, Info.plists, or entitlements.
 COMUSIC_APP_NAME = Comusic
 COMUSIC_BUNDLE_IDENTIFIER = com.iodevo.comusic
 COMUSIC_DEVELOPMENT_BUNDLE_IDENTIFIER = $(COMUSIC_BUNDLE_IDENTIFIER).dev
@@ -8,3 +13,15 @@ COMUSIC_ICLOUD_KVS_ID = com.iodevo.comusic
 COMUSIC_KEYCHAIN_GROUP = com.iodevo.comusic
 COMUSIC_REPOSITORY =
 COMUSIC_DEVELOPER_NAME = iodevo
+
+// The on-disk namespace (Application Support folder, caches, keychain service)
+// is derived at runtime from the bundle identifier by ComusicIdentity, so a
+// development build keeps its own files without a second build variable.
+// Read by CloudSyncEngine: NO keeps iCloud Keychain / CloudKit / KVS out of
+// the process entirely.
+COMUSIC_CLOUD_SYNC_ENABLED = YES
+COMUSIC_WATCH_URL_SCHEME = comusicwatch
+COMUSIC_WATCH_WIDGET_KIND_PREFIX = com.iodevo.comusic.watch
+COMUSIC_WATCH_BACKGROUND_SESSION_ID = com.iodevo.comusic.watch.offline.downloads
+COMUSIC_APPICON_NAME = AppIcon
+COMUSIC_BG_REFRESH_TASK_ID = com.iodevo.comusic.refresh.v1

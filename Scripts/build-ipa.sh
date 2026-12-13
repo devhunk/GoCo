@@ -8,9 +8,12 @@ ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT"
 
 CONF="${1:-Release}"
+SCHEME="${COMUSIC_SCHEME:-ComusicIOS}"
 case "$CONF" in
   release|Release) CONF="Release" ;;
   debug|Debug) CONF="Debug" ;;
+  goco|GoCo|goco-release|GoCoRelease) CONF="GoCoRelease"; SCHEME="GoCo" ;;
+  goco-debug|GoCoDebug) CONF="GoCoDebug"; SCHEME="GoCo" ;;
 esac
 
 XCCONFIG="$ROOT/Sources/iOS&iPadOS/Config/Shared.xcconfig"
@@ -41,7 +44,7 @@ mkdir -p "$(dirname "$ARCHIVE_PATH")" "$DERIVED_DATA_PATH"
 XCODEBUILD_CMD=(
   xcodebuild
   -workspace "$ROOT/ios/ComusicIOS.xcworkspace"
-  -scheme ComusicIOS
+  -scheme "$SCHEME"
   -configuration "$CONF"
   -destination 'generic/platform=iOS'
   -archivePath "$ARCHIVE_PATH"

@@ -9,7 +9,7 @@
 # XcodeGen; it is only needed after editing project.yml, never for CarPlay.
 
 .DEFAULT_GOAL := help
-.PHONY: help configure configure-carplay project build test test-streaming app ipa ios-test ios-uitest clean
+.PHONY: help configure configure-carplay project build test test-streaming app ipa goco goco-debug verify-identity ios-test ios-uitest clean
 
 help: ## Show this help
 	@echo "Comusic make targets:"
@@ -40,6 +40,12 @@ app: ## Build and bundle the macOS .app (Scripts/build-app.sh)
 ipa: ## Build and package the unsigned iOS .ipa (Scripts/build-ipa.sh)
 	@Scripts/build-ipa.sh $(CONFIG)
 
+goco: ## Build and package the unsigned GoCo .ipa
+	@Scripts/build-ipa.sh GoCoRelease
+
+goco-debug: ## Build and package the unsigned GoCo .ipa (Debug)
+	@Scripts/build-ipa.sh GoCoDebug
+
 IOS_DESTINATION ?= platform=iOS Simulator,name=iPhone 17 Pro
 # Optional: point xcodebuild at a specific DerivedData (CI reuses the cached
 # SourcePackages from build/DerivedData).
@@ -56,6 +62,9 @@ ios-uitest: ## Run the iOS UI tests on a simulator
 		-workspace ios/ComusicIOS.xcworkspace \
 		-scheme ComusicIOS \
 		-destination '$(IOS_DESTINATION)'
+
+verify-identity: ## Verify a built product's identifiers (APP=<path> EXPECT=goco|comusic)
+	@Scripts/verify-product-identity.sh "$(APP)" $(if $(EXPECT),--expect $(EXPECT),)
 
 clean: ## Remove build artifacts and generated CarPlay overlays
 	@swift package clean || true

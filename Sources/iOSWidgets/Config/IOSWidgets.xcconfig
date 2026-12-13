@@ -1,3 +1,4 @@
+#include "../../../Config/AppIdentity.xcconfig"
 #include "../../iOS&iPadOS/Config/Shared.xcconfig"
 
 PRODUCT_NAME = ComusicIOSWidgets

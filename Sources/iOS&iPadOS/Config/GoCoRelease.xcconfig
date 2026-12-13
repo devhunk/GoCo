@@ -1,0 +1,5 @@
+// GoCoRelease.xcconfig — the GoCo iOS app in Release.
+#include "Release.xcconfig"
+#include "../../../Config/GoCoIdentity.xcconfig"
+
+COMUSIC_ENTITLEMENTS_FILE = $(COMUSIC_IOS_CONFIG_DIR)/GoCoIOS.entitlements

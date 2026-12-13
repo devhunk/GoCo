@@ -11,5 +11,5 @@ WATCHOS_DEPLOYMENT_TARGET = 10.0
 INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad =
 TARGETED_DEVICE_FAMILY = 4
-ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+ASSETCATALOG_COMPILER_APPICON_NAME = $(COMUSIC_APPICON_NAME)
 ENABLE_DEBUG_DYLIB[sdk=watchos*] = NO
