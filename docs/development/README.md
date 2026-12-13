@@ -5,6 +5,7 @@
 - [Comusic 迁移及命名对照](comusic-migration.md)
 - [工程目录说明](directory-guide.md)
 - [迁移验证与部署结果](validation.md)
+- [GoCo M2 验证记录](goco-m2-validation.md)
 - [iOS / iPadOS 开发](../../ios/README.md)
 - [兼容性](ios-ipados-compatibility.md)
 - [UI 布局规范](ui-layout-standard.md)
