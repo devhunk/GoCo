@@ -260,13 +260,20 @@ struct WatchTrackRowView: View {
     var isOffline: Bool = false
     var downloadProgress: Double? = nil
 
+    /// An imported file has no platform. `Track.provider` still falls back to
+    /// NetEase for such tracks, so name it "本地文件" rather than labelling
+    /// the user's own audio with a music service.
+    private var providerLabel: String {
+        track.platformSong == nil ? "本地文件" : track.provider.name
+    }
+
     private var subtitle: String {
         var parts: [String] = []
         if !track.artistNames.isEmpty {
             parts.append(track.artistNames)
         }
         if showsProvider {
-            parts.append(track.provider.name)
+            parts.append(providerLabel)
         }
         return parts.joined(separator: " · ")
     }
@@ -274,7 +281,7 @@ struct WatchTrackRowView: View {
     private var accessibilityDescription: String {
         var parts = [track.name]
         if !track.artistNames.isEmpty { parts.append(track.artistNames) }
-        if showsProvider { parts.append(track.provider.name) }
+        if showsProvider { parts.append(providerLabel) }
         if isCurrent { parts.append("正在播放") }
         if isOffline { parts.append("已离线缓存") }
         else if let downloadProgress {

@@ -18,7 +18,10 @@ import WatchKit
 @MainActor
 public final class WatchOfflineManager: NSObject, ObservableObject {
     public static let shared = WatchOfflineManager()
-    public static let backgroundSessionIdentifier = "com.iodevo.comusic.watch.offline.downloads"
+    /// Must match the identifier the system hands back in
+    /// `WKURLSessionRefreshBackgroundTask.sessionIdentifier`; the product
+    /// supplies it through the watch Info.plist.
+    public static var backgroundSessionIdentifier: String { ComusicIdentity.watchBackgroundSessionIdentifier }
 
     private static let configDefaultsKey = "comusic.watch.offlineConfig.v1"
     private static let pendingDownloadsFilename = "pending-downloads.json"
@@ -171,9 +174,11 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             from: fileURL,
             track: manifest.track,
             provider: manifest.provider,
+            sourceName: manifest.sourceName,
             quality: manifest.quality,
             format: manifest.format,
             duration: manifest.duration,
+            assetHash: manifest.assetHash,
             lyrics: manifest.lyrics,
             playlistID: manifest.playlistID,
             isPinned: manifest.isPinned,
@@ -181,6 +186,28 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             storageLimit: config.storageLimit
         )
         await refreshState()
+    }
+
+    /// What the watch currently holds and how much room is left, for the
+    /// iPhone's capacity pre-check and "已在手表" display.
+    public func inventorySummary() async -> WatchOfflineInventorySummary? {
+        guard let items = try? await store.allItems() else { return nil }
+        // Every playable item is listed, even one stored without a hash: the
+        // iPhone reads absence as "not on the watch", so it must not omit a
+        // file the user can play. `""` stands for "stored, version unknown".
+        let hashes = Dictionary(uniqueKeysWithValues: items.map { item in
+            (item.id, item.assetHash ?? "")
+        })
+        let used = items.reduce(Int64(0)) { $0 + $1.byteCount }
+        // `volumeAvailableCapacityForImportantUsage` is not available on
+        // watchOS; report the plain free size instead.
+        let values = try? URL(fileURLWithPath: NSHomeDirectory())
+            .resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return WatchOfflineInventorySummary(
+            storedHashes: hashes,
+            usedBytes: used,
+            availableBytes: values?.volumeAvailableCapacity.map(Int64.init)
+        )
     }
 
     // MARK: - Path 3: Qishui Decrypted Offline Save (APFS CoW before discardWatchPreparation)
@@ -220,16 +247,29 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         savePendingDownloads()
         try? await store.removeTrack(trackID: trackID)
         await refreshState()
+        reportInventory()
     }
 
     public func removePlaylist(playlistID: Int) async {
         try? await store.removePlaylist(playlistID: playlistID)
         await refreshState()
+        reportInventory()
     }
 
     public func clearUnpinnedCache() async {
         _ = try? await store.clearUnpinned()
         await refreshState()
+        reportInventory()
+    }
+
+    /// Deletions and the storage-limit check can remove files without the
+    /// iPhone seeing a receipt; a fresh inventory is what lets it drop a stale
+    /// "已在手表" and offer the track for transfer again.
+    private func reportInventory() {
+        Task { [weak self] in
+            guard let summary = await self?.inventorySummary() else { return }
+            WatchCompanionClient.shared.sendOfflineInventory(summary)
+        }
     }
 
     public func updateStorageLimit(_ limit: WatchStorageLimit) async {
@@ -247,8 +287,11 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     }
 
     public func enforceStorageQuota() async {
-        _ = try? await store.enforceQuota(limit: config.storageLimit)
+        let evicted = (try? await store.enforceQuota(limit: config.storageLimit)) ?? []
         await refreshState()
+        // Eviction is a real deletion: the iPhone must stop claiming those
+        // tracks are still on the watch.
+        if !evicted.isEmpty { reportInventory() }
     }
 
     // MARK: - Private Persistence
@@ -347,6 +390,7 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
                 storageLimit: self.config.storageLimit
             )
             await self.refreshState()
+            self.reportInventory()
         }
     }
 

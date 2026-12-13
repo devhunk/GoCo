@@ -42,17 +42,22 @@ public final class WatchAccountStore: ObservableObject {
             hasActivated = true
             loadPersistedBundle()
             WatchCompanionClient.shared.activate()
-            CloudSyncEngine.shared.onRemoteChange = { [weak self] in
-                Task { await self?.syncFromCloud() }
+            if CloudSyncEngine.shared.isEnabled {
+                CloudSyncEngine.shared.onRemoteChange = { [weak self] in
+                    Task { await self?.syncFromCloud() }
+                }
             }
         }
-        Task {
-            await syncFromCloud()
+        if CloudSyncEngine.shared.isEnabled {
+            Task {
+                await syncFromCloud()
+            }
         }
     }
 
     @discardableResult
     public func syncFromCloud() async -> Bool {
+        guard CloudSyncEngine.shared.isEnabled else { return false }
         guard !isSyncing else { return false }
         isSyncing = true
         defer { isSyncing = false }

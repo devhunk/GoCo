@@ -14,6 +14,8 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private static let configContextKey = "watch_config_envelope"
     nonisolated private static let legacyEnvelopeKey = "watch_envelope_data"
     nonisolated private static let allEnvelopeKeys = [accountsContextKey, configContextKey, legacyEnvelopeKey]
+    /// The iPhone reads this same key from queued `userInfo` deliveries.
+    nonisolated private static let envelopeUserInfoKey = "watch_envelope_data"
     private static let activationTimeoutSeconds: TimeInterval = 6
 
     public enum CompanionError: LocalizedError, Equatable {
@@ -208,6 +210,12 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         isActivated = true
         isReachable = session.isReachable
 
+        // A fresh launch tells the iPhone what is already on the watch, so
+        // "已在手表" is right even if a receipt was missed while disconnected.
+        if let inventory = await WatchOfflineManager.shared.inventorySummary() {
+            sendOfflineInventory(inventory)
+        }
+
         if session.isReachable {
             do {
                 let reply = try await sendEnvelope(.syncRequest)
@@ -326,9 +334,85 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             }
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
 
-        case .remoteCommand, .offlineManifest, .customUnblockRequest, .customUnblockResponse, .syncRequest, .ack:
+        case .remoteCommand, .offlineManifest, .customUnblockRequest, .customUnblockResponse,
+             .syncRequest, .ack, .offlineReceipt, .offlineInventory:
             return (nil, false)
         }
+    }
+
+    /// Send the watch's own view of stored files back to the iPhone so it can
+    /// show "已在手表" without asking again, and drop entries deleted here.
+    public func sendOfflineInventory(_ summary: WatchOfflineInventorySummary) {
+        guard let data = try? WatchWireEnvelope.offlineInventory(summary).encoded() else { return }
+        sendReliably(data)
+    }
+
+    /// Send one receipt after a file is stored (or failed) on the watch.
+    public func sendOfflineReceipt(_ receipt: WatchOfflineReceipt) {
+        guard let data = try? WatchWireEnvelope.offlineReceipt(receipt).encoded() else { return }
+        sendReliably(data)
+    }
+
+    /// Deliver one envelope without losing it to a stale reachability flag.
+    ///
+    /// A live `sendMessageData` is fast, but it can fail at any moment; when
+    /// it does, the same payload is also handed to the system's queued
+    /// `transferUserInfo`, which survives app exits and retries on its own.
+    /// `applicationContext` is the last resort, as it keeps the latest
+    /// payload until the counterpart app next launches.
+    private func sendReliably(_ data: Data) {
+        let session = WCSession.default
+        guard session.activationState == .activated else {
+            queueEnvelope(data, session: session)
+            return
+        }
+        guard session.isReachable else {
+            queueEnvelope(data, session: session)
+            return
+        }
+        session.sendMessageData(data, replyHandler: nil) { [weak self] _ in
+            Task { @MainActor in
+                self?.queueEnvelope(data, session: WCSession.default)
+            }
+        }
+    }
+
+    /// `transferUserInfo` queue survives app exits and retries on its own.
+    /// The context is only replaced by a newer inventory: it keeps exactly
+    /// one payload, so a receipt pushed there could erase it.
+    private func queueEnvelope(_ data: Data, session: WCSession) {
+        session.transferUserInfo([Self.envelopeUserInfoKey: data])
+        if case .offlineInventory? = try? WatchWireEnvelope.decode(data) {
+            try? session.updateApplicationContext([Self.envelopeUserInfoKey: data])
+        }
+    }
+
+    /// The iPhone can still read the manifest's raw JSON bytes even when a
+    /// newer field keeps this build from decoding it; that is enough to name
+    /// the track on the failure receipt.
+    private nonisolated static func trackID(fromRawMetadata metadata: [String: Any]?) -> Int? {
+        guard let data = metadata?[WatchOfflineTransferManifest.metadataKey] as? Data,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = (object["track"] as? [String: Any])?["id"] as? Int else { return nil }
+        return id
+    }
+
+    /// A failed import must still answer the iPhone: a receipt carrying the
+    /// track and its version is what clears that row's pending state.
+    private func sendFailureReceipt(
+        trackID: Int,
+        sourceName: String = LocalTrackSource.sourceName,
+        assetHash: String? = nil,
+        reason: String
+    ) {
+        sendOfflineReceipt(WatchOfflineReceipt(
+            trackID: trackID,
+            sourceName: sourceName,
+            assetHash: assetHash,
+            status: .failed,
+            byteCount: 0,
+            failureReason: reason
+        ))
     }
 
     private func applyRemoteState(_ state: WatchRemotePlaybackState) {
@@ -354,8 +438,9 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         return processPayloads(payloads)
     }
 
-    /// Synchronously copies a received `WCSessionFile` out of WatchConnectivity's ephemeral
+    /// Synchronously moves a received `WCSessionFile` out of WatchConnectivity's ephemeral
     /// inbox before `session(_:didReceive:)` returns and the system deletes the original file.
+    /// Falls back to a copy when the inbox file cannot be renamed (different volume).
     private nonisolated static func stageReceivedFile(_ file: WCSessionFile) -> URL? {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("comusic-watch-inbox", isDirectory: true)
@@ -363,7 +448,11 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let ext = file.fileURL.pathExtension.isEmpty ? "m4a" : file.fileURL.pathExtension
             let staged = dir.appendingPathComponent("inbox-\(UUID().uuidString).\(ext)")
-            try FileManager.default.copyItem(at: file.fileURL, to: staged)
+            do {
+                try FileManager.default.moveItem(at: file.fileURL, to: staged)
+            } catch {
+                try FileManager.default.copyItem(at: file.fileURL, to: staged)
+            }
             return staged
         } catch {
             return nil
@@ -439,11 +528,41 @@ extension WatchCompanionClient: WCSessionDelegate {
     nonisolated public func session(_ session: WCSession, didReceive file: WCSessionFile) {
         guard let manifest = WatchOfflineTransferManifest.fromTransferMetadata(file.metadata),
               let stagedURL = Self.stageReceivedFile(file) else {
+            // Never leave the iPhone waiting: say which track could not even
+            // be read, using the manifest's raw bytes when decoding failed.
+            if let trackID = Self.trackID(fromRawMetadata: file.metadata) {
+                Task { @MainActor in
+                    // The source is unknown here; say so instead of claiming
+                    // the file was a local import.
+                    sendFailureReceipt(
+                        trackID: trackID,
+                        sourceName: "unknown",
+                        reason: String(localized: "手表无法读取传输文件"))
+                }
+            }
             return
         }
         Task { @MainActor in
             defer { try? FileManager.default.removeItem(at: stagedURL) }
-            try? await WatchOfflineManager.shared.importTransferredFile(at: stagedURL, manifest: manifest)
+            do {
+                try await WatchOfflineManager.shared.importTransferredFile(at: stagedURL, manifest: manifest)
+                // The receipt names the version actually stored.
+                sendOfflineReceipt(WatchOfflineReceipt(
+                    manifest: manifest, status: .stored, byteCount: manifest.byteCount))
+            } catch {
+                // E.g. a delete was requested while this track played: the
+                // user's deletion stands, but it is not an error to show.
+                if case OfflineAudioError.retained = error {
+                    sendFailureReceipt(trackID: manifest.track.id, assetHash: manifest.assetHash,
+                                       reason: String(localized: "该曲目正在手表上播放并被删除，本次传输未保存"))
+                } else {
+                    sendFailureReceipt(trackID: manifest.track.id, assetHash: manifest.assetHash,
+                                       reason: error.localizedDescription)
+                }
+            }
+            if let inventory = await WatchOfflineManager.shared.inventorySummary() {
+                sendOfflineInventory(inventory)
+            }
         }
     }
 }

@@ -213,7 +213,7 @@ struct WatchPlaybackLogicTests {
                     title: "每日推荐",
                     subtitle: "全平台聚合精选",
                     systemImage: "sparkles",
-                    deepLink: URL(string: "comusicwatch://daily")!
+                    deepLink: WatchDeepLinks.url("daily")
                 )
             ],
             offlineTrackCount: 12

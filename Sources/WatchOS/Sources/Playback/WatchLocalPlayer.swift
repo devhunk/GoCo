@@ -93,6 +93,7 @@ protocol WatchSystemRemoteCommandDelegate: AnyObject {
 
 enum WatchLocalPlaybackError: LocalizedError {
     case offlineUnavailable
+    case localFileNotOnWatch
     case cellularStreamingDisabled
     case unplayable(String?)
 
@@ -100,6 +101,8 @@ enum WatchLocalPlaybackError: LocalizedError {
         switch self {
         case .offlineUnavailable:
             return "当前离线且未缓存此歌曲"
+        case .localFileNotOnWatch:
+            return "这首歌还没有传到手表，请先在 iPhone 传表"
         case .cellularStreamingDisabled:
             return "已关闭蜂窝网络播放"
         case .unplayable(let reason):
@@ -499,8 +502,14 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 isOffline: true,
                 quality: AudioQuality(rawValue: offlineLease.descriptor.identity.quality),
                 bitrate: nil,
-                sourceName: "离线缓存"
+                sourceName: track.platformSong == nil ? "本地文件" : "离线缓存"
             )
+        }
+
+        // An imported file has no platform behind it: without its stored copy
+        // there is nothing to stream, and no network request would help.
+        if track.platformSong == nil {
+            throw WatchLocalPlaybackError.localFileNotOnWatch
         }
 
         let policy = qualityPolicyProvider()

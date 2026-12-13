@@ -201,7 +201,7 @@ struct WatchSyncAndOfflineTests {
                     title: "每日推荐",
                     subtitle: "5 平台聚合",
                     systemImage: "sparkles",
-                    deepLink: URL(string: "comusicwatch://daily")!
+                    deepLink: WatchDeepLinks.url("daily")
                 ),
             ],
             offlineTrackCount: 12,
@@ -392,5 +392,40 @@ struct WatchSyncAndOfflineTests {
         #expect(try await engine.pullPlaybackCheckpoint() == nil)
         #expect(try await engine.pullPinList() == nil)
         #expect(try await engine.pullOfflineSyncConfig() == nil)
+    }
+
+    @Test("A product with cloud sync off never touches iCloud Keychain, CloudKit, or KVS")
+    @MainActor
+    func disabledCloudSyncIsInert() async throws {
+        let engine = CloudSyncEngine(
+            containerIdentifier: "iCloud.com.iodevo.goco.test",
+            cloudKitEnabled: true,
+            useKVS: true,
+            keychainService: "com.iodevo.goco.test.\(UUID().uuidString)",
+            isEnabled: false
+        )
+        #expect(!engine.isEnabled)
+        let available = await engine.checkAvailability()
+        #expect(!available)
+        #expect(!engine.isCloudAvailable)
+        // Every entry point is a no-op: pulls return nil, pushes do not throw.
+        #expect(try await engine.pullAccounts() == nil)
+        #expect(try await engine.pullPlaybackCheckpoint() == nil)
+        #expect(try await engine.pullPinList() == nil)
+        #expect(try await engine.pullOfflineSyncConfig() == nil)
+        let checkpoint = WatchPlaybackCheckpoint(
+            currentTrack: makeTrack(id: 1, name: "Fixture"),
+            queue: [makeTrack(id: 1, name: "Fixture")],
+            currentIndex: 0,
+            progress: 0,
+            repeatMode: .all,
+            isShuffled: false,
+            sourceDeviceName: "Test",
+            updatedAt: Date()
+        )
+        try await engine.pushPlaybackCheckpoint(checkpoint)
+        try await engine.clearSyncedAccounts()
+        let notificationHandled = await engine.handleRemoteNotification([:])
+        #expect(!notificationHandled)
     }
 }

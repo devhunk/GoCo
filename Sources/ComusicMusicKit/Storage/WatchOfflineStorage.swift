@@ -6,10 +6,20 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
     public var id: Int { track.id }
     public let track: Track
     public let provider: MusicProvider
+    /// The source the file came from: a provider's name, `custom`, or `local`
+    /// for a file imported on the iPhone. Defaults to the provider for items
+    /// stored before this field existed.
+    public let sourceName: String
     public let quality: String
     public let format: OfflineAudioFormat
     public let byteCount: Int64
     public let duration: TimeInterval
+    /// Content identity of the file as sent; receipts match on this.
+    public let assetHash: String?
+    /// File name under `audio/`. A re-import while an old version is still leased
+    /// keeps both files, so the leased one needs its own name to be found again.
+    /// Decoding without it derives the name from `format`, older items' shape.
+    public let fileName: String
     public var playlistIDs: Set<Int>
     public var isPinned: Bool
     public var lastPlayedAt: Date?
@@ -19,20 +29,27 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
     public init(
         track: Track,
         provider: MusicProvider? = nil,
+        sourceName: String? = nil,
         quality: String,
         format: OfflineAudioFormat,
         byteCount: Int64,
         duration: TimeInterval,
+        assetHash: String? = nil,
         playlistIDs: Set<Int> = [],
         isPinned: Bool = true,
         lastPlayedAt: Date? = nil,
         addedAt: Date = Date(),
-        hasLyrics: Bool = false
+        hasLyrics: Bool = false,
+        fileName: String? = nil
     ) {
+        let resolvedProvider = provider ?? track.provider
         self.track = track
-        self.provider = provider ?? track.provider
+        self.provider = resolvedProvider
+        self.sourceName = sourceName ?? resolvedProvider.rawValue
         self.quality = quality
+        self.assetHash = assetHash
         self.format = format
+        self.fileName = fileName ?? "\(track.id).\(format.rawValue)"
         self.byteCount = byteCount
         self.duration = duration
         self.playlistIDs = playlistIDs
@@ -42,11 +59,34 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
         self.hasLyrics = hasLyrics
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case track, provider, sourceName, quality, format, byteCount, duration, assetHash
+        case playlistIDs, isPinned, lastPlayedAt, addedAt, hasLyrics, fileName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        track = try c.decode(Track.self, forKey: .track)
+        provider = try c.decode(MusicProvider.self, forKey: .provider)
+        sourceName = (try? c.decode(String.self, forKey: .sourceName)) ?? provider.rawValue
+        quality = try c.decode(String.self, forKey: .quality)
+        format = try c.decode(OfflineAudioFormat.self, forKey: .format)
+        fileName = (try? c.decode(String.self, forKey: .fileName)) ?? "\(track.id).\(format.rawValue)"
+        byteCount = try c.decode(Int64.self, forKey: .byteCount)
+        duration = try c.decode(TimeInterval.self, forKey: .duration)
+        assetHash = try? c.decode(String.self, forKey: .assetHash)
+        playlistIDs = (try? c.decode(Set<Int>.self, forKey: .playlistIDs)) ?? []
+        isPinned = (try? c.decode(Bool.self, forKey: .isPinned)) ?? true
+        lastPlayedAt = try? c.decode(Date.self, forKey: .lastPlayedAt)
+        addedAt = (try? c.decode(Date.self, forKey: .addedAt)) ?? Date()
+        hasLyrics = (try? c.decode(Bool.self, forKey: .hasLyrics)) ?? false
+    }
+
     public func makeDescriptor() -> OfflineAudioDescriptor {
         let identity = OfflineAudioIdentity(
-            accountScope: "watch:\(provider.rawValue)",
+            accountScope: "watch:\(sourceName)",
             trackID: track.id,
-            source: provider.rawValue,
+            source: sourceName,
             quality: quality,
             format: format,
             contentMD5: ""
@@ -74,7 +114,16 @@ public actor WatchOfflineStore {
 
     private var database: WatchOfflineDatabase?
     private var activeLeases: [UUID: Int] = [:]
+    /// User deletions requested while the track was playing: the record and
+    /// files go when the last lease ends.
     private var pendingDeletion: Set<Int> = []
+    /// File names a lease still reads after a newer import replaced the record.
+    /// They are unlinked when the last lease on the track is released, so
+    /// repeated re-sends during one playback session never leak old bytes.
+    private var previousFiles: [Int: Set<String>] = [:]
+    /// The version the record published before its latest re-import, so a
+    /// replaced file is still reported as stored while its lease lasts.
+    private var replacedAssetHashes: [Int: String?] = [:]
 
     public init(
         directory: URL = ComusicPaths.applicationSupport.appendingPathComponent("WatchOffline", isDirectory: true),
@@ -100,11 +149,15 @@ public actor WatchOfflineStore {
 
     // MARK: - Queries
 
+    /// One a newer import replaced while it was playing stays listed: its
+    /// record is still the published version until the lease ends. A track
+    /// the user deleted mid-playback is withheld until the lease ends.
     public func allItems() throws -> [WatchOfflineItem] {
-        let db = try preparedDatabase()
-        return try db.allItems().filter { !pendingDeletion.contains($0.id) }
+        try preparedDatabase().allItems().filter { !pendingDeletion.contains($0.id) }
     }
 
+    /// A track whose user deletion still awaits its lease's release reads as
+    /// gone; a replaced one still reads as present.
     public func item(trackID: Int) throws -> WatchOfflineItem? {
         guard !pendingDeletion.contains(trackID) else { return nil }
         return try preparedDatabase().item(trackID: trackID)
@@ -115,7 +168,7 @@ public actor WatchOfflineStore {
     }
 
     public func audioFileURL(for item: WatchOfflineItem) -> URL {
-        audioURL(trackID: item.id, format: item.format)
+        audioDirectory.appendingPathComponent(item.fileName)
     }
 
     public func lyrics(for trackID: Int) -> LyricResponse? {
@@ -136,9 +189,11 @@ public actor WatchOfflineStore {
         from sourceURL: URL,
         track: Track,
         provider: MusicProvider? = nil,
+        sourceName: String? = nil,
         quality: String,
         format: OfflineAudioFormat,
         duration: TimeInterval,
+        assetHash: String? = nil,
         lyrics: LyricResponse? = nil,
         playlistID: Int? = nil,
         isPinned: Bool = true,
@@ -164,11 +219,12 @@ public actor WatchOfflineStore {
         }
 
         let resolvedProvider = provider ?? track.provider
+        let resolvedSource = sourceName ?? resolvedProvider.rawValue
         let resolvedDuration = duration > 0 ? duration : max(track.duration, 1)
         let identity = OfflineAudioIdentity(
-            accountScope: "watch:\(resolvedProvider.rawValue)",
+            accountScope: "watch:\(resolvedSource)",
             trackID: track.id,
-            source: resolvedProvider.rawValue,
+            source: resolvedSource,
             quality: quality.isEmpty ? AudioQuality.standard.rawValue : quality,
             format: format,
             contentMD5: ""
@@ -192,16 +248,13 @@ public actor WatchOfflineStore {
 
         try await validateAudio(staging, descriptor)
 
-        let destination = audioURL(trackID: track.id, format: format)
-        if let existing = try db.item(trackID: track.id), existing.format != format {
-            let oldURL = audioURL(trackID: existing.id, format: existing.format)
-            if FileManager.default.fileExists(atPath: oldURL.path) {
-                try? FileManager.default.removeItem(at: oldURL)
-            }
-        }
-        if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
-        }
+        let previous = try db.item(trackID: track.id)
+        let leased = activeLeases.values.contains(track.id)
+        // Every version gets its own name so a re-sent file can be stored while
+        // a player still reads the previous one through its lease; the previous
+        // name is remembered in the record and cleaned up below or on release.
+        let fileName = "\(track.id)-\(UUID().uuidString).\(format.rawValue)"
+        let destination = audioDirectory.appendingPathComponent(fileName)
         try FileManager.default.moveItem(at: staging, to: destination)
         try protect(destination)
 
@@ -217,19 +270,45 @@ public actor WatchOfflineStore {
             hasLyrics = true
         }
 
-        pendingDeletion.remove(track.id)
+        if pendingDeletion.contains(track.id) {
+            // The user deleted this track while it was playing, and a re-sent
+            // copy has arrived. Their deletion wins: drop the new bytes and
+            // leave the record for the lease's release to finish off.
+            try? FileManager.default.removeItem(at: destination)
+            throw OfflineAudioError.retained
+        }
+        if leased, let previous {
+            // The player still reads the old file; keep its name on the
+            // release list. Every intermediate version of a repeated re-send
+            // joins the same list, so nothing is left behind.
+            previousFiles[track.id, default: []].insert(previous.fileName)
+            if let old = previous.assetHash { replacedAssetHashes[track.id] = old }
+        } else {
+            replacedAssetHashes.removeValue(forKey: track.id)
+            // Nothing is reading the old version: it goes now.
+            previousFiles.removeValue(forKey: track.id)
+            if let previous {
+                let oldURL = audioDirectory.appendingPathComponent(previous.fileName)
+                if oldURL != destination, FileManager.default.fileExists(atPath: oldURL.path) {
+                    try? FileManager.default.removeItem(at: oldURL)
+                }
+            }
+        }
         let item = WatchOfflineItem(
             track: track,
             provider: resolvedProvider,
+            sourceName: resolvedSource,
             quality: identity.quality,
             format: format,
             byteCount: byteCount,
             duration: resolvedDuration,
+            assetHash: assetHash,
             playlistIDs: playlistIDs,
             isPinned: isPinned || existingPinned,
             lastPlayedAt: existingLastPlayed,
             addedAt: now,
-            hasLyrics: hasLyrics
+            hasLyrics: hasLyrics,
+            fileName: fileName
         )
         try db.save(item)
         try enforceQuota(limit: storageLimit)
@@ -250,12 +329,17 @@ public actor WatchOfflineStore {
 
     /// Acquires a read-only playback lease for an offline track and updates `lastPlayedAt`.
     public func acquirePlaybackLease(trackID: Int, now: Date = Date()) throws -> OfflinePlaybackLease? {
-        guard !pendingDeletion.contains(trackID) else { return nil }
         let db = try preparedDatabase()
+        // A delete-when-lease-ends request must not hand out a new lease.
+        if pendingDeletion.contains(trackID) { return nil }
+        // A file replaced under an older lease is still published here: it is
+        // the version the watch reports as stored and the player should read.
         guard var item = try db.item(trackID: trackID) else { return nil }
-        let fileURL = audioURL(trackID: item.id, format: item.format)
+        let fileURL = audioDirectory.appendingPathComponent(item.fileName)
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            try db.remove(trackID: trackID)
+            // The listed file is gone (deleted or replaced elsewhere). Leave
+            // the record for `enforceQuota`/an import to repair; removing it
+            // here would erase the identity of a file another player holds.
             return nil
         }
         item.lastPlayedAt = now
@@ -268,12 +352,45 @@ public actor WatchOfflineStore {
     /// Releases an active offline playback lease.
     ///
     /// NEVER deletes the offline audio file unless the user explicitly requested deletion
-    /// while that track was playing.
+    /// while that track was playing. A deletion requested during a newer
+    /// import's overlap removes only the older file this lease held.
     public func releasePlaybackLease(_ lease: OfflinePlaybackLease) throws {
         guard let trackID = activeLeases.removeValue(forKey: lease.token) else { return }
-        guard pendingDeletion.contains(trackID), !activeLeases.values.contains(trackID) else { return }
-        pendingDeletion.remove(trackID)
+        // More players may still be reading this track: nothing goes yet.
+        guard !activeLeases.values.contains(trackID) else { return }
+        let remaining = previousFiles.removeValue(forKey: trackID) ?? []
+        replacedAssetHashes.removeValue(forKey: trackID)
+        for name in remaining {
+            // The last lease has ended: the version each one read goes now.
+            let url = audioDirectory.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        guard pendingDeletion.remove(trackID) != nil else { return }
+        // The user deleted the track while it was playing: the request stands,
+        // whatever file the record points at now.
         try deleteFilesAndRecord(trackID: trackID)
+        if FileManager.default.fileExists(atPath: lease.url.path) {
+            try? FileManager.default.removeItem(at: lease.url)
+        }
+    }
+
+    /// The asset version the watch currently publishes for a track, or `nil`
+    /// when it holds no playable record (deleted, or gone from the store).
+    public func currentAssetVersion(trackID: Int) throws -> String? {
+        if let replaced = replacedAssetHashes[trackID] { return replaced }
+        guard let item = try preparedDatabase().item(trackID: trackID) else { return nil }
+        let url = audioDirectory.appendingPathComponent(item.fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return item.assetHash
+    }
+
+    /// The file a lease holds, or the currently published file for the track.
+    public func fileURL(forTrackID trackID: Int, lease: OfflinePlaybackLease?) throws -> URL? {
+        if let lease { return lease.url }
+        guard let item = try item(trackID: trackID) else { return nil }
+        return audioDirectory.appendingPathComponent(item.fileName)
     }
 
     // MARK: - Deletion & LRU Quota Eviction
@@ -359,10 +476,6 @@ public actor WatchOfflineStore {
     private var stagingDirectory: URL { directory.appendingPathComponent("staging", isDirectory: true) }
     private var lyricsDirectory: URL { directory.appendingPathComponent("lyrics", isDirectory: true) }
 
-    private func audioURL(trackID: Int, format: OfflineAudioFormat) -> URL {
-        audioDirectory.appendingPathComponent("\(trackID).\(format.rawValue)")
-    }
-
     private func lyricsURL(trackID: Int) -> URL {
         lyricsDirectory.appendingPathComponent("\(trackID).json")
     }
@@ -377,9 +490,16 @@ public actor WatchOfflineStore {
     private func deleteFilesAndRecord(trackID: Int) throws {
         let db = try preparedDatabase()
         if let item = try db.item(trackID: trackID) {
-            let audio = audioURL(trackID: item.id, format: item.format)
+            let audio = audioDirectory.appendingPathComponent(item.fileName)
             if FileManager.default.fileExists(atPath: audio.path) {
                 try FileManager.default.removeItem(at: audio)
+            }
+        }
+        replacedAssetHashes.removeValue(forKey: trackID)
+        for name in previousFiles.removeValue(forKey: trackID) ?? [] {
+            let url = audioDirectory.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
             }
         }
         let lyric = lyricsURL(trackID: trackID)

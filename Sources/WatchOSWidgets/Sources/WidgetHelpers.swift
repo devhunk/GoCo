@@ -6,8 +6,11 @@ import UIKit
 import WidgetKit
 
 enum ComusicWatchWidgetKind {
-    static let nowPlaying = "com.iodevo.comusic.watch.nowplaying"
-    static let quickPlay = "com.iodevo.comusic.watch.quickplay"
+    // Kinds are persisted by WidgetKit, so they come from the build
+    // configuration (ComusicWatchWidgetKindPrefix) rather than a literal in
+    // this file: GoCo's widgets must not collide with Comusic's.
+    static let nowPlaying = ComusicIdentity.watchWidgetKindPrefix + ".nowplaying"
+    static let quickPlay = ComusicIdentity.watchWidgetKindPrefix + ".quickplay"
 }
 
 enum WatchWidgetPalette {
@@ -18,10 +21,10 @@ enum WatchWidgetPalette {
 }
 
 enum ComusicWatchDeepLink {
-    static let nowPlaying = URL(string: "comusicwatch://nowplaying")!
-    static let daily = URL(string: "comusicwatch://daily")!
-    static let fm = URL(string: "comusicwatch://fm")!
-    static let offline = URL(string: "comusicwatch://offline")!
+    static let nowPlaying = WatchDeepLinks.url("nowplaying")
+    static let daily = WatchDeepLinks.url("daily")
+    static let fm = WatchDeepLinks.url("fm")
+    static let offline = WatchDeepLinks.url("offline")
 }
 
 // MARK: - Thumbnail Loader (Zero Network, <=160px JPEG from App Group)

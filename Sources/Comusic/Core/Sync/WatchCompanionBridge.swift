@@ -5,13 +5,20 @@ import Foundation
 import WatchConnectivity
 
 /// Tracks an in-flight or recently completed `WCSessionFileTransfer` of an offline track to Apple Watch.
+///
+/// `isFinished` means the system finished handing the file over; `isStored`
+/// means the watch confirmed it stored and validated the file. The UI must
+/// only call a track ready on the second one.
 public struct WatchOfflineTransferStatus: Identifiable, Equatable, Sendable {
     public let id: String
     public let trackID: Int
     public let trackTitle: String
     public let artist: String
+    /// File content hash, matched against the watch's receipts.
+    public let assetHash: String?
     public var progress: Double
     public var isFinished: Bool
+    public var isStored: Bool
     public var errorMessage: String?
 
     public init(
@@ -19,16 +26,20 @@ public struct WatchOfflineTransferStatus: Identifiable, Equatable, Sendable {
         trackID: Int,
         trackTitle: String,
         artist: String,
+        assetHash: String? = nil,
         progress: Double = 0,
         isFinished: Bool = false,
+        isStored: Bool = false,
         errorMessage: String? = nil
     ) {
         self.id = id
         self.trackID = trackID
         self.trackTitle = trackTitle
         self.artist = artist
+        self.assetHash = assetHash
         self.progress = progress
         self.isFinished = isFinished
+        self.isStored = isStored
         self.errorMessage = errorMessage
     }
 }
@@ -46,6 +57,26 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     public static let shared = WatchCompanionBridge()
 
     private static let configDefaultsKey = "comusic.watch.offlineSyncConfig.v1"
+    private static let storedStateKey = "comusic.watch.storedTrackHashes.v1"
+    private static let storedStateDatesKey = "comusic.watch.storedTrackDates.v1"
+    private static let lastInventoryDateKey = "comusic.watch.lastInventoryDate.v1"
+
+    /// Summarize the watch's confirmed state for the UI: a track is only
+    /// "已在手表" when a receipt or the inventory matches its `assetHash`.
+    ///
+    /// A confirmation whose hash this device never learned (an older
+    /// receiver's manifest) counts for one transfer, not for every future
+    /// version of the file.
+    public func isStoredOnWatch(trackID: Int, assetHash: String?) -> Bool {
+        guard let entry = persistedStoredState[trackID] else { return false }
+        let stored = entry
+        // The watch reporting a hash-less stored file (`""`) means "I have
+        // this track" only for a sender that also has no hash; an empty
+        // string must never excuse a known hash. A confirmed `nil` hash (an
+        // older sender) matches only another unknown.
+        if let stored, !stored.isEmpty { return stored == assetHash }
+        return assetHash == nil
+    }
     nonisolated private static let accountsContextKey = "watch_accounts_envelope"
     nonisolated private static let configContextKey = "watch_config_envelope"
     nonisolated private static let legacyEnvelopeKey = "watch_envelope_data"
@@ -60,14 +91,39 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     @Published public private(set) var isPushingOfflineTracks = false
     @Published public private(set) var lastAccountSyncDate: Date?
     @Published public private(set) var lastSyncError: String?
+    /// The last inventory the watch reported: which files it holds and its
+    /// free space. `nil` until the watch has answered once.
+    @Published public private(set) var watchInventory: WatchOfflineInventorySummary?
+    /// Why a specific track is not on the watch, by track ID.
+    @Published public private(set) var watchFailures: [Int: String] = [:]
 
     private var playerSubscriptions: Set<AnyCancellable> = []
     private var lastStatePushDate: Date = .distantPast
     private var activeFileTransfers: [String: WCSessionFileTransfer] = [:]
     private var progressObservations: [String: NSKeyValueObservation] = [:]
     private var failedTrackBacklog: [(track: Track, playlistID: Int?, playlistName: String?)] = []
+    /// The playlist sync that prepares and sends platform tracks.
     private var offlinePushTask: Task<Void, Never>?
+    /// The library push the user asked for; kept apart from the sync task so
+    /// reading the library cannot cancel an unrelated one in progress.
+    private var localPushTask: Task<Void, Never>?
     private var isObservingPlayer = false
+    /// `trackID -> assetHash` the watch has confirmed; `nil` hash = unknown.
+    private var persistedStoredState: [Int: String?] = [:]
+    /// `trackID -> storedAt` of the latest stored receipt or inventory applied,
+    /// so a late message for an older version cannot overwrite a newer result.
+    private var storedStateDates: [Int: Date] = [:]
+    /// The `updatedAt` of the latest inventory applied.
+    private var lastInventoryDate: Date = .distantPast
+    /// Tracks waiting behind an in-flight transfer or in a frozen push batch.
+    private var queuedTrackIDs: Set<Int> = []
+    /// A push batch that found a track already transferring; drained when the
+    /// in-flight transfer finishes.
+    private var transferQueue: [(track: Track, playlistID: Int?, playlistName: String?)] = []
+    /// True from the moment a batch task starts until it returns. A task
+    /// cancelled while an await was suspended still has to notice; new starts
+    /// wait for it so two batches never pass the in-flight check together.
+    private var isTransferBatchRunning = false
 
     private override init() {
         if let data = UserDefaults.standard.data(forKey: Self.configDefaultsKey),
@@ -77,6 +133,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             self.syncConfig = WatchOfflineSyncConfig()
         }
         super.init()
+        loadStoredState()
     }
 
     // MARK: - Lifecycle
@@ -96,9 +153,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             refreshSessionFlags(session)
         }
         reconcileOutstandingTransfers(session)
+        drainTransferQueue()
 
         Task {
-            if syncConfig.iCloudAutoSyncEnabled {
+            if CloudSyncEngine.shared.isEnabled, syncConfig.iCloudAutoSyncEnabled {
                 _ = await CloudSyncEngine.shared.checkAvailability()
                 if let remoteConfig = try? await CloudSyncEngine.shared.pullOfflineSyncConfig(),
                    remoteConfig.updatedAt > syncConfig.updatedAt {
@@ -129,8 +187,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             updatedAt: Date()
         ).sanitizedForWatch()
 
-        // Mirror to iCloud Keychain + Private CloudKit when auto-sync is enabled.
-        if syncConfig.iCloudAutoSyncEnabled {
+        // Mirror to iCloud Keychain + Private CloudKit when auto-sync is enabled
+        // and the product allows cloud sync at all (GoCo does not).
+        if CloudSyncEngine.shared.isEnabled, syncConfig.iCloudAutoSyncEnabled {
             Task {
                 try? await CloudSyncEngine.shared.pushAccounts(bundle)
             }
@@ -229,7 +288,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     }
 
     public func pushSyncConfig(_ config: WatchOfflineSyncConfig) async {
-        if config.iCloudAutoSyncEnabled {
+        if CloudSyncEngine.shared.isEnabled, config.iCloudAutoSyncEnabled {
             try? await CloudSyncEngine.shared.pushOfflineSyncConfig(config)
             try? await CloudSyncEngine.shared.pushPinList(config.pinList)
         }
@@ -264,6 +323,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     public func cancelAllTransfers() {
         offlinePushTask?.cancel()
+        localPushTask?.cancel()
+        transferQueue.removeAll()
+        queuedTrackIDs.removeAll()
         for (_, transfer) in activeFileTransfers {
             transfer.cancel()
         }
@@ -279,10 +341,35 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     public func retryFailedTransfers() {
         let retryList = failedTrackBacklog
         failedTrackBacklog.removeAll()
+        // Silent transfer failures join the backlog too, so their reason
+        // leaves the badge once the user asks to retry.
+        for entry in retryList {
+            watchFailures[entry.track.id] = nil
+        }
         guard !retryList.isEmpty else { return }
         offlinePushTask?.cancel()
-        offlinePushTask = Task { [weak self] in
-            await self?.transferTrackBatch(retryList)
+        localPushTask?.cancel()
+        startTransferBatch(retryList)
+    }
+
+    /// Send the imported library to the watch, one file per track. Tracks
+    /// already confirmed with the same `assetHash` are skipped.
+    public func pushLocalTracksToWatch(trackIDs: [Int]? = nil) {
+        // The new push replaces whatever was waiting behind the previous one.
+        transferQueue.removeAll()
+        queuedTrackIDs.removeAll()
+        localPushTask?.cancel()
+        localPushTask = Task { [weak self] in
+            guard let self else { return }
+            await self.waitForRunningBatch()
+            guard !Task.isCancelled else { return }
+            let records = await LocalTrackLibrary.shared.all()
+            let selected = trackIDs.map { ids in records.filter { ids.contains($0.track.id) } } ?? records
+            let batch = selected.map { record -> (track: Track, playlistID: Int?, playlistName: String?) in
+                let attribution = selected.count == records.count ? String(localized: "本地导入") : nil
+                return (record.track, nil, attribution)
+            }
+            await self.transferTrackBatch(batch)
         }
     }
 
@@ -349,14 +436,34 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
 
+        isTransferBatchRunning = true
         isPushingOfflineTracks = true
-        defer { isPushingOfflineTracks = false }
+        defer {
+            isPushingOfflineTracks = false
+            isTransferBatchRunning = false
+            // A batch that started while this one ran has been waiting for
+            // the flag; hand it the next turn.
+            drainTransferQueue()
+        }
 
         let targetQuality = preferredWatchOfflineQuality()
 
         for entry in batch {
             guard !Task.isCancelled else { return }
+            let trackID = entry.track.id
+            // This batch is the push the user just asked for; a track in it
+            // is no longer "queued behind" anything.
+            queuedTrackIDs.remove(trackID)
+            defer { queuedTrackIDs.remove(trackID) }
             do {
+                // One file per track in flight at a time: a second tap while
+                // the system is still carrying the first must not start a
+                // duplicate transfer the watch would import twice.
+                if hasTransferInFlight(for: trackID, session: session) {
+                    transferQueue.append(entry)
+                    queuedTrackIDs.insert(trackID)
+                    continue
+                }
                 let (fileURL, format, duration) = try await prepareAudioFile(for: entry.track, quality: targetQuality)
                 let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
                 guard size > 0 else {
@@ -364,24 +471,42 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     continue
                 }
                 let lyrics = await fetchLyrics(for: entry.track)
+                // An imported file is sent as it is; platform songs keep
+                // the existing download-then-transfer path.
+                var originatesLocally = false
+                if entry.track.platformSong == nil {
+                    originatesLocally = await LocalTrackLibrary.shared.record(for: entry.track.id) != nil
+                }
+                let hash = await assetHash(for: entry.track, fileURL: fileURL)
+                // Already confirmed at this exact version: leave the watch as is.
+                if isStoredOnWatch(trackID: trackID, assetHash: hash) {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    continue
+                }
                 let manifest = WatchOfflineTransferManifest(
                     track: entry.track,
                     provider: entry.track.provider,
+                    sourceName: originatesLocally ? LocalTrackSource.sourceName : entry.track.provider.rawValue,
+                    assetHash: hash,
                     quality: targetQuality.rawValue,
                     format: format,
                     byteCount: size,
                     duration: duration > 0 ? duration : max(entry.track.duration, 1),
                     lyrics: lyrics,
-                    artworkURL: entry.track.album.picUrl,
+                    // An imported file's artwork is an iPhone sandbox path the
+                    // watch cannot read; send nothing instead of a `file://`
+                    // URL that only fails there.
+                    artworkURL: originatesLocally ? nil : entry.track.album.picUrl,
                     playlistID: entry.playlistID,
                     playlistName: entry.playlistName,
                     isPinned: true
                 )
                 let metadata = try manifest.toTransferMetadata()
                 let transfer = session.transferFile(fileURL, metadata: metadata)
-                registerFileTransfer(transfer, track: entry.track)
+                registerFileTransfer(transfer, track: entry.track, assetHash: manifest.assetHash)
             } catch {
                 failedTrackBacklog.append(entry)
+                watchFailures[trackID] = error.localizedDescription
                 let failedID = "failed-\(entry.track.id)-\(UUID().uuidString)"
                 transfers.append(WatchOfflineTransferStatus(
                     id: failedID,
@@ -407,6 +532,8 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     }
 
     private func fetchLyrics(for track: Track) async -> LyricResponse? {
+        // An imported file has no platform lyric to ask for.
+        guard track.platformSong != nil else { return nil }
         PlatformMusicAPI.shared.restore(track)
         let provider = track.provider
         if provider == .netease {
@@ -419,7 +546,33 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
     }
 
+    /// Content identity of the file actually being transferred. An imported
+    /// file keeps the hash computed at import; a platform song is hashed as
+    /// it is streamed out of the prepared file.
+    private func assetHash(for track: Track, fileURL: URL) async -> String? {
+        if track.platformSong == nil,
+           let record = await LocalTrackLibrary.shared.record(for: track.id) {
+            return record.assetHash
+        }
+        return try? LocalAudioImporter.streamedContentHash(of: fileURL)
+    }
+
     private func prepareAudioFile(for track: Track, quality: AudioQuality) async throws -> (URL, OfflineAudioFormat, TimeInterval) {
+        // An imported song is its own source; it never touches a platform URL.
+        if track.platformSong == nil,
+           let record = await LocalTrackLibrary.shared.record(for: track.id) {
+            let sourceURL = record.audioURL(in: LocalTrackLibrary.shared.directory)
+            guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+                throw PlaybackSourceResolver.LocalFileError()
+            }
+            let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+            try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+            let dest = stagingRoot.appendingPathComponent("\(track.id)-\(UUID().uuidString).\(record.format.rawValue)")
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: sourceURL, to: dest)
+            return (dest, record.format, record.duration > 0 ? record.duration : track.duration)
+        }
+
         PlatformMusicAPI.shared.restore(track)
         let provider = track.provider
         let officialData: SongURLData?
@@ -485,7 +638,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         return .mp3
     }
 
-    private func registerFileTransfer(_ transfer: WCSessionFileTransfer, track: Track) {
+    private func registerFileTransfer(_ transfer: WCSessionFileTransfer, track: Track, assetHash: String? = nil) {
         let transferID = transfer.file.fileURL.lastPathComponent
         activeFileTransfers[transferID] = transfer
         let status = WatchOfflineTransferStatus(
@@ -493,10 +646,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             trackID: track.id,
             trackTitle: track.name,
             artist: track.artistNames,
+            assetHash: assetHash,
             progress: transfer.progress.fractionCompleted,
             isFinished: !transfer.isTransferring,
+            // A fresh transfer replaces any older confirmation for this file.
+            isStored: false,
             errorMessage: nil
         )
+        watchFailures[track.id] = nil
         transfers.removeAll { $0.id == transferID }
         transfers.insert(status, at: 0)
 
@@ -510,12 +667,61 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         progressObservations[transferID] = obs
     }
 
+    /// Whether the system is already carrying (or the bridge already started)
+    /// a transfer for this track, with or without a matching manifest.
+    private func hasTransferInFlight(for trackID: Int, session: WCSession) -> Bool {
+        if transfers.contains(where: { $0.trackID == trackID && !$0.isFinished && $0.errorMessage == nil }) {
+            return true
+        }
+        if activeFileTransfers.isEmpty == false,
+           activeFileTransfers.values.contains(where: {
+               WatchOfflineTransferManifest.fromTransferMetadata($0.file.metadata)?.track.id == trackID
+           }) {
+            return true
+        }
+        return session.outstandingFileTransfers.contains {
+            WatchOfflineTransferManifest.fromTransferMetadata($0.file.metadata)?.track.id == trackID
+        }
+    }
+
+    /// Starts the most recent queued push batch. A batch the user asked to
+    /// cancel is dropped, not resumed.
+    private func drainTransferQueue() {
+        guard !transferQueue.isEmpty else { return }
+        guard !isPushingOfflineTracks, !isTransferBatchRunning else { return }
+        let batch = transferQueue
+        transferQueue.removeAll()
+        startTransferBatch(batch)
+    }
+
+    /// Runs `batch` only after any batch still winding down has returned.
+    /// Cancelling a task suspends it where it awaits, so the old batch can
+    /// still be mid-send; starting the new one there would double-send.
+    private func startTransferBatch(_ batch: [(track: Track, playlistID: Int?, playlistName: String?)]) {
+        offlinePushTask = Task { [weak self] in
+            guard let self else { return }
+            await self.waitForRunningBatch()
+            guard !Task.isCancelled else { return }
+            await self.transferTrackBatch(batch)
+        }
+    }
+
+    /// Suspends until no batch is winding down. A cancelled batch resumes
+    /// where it awaits (a transfer's preparation, a send), so its flag can
+    /// still be set while the next batch is about to start. Sleeping (not
+    /// bare yielding) keeps the main actor free while that batch finishes.
+    private func waitForRunningBatch() async {
+        while isTransferBatchRunning, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+    }
+
     private func reconcileOutstandingTransfers(_ session: WCSession) {
         for transfer in session.outstandingFileTransfers {
             let id = transfer.file.fileURL.lastPathComponent
             guard activeFileTransfers[id] == nil else { continue }
             if let manifest = WatchOfflineTransferManifest.fromTransferMetadata(transfer.file.metadata) {
-                registerFileTransfer(transfer, track: manifest.track)
+                registerFileTransfer(transfer, track: manifest.track, assetHash: manifest.assetHash)
             }
         }
     }
@@ -623,9 +829,130 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             }
             return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded()
 
+        case .offlineReceipt(let receipt):
+            applyWatchReceipt(receipt)
+            return nil
+
+        case .offlineInventory(let summary):
+            watchInventory = summary
+            reconcileStoredState(with: summary)
+            return nil
+
         case .accountTransfer, .accountBundle, .remoteState, .offlineManifest, .customUnblockResponse, .ack:
             return nil
         }
+    }
+
+    /// A receipt is the watch saying the file is really stored and playable;
+    /// only then may a transfer read as "已在手表".
+    ///
+    /// Receipts can arrive late or out of order, so the stored state of a
+    /// track only moves forward: an older `storedAt`, or a stored receipt for
+    /// a different file version than the one last confirmed (the user may
+    /// have re-tagged and re-sent the file), changes nothing.
+    private func applyWatchReceipt(_ receipt: WatchOfflineReceipt) {
+        let trackID = receipt.trackID
+        let knownDate = storedStateDates[trackID] ?? lastInventoryDate
+        guard receipt.storedAt >= knownDate else { return }
+        switch receipt.status {
+        case .stored:
+            // The receipt names the exact file version the watch stored. A
+            // stored receipt for another version must not mark this version
+            // as ready; the watch will confirm the newer send in turn.
+            watchFailures[trackID] = nil
+            for index in transfers.indices where transfers[index].trackID == trackID {
+                if let hash = receipt.assetHash, let own = transfers[index].assetHash, hash != own {
+                    continue
+                }
+                transfers[index].isStored = true
+                transfers[index].progress = 1
+                transfers[index].isFinished = true
+            }
+            queuedTrackIDs.remove(trackID)
+            persistedStoredState[trackID] = receipt.assetHash
+        case .failed:
+            watchFailures[trackID] = receipt.failureReason ?? String(localized: "手表未能保存")
+            // A file the watch stored earlier is removed by its import to make
+            // room; confirmation is checked again from the inventory, so the
+            // older version is not still claimed as "已在手表".
+            persistedStoredState[trackID] = nil
+        }
+        storedStateDates[trackID] = receipt.storedAt
+        persistStoredState()
+        // The user (or an auto-sync) may have asked again while this failure
+        // was on its way; the retry path was blocked by the in-flight send.
+        drainTransferQueue()
+    }
+
+    /// The inventory is the watch's own view of what it can play: the
+    /// authoritative list of stored files. Hashes it no longer reports are
+    /// gone from the watch (they may have been deleted there, or evicted by
+    /// its storage limit), so "已在手表" must not keep claiming them.
+    private func reconcileStoredState(with summary: WatchOfflineInventorySummary) {
+        // An inventory older than the one already applied is a snapshot from
+        // before a newer receipt or a deletion; it cannot take state back.
+        guard summary.updatedAt >= lastInventoryDate else { return }
+        lastInventoryDate = summary.updatedAt
+        let stored = summary.storedHashes
+        for (trackID, hash) in stored {
+            // A receipt that arrived after this snapshot was taken named a
+            // newer version; a queued inventory must not undo it.
+            if let date = storedStateDates[trackID], date > summary.updatedAt {
+                continue
+            }
+            // `""` means the watch holds the track with no known version.
+            persistedStoredState[trackID] = hash.isEmpty ? "" : hash
+            storedStateDates[trackID] = summary.updatedAt
+        }
+        for trackID in persistedStoredState.keys where stored[trackID] == nil {
+            // A receipt newer than this snapshot said the track is there,
+            // even though the snapshot predates its arrival.
+            if let date = storedStateDates[trackID], date > summary.updatedAt { continue }
+            persistedStoredState.removeValue(forKey: trackID)
+            storedStateDates.removeValue(forKey: trackID)
+        }
+        for index in transfers.indices {
+            let trackID = transfers[index].trackID
+            guard let storedHash = stored[trackID],
+                  storedStateDates[trackID] ?? .distantPast <= summary.updatedAt else {
+                // Not on the watch (deleted there or evicted): this row is no
+                // longer confirmed, so a re-push is not skipped.
+                transfers[index].isStored = false
+                continue
+            }
+            if let own = transfers[index].assetHash {
+                // A known hash needs the exact stored version; `""` (stored
+                // without a hash) cannot confirm it.
+                transfers[index].isStored = own == storedHash
+            } else {
+                // The sender has no hash either: presence is all there is.
+                transfers[index].isStored = true
+            }
+        }
+        persistStoredState()
+    }
+
+    private func persistStoredState() {
+        let snapshot = persistedStoredState
+        UserDefaults.standard.set(try? JSONEncoder().encode(snapshot), forKey: Self.storedStateKey)
+        UserDefaults.standard.set(
+            try? JSONEncoder().encode(storedStateDates),
+            forKey: Self.storedStateDatesKey
+        )
+        UserDefaults.standard.set(lastInventoryDate, forKey: Self.lastInventoryDateKey)
+    }
+
+    private func loadStoredState() {
+        if let data = UserDefaults.standard.data(forKey: Self.storedStateDatesKey),
+           let dates = try? JSONDecoder().decode([Int: Date].self, from: data) {
+            storedStateDates = dates
+        }
+        if let last = UserDefaults.standard.object(forKey: Self.lastInventoryDateKey) as? Date {
+            lastInventoryDate = last
+        }
+        guard let data = UserDefaults.standard.data(forKey: Self.storedStateKey),
+              let snapshot = try? JSONDecoder().decode([Int: String?].self, from: data) else { return }
+        persistedStoredState = snapshot
     }
 
     private func executeRemoteCommand(_ command: WatchRemoteCommand) async {
@@ -794,6 +1121,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
         let id = fileTransfer.file.fileURL.lastPathComponent
         let fileURL = fileTransfer.file.fileURL
         let message = error?.localizedDescription
+        let manifest = WatchOfflineTransferManifest.fromTransferMetadata(fileTransfer.file.metadata)
         Task { @MainActor in
             self.progressObservations[id]?.invalidate()
             self.progressObservations[id] = nil
@@ -804,6 +1132,16 @@ extension WatchCompanionBridge: WCSessionDelegate {
                 self.transfers[index].isFinished = true
                 self.transfers[index].errorMessage = message
             }
+            // A system-level failure never reaches the watch, so no receipt
+            // will arrive to explain it: put it in the retry backlog and say
+            // why in the row and in the library badge.
+            if let error, let manifest {
+                self.watchFailures[manifest.track.id] = error.localizedDescription
+                if !self.failedTrackBacklog.contains(where: { $0.track.id == manifest.track.id }) {
+                    self.failedTrackBacklog.append((manifest.track, manifest.playlistID, manifest.playlistName))
+                }
+            }
+            self.drainTransferQueue()
         }
     }
 }

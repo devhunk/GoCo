@@ -35,9 +35,11 @@ extension Track: @unchecked Sendable {}
 // MARK: - App Group & Cloud Identifiers
 
 public enum ComusicAppGroup {
-    public static let defaultIdentifier = "group.com.iodevo.comusic"
+    /// Unconfigured processes (unit tests, previews) get the release product's
+    /// group; a shipped product always carries its own `ComusicAppGroup` key.
+    public static let defaultIdentifier = "group." + ComusicIdentity.releaseBundleIdentifier
     public static let defaultCloudContainerIdentifier = "iCloud.com.iodevo.comusic"
-    public static let defaultKeychainGroupSuffix = "com.iodevo.comusic"
+    public static let defaultKeychainGroupSuffix = ComusicIdentity.releaseBundleIdentifier
 
     public static var identifier: String {
         if let configured = Bundle.main.object(forInfoDictionaryKey: "ComusicAppGroup") as? String {
@@ -514,6 +516,10 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
 
     public let track: Track
     public let provider: MusicProvider
+    /// The source string stored beside the file; `local` for imported files.
+    public let sourceName: String
+    /// Content identity of the file being transferred (`nil` for older senders).
+    public let assetHash: String?
     public let quality: String
     public let format: OfflineAudioFormat
     public let byteCount: Int64
@@ -528,6 +534,8 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
     public init(
         track: Track,
         provider: MusicProvider? = nil,
+        sourceName: String? = nil,
+        assetHash: String? = nil,
         quality: String = AudioQuality.standard.rawValue,
         format: OfflineAudioFormat,
         byteCount: Int64,
@@ -539,8 +547,11 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
         isPinned: Bool = true,
         sentAt: Date = Date()
     ) {
+        let resolvedProvider = provider ?? track.provider
         self.track = track
-        self.provider = provider ?? track.provider
+        self.provider = resolvedProvider
+        self.sourceName = sourceName ?? resolvedProvider.rawValue
+        self.assetHash = assetHash
         self.quality = quality
         self.format = format
         self.byteCount = byteCount
@@ -562,6 +573,75 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
         guard let data = metadata?[metadataKey] as? Data else { return nil }
         return try? JSONDecoder().decode(WatchOfflineTransferManifest.self, from: data)
     }
+}
+
+// MARK: - Watch Storage Receipt
+
+/// What the watch reports after it has actually stored a file, not merely
+/// received it: the iPhone may only say "已在手表" once this arrives.
+public struct WatchOfflineReceipt: Codable, Equatable, Sendable {
+    /// `stored` is confirmed and readable; `failed` carries a reason.
+    public enum Status: String, Codable, Sendable { case stored, failed }
+
+    public let trackID: Int
+    public let sourceName: String
+    public let assetHash: String?
+    public let status: Status
+    public let byteCount: Int64
+    public let storedAt: Date
+    public let failureReason: String?
+
+    public init(
+        trackID: Int,
+        sourceName: String,
+        assetHash: String?,
+        status: Status,
+        byteCount: Int64 = 0,
+        storedAt: Date = Date(),
+        failureReason: String? = nil
+    ) {
+        self.trackID = trackID
+        self.sourceName = sourceName
+        self.assetHash = assetHash
+        self.status = status
+        self.byteCount = byteCount
+        self.storedAt = storedAt
+        self.failureReason = failureReason
+    }
+
+    public init(manifest: WatchOfflineTransferManifest, status: Status, byteCount: Int64, failureReason: String? = nil) {
+        self.init(
+            trackID: manifest.track.id,
+            sourceName: manifest.sourceName,
+            assetHash: manifest.assetHash,
+            status: status,
+            byteCount: byteCount,
+            failureReason: failureReason
+        )
+    }
+}
+
+/// Inventory and capacity summary the watch reports back, so the iPhone can
+/// show "已在手表" counts and pre-check free space before queuing transfers.
+public struct WatchOfflineInventorySummary: Codable, Equatable, Sendable {
+    /// `trackID -> assetHash` for every file the watch can currently play.
+    /// A track stored without a hash (an older sender) maps to `""` here, so
+    /// absence always means "not on the watch" rather than "unknown".
+    public let storedHashes: [Int: String]
+    public let usedBytes: Int64
+    /// From `volumeAvailableCapacityForImportantUsage`, when available.
+    public let availableBytes: Int64?
+    public let updatedAt: Date
+
+    public init(storedHashes: [Int: String], usedBytes: Int64, availableBytes: Int64?, updatedAt: Date = Date()) {
+        self.storedHashes = storedHashes
+        self.usedBytes = usedBytes
+        self.availableBytes = availableBytes
+        self.updatedAt = updatedAt
+    }
+
+    /// Every playable track on the watch, hash included when known.
+    public var storedTrackIDs: Set<Int> { Set(storedHashes.keys) }
 }
 
 // MARK: - iPhone Online Proxy Custom Unblock
@@ -704,6 +784,10 @@ public enum WatchWireEnvelope: Equatable, Sendable {
     case remoteState(WatchRemotePlaybackState)
     case offlineManifest(WatchOfflineTransferManifest)
     case offlineSyncConfig(WatchOfflineSyncConfig)
+    /// Watch → iPhone: a file was stored (or failed after receipt).
+    case offlineReceipt(WatchOfflineReceipt)
+    /// Watch → iPhone: what the watch holds and how much space is left.
+    case offlineInventory(WatchOfflineInventorySummary)
     case customUnblockRequest(WatchCustomUnblockRequest)
     case customUnblockResponse(WatchCustomUnblockResponse)
     case syncRequest
@@ -733,6 +817,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case remoteState
         case offlineManifest
         case offlineSyncConfig
+        case offlineReceipt
+        case offlineInventory
         case customUnblockRequest
         case customUnblockResponse
         case syncRequest
@@ -748,6 +834,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         let remoteState: WatchRemotePlaybackState?
         let offlineManifest: WatchOfflineTransferManifest?
         let offlineSyncConfig: WatchOfflineSyncConfig?
+        let offlineReceipt: WatchOfflineReceipt?
+        let offlineInventory: WatchOfflineInventorySummary?
         let customUnblockRequest: WatchCustomUnblockRequest?
         let customUnblockResponse: WatchCustomUnblockResponse?
         let ack: WatchAccountTransferReply?
@@ -759,53 +847,75 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case .accountTransfer(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .accountTransfer,
                               accountTransfer: v, accountBundle: nil, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .accountBundle(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .accountBundle,
                               accountTransfer: nil, accountBundle: v, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .remoteCommand(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .remoteCommand,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: v, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .remoteState(let v):
             let bounded = v.fittingPayload()
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .remoteState,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: bounded,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .offlineManifest(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .offlineManifest,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: v, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: v, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .offlineSyncConfig(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .offlineSyncConfig,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: v, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: v, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
+                              customUnblockResponse: nil, ack: nil)
+        case .offlineReceipt(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .offlineReceipt,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: v, offlineInventory: nil,
+                              customUnblockRequest: nil,
+                              customUnblockResponse: nil, ack: nil)
+        case .offlineInventory(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .offlineInventory,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: v,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .customUnblockRequest(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .customUnblockRequest,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: v,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: v,
                               customUnblockResponse: nil, ack: nil)
         case .customUnblockResponse(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .customUnblockResponse,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: v, ack: nil)
         case .syncRequest:
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .syncRequest,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: nil)
         case .ack(let v):
             frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .ack,
                               accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
-                              offlineManifest: nil, offlineSyncConfig: nil, customUnblockRequest: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: v)
         }
         let data = try JSONEncoder().encode(frame)
@@ -843,6 +953,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
             case .offlineSyncConfig:
                 guard let value = frame.offlineSyncConfig else { throw EnvelopeError.invalidPayload }
                 return .offlineSyncConfig(value)
+            case .offlineReceipt:
+                guard let value = frame.offlineReceipt else { throw EnvelopeError.invalidPayload }
+                return .offlineReceipt(value)
+            case .offlineInventory:
+                guard let value = frame.offlineInventory else { throw EnvelopeError.invalidPayload }
+                return .offlineInventory(value)
             case .customUnblockRequest:
                 guard let value = frame.customUnblockRequest else { throw EnvelopeError.invalidPayload }
                 return .customUnblockRequest(value)

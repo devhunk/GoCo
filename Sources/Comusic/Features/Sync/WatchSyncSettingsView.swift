@@ -27,17 +27,31 @@ struct WatchSyncSettingsView: View {
     }
 
     private var hasFailedTransfers: Bool {
-        bridge.transfers.contains { $0.errorMessage != nil }
+        bridge.transfers.contains { failureReason(for: $0) != nil }
     }
 
     private var hasInFlightTransfers: Bool {
         bridge.transfers.contains { !$0.isFinished }
     }
 
+    /// The "失败" badge needs the reason too: the bridge's transfer list is
+    /// trimmed, but the per-track failure outlives it.
+    private func failureReason(for item: WatchOfflineTransferStatus) -> String? {
+        item.errorMessage ?? bridge.watchFailures[item.trackID]
+    }
+
     var body: some View {
         Form {
             connectionSection
-            accountSyncSection
+            if cloud.isEnabled {
+                accountSyncSection
+            } else {
+                Section("账号同步") {
+                    Text("GoCo 只通过 WatchConnectivity 把账号同步到手表，不读取 iCloud 或写入云端。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             offlineSelectionSection
             storageAndQualitySection
             if !bridge.transfers.isEmpty {
@@ -48,7 +62,9 @@ struct WatchSyncSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             bridge.activate()
-            Task { _ = await cloud.checkAvailability() }
+            if cloud.isEnabled {
+                Task { _ = await cloud.checkAvailability() }
+            }
         }
         .alert("同步提示", isPresented: Binding(
             get: { errorMessage != nil },
@@ -67,7 +83,9 @@ struct WatchSyncSettingsView: View {
             statusRow(title: "配对状态", value: bridge.isPaired ? "已配对" : "未配对", active: bridge.isPaired)
             statusRow(title: "手表应用", value: bridge.isWatchAppInstalled ? "已安装" : "未安装", active: bridge.isWatchAppInstalled)
             statusRow(title: "实时连接", value: bridge.isReachable ? "已连接" : "后台待机", active: bridge.isReachable)
-            statusRow(title: "iCloud 云同步", value: cloud.isCloudAvailable ? "可用" : "未就绪", active: cloud.isCloudAvailable)
+            if cloud.isEnabled {
+                statusRow(title: "iCloud 云同步", value: cloud.isCloudAvailable ? "可用" : "未就绪", active: cloud.isCloudAvailable)
+            }
             if let lastSync = bridge.lastAccountSyncDate ?? cloud.lastSyncDate {
                 LabeledContent("上次同步") {
                     Text(lastSync, style: .relative)
@@ -233,14 +251,20 @@ struct WatchSyncSettingsView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        if let err = item.errorMessage {
+                        if let err = failureReason(for: item) {
                             Text("失败")
                                 .font(.caption)
                                 .foregroundStyle(.red)
                                 .help(err)
-                        } else if item.isFinished {
+                        } else if item.isStored {
+                            // Only a receipt from the watch may read as done.
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
+                        } else if item.isFinished {
+                            // Handed to the system, not yet confirmed on the
+                            // watch; the receipt is still on its way.
+                            Image(systemName: "clock.badge.checkmark")
+                                .foregroundStyle(.secondary)
                         } else {
                             Button(role: .destructive) {
                                 bridge.cancelTransfer(id: item.id)
@@ -254,11 +278,15 @@ struct WatchSyncSettingsView: View {
 
                     if !item.isFinished {
                         ProgressView(value: item.progress)
-                    } else if let err = item.errorMessage {
+                    } else if let err = failureReason(for: item) {
                         Text(err)
                             .font(.caption2)
                             .foregroundStyle(.red)
                             .lineLimit(2)
+                    } else if !item.isStored {
+                        Text("已交给系统，等待手表确认")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 2)

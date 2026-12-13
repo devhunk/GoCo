@@ -128,7 +128,9 @@ public final class PlaybackLiveActivityController: ObservableObject {
 
         let transfers = bridge.transfers
         let activeTransfers = transfers.filter { !$0.isFinished && $0.errorMessage == nil }
-        let completedTransfers = transfers.filter { $0.isFinished && $0.errorMessage == nil }
+        // Only a receipt from the watch makes a transfer complete; one merely
+        // handed to the system is still pending.
+        let completedTransfers = transfers.filter { $0.isStored && $0.errorMessage == nil }
         let totalCount = activeTransfers.count + completedTransfers.count
         let hasActiveTransfer = !activeTransfers.isEmpty || bridge.isPushingOfflineTracks
 

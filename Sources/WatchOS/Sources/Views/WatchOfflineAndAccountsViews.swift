@@ -251,6 +251,13 @@ struct WatchAccountsSyncView: View {
 
     var body: some View {
         List {
+            if !CloudSyncEngine.shared.isEnabled {
+                Section {
+                    Text("GoCo 首次启动从空资料库开始，不读取其他版本的账号或云端数据。这里只显示经 WatchConnectivity 从 iPhone 同步来的账号。")
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                }
+            }
             Section("同步状态") {
                 HStack {
                     Label("iPhone 连接", systemImage: companionClient.isReachable ? "iphone.radiowaves.left.and.right" : "iphone.slash")
@@ -280,20 +287,22 @@ struct WatchAccountsSyncView: View {
                 .disabled(isSyncingIPhone)
                 .accessibilityHint("通过 WatchConnectivity 从 iPhone 拉取全部平台账号")
 
-                Button {
-                    hapticTrigger += 1
-                    Task { await accountStore.syncFromCloud() }
-                } label: {
-                    HStack {
-                        Label("从 iCloud 同步", systemImage: "icloud.and.arrow.down")
-                        Spacer()
-                        if accountStore.isSyncing {
-                            ProgressView()
+                if CloudSyncEngine.shared.isEnabled {
+                    Button {
+                        hapticTrigger += 1
+                        Task { await accountStore.syncFromCloud() }
+                    } label: {
+                        HStack {
+                            Label("从 iCloud 同步", systemImage: "icloud.and.arrow.down")
+                            Spacer()
+                            if accountStore.isSyncing {
+                                ProgressView()
+                            }
                         }
                     }
+                    .disabled(accountStore.isSyncing)
+                    .accessibilityHint("通过 iCloud 钥匙串同步多平台音乐账号")
                 }
-                .disabled(accountStore.isSyncing)
-                .accessibilityHint("通过 iCloud 钥匙串同步多平台音乐账号")
 
                 if let error = companionClient.lastAccountSyncError ?? accountStore.statusMessage {
                     Text(error)
@@ -326,7 +335,9 @@ struct WatchAccountsSyncView: View {
             } header: {
                 Text("平台账号 (\(accountStore.signedInProviders.count)/5)")
             } footer: {
-                Text("在 iPhone 端「设置 → Apple Watch 同步」中开启 iCloud 自动同步或手动同步全部 5 个平台账号。")
+                Text(CloudSyncEngine.shared.isEnabled
+                     ? "在 iPhone 端「设置 → Apple Watch 同步」中开启 iCloud 自动同步或手动同步全部 5 个平台账号。"
+                     : "GoCo 只通过 WatchConnectivity 与 iPhone 同步账号；在 iPhone 的 GoCo 中手动同步到手表。")
             }
 
             if !accountStore.accounts.isEmpty {

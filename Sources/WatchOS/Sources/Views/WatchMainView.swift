@@ -60,7 +60,7 @@ final class WatchNavigationRouter: ObservableObject {
     }
 
     func handleDeepLink(_ url: URL, coordinator: WatchPlaybackCoordinator) {
-        guard url.scheme?.lowercased() == "comusicwatch" else { return }
+        guard url.scheme?.lowercased() == ComusicIdentity.watchURLScheme.lowercased() else { return }
         let host = (url.host ?? "").lowercased()
         let pathComponents = url.pathComponents.filter { $0 != "/" }
 

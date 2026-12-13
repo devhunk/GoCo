@@ -218,9 +218,9 @@ enum WatchQuickPlayDestination: String, AppEnum, CaseIterable, Sendable {
 
     var deepLink: URL {
         switch self {
-        case .daily: return URL(string: "comusicwatch://daily")!
-        case .fm: return URL(string: "comusicwatch://fm")!
-        case .offline: return URL(string: "comusicwatch://offline")!
+        case .daily: return WatchDeepLinks.url("daily")
+        case .fm: return WatchDeepLinks.url("fm")
+        case .offline: return WatchDeepLinks.url("offline")
         }
     }
 

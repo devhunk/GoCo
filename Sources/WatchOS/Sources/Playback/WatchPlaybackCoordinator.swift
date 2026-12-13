@@ -465,7 +465,8 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
 
         // Fallback: try cloud checkpoint if iPhone is currently unreachable.
-        if let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() {
+        if CloudSyncEngine.shared.isEnabled,
+           let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() {
             applyRestoredCheckpoint(checkpoint, autoplay: true)
             return
         }
@@ -541,13 +542,16 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             updatedAt: Date()
         )
         lastCheckpointSavedAt = Date()
-        try? await CloudSyncEngine.shared.pushPlaybackCheckpoint(checkpoint)
+        if CloudSyncEngine.shared.isEnabled {
+            try? await CloudSyncEngine.shared.pushPlaybackCheckpoint(checkpoint)
+        }
     }
 
     @discardableResult
     func restoreCloudCheckpointIfNeeded() async -> WatchPlaybackCheckpoint? {
         guard localPlayer.currentTrack == nil else { return nil }
-        guard let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() else { return nil }
+        guard CloudSyncEngine.shared.isEnabled,
+              let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() else { return nil }
         restorableCheckpoint = checkpoint
         return checkpoint
     }
@@ -578,26 +582,26 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
                 title: "每日推荐",
                 subtitle: "全平台聚合精选",
                 systemImage: "sparkles",
-                deepLink: URL(string: "comusicwatch://daily")!
+                deepLink: WatchDeepLinks.url("daily")
             ),
             WatchQuickPlayItem(
                 id: "offline",
                 title: "离线曲库",
                 subtitle: offlineCount > 0 ? "已缓存 \(offlineCount) 首" : "无网也能听",
                 systemImage: "arrow.down.circle.fill",
-                deepLink: URL(string: "comusicwatch://offline")!
+                deepLink: WatchDeepLinks.url("offline")
             ),
             WatchQuickPlayItem(
                 id: "fm",
                 title: "私人漫游",
                 subtitle: "随心电台",
                 systemImage: "dot.radiowaves.left.and.right",
-                deepLink: URL(string: "comusicwatch://fm")!
+                deepLink: WatchDeepLinks.url("fm")
             )
         ]
 
         for playlist in pinned.prefix(3) {
-            if let url = URL(string: "comusicwatch://playlist/\(playlist.id)") {
+            if let url = URL(string: "\(ComusicIdentity.watchURLScheme)://playlist/\(playlist.id)") {
                 items.append(
                     WatchQuickPlayItem(
                         id: "playlist:\(playlist.id)",
@@ -897,6 +901,9 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
               let url = rawPic.resizedImageURL(256) ?? URL(string: rawPic) else {
             return
         }
+        // A local track's artwork lives on the iPhone; its file URL is not
+        // readable here, so show the placeholder instead of a failed request.
+        guard url.scheme?.lowercased() != "file" else { return }
 
         let targetTrackID = track.id
         artworkTask = Task { [weak self] in
