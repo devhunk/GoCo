@@ -40,6 +40,9 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     @Published public private(set) var activeDownloads: [Int: Double] = [:]
     @Published public private(set) var usedBytes: Int64 = 0
     @Published public private(set) var config: WatchOfflineSyncConfig
+    /// Playlists the iPhone arranged, kept in their sent order so the watch
+    /// can show every member before the audio arrives.
+    @Published public private(set) var playlists: [WatchPlaylistManifest] = []
 
     public var offlineTrackIDs: Set<Int> {
         Set(items.map(\.id))
@@ -76,6 +79,50 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         items.contains { $0.id == trackID }
     }
 
+    // MARK: - Ordered Playlists
+
+    /// Ordered membership of the playlists the iPhone arranged, in wire form.
+    public func playlists() async -> [WatchPlaylistManifest] {
+        (try? await store.playlists()) ?? []
+    }
+
+    public func playlist(id: Int) async -> WatchPlaylistManifest? {
+        try? await store.playlist(id: id)
+    }
+
+    /// Which members are playable right now, in playlist order.
+    public func playlistReadiness(playlistID: Int) async -> [WatchPlaylistMemberReadiness]? {
+        try? await store.playlistReadiness(playlistID: playlistID)
+    }
+
+    public func playlistStatus(playlistID: Int) async -> WatchPlaylistStatus? {
+        try? await store.playlistStatus(playlistID: playlistID)
+    }
+
+    /// Applies a manifest and tells the iPhone how much is now playable.
+    /// Membership is versioned in the store; an older send is ignored.
+    public func applyPlaylistManifest(_ manifest: WatchPlaylistManifest) async {
+        guard let applied = try? await store.applyPlaylistManifest(manifest) else { return }
+        await refreshState()
+        reportPlaylistStatuses(only: applied.playlistID)
+    }
+
+    /// Pushes the readiness of every known playlist to the iPhone.
+    public func reportPlaylistStatuses(only playlistID: Int? = nil) {
+        Task { [weak self] in
+            guard let self else { return }
+            let statuses: [WatchPlaylistStatus]
+            if let playlistID {
+                guard let status = await self.playlistStatus(playlistID: playlistID) else { return }
+                statuses = [status]
+            } else {
+                statuses = (try? await self.store.playlistStatuses()) ?? []
+            }
+            guard !statuses.isEmpty else { return }
+            WatchCompanionClient.shared.sendPlaylistStatuses(statuses)
+        }
+    }
+
     public func isOffline(_ track: Track) -> Bool {
         isOffline(trackID: track.id)
     }
@@ -85,6 +132,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             let loaded = try await store.allItems()
             items = loaded
             usedBytes = loaded.reduce(0) { $0 + $1.byteCount }
+            playlists = (try? await store.playlists()) ?? playlists
         } catch {
             // Preserve previous snapshot on transient storage read errors.
         }
@@ -169,6 +217,24 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     // MARK: - Path 2: Companion iPhone Transfer Import
 
+    /// Files a cover received on its own transfer. A missing or version-
+    /// mismatched audio record makes this a no-op: the JPEG alone is not
+    /// readiness, and it is re-sent with the audio if that version is sent again.
+    public func storeArtworkSidecar(_ sidecar: WatchOfflineArtworkSidecar, at fileURL: URL) async {
+        try? await store.saveArtwork(
+            from: fileURL,
+            trackID: sidecar.trackID,
+            fileName: sidecar.fileName,
+            expectedAssetHash: sidecar.trackAssetHash
+        )
+    }
+
+    /// The stored 300×300 cover for a track, if one arrived with its audio.
+    public func artworkFileURL(trackID: Int) async -> URL? {
+        guard let item = try? await store.item(trackID: trackID) else { return nil }
+        return await store.artworkFileURL(for: item)
+    }
+
     public func importTransferredFile(at fileURL: URL, manifest: WatchOfflineTransferManifest) async throws {
         _ = try await store.importAudio(
             from: fileURL,
@@ -186,6 +252,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             storageLimit: config.storageLimit
         )
         await refreshState()
+        reportPlaylistStatuses()
     }
 
     /// What the watch currently holds and how much room is left, for the
@@ -248,12 +315,15 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         try? await store.removeTrack(trackID: trackID)
         await refreshState()
         reportInventory()
+        reportPlaylistStatuses()
     }
 
     public func removePlaylist(playlistID: Int) async {
         try? await store.removePlaylist(playlistID: playlistID)
+        try? await store.removePlaylistRecord(playlistID: playlistID)
         await refreshState()
         reportInventory()
+        reportPlaylistStatuses()
     }
 
     public func clearUnpinnedCache() async {
@@ -291,7 +361,10 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         await refreshState()
         // Eviction is a real deletion: the iPhone must stop claiming those
         // tracks are still on the watch.
-        if !evicted.isEmpty { reportInventory() }
+        if !evicted.isEmpty {
+            reportInventory()
+            reportPlaylistStatuses()
+        }
     }
 
     // MARK: - Private Persistence

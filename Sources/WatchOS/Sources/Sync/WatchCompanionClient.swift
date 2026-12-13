@@ -13,9 +13,11 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private static let accountsContextKey = "watch_accounts_envelope"
     nonisolated private static let configContextKey = "watch_config_envelope"
     nonisolated private static let legacyEnvelopeKey = "watch_envelope_data"
-    nonisolated private static let allEnvelopeKeys = [accountsContextKey, configContextKey, legacyEnvelopeKey]
+    nonisolated private static let allEnvelopeKeys = [accountsContextKey, configContextKey, legacyEnvelopeKey, playlistContextKey]
     /// The iPhone reads this same key from queued `userInfo` deliveries.
     nonisolated private static let envelopeUserInfoKey = "watch_envelope_data"
+    /// Ordered playlist manifests from GoCo (mirrored in the application context).
+    nonisolated private static let playlistContextKey = "watch_playlist_envelope"
     private static let activationTimeoutSeconds: TimeInterval = 6
 
     public enum CompanionError: LocalizedError, Equatable {
@@ -334,8 +336,17 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             }
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
 
+        case .playlistManifest(let manifest):
+            // The write is versioned and idempotent, so a reply can be sent
+            // before it finishes. Applying it again from the launch-time
+            // application context is harmless: an older version is ignored.
+            Task { @MainActor in
+                await WatchOfflineManager.shared.applyPlaylistManifest(manifest)
+            }
+            return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
+
         case .remoteCommand, .offlineManifest, .customUnblockRequest, .customUnblockResponse,
-             .syncRequest, .ack, .offlineReceipt, .offlineInventory:
+             .syncRequest, .ack, .offlineReceipt, .offlineInventory, .playlistStatus:
             return (nil, false)
         }
     }
@@ -344,6 +355,13 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// show "已在手表" without asking again, and drop entries deleted here.
     public func sendOfflineInventory(_ summary: WatchOfflineInventorySummary) {
         guard let data = try? WatchWireEnvelope.offlineInventory(summary).encoded() else { return }
+        sendReliably(data)
+    }
+
+    /// Send the watch's readiness for one or more playlists so the iPhone's
+    /// "已在手表 N/M" reflects the watch, not an assumption.
+    public func sendPlaylistStatuses(_ statuses: [WatchPlaylistStatus]) {
+        guard let data = try? WatchWireEnvelope.playlistStatus(statuses).encoded() else { return }
         sendReliably(data)
     }
 
@@ -382,8 +400,17 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// one payload, so a receipt pushed there could erase it.
     private func queueEnvelope(_ data: Data, session: WCSession) {
         session.transferUserInfo([Self.envelopeUserInfoKey: data])
-        if case .offlineInventory? = try? WatchWireEnvelope.decode(data) {
+        // The context keeps exactly one payload per key: only an inventory
+        // (which the iPhone reads at launch) and a playlist status belong there.
+        switch try? WatchWireEnvelope.decode(data) {
+        case .offlineInventory?:
             try? session.updateApplicationContext([Self.envelopeUserInfoKey: data])
+        case .playlistStatus?:
+            var context = session.applicationContext
+            context[Self.playlistContextKey] = data
+            try? session.updateApplicationContext(context)
+        default:
+            break
         }
     }
 
@@ -526,6 +553,17 @@ extension WatchCompanionClient: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        // A cover travels on its own transfer, beside the audio. It is filed
+        // against the audio version named in the sidecar and never counts
+        // toward readiness.
+        if let sidecar = WatchOfflineArtworkSidecar.fromTransferMetadata(file.metadata) {
+            guard let stagedURL = Self.stageReceivedFile(file) else { return }
+            Task { @MainActor in
+                defer { try? FileManager.default.removeItem(at: stagedURL) }
+                await WatchOfflineManager.shared.storeArtworkSidecar(sidecar, at: stagedURL)
+            }
+            return
+        }
         guard let manifest = WatchOfflineTransferManifest.fromTransferMetadata(file.metadata),
               let stagedURL = Self.stageReceivedFile(file) else {
             // Never leave the iPhone waiting: say which track could not even

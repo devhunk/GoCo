@@ -41,6 +41,17 @@ struct WatchLibraryRootView: View {
                         )
                     }
 
+                    if !offlineManager.playlists.isEmpty {
+                        NavigationLink(value: WatchLibraryDestination.goCoPlaylists) {
+                            libraryCategoryRow(
+                                title: "手表歌单",
+                                systemImage: "music.note.list",
+                                badge: "\(offlineManager.playlists.count)"
+                            )
+                        }
+                        .accessibilityLabel("手表歌单，共 \(offlineManager.playlists.count) 个")
+                    }
+
                     NavigationLink(value: WatchLibraryDestination.offlineManager) {
                         libraryCategoryRow(
                             title: "已下载",
@@ -99,6 +110,10 @@ struct WatchLibraryRootView: View {
                     WatchPlaylistDetailView(playlist: playlist)
                 case .playlistByID(let playlistID):
                     WatchPlaylistByIDDetailView(playlistID: playlistID)
+                case .goCoPlaylist(let playlistID):
+                    WatchGoCoPlaylistDetailView(playlistID: playlistID)
+                case .goCoPlaylists:
+                    WatchGoCoPlaylistsDirectoryView()
                 }
             }
             .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)

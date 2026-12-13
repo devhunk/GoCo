@@ -156,6 +156,9 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     @Published private(set) var artworkImage: CGImage?
     @Published private(set) var artworkThumbnailData: Data?
 
+    /// Covers received beside offline audio, resolved once per track.
+    private var storedArtworkURLs: [Int: URL] = [:]
+
     @Published private(set) var isHandingOff = false
     @Published private(set) var handoffMessage: String?
     @Published private(set) var restorableCheckpoint: WatchPlaybackCheckpoint?
@@ -405,6 +408,31 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             switchRoute(to: .local)
         }
         localPlayer.play(tracks, startingAt: safeIndex, position: 0, autoplay: true, source: .none)
+    }
+
+    /// Plays the playable members of a playlist sent from the iPhone, in the
+    /// order it was arranged. Members whose audio has not arrived are skipped
+    /// in the queue but keep their place in the detail view.
+    func playOfflinePlaylist(playlistID: Int, startingAt index: Int = 0) {
+        Task { [weak self] in
+            guard let readiness = await WatchOfflineManager.shared.playlistReadiness(playlistID: playlistID) else {
+                self?.errorMessage = "手表上暂无这个歌单"
+                return
+            }
+            let items = await WatchOfflineManager.shared.items
+            let stored = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.track) })
+            let tracks = readiness.filter(\.isReady).compactMap { stored[$0.member.trackID] }
+            guard let self, !tracks.isEmpty else {
+                self?.errorMessage = "歌单里的歌曲还没有传到手表"
+                return
+            }
+            let safeIndex = tracks.indices.contains(index) ? index : 0
+            if self.route != .local {
+                self.switchRoute(to: .local)
+            }
+            self.localPlayer.play(tracks, startingAt: safeIndex, position: 0, autoplay: true,
+                                  source: .playlist(playlistID))
+        }
     }
 
     // MARK: - Route Switching & Seamless Handoff
@@ -874,6 +902,43 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
     }
 
+    private func resolveStoredArtwork(for track: Track) async {
+        let url = await WatchOfflineManager.shared.artworkFileURL(trackID: track.id)
+        if let url {
+            storedArtworkURLs[track.id] = url
+        } else {
+            storedArtworkURLs.removeValue(forKey: track.id)
+        }
+        guard url != nil, currentTrack?.id == track.id else { return }
+        loadArtwork(for: currentTrack)
+    }
+
+    private func loadStoredArtwork(at url: URL, for track: Track) {
+        let targetTrackID = track.id
+        artworkTask = Task { [weak self] in
+            let processed = await Task.detached(priority: .utility) {
+                () -> (color: WatchArtworkColor?, image: CGImage?, jpegData: Data?)? in
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+                return WatchArtworkColor.processArtworkData(data, maxPixelSize: 160, jpegQuality: 0.78)
+            }.value
+            guard let self, let processed, !Task.isCancelled, self.currentTrack?.id == targetTrackID else { return }
+
+            self.loadedArtworkTrackID = targetTrackID
+            self.artworkColor = processed.color
+            self.artworkRGB = processed.color?.rgbArray
+            self.artworkImage = processed.image
+            self.artworkThumbnailData = processed.jpegData
+
+            if self.route == .local {
+                self.localPlayer.setArtworkImage(processed.image)
+            }
+            if let jpeg = processed.jpegData {
+                ComusicAppGroup.writeArtworkThumbnail(jpeg, to: self.appGroupDirectoryOverride)
+            }
+            self.syncWidgetStateIfNeeded()
+        }
+    }
+
     private func loadArtwork(for track: Track?) {
         artworkTask?.cancel()
         guard let track else {
@@ -896,6 +961,15 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         artworkThumbnailData = nil
         localPlayer.setArtworkImage(nil)
 
+        // Offline audio carries its own 300×300 cover; it is the only source
+        // that works without a connection, so it is tried first.
+        if let localArtwork = storedArtworkURLs[track.id],
+           FileManager.default.fileExists(atPath: localArtwork.path) {
+            loadStoredArtwork(at: localArtwork, for: track)
+            return
+        }
+        // The cover may still be unloading from the sidecar transfer.
+        Task { await self.resolveStoredArtwork(for: track) }
         guard let rawPic = track.album.picUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rawPic.isEmpty,
               let url = rawPic.resizedImageURL(256) ?? URL(string: rawPic) else {

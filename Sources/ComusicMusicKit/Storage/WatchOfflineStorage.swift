@@ -25,6 +25,9 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
     public var lastPlayedAt: Date?
     public let addedAt: Date
     public var hasLyrics: Bool
+    /// File name under `artwork/`: the 300×300 JPEG prepared on the iPhone.
+    /// `nil` for older receipts and for tracks sent without artwork.
+    public let artworkFileName: String?
 
     public init(
         track: Track,
@@ -40,7 +43,8 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
         lastPlayedAt: Date? = nil,
         addedAt: Date = Date(),
         hasLyrics: Bool = false,
-        fileName: String? = nil
+        fileName: String? = nil,
+        artworkFileName: String? = nil
     ) {
         let resolvedProvider = provider ?? track.provider
         self.track = track
@@ -57,11 +61,12 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
         self.lastPlayedAt = lastPlayedAt
         self.addedAt = addedAt
         self.hasLyrics = hasLyrics
+        self.artworkFileName = artworkFileName
     }
 
     private enum CodingKeys: String, CodingKey {
         case track, provider, sourceName, quality, format, byteCount, duration, assetHash
-        case playlistIDs, isPinned, lastPlayedAt, addedAt, hasLyrics, fileName
+        case playlistIDs, isPinned, lastPlayedAt, addedAt, hasLyrics, fileName, artworkFileName
     }
 
     public init(from decoder: Decoder) throws {
@@ -80,6 +85,7 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
         lastPlayedAt = try? c.decode(Date.self, forKey: .lastPlayedAt)
         addedAt = (try? c.decode(Date.self, forKey: .addedAt)) ?? Date()
         hasLyrics = (try? c.decode(Bool.self, forKey: .hasLyrics)) ?? false
+        artworkFileName = try? c.decode(String.self, forKey: .artworkFileName)
     }
 
     public func makeDescriptor() -> OfflineAudioDescriptor {
@@ -92,6 +98,17 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
             contentMD5: ""
         )
         return OfflineAudioDescriptor(identity: identity, byteCount: byteCount, duration: max(duration, 0.1))
+    }
+}
+
+/// One member of an ordered playlist plus whether the watch can play it now.
+public struct WatchPlaylistMemberReadiness: Equatable, Sendable {
+    public let member: WatchPlaylistMember
+    public let isReady: Bool
+
+    public init(member: WatchPlaylistMember, isReady: Bool) {
+        self.member = member
+        self.isReady = isReady
     }
 }
 
@@ -171,6 +188,13 @@ public actor WatchOfflineStore {
         audioDirectory.appendingPathComponent(item.fileName)
     }
 
+    /// The 300×300 JPEG the iPhone prepared for this track, if it sent one.
+    public func artworkFileURL(for item: WatchOfflineItem) -> URL? {
+        guard let name = item.artworkFileName else { return nil }
+        let url = artworkDirectory.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     public func lyrics(for trackID: Int) -> LyricResponse? {
         let url = lyricsURL(trackID: trackID)
         guard let data = try? Data(contentsOf: url) else { return nil }
@@ -195,6 +219,7 @@ public actor WatchOfflineStore {
         duration: TimeInterval,
         assetHash: String? = nil,
         lyrics: LyricResponse? = nil,
+        artworkFileURL: URL? = nil,
         playlistID: Int? = nil,
         isPinned: Bool = true,
         copySource: Bool = true,
@@ -258,9 +283,28 @@ public actor WatchOfflineStore {
         try FileManager.default.moveItem(at: staging, to: destination)
         try protect(destination)
 
+        // The iPhone sends a 300×300 JPEG beside the audio; store it under
+        // `artwork/` so the watch player can show a cover even offline.
+        var artworkName = previous?.artworkFileName
+        if let artworkFileURL {
+            // Missing accessory content never blocks a valid audio import.
+            if let written = try storeArtworkFile(from: artworkFileURL, trackID: track.id, preferredName: nil) {
+                if let old = previous?.artworkFileName, old != written.lastPathComponent {
+                    try? FileManager.default.removeItem(at: artworkDirectory.appendingPathComponent(old))
+                }
+                artworkName = written.lastPathComponent
+            }
+        }
+
         var playlistIDs = (try db.item(trackID: track.id))?.playlistIDs ?? []
         if let playlistID {
             playlistIDs.insert(playlistID)
+        }
+        // A manifest may have arrived before this audio: seed the tag from the
+        // playlists that already list the track, so the legacy per-item
+        // grouping stays consistent with the ordered membership.
+        for playlist in try db.allPlaylists() where playlist.members.contains(where: { $0.trackID == track.id }) {
+            playlistIDs.insert(playlist.playlistID)
         }
         let existingPinned = (try db.item(trackID: track.id))?.isPinned ?? false
         let existingLastPlayed = (try db.item(trackID: track.id))?.lastPlayedAt
@@ -308,11 +352,63 @@ public actor WatchOfflineStore {
             lastPlayedAt: existingLastPlayed,
             addedAt: now,
             hasLyrics: hasLyrics,
-            fileName: fileName
+            fileName: fileName,
+            artworkFileName: artworkName
         )
         try db.save(item)
         try enforceQuota(limit: storageLimit)
         return item
+    }
+
+    /// Files a received 300×300 JPEG beside a track. The caller has already
+    /// checked that the sidecar's audio version matches (or will match) the
+    /// stored item; this only writes the bytes and records the name.
+    public func saveArtwork(from sourceURL: URL, trackID: Int, fileName: String, expectedAssetHash: String?) async throws {
+        let db = try await preparedDatabase()
+        guard let written = try storeArtworkFile(from: sourceURL, trackID: trackID, preferredName: fileName),
+              var item = try db.item(trackID: trackID) else { return }
+        if let expectedAssetHash, let stored = item.assetHash, stored != expectedAssetHash {
+            // A cover for another version: keep the existing one.
+            try? FileManager.default.removeItem(at: written)
+            return
+        }
+        // Remove the artwork this cover replaces.
+        if let old = item.artworkFileName, old != written.lastPathComponent {
+            let oldURL = artworkDirectory.appendingPathComponent(old)
+            try? FileManager.default.removeItem(at: oldURL)
+        }
+        item = WatchOfflineItem(
+            track: item.track,
+            provider: item.provider,
+            sourceName: item.sourceName,
+            quality: item.quality,
+            format: item.format,
+            byteCount: item.byteCount,
+            duration: item.duration,
+            assetHash: item.assetHash,
+            playlistIDs: item.playlistIDs,
+            isPinned: item.isPinned,
+            lastPlayedAt: item.lastPlayedAt,
+            addedAt: item.addedAt,
+            hasLyrics: item.hasLyrics,
+            fileName: item.fileName,
+            artworkFileName: written.lastPathComponent
+        )
+        try db.save(item)
+    }
+
+    private func storeArtworkFile(from sourceURL: URL, trackID: Int, preferredName: String?) throws -> URL? {
+        try makeDirectory(artworkDirectory)
+        let ext = sourceURL.pathExtension.isEmpty ? "jpg" : sourceURL.pathExtension.lowercased()
+        let name = "\(trackID)-\(UUID().uuidString).\(ext)"
+        let target = artworkDirectory.appendingPathComponent(name)
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: target)
+            try protect(target)
+            return target
+        } catch {
+            return nil
+        }
     }
 
     public func saveLyrics(_ lyrics: LyricResponse, for trackID: Int) throws {
@@ -403,6 +499,109 @@ public actor WatchOfflineStore {
         try deleteFilesAndRecord(trackID: trackID)
     }
 
+    // MARK: - Ordered Playlists
+
+    /// Applies a playlist manifest. Membership is versioned: an older manifest
+    /// never replaces a newer one, and a repeat of the current version is
+    /// idempotent. Audio is never touched — a manifest is a claim about order
+    /// and membership, and readiness is computed from the asset index.
+    @discardableResult
+    public func applyPlaylistManifest(_ manifest: WatchPlaylistManifest) throws -> WatchPlaylistManifest {
+        let db = try preparedDatabase()
+        if let existing = try db.playlist(id: manifest.playlistID), existing.version > manifest.version {
+            return existing
+        }
+        let ordered = WatchPlaylistManifest(
+            playlistID: manifest.playlistID,
+            kind: manifest.kind,
+            name: manifest.name,
+            version: manifest.version,
+            members: manifest.members.sorted { $0.position < $1.position },
+            isTruncated: manifest.isTruncated,
+            updatedAt: manifest.updatedAt
+        )
+        try db.savePlaylist(ordered)
+        // A manifest can land after the audio: tag the stored copies so the
+        // legacy per-item grouping agrees with the ordered membership.
+        for var item in try db.allItems()
+        where ordered.members.contains(where: { $0.trackID == item.id }) && !item.playlistIDs.contains(ordered.playlistID) {
+            item.playlistIDs.insert(ordered.playlistID)
+            try db.save(item)
+        }
+        return ordered
+    }
+
+    public func playlist(id: Int) throws -> WatchPlaylistManifest? {
+        try preparedDatabase().playlist(id: id)
+    }
+
+    public func playlists() throws -> [WatchPlaylistManifest] {
+        try preparedDatabase().allPlaylists()
+    }
+
+    public func removePlaylistRecord(playlistID: Int) throws {
+        try preparedDatabase().removePlaylistRecord(playlistID: playlistID)
+    }
+
+    /// Which of a playlist's ordered members are currently playable. A member
+    /// is ready when its track is stored and the stored version matches the
+    /// manifest's `assetHash`; a manifest entry without a hash only needs the
+    /// track to be present.
+    public func playlistReadiness(playlistID: Int) throws -> [WatchPlaylistMemberReadiness]? {
+        guard let playlist = try playlist(id: playlistID) else { return nil }
+        let items = try allItems()
+        let stored = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        return playlist.members.map { member in
+            guard let item = stored[member.trackID] else {
+                return WatchPlaylistMemberReadiness(member: member, isReady: false)
+            }
+            let hashMatches: Bool
+            if let expected = member.assetHash {
+                hashMatches = item.assetHash == expected
+            } else {
+                hashMatches = true
+            }
+            return WatchPlaylistMemberReadiness(member: member, isReady: hashMatches)
+        }
+    }
+
+    /// The status the watch reports back for one playlist, or `nil` when it
+    /// holds no manifest for it.
+    public func playlistStatus(playlistID: Int) throws -> WatchPlaylistStatus? {
+        guard let playlist = try playlist(id: playlistID),
+              let readiness = try playlistReadiness(playlistID: playlistID) else { return nil }
+        return Self.makeStatus(playlist: playlist, readiness: readiness)
+    }
+
+    public func playlistStatuses() throws -> [WatchPlaylistStatus] {
+        let playlists = try playlists()
+        let stored = Dictionary(uniqueKeysWithValues: try allItems().map { ($0.id, $0) })
+        return playlists.compactMap { playlist in
+            let readiness = playlist.members.map { member -> WatchPlaylistMemberReadiness in
+                guard let item = stored[member.trackID] else {
+                    return WatchPlaylistMemberReadiness(member: member, isReady: false)
+                }
+                let hashMatches = member.assetHash.map { item.assetHash == $0 } ?? true
+                return WatchPlaylistMemberReadiness(member: member, isReady: hashMatches)
+            }
+            return Self.makeStatus(playlist: playlist, readiness: readiness)
+        }
+    }
+
+    private static func makeStatus(
+        playlist: WatchPlaylistManifest,
+        readiness: [WatchPlaylistMemberReadiness]
+    ) -> WatchPlaylistStatus {
+        let ready = readiness.filter(\.isReady)
+        return WatchPlaylistStatus(
+            playlistID: playlist.playlistID,
+            version: playlist.version,
+            readyCount: ready.count,
+            memberCount: playlist.members.count,
+            missingTrackIDs: readiness.filter { !$0.isReady }.map(\.member.trackID)
+        )
+    }
+
     public func removePlaylist(playlistID: Int) throws {
         let db = try preparedDatabase()
         for var item in try db.allItems() where item.playlistIDs.contains(playlistID) {
@@ -475,6 +674,7 @@ public actor WatchOfflineStore {
     private var audioDirectory: URL { directory.appendingPathComponent("audio", isDirectory: true) }
     private var stagingDirectory: URL { directory.appendingPathComponent("staging", isDirectory: true) }
     private var lyricsDirectory: URL { directory.appendingPathComponent("lyrics", isDirectory: true) }
+    private var artworkDirectory: URL { directory.appendingPathComponent("artwork", isDirectory: true) }
 
     private func lyricsURL(trackID: Int) -> URL {
         lyricsDirectory.appendingPathComponent("\(trackID).json")
@@ -564,6 +764,19 @@ private final class WatchOfflineDatabase {
             )
             """)
         try execute("CREATE INDEX IF NOT EXISTS watch_assets_evict ON watch_assets(is_pinned, last_played, added_at)")
+        // Ordered playlist membership. Audio and manifest can arrive in any
+        // order, so this lives beside the asset index rather than inside it:
+        // a playlist row may list tracks the watch does not hold yet.
+        try execute("""
+            CREATE TABLE IF NOT EXISTS watch_playlists (
+                playlist_id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                updated_at REAL NOT NULL,
+                payload BLOB NOT NULL
+            )
+            """)
     }
 
     deinit {
@@ -621,6 +834,61 @@ private final class WatchOfflineDatabase {
                 let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
                 rows.append(try JSONDecoder().decode(WatchOfflineItem.self, from: data))
             }
+        }
+    }
+
+    func savePlaylist(_ playlist: WatchPlaylistManifest) throws {
+        let data = try JSONEncoder().encode(playlist)
+        try statement("""
+            INSERT INTO watch_playlists (playlist_id, kind, name, version, updated_at, payload)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(playlist_id) DO UPDATE SET
+                kind=excluded.kind,
+                name=excluded.name,
+                version=excluded.version,
+                updated_at=excluded.updated_at,
+                payload=excluded.payload
+            """) { stmt in
+            guard sqlite3_bind_int64(stmt, 1, Int64(playlist.playlistID)) == SQLITE_OK else { throw failure() }
+            try bind(playlist.kind.rawValue, to: stmt, at: 2)
+            try bind(playlist.name, to: stmt, at: 3)
+            guard sqlite3_bind_int64(stmt, 4, Int64(playlist.version)) == SQLITE_OK else { throw failure() }
+            guard sqlite3_bind_double(stmt, 5, playlist.updatedAt.timeIntervalSince1970) == SQLITE_OK else { throw failure() }
+            let blobStatus = data.withUnsafeBytes {
+                sqlite3_bind_blob(stmt, 6, $0.baseAddress, Int32($0.count), transient)
+            }
+            guard blobStatus == SQLITE_OK, sqlite3_step(stmt) == SQLITE_DONE else { throw failure() }
+        }
+    }
+
+    func playlist(id: Int) throws -> WatchPlaylistManifest? {
+        try statement("SELECT payload FROM watch_playlists WHERE playlist_id=?") { stmt in
+            guard sqlite3_bind_int64(stmt, 1, Int64(id)) == SQLITE_OK else { throw failure() }
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_DONE { return nil }
+            guard step == SQLITE_ROW, let bytes = sqlite3_column_blob(stmt, 0) else { throw failure() }
+            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+            return try JSONDecoder().decode(WatchPlaylistManifest.self, from: data)
+        }
+    }
+
+    func allPlaylists() throws -> [WatchPlaylistManifest] {
+        try statement("SELECT payload FROM watch_playlists ORDER BY name ASC") { stmt in
+            var rows: [WatchPlaylistManifest] = []
+            while true {
+                let step = sqlite3_step(stmt)
+                if step == SQLITE_DONE { return rows }
+                guard step == SQLITE_ROW, let bytes = sqlite3_column_blob(stmt, 0) else { throw failure() }
+                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+                rows.append(try JSONDecoder().decode(WatchPlaylistManifest.self, from: data))
+            }
+        }
+    }
+
+    func removePlaylistRecord(playlistID: Int) throws {
+        try statement("DELETE FROM watch_playlists WHERE playlist_id=?") { stmt in
+            guard sqlite3_bind_int64(stmt, 1, Int64(playlistID)) == SQLITE_OK else { throw failure() }
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw failure() }
         }
     }
 

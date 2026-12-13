@@ -188,19 +188,68 @@ public struct WatchNetworkQualityPolicy: Codable, Equatable, Sendable {
     public var offlineDownloadQuality: AudioQuality
     public var allowCellularStreaming: Bool
     public var allowCellularDownloads: Bool
+    /// How GoCo prepares audio for the watch: default AAC 256 kbps, lower
+    /// optional 128 kbps, or the original file untouched.
+    public var transferEncoding: WatchTransferEncoding
+
+    /// Decodes older saved configs without the encoding field.
+    private enum CodingKeys: String, CodingKey {
+        case wifiQuality, cellularQuality, offlineDownloadQuality
+        case allowCellularStreaming, allowCellularDownloads, transferEncoding
+    }
 
     public init(
         wifiQuality: AudioQuality = .exhigh,
         cellularQuality: AudioQuality = .standard,
         offlineDownloadQuality: AudioQuality = .standard,
         allowCellularStreaming: Bool = true,
-        allowCellularDownloads: Bool = false
+        allowCellularDownloads: Bool = false,
+        transferEncoding: WatchTransferEncoding = .aac256
     ) {
         self.wifiQuality = wifiQuality
         self.cellularQuality = cellularQuality
         self.offlineDownloadQuality = offlineDownloadQuality
         self.allowCellularStreaming = allowCellularStreaming
         self.allowCellularDownloads = allowCellularDownloads
+        self.transferEncoding = transferEncoding
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wifiQuality = (try? c.decode(AudioQuality.self, forKey: .wifiQuality)) ?? .exhigh
+        cellularQuality = (try? c.decode(AudioQuality.self, forKey: .cellularQuality)) ?? .standard
+        offlineDownloadQuality = (try? c.decode(AudioQuality.self, forKey: .offlineDownloadQuality)) ?? .standard
+        allowCellularStreaming = (try? c.decode(Bool.self, forKey: .allowCellularStreaming)) ?? true
+        allowCellularDownloads = (try? c.decode(Bool.self, forKey: .allowCellularDownloads)) ?? false
+        transferEncoding = (try? c.decode(WatchTransferEncoding.self, forKey: .transferEncoding)) ?? .aac256
+    }
+}
+
+/// Preprocessing applied on the iPhone before a file is sent to the watch.
+/// The watch only ever receives a lossy-or-plain audio file, so the option
+/// shapes both transfer time and watch decode cost.
+public enum WatchTransferEncoding: String, Codable, CaseIterable, Identifiable, Sendable, Equatable {
+    case aac256
+    case aac128
+    case original
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .aac256: return String(localized: "AAC 256 kbps")
+        case .aac128: return String(localized: "AAC 128 kbps")
+        case .original: return String(localized: "原件直传")
+        }
+    }
+
+    /// The `AVEncoderBitRateKey` value; `nil` means copy the source bytes.
+    public var bitRate: Int? {
+        switch self {
+        case .aac256: return 256_000
+        case .aac128: return 128_000
+        case .original: return nil
+        }
     }
 }
 
@@ -526,6 +575,9 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
     public let duration: TimeInterval
     public let lyrics: LyricResponse?
     public let artworkURL: String?
+    /// Set when a 300×300 JPEG travels as a separate file right after this
+    /// audio. The watch stores it only after the audio import succeeded.
+    public let artworkName: String?
     public let playlistID: Int?
     public let playlistName: String?
     public let isPinned: Bool
@@ -542,6 +594,7 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
         duration: TimeInterval,
         lyrics: LyricResponse? = nil,
         artworkURL: String? = nil,
+        artworkName: String? = nil,
         playlistID: Int? = nil,
         playlistName: String? = nil,
         isPinned: Bool = true,
@@ -557,7 +610,8 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
         self.byteCount = byteCount
         self.duration = duration
         self.lyrics = lyrics
-        self.artworkURL = artworkURL ?? track.album.picUrl
+        self.artworkURL = artworkURL ?? (artworkName == nil ? track.album.picUrl : nil)
+        self.artworkName = artworkName
         self.playlistID = playlistID
         self.playlistName = playlistName
         self.isPinned = isPinned
@@ -792,6 +846,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
     case customUnblockResponse(WatchCustomUnblockResponse)
     case syncRequest
     case ack(WatchAccountTransferReply)
+    /// GoCo → watch: the ordered membership of one playlist. The audio files
+    /// travel separately and may arrive before or after this.
+    case playlistManifest(WatchPlaylistManifest)
+    /// Watch → GoCo: readiness of every known playlist, recomputed after each
+    /// import, deletion or eviction.
+    case playlistStatus([WatchPlaylistStatus])
 
     public enum EnvelopeError: LocalizedError, Equatable {
         case payloadTooLarge(Int)
@@ -823,6 +883,10 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case customUnblockResponse
         case syncRequest
         case ack
+        /// GoCo → watch: ordered playlist membership (audio follows separately).
+        case playlistManifest
+        /// Watch → GoCo: how much of each playlist is actually playable here.
+        case playlistStatus
     }
 
     private struct WireFrame: Codable {
@@ -839,6 +903,11 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         let customUnblockRequest: WatchCustomUnblockRequest?
         let customUnblockResponse: WatchCustomUnblockResponse?
         let ack: WatchAccountTransferReply?
+        /// Optional vars with no explicit default get a `nil` default in the
+        /// synthesized memberwise init, so the long-standing call sites above
+        /// keep compiling while new kinds carry their own payloads.
+        var playlistManifest: WatchPlaylistManifest?
+        var playlistStatus: [WatchPlaylistStatus]?
     }
 
     public func encoded() throws -> Data {
@@ -917,6 +986,18 @@ public enum WatchWireEnvelope: Equatable, Sendable {
                               offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
                               customUnblockRequest: nil,
                               customUnblockResponse: nil, ack: v)
+        case .playlistManifest(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .playlistManifest,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              playlistManifest: v)
+        case .playlistStatus(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .playlistStatus,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              playlistStatus: v)
         }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= Self.maxPayloadBytes else {
@@ -970,6 +1051,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
             case .ack:
                 guard let value = frame.ack else { throw EnvelopeError.invalidPayload }
                 return .ack(value)
+            case .playlistManifest:
+                guard let value = frame.playlistManifest else { throw EnvelopeError.invalidPayload }
+                return .playlistManifest(value)
+            case .playlistStatus:
+                guard let value = frame.playlistStatus else { throw EnvelopeError.invalidPayload }
+                return .playlistStatus(value)
             }
         }
         // v1 fallback: raw WatchAccountTransfer payload

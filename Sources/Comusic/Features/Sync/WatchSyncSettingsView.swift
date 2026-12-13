@@ -223,6 +223,20 @@ struct WatchSyncSettingsView: View {
                 Text("极高").tag(AudioQuality.exhigh)
             }
 
+            Picker("传表音频格式", selection: Binding(
+                get: { bridge.syncConfig.qualityPolicy.transferEncoding },
+                set: { encoding in
+                    bridge.updateSyncConfig { $0.qualityPolicy.transferEncoding = encoding }
+                }
+            )) {
+                ForEach(WatchTransferEncoding.allCases) { encoding in
+                    Text(encoding.displayName).tag(encoding)
+                }
+            }
+            Text("默认在 iPhone 侧转成 AAC 并附带 300×300 封面，减少蓝牙传输时间与手表解码功耗；原件直传会保留 FLAC 等原始编码。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
             Picker("手表播放模式", selection: Binding(
                 get: { bridge.syncConfig.playbackMode },
                 set: { mode in

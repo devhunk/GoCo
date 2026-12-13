@@ -394,8 +394,18 @@ public struct GoCoHomeView: View {
             .buttonStyle(.borderedProminent)
             .tint(Color(red: 0.55, green: 0.45, blue: 0.30))
 
+            NavigationLink {
+                GoCoPlaylistListView()
+            } label: {
+                Label("歌单", systemImage: "music.note.list")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.bordered)
+
             Text(model.hasLibrary
-                 ? "导入的歌只在本机和配对的 GoCo 手表上使用。"
+                 ? "导入的歌与自建歌单只在本机和配对的 GoCo 手表上使用。"
                  : "首次启动从空资料库开始，不会读取其他版本的账号、下载或歌单。")
                 .font(.caption)
                 .foregroundStyle(.secondary)

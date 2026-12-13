@@ -80,6 +80,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     nonisolated private static let accountsContextKey = "watch_accounts_envelope"
     nonisolated private static let configContextKey = "watch_config_envelope"
     nonisolated private static let legacyEnvelopeKey = "watch_envelope_data"
+    /// Ordered playlist manifests ride this key for both `transferUserInfo`
+    /// and `applicationContext`.
+    nonisolated static let playlistContextKey = "watch_playlist_envelope"
 
     @Published public private(set) var isSupported = WCSession.isSupported()
     @Published public private(set) var activationState: WCSessionActivationState = .notActivated
@@ -96,6 +99,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     @Published public private(set) var watchInventory: WatchOfflineInventorySummary?
     /// Why a specific track is not on the watch, by track ID.
     @Published public private(set) var watchFailures: [Int: String] = [:]
+    /// The watch's own answer for each GoCo playlist: version and how many
+    /// members it can actually play. "已在手表 N/M" reads from here.
+    @Published public private(set) var playlistStatuses: [Int: WatchPlaylistStatus] = [:]
+    /// The version of each playlist GoCo last sent, so the UI can tell
+    /// "等待手表确认" from "已确认旧版本".
+    @Published public private(set) var sentPlaylistVersions: [Int: Int] = [:]
 
     private var playerSubscriptions: Set<AnyCancellable> = []
     private var lastStatePushDate: Date = .distantPast
@@ -464,23 +473,26 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     queuedTrackIDs.insert(trackID)
                     continue
                 }
-                let (fileURL, format, duration) = try await prepareAudioFile(for: entry.track, quality: targetQuality)
-                let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                let prepared = try await prepareTransfer(for: entry.track, quality: targetQuality)
+                let fileURL = prepared.audioURL
+                let size = prepared.byteCount
                 guard size > 0 else {
-                    try? FileManager.default.removeItem(at: fileURL)
+                    prepared.cleanUp()
                     continue
                 }
                 let lyrics = await fetchLyrics(for: entry.track)
-                // An imported file is sent as it is; platform songs keep
-                // the existing download-then-transfer path.
                 var originatesLocally = false
                 if entry.track.platformSong == nil {
                     originatesLocally = await LocalTrackLibrary.shared.record(for: entry.track.id) != nil
                 }
-                let hash = await assetHash(for: entry.track, fileURL: fileURL)
+                // The version the watch must confirm: the output hash plus
+                // the encoding. An imported file is no longer identified by
+                // its library hash alone, because what travels is a
+                // transcoded copy, not the original bytes.
+                let hash = prepared.versionHash
                 // Already confirmed at this exact version: leave the watch as is.
                 if isStoredOnWatch(trackID: trackID, assetHash: hash) {
-                    try? FileManager.default.removeItem(at: fileURL)
+                    prepared.cleanUp()
                     continue
                 }
                 let manifest = WatchOfflineTransferManifest(
@@ -489,21 +501,40 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     sourceName: originatesLocally ? LocalTrackSource.sourceName : entry.track.provider.rawValue,
                     assetHash: hash,
                     quality: targetQuality.rawValue,
-                    format: format,
+                    format: prepared.format,
                     byteCount: size,
-                    duration: duration > 0 ? duration : max(entry.track.duration, 1),
+                    duration: prepared.duration > 0 ? prepared.duration : max(entry.track.duration, 1),
                     lyrics: lyrics,
-                    // An imported file's artwork is an iPhone sandbox path the
-                    // watch cannot read; send nothing instead of a `file://`
-                    // URL that only fails there.
-                    artworkURL: originatesLocally ? nil : entry.track.album.picUrl,
+                    // The watch cannot read an iPhone sandbox path; platform
+                    // covers keep their CDN URL (the watch fetches it) and
+                    // local covers travel as a 300×300 sidecar instead.
+                    artworkURL: prepared.artworkURL == nil && !originatesLocally
+                        ? entry.track.album.picUrl
+                        : nil,
+                    artworkName: prepared.artworkURL?.lastPathComponent,
                     playlistID: entry.playlistID,
                     playlistName: entry.playlistName,
                     isPinned: true
                 )
                 let metadata = try manifest.toTransferMetadata()
                 let transfer = session.transferFile(fileURL, metadata: metadata)
-                registerFileTransfer(transfer, track: entry.track, assetHash: manifest.assetHash)
+                let sidecar: WatchOfflineArtworkSidecar? = prepared.artworkURL.map {
+                    WatchOfflineArtworkSidecar(
+                        trackID: entry.track.id,
+                        sourceName: manifest.sourceName,
+                        trackAssetHash: manifest.assetHash,
+                        fileName: "artwork-\(entry.track.id)-\(UUID().uuidString).jpg",
+                        byteCount: (try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                    )
+                }
+                registerFileTransfer(
+                    transfer,
+                    track: entry.track,
+                    assetHash: manifest.assetHash,
+                    artworkSidecar: sidecar,
+                    artworkFileURL: prepared.artworkURL,
+                    session: session
+                )
             } catch {
                 failedTrackBacklog.append(entry)
                 watchFailures[trackID] = error.localizedDescription
@@ -557,7 +588,31 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         return try? LocalAudioImporter.streamedContentHash(of: fileURL)
     }
 
-    private func prepareAudioFile(for track: Track, quality: AudioQuality) async throws -> (URL, OfflineAudioFormat, TimeInterval) {
+    /// Downloads (when needed) and then preprocesses a track for the watch.
+    ///
+    /// `sourceURL` is the raw file — the library copy for an import, the
+    /// downloaded platform file otherwise — and `prepared` is what is sent:
+    /// AAC at the configured bitrate, or the original bytes for pass-through,
+    /// with a 300×300 JPEG artwork beside it. Callers must delete a prepared
+    /// transcoded file; pass-through returns `sourceURL` untouched.
+    private struct PreparedTransfer {
+        let sourceURL: URL
+        let audioURL: URL
+        let format: OfflineAudioFormat
+        let byteCount: Int64
+        let duration: TimeInterval
+        let assetHash: String
+        let versionHash: String
+        let artworkURL: URL?
+
+        func cleanUp() {
+            guard audioURL != sourceURL else { return }
+            try? FileManager.default.removeItem(at: audioURL)
+            if let artworkURL { try? FileManager.default.removeItem(at: artworkURL) }
+        }
+    }
+
+    private func stageSourceFile(for track: Track, quality: AudioQuality) async throws -> (URL, OfflineAudioFormat, TimeInterval) {
         // An imported song is its own source; it never touches a platform URL.
         if track.platformSong == nil,
            let record = await LocalTrackLibrary.shared.record(for: track.id) {
@@ -628,6 +683,56 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         return (dest, format, track.duration)
     }
 
+    /// Applies the transfer encoding to whatever `stageSourceFile` produced.
+    ///
+    /// The raw library file is never modified: an imported FLAC stays on the
+    /// iPhone for local playback, and only a transcoded copy goes to the
+    /// watch. The `versionHash` folds the encoding into the identity, so
+    /// switching 256k → 128k reads as a new version and the watch overwrites
+    /// rather than claiming "already on the watch".
+    private func prepareTransfer(for track: Track, quality: AudioQuality) async throws -> PreparedTransfer {
+        let (sourceURL, format, duration) = try await stageSourceFile(for: track, quality: quality)
+        let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+        WatchTransferPreprocessor.cleanUpStaleArtifacts(in: stagingRoot)
+        let artworkSource: URL?
+        if track.platformSong == nil,
+           let record = await LocalTrackLibrary.shared.record(for: track.id) {
+            artworkSource = record.artworkURL(in: LocalTrackLibrary.shared.directory)
+        } else {
+            artworkSource = nil
+        }
+        let prepared: WatchTransferPreprocessor.Prepared
+        do {
+            prepared = try await WatchTransferPreprocessor.prepare(
+                sourceURL: sourceURL,
+                encoding: syncConfig.qualityPolicy.transferEncoding,
+                artworkURL: artworkSource,
+                outputDirectory: stagingRoot.appendingPathComponent("prepared", isDirectory: true)
+            )
+        } catch {
+            // A failed transcode on a platform download still leaves a
+            // playable file; fall back to the original rather than losing
+            // the transfer entirely.
+            try? FileManager.default.removeItem(at: sourceURL)
+            throw error
+        }
+        if prepared.isTranscoded {
+            // The raw platform download is no longer needed.
+            try? FileManager.default.removeItem(at: sourceURL)
+        }
+        return PreparedTransfer(
+            sourceURL: prepared.isTranscoded ? prepared.audioURL : sourceURL,
+            audioURL: prepared.audioURL,
+            format: prepared.format,
+            byteCount: prepared.byteCount,
+            duration: prepared.duration > 0 ? prepared.duration : duration,
+            assetHash: prepared.assetHash,
+            versionHash: prepared.versionHash,
+            artworkURL: prepared.artworkURL
+        )
+    }
+
     private func inferFormat(from url: URL, response: URLResponse) -> OfflineAudioFormat {
         let ext = url.pathExtension.lowercased()
         if let format = OfflineAudioFormat(rawValue: ext) { return format }
@@ -638,7 +743,18 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         return .mp3
     }
 
-    private func registerFileTransfer(_ transfer: WCSessionFileTransfer, track: Track, assetHash: String? = nil) {
+    /// `artworkSidecar` trades the single-file WCSession limit for a cover:
+    /// the audio file is registered normally, then a second file carries the
+    /// 300×300 JPEG with a small descriptor the watch stores beside the
+    /// track. A cover failure never delays the audio.
+    private func registerFileTransfer(
+        _ transfer: WCSessionFileTransfer,
+        track: Track,
+        assetHash: String? = nil,
+        artworkSidecar: WatchOfflineArtworkSidecar? = nil,
+        artworkFileURL: URL? = nil,
+        session: WCSession? = nil
+    ) {
         let transferID = transfer.file.fileURL.lastPathComponent
         activeFileTransfers[transferID] = transfer
         let status = WatchOfflineTransferStatus(
@@ -665,6 +781,29 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             }
         }
         progressObservations[transferID] = obs
+
+        if let artworkSidecar, let artworkFileURL, let session {
+            sendArtworkSidecar(artworkSidecar, from: artworkFileURL, session: session)
+        }
+    }
+
+    /// Sends the 300×300 JPEG as its own tiny `transferFile`. The watch files
+    /// it under `artwork/` and only shows it once the audio import succeeded,
+    /// so an orphan cover can never make a missing track look ready.
+    private func sendArtworkSidecar(_ sidecar: WatchOfflineArtworkSidecar, from url: URL, session: WCSession) {
+        let exported = FileManager.default.temporaryDirectory
+            .appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+            .appendingPathComponent("artwork-\(sidecar.trackID)-\(UUID().uuidString).jpg")
+        do {
+            try FileManager.default.createDirectory(
+                at: exported.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            try FileManager.default.copyItem(at: url, to: exported)
+            let metadata = try sidecar.toTransferMetadata()
+            _ = session.transferFile(exported, metadata: metadata)
+        } catch {
+            try? FileManager.default.removeItem(at: exported)
+        }
     }
 
     /// Whether the system is already carrying (or the bridge already started)
@@ -838,9 +977,78 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             reconcileStoredState(with: summary)
             return nil
 
-        case .accountTransfer, .accountBundle, .remoteState, .offlineManifest, .customUnblockResponse, .ack:
+        case .playlistStatus(let statuses):
+            applyPlaylistStatuses(statuses)
+            return nil
+
+        case .accountTransfer, .accountBundle, .remoteState, .offlineManifest,
+             .customUnblockResponse, .ack, .playlistManifest:
             return nil
         }
+    }
+
+    /// The watch answered with a fresh readiness report. A status older than
+    /// one already applied cannot take the count back.
+    private func applyPlaylistStatuses(_ statuses: [WatchPlaylistStatus]) {
+        for status in statuses {
+            if let known = playlistStatuses[status.playlistID], known.updatedAt > status.updatedAt {
+                continue
+            }
+            playlistStatuses[status.playlistID] = status
+        }
+    }
+
+    /// Sends one playlist's ordered membership to the watch.
+    ///
+    /// The manifest rides `transferUserInfo` (the only channel for a
+    /// GoCo→watch payload that is not a file) and is also mirrored into
+    /// `applicationContext`, which keeps the newest manifest until the watch
+    /// app next launches. Audio files are sent separately, so the watch may
+    /// see either first and reconciles readiness by track id.
+    public func sendPlaylistManifest(_ manifest: WatchPlaylistManifest) {
+        guard WCSession.isSupported() else { return }
+        let payload: Data
+        do {
+            payload = try WatchWireEnvelope.playlistManifest(manifest).encoded()
+        } catch {
+            // A manifest over the wire limit is truncated by the model before
+            // it gets here; an encode failure would otherwise be silent.
+            lastSyncError = error.localizedDescription
+            return
+        }
+        let session = WCSession.default
+        // Merge, never replace: the context also carries the watch's accounts
+        // and its sync config, which must not be erased by a manifest push.
+        var context = session.applicationContext
+        context[Self.playlistContextKey] = payload
+        try? session.updateApplicationContext(context)
+        if session.activationState == .activated, session.isReachable {
+            session.sendMessageData(payload, replyHandler: nil) { [weak self] _ in
+                session.transferUserInfo([Self.playlistContextKey: payload])
+                Task { @MainActor in
+                    self?.sentPlaylistVersions[manifest.playlistID] = manifest.version
+                }
+            }
+        } else {
+            session.transferUserInfo([Self.playlistContextKey: payload])
+        }
+        sentPlaylistVersions[manifest.playlistID] = manifest.version
+    }
+
+    /// Recomputes member hashes and titles from the library before sending,
+    /// pushes the manifest, then asks for each member's audio. Tracks already
+    /// stored at this hash are skipped by `transferTrackBatch`, so an
+    /// unchanged playlist costs one manifest and no file traffic.
+    public func pushPlaylistToWatch(_ playlist: GoCoPlaylist) async {
+        let records = await LocalTrackLibrary.shared.all()
+        let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        var refreshed = playlist
+        refreshed.members = GoCoPlaylistStore.refreshedMembers(playlist.members, records: byID)
+        let manifest = WatchPlaylistManifest(playlist: refreshed)
+        sendPlaylistManifest(manifest)
+        pushLocalTracksToWatch(trackIDs: refreshed.members.compactMap { member in
+            member.provider == nil ? member.trackID : nil
+        })
     }
 
     /// A receipt is the watch saying the file is really stored and playable;
@@ -1107,7 +1315,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
-        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey]
+        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey]
             .compactMap { userInfo[$0] as? Data }
         guard !payloads.isEmpty else { return }
         Task { @MainActor in

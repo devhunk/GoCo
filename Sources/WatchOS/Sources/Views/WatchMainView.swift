@@ -15,6 +15,10 @@ enum WatchLibraryDestination: Hashable {
     case accounts
     case playlist(WatchProviderPlaylist)
     case playlistByID(Int)
+    /// A playlist arranged on the iPhone, browsed in its sent order. The
+    /// manifest may arrive before any of its audio.
+    case goCoPlaylist(Int)
+    case goCoPlaylists
 }
 
 @MainActor
@@ -57,6 +61,11 @@ final class WatchNavigationRouter: ObservableObject {
     func openPlaylist(id: Int) {
         isShowingNowPlaying = false
         libraryPath = [.playlistByID(id)]
+    }
+
+    func openGoCoPlaylist(playlistID: Int) {
+        isShowingNowPlaying = false
+        libraryPath = [.goCoPlaylist(playlistID)]
     }
 
     func handleDeepLink(_ url: URL, coordinator: WatchPlaybackCoordinator) {

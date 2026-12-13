@@ -45,6 +45,7 @@
 		A1B667DE5CBA1D1D9732ED6D /* WatchPlaybackCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 145563BD9C2522868E9FA6C9 /* WatchPlaybackCoordinator.swift */; };
 		A9D7103ADEA2995A9EAD197D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */; };
 		B45188218E275D9C6A04B243 /* WatchOfflineManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C30088E48A13BD4D58A7743 /* WatchOfflineManager.swift */; };
+		C856C78F5F0266B10B05DCD4 /* WatchGoCoPlaylistViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 748843F385DCB4C8609D0D39 /* WatchGoCoPlaylistViews.swift */; };
 		C9D7980B6CBC64781ECBF1F4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F8D3C2B40DD04615A59EF292 /* PrivacyInfo.xcprivacy */; };
 		D17187D54823D4F42039A59E /* ComusicWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 08ABD8816F37C3EDD4D732CB /* ComusicWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D598BC7251DF35E5A58F24C5 /* QuickPlayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF0794C6513D39422300C986 /* QuickPlayWidget.swift */; };
@@ -152,6 +153,7 @@
 		6CCBC62D506FAA9C78C11680 /* ComusicWatchWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicWatchWidgetsBundle.swift; sourceTree = "<group>"; };
 		6DAF1E751FDB29B3AAE32F6D /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		70B7F9741EDFF8C43A8B447A /* ComusicIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComusicIOSApp.swift; sourceTree = "<group>"; };
+		748843F385DCB4C8609D0D39 /* WatchGoCoPlaylistViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchGoCoPlaylistViews.swift; sourceTree = "<group>"; };
 		757AA04B61EEB2ECFA342665 /* WatchPlaybackIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPlaybackIntents.swift; sourceTree = "<group>"; };
 		78CACB04FCAA4DEF5A540A02 /* goco-offline-music */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "goco-offline-music"; path = ..; sourceTree = SOURCE_ROOT; };
 		7A164797D658DAF29CAE0642 /* WatchAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAccountStore.swift; sourceTree = "<group>"; };
@@ -385,6 +387,7 @@
 			children = (
 				3EE8EC707FD561BAA9571FD7 /* WatchDesignComponents.swift */,
 				500588CFCE312C061F1FD478 /* WatchDiscoverView.swift */,
+				748843F385DCB4C8609D0D39 /* WatchGoCoPlaylistViews.swift */,
 				16C49A25D269F3027515AB03 /* WatchLibraryView.swift */,
 				09C749F14B78DEA3D2539A25 /* WatchLyricsPageView.swift */,
 				BB3A16C36206DBEDE1589FD7 /* WatchMainView.swift */,
@@ -788,6 +791,7 @@
 				4F676865C2AC155D09E66C6A /* WatchCompanionClient.swift in Sources */,
 				00C02AB724FFC5191AA4C239 /* WatchDesignComponents.swift in Sources */,
 				9AD9FFD350902F08E52BB77E /* WatchDiscoverView.swift in Sources */,
+				C856C78F5F0266B10B05DCD4 /* WatchGoCoPlaylistViews.swift in Sources */,
 				4294E1DE58EF6F8D9D1AF0D6 /* WatchLibraryView.swift in Sources */,
 				0BA51EF4D283BC6FA1EF95EE /* WatchLocalPlayer.swift in Sources */,
 				21CF942B0F8D4A1BB73557DA /* WatchLyricsController.swift in Sources */,
