@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// The one way every platform's track turns into something playable, on both
@@ -24,8 +25,25 @@ enum PlaybackSourceResolver {
         var isTrial: Bool { unblock == nil && data?.freeTrialInfo != nil }
     }
 
-    /// Asks the track's own platform.
+    /// An imported file stands in for the platform's own answer.
+    struct LocalFileError: LocalizedError {
+        var errorDescription: String? { String(localized: "本地文件已不存在，请重新导入") }
+    }
+
     static func official(_ track: Track) async -> Official {
+        // An imported file is its own source and has no platform behind it.
+        if track.platformSong == nil {
+            let url = await localFileURL(for: track)
+            guard let url else { return Official(data: nil, error: LocalFileError()) }
+            // Build the platform-shaped answer the player already understands.
+            let payload: [String: Any] = [
+                "id": track.id, "url": url.absoluteString, "type": url.pathExtension,
+                "time": Int(track.duration * 1000),
+            ]
+            let data = (try? JSONSerialization.data(withJSONObject: payload))
+                .flatMap { try? JSONDecoder().decode(SongURLData.self, from: $0) }
+            return Official(data: data, error: nil)
+        }
         let settings = SettingsManager.shared
         do {
             return Official(data: try await NeteaseAPI.preferredSongURL(
@@ -43,6 +61,15 @@ enum PlaybackSourceResolver {
                         purpose: UnblockResolver.Purpose = .playback) async -> Resolution {
         let official: Official
         if let known { official = known } else { official = await Self.official(track) }
+        // An imported file never falls through to other platforms' streams.
+        if track.platformSong == nil {
+            let url = official.data?.url.flatMap(URL.init(string:))
+            return Resolution(
+                url: url,
+                data: official.data,
+                failure: PlaybackFailure(platform: Self.platformName(track), official: official.error?.localizedDescription)
+            )
+        }
         let url = official.data?.url.flatMap { track.playbackURL($0) }
         var failure = PlaybackFailure(platform: platformName(track), official: reason(official, url: url, track: track))
         if let url, official.data?.freeTrialInfo == nil {
@@ -61,7 +88,16 @@ enum PlaybackSourceResolver {
     }
 
     static func platformName(_ track: Track) -> String {
-        (track.platformSong.flatMap { MusicProvider(rawValue: $0.source.rawValue) } ?? .netease).name
+        if track.platformSong == nil { return String(localized: "本地文件") }
+        return (track.platformSong.flatMap { MusicProvider(rawValue: $0.source.rawValue) } ?? .netease).name
+    }
+
+    /// The library file behind an imported track, when it still exists.
+    static func localFileURL(for track: Track) async -> URL? {
+        guard let record = await LocalTrackLibrary.shared.record(for: track.id) else { return nil }
+        let url = record.audioURL(in: LocalTrackLibrary.shared.directory)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
     }
 
     private static func reason(_ official: Official, url: URL?, track: Track) -> String? {

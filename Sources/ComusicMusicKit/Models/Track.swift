@@ -89,6 +89,27 @@ import Foundation
         embeddedPrivilege = nil
     }
 
+    /// A song that has no platform record: a file the user imported. The
+    /// absent `platformSong` is what marks it as local everywhere; the
+    /// provider falls back to `.netease` only for decoding legacy data.
+    public init(id: Int, localTitle: String, artists: [ArtistRef], album: AlbumRef, duration: TimeInterval) {
+        self.id = id
+        name = localTitle
+        platformSong = nil
+        self.artists = artists
+        self.album = album
+        durationMS = max(0, Int(duration * 1000))
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+    }
+
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)

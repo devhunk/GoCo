@@ -1590,6 +1590,15 @@ final class PlayerService: ObservableObject {
     private func resolveAndLoad(_ track: Track, generation: Int,
                                 localLease: OfflinePlaybackLease? = nil, resumeAt: TimeInterval = 0,
                                 official: PlaybackSourceResolver.Official? = nil) async {
+        // An imported file is the source: no account, API or stream search.
+        if track.platformSong == nil,
+           let record = await LocalTrackLibrary.shared.record(for: track.id) {
+            let url = record.audioURL(in: LocalTrackLibrary.shared.directory)
+            if FileManager.default.fileExists(atPath: url.path) {
+                playLocalFile(url, lease: nil, for: track, generation: generation, from: resumeAt)
+                return
+            }
+        }
         let settings = SettingsManager.shared
         let resolveHighestFirst = settings.alwaysHighestAudioQuality
             && track.provider == .netease && !usesOfflineQueue

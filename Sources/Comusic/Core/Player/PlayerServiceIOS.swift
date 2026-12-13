@@ -1,6 +1,7 @@
 #if os(iOS)
 import Combine
 import AVFoundation
+import ComusicMusicKit
 import Foundation
 import UIKit
 
@@ -1391,6 +1392,14 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    /// True when the player has no network and this track is a file the
+    /// user imported: nothing about it is online, so the offline queue
+    /// scan must treat it as playable instead of skipping it.
+    private func isImportedFile(_ trackID: Int) async -> Bool {
+        guard await LocalTrackLibrary.shared.record(for: trackID) != nil else { return false }
+        return true
+    }
+
     /// - Parameter skipsLocalCopies: set when the downloaded or cached copy
     ///   just failed to play, so the reload fetches the song again instead
     ///   of the same file.
@@ -1398,6 +1407,22 @@ final class PlayerService: ObservableObject {
                                 localLease: OfflinePlaybackLease? = nil,
                                 skipsLocalCopies: Bool = false,
                                 resumeAt: TimeInterval = 0) async {
+        // An imported file is the source: no account, API or stream search.
+        if track.platformSong == nil,
+           let record = await LocalTrackLibrary.shared.record(for: track.id) {
+            let url = record.audioURL(in: LocalTrackLibrary.shared.directory)
+            if FileManager.default.fileExists(atPath: url.path) {
+                servedQuality = nil
+                _ = await installResolvedAsset(
+                    AVURLAsset(url: url),
+                    for: track,
+                    generation: generation,
+                    durationMS: Int(record.duration * 1000),
+                    resumeAt: resumeAt
+                )
+                return
+            }
+        }
         let settings = SettingsManager.shared
         // Resolve the real highest tier before choosing a local cache key. A
         // lower-tier prefetch must never silently override "always highest".
@@ -1912,6 +1937,13 @@ final class PlayerService: ObservableObject {
 
     private func fetchLyrics(for track: Track, generation: Int, source: LyricsSource, requestID: UUID, userInitiated: Bool) async {
         defer { if lyricsRequestID == requestID { lyricsSourceLoading = false } }
+        // Imported files have no platform account behind them; a saved lyric
+        // sidecar is the only source, and its absence is not a failure.
+        if track.platformSong == nil {
+            guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+            lyricsLoadFailed = false
+            return
+        }
         do {
             guard !usesOfflineQueue else { throw URLError(.notConnectedToInternet) }
             let selection = try await AlternativeLyricsAPI.resolve(track: track, source: source, onUpdate: { [weak self] interim in
@@ -2112,7 +2144,8 @@ final class PlayerService: ObservableObject {
             guard let self, !Task.isCancelled, self.offlineScanID == requestID else { return }
             let selected = try? await OfflineQueueSelector.firstAvailable(candidates,
                 quality: SettingsManager.shared.preferredPlaybackQuality.rawValue, store: .shared,
-                isCached: { await self.isCachedForOffline($0) })
+                isCached: { await self.isCachedForOffline($0) },
+                isImported: { await self.isImportedFile($0) })
             guard !Task.isCancelled, self.offlineScanID == requestID, self.resolveGeneration == generation else {
                 if let lease = selected?.lease { try? await OfflineStore.shared.release(lease) }
                 return
@@ -2395,8 +2428,10 @@ final class PlayerService: ObservableObject {
     }
 
     private static var stateFileURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Comusic", isDirectory: true)
+        // ComusicPaths.applicationSupport already carries the product namespace
+        // (Comusic / Comusic Dev / GoCo), keeping each app's queue and progress
+        // in its own sandbox folder.
+        let support = ComusicPaths.applicationSupport
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         return support.appendingPathComponent("player-state.json")
     }

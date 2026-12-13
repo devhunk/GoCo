@@ -71,12 +71,17 @@ struct OfflineQueueSelection {
 }
 
 enum OfflineQueueSelector {
-    /// The first upcoming song that is on this device: downloaded, or else
-    /// held by the song cache.
+    /// The first upcoming song that is on this device: imported from the user's
+    /// own files, downloaded, or else held by the song cache.
     static func firstAvailable(_ candidates: [PlaybackQueueCandidate], quality: String,
-                               store: OfflineStore, isCached: (Int) async -> Bool) async throws -> OfflineQueueSelection? {
+                               store: OfflineStore, isCached: (Int) async -> Bool,
+                               isImported: (Int) async -> Bool = { _ in false }) async throws -> OfflineQueueSelection? {
         for (skipped, candidate) in candidates.enumerated() {
             try Task.checkCancellation()
+            // A local file is its own source; it needs no download or cache.
+            if await isImported(candidate.track.id) {
+                return .init(candidate: candidate, lease: nil, skipped: skipped)
+            }
             if let lease = try await store.acquire(accountScope: DownloadManager.scope, trackID: candidate.track.id, preferredQuality: quality) {
                 if Task.isCancelled { try? await store.release(lease); throw CancellationError() }
                 return .init(candidate: candidate, lease: lease, skipped: skipped)
