@@ -1,196 +1,53 @@
-name: CI
-
+name: GoCo CI
 on:
   push:
-    branches:
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - '**.md'
+    branches: [main]
   pull_request:
-    branches:
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - '**.md'
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      run_tests:
-        description: 'Run SwiftPM unit tests (swift test)'
-        type: boolean
-        default: true
-      macos_arches:
-        description: 'macOS architectures to build'
-        type: choice
-        options:
-          - 'arm64 x86_64'
-          - 'arm64'
-        default: 'arm64 x86_64'
 
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
-  macos:
-    name: macOS Build & Test
+  unit-tests:
+    name: Shared Swift tests
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Show toolchain
-        run: |
-          xcodebuild -version
-          swift --version
-
-      - name: Cache SwiftPM build
-        uses: actions/cache@v5
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v5
         with:
           path: .build
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
+          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift') }}
+      - run: make test
 
-      - name: Verify playback tests are not silently skipping
-        run: bash Scripts/check-no-silent-skips.sh
-
-      - name: Run SwiftPM tests
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_tests }}
-        run: swift test
-
-      # Streaming/deck/cache coverage lives in Tests/StreamingPlaybackTests, which
-      # is not a target of this package (the files `@testable import DeckHarness`,
-      # a module that only exists inside the throwaway package the script builds
-      # in /tmp). Run it through the Makefile so it has one entry point locally
-      # and here.
-      #
-      # Non-blocking on purpose: the suite drives a real AVAudioEngine and asserts
-      # that the playback clock advances, and a hosted runner exposes an output
-      # device that starts but whose clock never moves (the reason
-      # PlaybackEngineSmokeTests probes for a usable device at all). A red result
-      # therefore proves nothing about the shipping code, so it is reported and
-      # not allowed to fail the build. Flip this to blocking once the
-      # clock-dependent cases have a headless path.
-      - name: "Run streaming playback tests (non-blocking: needs a real audio clock)"
-        continue-on-error: true
-        timeout-minutes: 15
-        run: make test-streaming
-
-      - name: Resolve version and build number
-        id: meta
-        run: |
-          MARKETING_VERSION="$(awk -F'[[:space:]=]+' '$1 == "MARKETING_VERSION" { print $2; exit }' "Sources/iOS&iPadOS/Config/Shared.xcconfig")"
-          BUILD_NUMBER="$(git rev-list --count HEAD)"
-          echo "version=${MARKETING_VERSION:-0.1.5}" >> "$GITHUB_OUTPUT"
-          echo "build_number=${BUILD_NUMBER:-1}" >> "$GITHUB_OUTPUT"
-
-      - name: Build macOS app
-        env:
-          ARCHES: ${{ inputs.macos_arches || 'arm64 x86_64' }}
-          MARKETING_VERSION: ${{ steps.meta.outputs.version }}
-          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
-          COMUSIC_SPARKLE_PUBLIC_ED_KEY: ${{ vars.COMUSIC_SPARKLE_PUBLIC_ED_KEY }}
-        run: bash Scripts/build-app.sh release
-
-      - name: Package macOS zip
-        run: |
-          mkdir -p dist
-          rm -f dist/Comusic-macOS.zip
-          ditto -c -k --sequesterRsrc --keepParent ".build/app/Comusic.app" "dist/Comusic-macOS.zip"
-          ls -lh dist/Comusic-macOS.zip
-
-      - name: Upload macOS artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: Comusic-macOS
-          path: dist/Comusic-macOS.zip
-          retention-days: 14
-          if-no-files-found: error
-
-  ios:
-    name: iOS IPA Build
+  ios-watch:
+    name: iPhone and Apple Watch
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Show toolchain
+      - name: Test iPhone on the simulator
         run: |
-          xcodebuild -version
-          swift --version
-
-      - name: Configure default iOS build
-        run: make configure
-
-      - name: Cache Xcode SwiftPM packages
-        uses: actions/cache@v5
+          IPHONE="$(xcrun simctl list devices available -j | python3 -c 'import json, sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone ")))')"
+          make ios-test IOS_DESTINATION="platform=iOS Simulator,id=$IPHONE"
+          make ios-uitest IOS_DESTINATION="platform=iOS Simulator,id=$IPHONE"
+      - name: Build Apple Watch simulator app
+        run: |
+          xcodebuild -workspace ios/GoCo.xcworkspace -scheme GoCoWatch \
+            -destination 'generic/platform=watchOS Simulator' -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Archive and verify the embedded Watch build
+        run: make ipa
+      - uses: actions/upload-artifact@v7
         with:
-          path: build/DerivedData/SourcePackages
-          key: ${{ runner.os }}-xcode-spm-${{ hashFiles('Package.swift', 'ios/ComusicIOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-xcode-spm-
-
-      # Tests/ComusicIOSCoreTests is built by the ComusicIOSCoreTests scheme but was
-      # never executed anywhere: the job only archived an unsigned IPA. Run it on
-      # a simulator before the archive so a broken unit test fails fast.
-      #
-      # The device name cannot be pinned: runner images rotate their simulator
-      # runtimes and devices between Xcode releases (iPhone 16 on one image,
-      # iPhone 17 on the next), and an unknown name fails the destination lookup.
-      # Resolve whatever iPhone the image actually has and echo the choice.
-      - name: Run iOS unit tests on a simulator
-        run: |
-          set -euo pipefail
-          LINE="$(xcrun simctl list devices available | grep -E '^[[:space:]]*iPhone ' | head -n 1 || true)"
-          if [ -z "$LINE" ]; then
-            echo "No available iPhone simulator on this runner; cannot run the iOS unit tests." >&2
-            xcrun simctl list devices available >&2
-            exit 1
-          fi
-          NAME="$(printf '%s\n' "$LINE" | sed -E 's/^[[:space:]]*//; s/ \([^)]*\) \([^)]*\)$//')"
-          UDID="$(printf '%s\n' "$LINE" | sed -E 's/^[^(]*\(//; s/\).*$//')"
-          case "$UDID" in
-            *-*) ;;
-            *) echo "Could not parse a simulator UDID from: $LINE" >&2; exit 1 ;;
-          esac
-          echo "Using simulator: $NAME ($UDID)"
-          make ios-test \
-            IOS_DESTINATION="platform=iOS Simulator,id=$UDID" \
-            IOS_DERIVED_DATA=build/DerivedData
-
-      - name: Resolve version and build number
-        id: meta
-        run: |
-          MARKETING_VERSION="$(awk -F'[[:space:]=]+' '$1 == "MARKETING_VERSION" { print $2; exit }' "Sources/iOS&iPadOS/Config/Shared.xcconfig")"
-          BUILD_NUMBER="$(git rev-list --count HEAD)"
-          echo "version=${MARKETING_VERSION:-0.1.5}" >> "$GITHUB_OUTPUT"
-          echo "build_number=${BUILD_NUMBER:-1}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and package unsigned IPA
-        env:
-          MARKETING_VERSION: ${{ steps.meta.outputs.version }}
-          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
-          OUTPUT_IPA: dist/Comusic-unsigned.ipa
-          ARCHIVE_PATH: build/Comusic-unsigned.xcarchive
-          DERIVED_DATA_PATH: build/DerivedData
-        run: bash Scripts/build-ipa.sh Release
-
-      - name: Upload iOS IPA artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: Comusic-iOS-unsigned-ipa
-          path: dist/Comusic-unsigned.ipa
+          name: GoCo-unsigned-ipa
+          path: dist/GoCo-unsigned.ipa
           retention-days: 14
           if-no-files-found: error

@@ -1,12 +1,12 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 
 /// Watch-side multi-platform account & credential store.
 ///
 /// Hydrates 5-platform accounts from local Keychain, `CloudSyncEngine` (iCloud Keychain /
 /// private CloudKit), and `WatchCompanionClient` (`WCSession`), then populates
-/// `ComusicMusicKit` API clients, `UnblockSessionPool`, and `QishuiMusicAPI.shared.setWatchSignerURL`.
+/// `GoCoMusicKit` API clients, `UnblockSessionPool`, and `QishuiMusicAPI.shared.setWatchSignerURL`.
 ///
 /// Security invariant: ALWAYS strips QQ Music `refresh_token` and `refresh_key` before saving
 /// or restoring credentials so Apple Watch never rotates and invalidates iPhone's QQ session.
@@ -32,6 +32,10 @@ public final class WatchAccountStore: ObservableObject {
         return providerOrder.filter { available.contains($0) }
     }
 
+    public var canSyncViaCloud: Bool {
+        CloudSyncEngine.shared.isEnabled && WatchOfflineManager.shared.config.iCloudAutoSyncEnabled
+    }
+
     private init() {}
 
     // MARK: - Lifecycle & Sync
@@ -48,7 +52,7 @@ public final class WatchAccountStore: ObservableObject {
                 }
             }
         }
-        if CloudSyncEngine.shared.isEnabled {
+        if canSyncViaCloud {
             Task {
                 await syncFromCloud()
             }
@@ -57,14 +61,13 @@ public final class WatchAccountStore: ObservableObject {
 
     @discardableResult
     public func syncFromCloud() async -> Bool {
-        guard CloudSyncEngine.shared.isEnabled else { return false }
+        guard canSyncViaCloud else { return false }
         guard !isSyncing else { return false }
         isSyncing = true
         defer { isSyncing = false }
 
         do {
             if let remote = try await CloudSyncEngine.shared.pullAccounts(sanitizeForWatch: true),
-               !remote.accounts.isEmpty,
                remote.updatedAt >= lastAppliedDate {
                 try applyAccountBundle(remote)
                 return true
@@ -79,6 +82,7 @@ public final class WatchAccountStore: ObservableObject {
 
     public func applyAccountBundle(_ bundle: WatchAccountCloudPayload) throws {
         let sanitized = bundle.sanitizedForWatch()
+        guard sanitized.updatedAt > lastAppliedDate else { return }
         let data = try JSONEncoder().encode(sanitized)
         guard storage.set(data, forKey: Self.bundleKeychainKey) else {
             throw MusicProviderError.storage(storage.lastError ?? -1)
@@ -112,16 +116,10 @@ public final class WatchAccountStore: ObservableObject {
     }
 
     public func removeAllAccounts() throws {
-        storage.removeObject(forKey: Self.bundleKeychainKey)
+        // Persist an empty bundle so an older queued transfer cannot restore
+        // the removed accounts after the app relaunches.
+        try applyAccountBundle(.init(accounts: [], providerOrder: providerOrder))
         storage.removeObject(forKey: Self.legacyTransferKeychainKey)
-        if let status = storage.lastError {
-            throw MusicProviderError.storage(status)
-        }
-        accounts = []
-        qishuiSignerURL = nil
-        QishuiMusicAPI.shared.setWatchSignerURL(nil)
-        clearAllLiveSessions()
-        statusMessage = nil
     }
 
     // MARK: - Private Hydration
@@ -130,10 +128,10 @@ public final class WatchAccountStore: ObservableObject {
         UnblockSessionPool.shared.credentialsProvider = { [weak self] provider in
             self?.credentials(for: provider)
         }
-        ComusicMusicKitHooks.platformOrderProvider = { [weak self] in
+        GoCoMusicKitHooks.platformOrderProvider = { [weak self] in
             self?.providerOrder ?? MusicProvider.allCases
         }
-        ComusicMusicKitHooks.qishuiSignerURLProvider = {
+        GoCoMusicKitHooks.qishuiSignerURLProvider = {
             UserDefaults.standard.string(forKey: "watch.qishuiSignerURL") ?? ""
         }
     }
@@ -172,7 +170,7 @@ public final class WatchAccountStore: ObservableObject {
         }
         QishuiMusicAPI.shared.setWatchSignerURL(safe.qishuiSignerURL)
 
-        let accountsByProvider = Dictionary(uniqueKeysWithValues: safe.accounts.map { ($0.provider, $0) })
+        let accountsByProvider = Dictionary(safe.accounts.map { ($0.provider, $0) }, uniquingKeysWith: { first, _ in first })
         for provider in MusicProvider.allCases {
             if let account = accountsByProvider[provider] {
                 restoreLiveSession(account)
@@ -183,6 +181,8 @@ public final class WatchAccountStore: ObservableObject {
 
         if let primary = signedInProviders.first {
             MusicProviderContext.shared.activate(primary)
+        } else {
+            MusicProviderContext.shared.activate(.netease)
         }
     }
 
@@ -220,9 +220,4 @@ public final class WatchAccountStore: ObservableObject {
         }
     }
 
-    private func clearAllLiveSessions() {
-        for provider in MusicProvider.allCases {
-            clearLiveSession(provider)
-        }
-    }
 }

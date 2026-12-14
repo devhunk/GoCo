@@ -2,14 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>NSExtension</key>
-    <dict>
-        <key>NSExtensionPointIdentifier</key>
-        <string>com.apple.widgetkit-extension</string>
-    </dict>
-    <key>ComusicAppGroup</key>
-    <string>$(COMUSIC_APP_GROUP)</string>
-    <key>ComusicWatchWidgetKindPrefix</key>
-    <string>$(COMUSIC_WATCH_WIDGET_KIND_PREFIX)</string>
+	<key>GoCoAppGroup</key>
+	<string>$(GOCO_APP_GROUP)</string>
+	<key>GoCoWatchURLScheme</key>
+	<string>$(GOCO_WATCH_URL_SCHEME)</string>
+	<key>GoCoWatchWidgetKindPrefix</key>
+	<string>$(GOCO_WATCH_WIDGET_KIND_PREFIX)</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.widgetkit-extension</string>
+	</dict>
 </dict>
 </plist>

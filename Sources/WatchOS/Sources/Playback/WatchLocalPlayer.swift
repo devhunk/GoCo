@@ -1,6 +1,6 @@
 import AVFoundation
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 import ImageIO
 import MediaPlayer
@@ -184,7 +184,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
     private let player = AVQueuePlayer()
     private var network = NWPathMonitor()
-    private let networkQueue = DispatchQueue(label: "ComusicWatch.LocalPlayer.NetworkPath")
+    private let networkQueue = DispatchQueue(label: "GoCoWatch.LocalPlayer.NetworkPath")
     private var networkGeneration = UUID()
     private let audioSession = AVAudioSession.sharedInstance()
     private let nowPlaying = MPNowPlayingInfoCenter.default()
@@ -218,6 +218,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private var networkRetryTask: Task<Void, Never>?
     private var activeNeteaseSession: PlaybackHistoryReporter.Session?
     private var playSource: PlaySource = .none
+    private(set) var playsOfflineOnly = false
 
     init() {
         if !Self.didCleanLaunchTempLeases {
@@ -288,13 +289,15 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         startingAt index: Int = 0,
         position: TimeInterval = 0,
         autoplay: Bool = true,
-        source: PlaySource = .none
+        source: PlaySource = .none,
+        offlineOnly: Bool = false
     ) {
         guard tracks.indices.contains(index) else { return }
         resetNetworkRetry()
         finishActiveReporting(completed: false)
         tracks.forEach { PlatformMusicAPI.shared.restore($0) }
         playSource = source
+        playsOfflineOnly = offlineOnly
         orderedQueue = tracks
 
         let startIndex: Int
@@ -415,6 +418,21 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         }
     }
 
+    /// Inserts `track` right after the playing song without interrupting it.
+    /// The preloaded item is dropped, because the next index has moved.
+    func insertNext(_ track: Track) {
+        guard currentIndex != nil, !queue.isEmpty else {
+            play([track], startingAt: 0)
+            return
+        }
+        PlatformMusicAPI.shared.restore(track)
+        let index = (currentIndex ?? 0) + 1
+        queue.insert(track, at: min(index, queue.count))
+        orderedQueue.insert(track, at: min(index, orderedQueue.count))
+        refreshPreloadForQueueChange()
+        updateRemoteCommands()
+    }
+
     func seek(to seconds: TimeInterval) {
         guard seconds.isFinite, let index = currentIndex else { return }
         let maxDuration = duration > 0 ? duration : (currentTrack?.duration ?? 0)
@@ -502,14 +520,17 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 isOffline: true,
                 quality: AudioQuality(rawValue: offlineLease.descriptor.identity.quality),
                 bitrate: nil,
-                sourceName: track.platformSong == nil ? "本地文件" : "离线缓存"
+                sourceName: track.isGoCoLocal ? "本地文件" : "离线缓存"
             )
         }
 
         // An imported file has no platform behind it: without its stored copy
         // there is nothing to stream, and no network request would help.
-        if track.platformSong == nil {
+        if track.isGoCoLocal {
             throw WatchLocalPlaybackError.localFileNotOnWatch
+        }
+        if playsOfflineOnly {
+            throw WatchLocalPlaybackError.offlineUnavailable
         }
 
         let policy = qualityPolicyProvider()
@@ -550,7 +571,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             track,
             quality: requestedQuality,
             purpose: isPreload ? .prefetch : .playback,
-            platformOrder: ComusicMusicKitHooks.platformOrderProvider()
+            platformOrder: GoCoMusicKitHooks.platformOrderProvider()
         )
         try Task.checkCancellation()
 
@@ -1089,7 +1110,8 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
     private func showFailure(_ error: Error?) {
         let wasRequested = wantsPlayback
-        let shouldWait = wasRequested && freshNetworkState() == .offline
+        let isLocalTrack = playsOfflineOnly || currentTrack?.isGoCoLocal == true
+        let shouldWait = wasRequested && !isLocalTrack && freshNetworkState() == .offline
         pause()
         waitingForNetwork = shouldWait
         errorMessage = shouldWait ? "等待网络恢复…" : error?.localizedDescription ?? "音频暂时无法播放"

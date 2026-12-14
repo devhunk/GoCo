@@ -1,7 +1,0 @@
-// GoCoWatchDebug.xcconfig — the GoCo watch app in Debug.
-#include "WatchDebug.xcconfig"
-#include "../../../Config/GoCoIdentity.xcconfig"
-
-// The GoCo watch app carries no iCloud entitlement in its first version;
-// its companion exists only through WatchConnectivity.
-CODE_SIGN_ENTITLEMENTS = $(SRCROOT)/../Sources/WatchOS/Config/GoCoWatch.entitlements

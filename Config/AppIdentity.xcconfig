@@ -1,27 +1,24 @@
-// Shared product identity. Do not put signing credentials in this file.
-//
-// Every identifier that tells one installation apart from another lives here.
-// A second product (GoCo) selects a different identity file via its own
-// configuration wrappers (Config/GoCoIdentity.xcconfig), so no identifier is
-// spelled by hand in sources, Info.plists, or entitlements.
-COMUSIC_APP_NAME = Comusic
-COMUSIC_BUNDLE_IDENTIFIER = com.iodevo.comusic
-COMUSIC_DEVELOPMENT_BUNDLE_IDENTIFIER = $(COMUSIC_BUNDLE_IDENTIFIER).dev
-COMUSIC_APP_GROUP = group.com.iodevo.comusic
-COMUSIC_ICLOUD_CONTAINER = iCloud.com.iodevo.comusic
-COMUSIC_ICLOUD_KVS_ID = com.iodevo.comusic
-COMUSIC_KEYCHAIN_GROUP = com.iodevo.comusic
-COMUSIC_REPOSITORY =
-COMUSIC_DEVELOPER_NAME = iodevo
+// Upgrade-compatible GoCo identity. Supply the team's signing settings locally.
+GOCO_APP_NAME = GoCo
+GOCO_BUNDLE_IDENTIFIER = com.iodevo.goco
+GOCO_DEVELOPMENT_BUNDLE_IDENTIFIER = $(GOCO_BUNDLE_IDENTIFIER).dev
+GOCO_APP_GROUP = group.com.iodevo.goco
+GOCO_ICLOUD_CONTAINER = iCloud.com.iodevo.goco
+GOCO_ICLOUD_KVS_ID = com.iodevo.goco
+GOCO_KEYCHAIN_GROUP = com.iodevo.goco
+GOCO_REPOSITORY =
+GOCO_DEVELOPER_NAME = iodevo
 
-// The on-disk namespace (Application Support folder, caches, keychain service)
-// is derived at runtime from the bundle identifier by ComusicIdentity, so a
-// development build keeps its own files without a second build variable.
-// Read by CloudSyncEngine: NO keeps iCloud Keychain / CloudKit / KVS out of
-// the process entirely.
-COMUSIC_CLOUD_SYNC_ENABLED = YES
-COMUSIC_WATCH_URL_SCHEME = comusicwatch
-COMUSIC_WATCH_WIDGET_KIND_PREFIX = com.iodevo.comusic.watch
-COMUSIC_WATCH_BACKGROUND_SESSION_ID = com.iodevo.comusic.watch.offline.downloads
-COMUSIC_APPICON_NAME = AppIcon
-COMUSIC_BG_REFRESH_TASK_ID = com.iodevo.comusic.refresh.v1
+// Local = WatchConnectivity only. Cloud = GoCo-specific signed iCloud capability.
+// Cloud is the shipping profile (iCloud, Push, App Group, Keychain). Local
+// remains available for unsigned or self-signed builds that lack those
+// entitlements; override per build with GOCO_SIGNING_PROFILE=Local.
+GOCO_SIGNING_PROFILE = Cloud
+GOCO_CLOUD_ENABLED_Local = NO
+GOCO_CLOUD_ENABLED_Cloud = YES
+GOCO_CLOUD_SYNC_ENABLED = $(GOCO_CLOUD_ENABLED_$(GOCO_SIGNING_PROFILE))
+GOCO_WATCH_URL_SCHEME = gocowatch
+GOCO_WATCH_WIDGET_KIND_PREFIX = com.iodevo.goco.watch
+GOCO_WATCH_BACKGROUND_SESSION_ID = com.iodevo.goco.watch.offline.downloads
+GOCO_APPICON_NAME = GoCoAppIcon
+GOCO_BG_REFRESH_TASK_ID = com.iodevo.goco.refresh.v1

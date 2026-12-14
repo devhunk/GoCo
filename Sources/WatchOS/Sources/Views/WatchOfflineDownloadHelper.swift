@@ -1,4 +1,4 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 
 /// Resolves playable streams and enqueues offline downloads into `WatchOfflineManager`
@@ -143,7 +143,7 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
             track,
             quality: quality,
             purpose: .playback,
-            platformOrder: ComusicMusicKitHooks.platformOrderProvider()
+            platformOrder: GoCoMusicKitHooks.platformOrderProvider()
         )
         if let source = resolution.source {
             if let localQishui = QishuiAudio.localURL(source.url) {

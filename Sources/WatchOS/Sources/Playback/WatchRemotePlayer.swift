@@ -1,5 +1,5 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 
 /// Remote playback engine controlling iPhone's `PlayerService` over `WatchCompanionClient`.

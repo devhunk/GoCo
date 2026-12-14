@@ -5,7 +5,7 @@ Sources:
 - [Mintcolour/bodian-music-api](https://github.com/Mintcolour/bodian-music-api), npm package `bodian-music-api@0.1.2`, GNU Affero General Public License, version 3. The package was extracted from [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major) (AGPL-3.0); Comusic checked the integration notes in folia-major at `d88a6f0` (`docs/bodian.md`, `sources/bodian`).
 - The package's own NOTICE credits [MoeclubM/PyBodian](https://github.com/MoeclubM/PyBodian/commit/79ed7e25234efa07f4a5445ca10fdf06acedba0d) for identifying `authType` 10 in the QR flow.
 
-`Sources/Comusic/Core/API/BodianMusicAPI.swift` is a Swift adaptation of that package's request signing (`src/http.cjs`), QR login (`src/auth.cjs`), catalog paging (`src/catalog.cjs`), library and playlist edits (`src/library.cjs`, `src/mutations.cjs`), playback rights (`src/playback.cjs`) and word-timing lyric decoding (`src/lyrics.cjs`). The adaptation retains the upstream AGPL-3.0 license. No JavaScript is bundled or run.
+`Sources/GoCoMusicKit/API/BodianMusicAPI.swift` is a Swift adaptation of that package's request signing (`src/http.cjs`), QR login (`src/auth.cjs`), catalog paging (`src/catalog.cjs`), library and playlist edits (`src/library.cjs`, `src/mutations.cjs`), playback rights (`src/playback.cjs`) and word-timing lyric decoding (`src/lyrics.cjs`). The adaptation retains the upstream AGPL-3.0 license. No JavaScript is bundled or run.
 
 Differences from the package:
 
@@ -15,7 +15,7 @@ Differences from the package:
 
 ## Bowen
 
-`Sources/Comusic/Core/API/BodianCatalog.swift` follows the endpoint notes of [ldm0715/bowen_music](https://github.com/ldm0715/bowen_music) at `a6eb46d` (GPL-3.0; `src/Bowen.Core/Api/Endpoints.cs`, `BodianApi.cs` and the request DTOs): the home module types of `service/home/index` and `service/home/aiPlaylistDetail`, charts (`service/home/bangNew`, `service/bang/{id}/musics`), album / artist / playlist search and suggestions, playlist categories, playlist create / delete / edit on `service/playlist`, `service/collect` writes and `collect/multipleState`, followed artists, Android-header comments and the `ucenter/users/pub` membership tiers. The Swift code is written independently from those notes; no C# is bundled. GPL-3.0 code may be combined with Comusic's AGPL-3.0 under section 13 of both licenses.
+`Sources/GoCoMusicKit/API/BodianCatalog.swift` follows the endpoint notes of [ldm0715/bowen_music](https://github.com/ldm0715/bowen_music) at `a6eb46d` (GPL-3.0; `src/Bowen.Core/Api/Endpoints.cs`, `BodianApi.cs` and the request DTOs): the home module types of `service/home/index` and `service/home/aiPlaylistDetail`, charts (`service/home/bangNew`, `service/bang/{id}/musics`), album / artist / playlist search and suggestions, playlist categories, playlist create / delete / edit on `service/playlist`, `service/collect` writes and `collect/multipleState`, followed artists, Android-header comments and the `ucenter/users/pub` membership tiers. The Swift code is written independently from those notes; no C# is bundled. GPL-3.0 code may be combined with Comusic's AGPL-3.0 under section 13 of both licenses.
 
 Differences: comment pages are always requested at 30 rows (smaller sizes return short pages); AI playlists and charts are presented as Comusic playlists and cannot be saved.
 

@@ -1,317 +1,91 @@
-name: Release
-
+name: GoCo Release
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag or version to build (e.g. v0.1.5); defaults to Shared.xcconfig version'
+        description: 'Version to build, for example v0.2.0'
         type: string
         required: false
       create_release:
-        description: 'Create or update GitHub Release with built assets'
+        description: 'Publish the unsigned IPA to GitHub Releases'
         type: boolean
         default: false
 
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: write
-
 jobs:
-  prepare:
-    name: Validate Release Metadata
+  package:
+    name: GoCo IPA with Apple Watch app
     runs-on: macos-26
+    timeout-minutes: 45
     outputs:
-      tag: ${{ steps.meta.outputs.tag }}
-      version: ${{ steps.meta.outputs.version }}
-      build_number: ${{ steps.meta.outputs.build_number }}
+      version: ${{ steps.metadata.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Resolve version and validate CHANGELOG
-        id: meta
+      - name: Read release version
+        id: metadata
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ -n "$INPUT_TAG" ]; then
+          if [[ -n "$INPUT_TAG" ]]; then
             VERSION="${INPUT_TAG#v}"
           elif [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="$(awk -F'[[:space:]=]+' '$1 == "MARKETING_VERSION" { print $2; exit }' "Sources/iOS&iPadOS/Config/Shared.xcconfig")"
+            VERSION="$(awk '$1 == "MARKETING_VERSION" { print $3; exit }' 'Sources/iOS&iPadOS/Config/Shared.xcconfig')"
           fi
-          if [ -z "$VERSION" ]; then
-            echo "ERROR: could not determine release version" >&2
-            exit 1
-          fi
-          bash Scripts/release-notes.sh "$VERSION" > /dev/null
-          BUILD_NUMBER="$(git rev-list --count HEAD)"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "build_number=${BUILD_NUMBER:-1}" >> "$GITHUB_OUTPUT"
-
-  macos:
-    name: Release macOS (.app)
-    needs: prepare
-    runs-on: macos-26
-    timeout-minutes: 45
-    outputs:
-      signed: ${{ steps.signing.outputs.signed }}
-      sparkle: ${{ steps.sparkle.outputs.enabled }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Cache SwiftPM build
-        uses: actions/cache@v5
-        with:
-          path: .build
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-spm-
-
-      - name: Check signing and Sparkle configuration
-        id: signing
-        env:
-          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          count=0
-          for var in MACOS_SIGN_IDENTITY MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
-            [ -n "${!var:-}" ] && count=$((count + 1))
-          done
-          if [ "$count" -eq 6 ]; then
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          elif [ "$count" -eq 0 ]; then
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ERROR: configure all 6 macOS signing/notarization secrets or none of them (got $count/6)." >&2
-            exit 1
-          fi
-
-      - name: Validate Sparkle secrets/vars
-        id: sparkle
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          COMUSIC_SPARKLE_PUBLIC_ED_KEY: ${{ vars.COMUSIC_SPARKLE_PUBLIC_ED_KEY }}
-        run: |
-          if [ -n "$SPARKLE_PRIVATE_KEY" ] && [ -n "$COMUSIC_SPARKLE_PUBLIC_ED_KEY" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          elif [ -z "$SPARKLE_PRIVATE_KEY" ] && [ -z "$COMUSIC_SPARKLE_PUBLIC_ED_KEY" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ERROR: SPARKLE_PRIVATE_KEY secret and COMUSIC_SPARKLE_PUBLIC_ED_KEY variable must both be set or both empty." >&2
-            exit 1
-          fi
-
-      - name: Build universal macOS app
-        env:
-          ARCHES: arm64 x86_64
-          MARKETING_VERSION: ${{ needs.prepare.outputs.version }}
-          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
-          COMUSIC_SPARKLE_PUBLIC_ED_KEY: ${{ vars.COMUSIC_SPARKLE_PUBLIC_ED_KEY }}
-        run: bash Scripts/build-app.sh release
-
-      - name: Sign and notarize macOS app
-        if: steps.signing.outputs.signed == 'true'
-        env:
-          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          KEYCHAIN_PATH="$RUNNER_TEMP/comusic-signing.keychain-db"
-          KEYCHAIN_PASS="$(uuidgen)"
-          P12_PATH="$RUNNER_TEMP/comusic-cert.p12"
-          trap 'rm -f "$P12_PATH"; security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true' EXIT
-
-          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$P12_PATH"
-          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security import "$P12_PATH" -k "$KEYCHAIN_PATH" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
-
-          APP=".build/app/Comusic.app"
-          SPARKLE_FW="$APP/Contents/Frameworks/Sparkle.framework"
-          if [ -d "$SPARKLE_FW" ]; then
-            find "$SPARKLE_FW" -type f -perm +111 -print0 | while IFS= read -r -d '' bin; do
-              codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$bin"
-            done
-            for nested in "$SPARKLE_FW"/Versions/B/XPCServices/*.xpc "$SPARKLE_FW"/Versions/B/Updater.app; do
-              [ -e "$nested" ] && codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$nested"
-            done
-            codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$SPARKLE_FW"
-          fi
-          codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
-          codesign --verify --deep --strict "$APP"
-
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p dist
-          NOTARY_ZIP="$RUNNER_TEMP/Comusic-notary.zip"
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "$NOTARY_ZIP"
-          xcrun notarytool submit "$NOTARY_ZIP" \
-            --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_PASSWORD" \
-            --wait
-          xcrun stapler staple "$APP"
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/Comusic-${VERSION}-macOS.zip"
-
-      - name: Package ad-hoc signed macOS app
-        if: steps.signing.outputs.signed != 'true'
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          mkdir -p dist
-          ditto -c -k --sequesterRsrc --keepParent ".build/app/Comusic.app" "dist/Comusic-${VERSION}-macOS.zip"
-
-      - name: Generate Sparkle appcast
-        if: steps.sparkle.outputs.enabled == 'true'
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          APPCAST_BIN="$(find .build/artifacts -type f -name 'generate_appcast' | head -n1)"
-          if [ -z "$APPCAST_BIN" ]; then
-            echo "ERROR: generate_appcast not found under .build/artifacts" >&2
-            exit 1
-          fi
-          STAGE="$RUNNER_TEMP/sparkle-stage"
-          rm -rf "$STAGE" && mkdir -p "$STAGE"
-          cp "dist/Comusic-${VERSION}-macOS.zip" "$STAGE/"
-          bash Scripts/release-notes.sh "$VERSION" --html > "$STAGE/Comusic-${VERSION}-macOS.html"
-          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$APPCAST_BIN" \
-            --ed-key-file - \
-            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/" \
-            --embed-release-notes \
-            -o dist/appcast.xml \
-            "$STAGE"
-
-      - name: Upload macOS release artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-macos
-          path: |
-            dist/Comusic-*-macOS.zip
-            dist/appcast.xml
-          retention-days: 30
-          if-no-files-found: error
-
-  ios:
-    name: Release iOS (.ipa)
-    needs: prepare
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Configure default iOS build
-        run: make configure
-
-      - name: Cache Xcode SwiftPM packages
-        uses: actions/cache@v5
-        with:
-          path: build/DerivedData/SourcePackages
-          key: ${{ runner.os }}-xcode-spm-${{ hashFiles('Package.swift', 'ios/ComusicIOS.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-xcode-spm-
-
-      - name: Build and package unsigned IPA
-        env:
-          MARKETING_VERSION: ${{ needs.prepare.outputs.version }}
-          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
-          OUTPUT_IPA: dist/Comusic-${{ needs.prepare.outputs.version }}-unsigned.ipa
-          ARCHIVE_PATH: build/Comusic-unsigned.xcarchive
-          DERIVED_DATA_PATH: build/DerivedData
-        run: bash Scripts/build-ipa.sh Release
-
-      - name: Generate AltStore source JSON
-        env:
-          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
           bash Scripts/release-notes.sh "$VERSION" > dist/release-notes.md
-          bash Scripts/altstore-source.sh \
-            "$VERSION" \
-            "dist/Comusic-${VERSION}-unsigned.ipa" \
-            "dist/release-notes.md" > dist/altstore.json
-
-      - name: Upload iOS release artifact
-        uses: actions/upload-artifact@v7
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Archive GoCo and generate the AltStore feed
+        env:
+          MARKETING_VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          export BUILD_NUMBER="$(git rev-list --count HEAD)"
+          IPA="dist/GoCo-${MARKETING_VERSION}-unsigned.ipa"
+          OUTPUT_IPA="$IPA" make ipa
+          bash Scripts/altstore-source.sh "$MARKETING_VERSION" "$IPA" dist/release-notes.md > dist/altstore.json
+      - uses: actions/upload-artifact@v7
         with:
-          name: release-ios
+          name: GoCo-release
           path: |
-            dist/Comusic-*-unsigned.ipa
+            dist/GoCo-*-unsigned.ipa
             dist/altstore.json
+            dist/release-notes.md
           retention-days: 30
           if-no-files-found: error
 
   publish:
-    name: Publish GitHub Release
-    needs:
-      - prepare
-      - macos
-      - ios
+    name: Publish GoCo
     if: ${{ github.event_name == 'push' || inputs.create_release }}
+    needs: package
     runs-on: macos-26
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Download release artifacts
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
+          name: GoCo-release
           path: dist
-          merge-multiple: true
-
-      - name: Assemble release notes
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          MACOS_SIGNED: ${{ needs.macos.outputs.signed }}
-        run: |
-          bash Scripts/release-notes.sh "$VERSION" > dist/body.md
-          if [ "$MACOS_SIGNED" != "true" ]; then
-            printf '\n' >> dist/body.md
-            cat docs/release/unsigned-mac-install.md >> dist/body.md
-          fi
-
-      - name: Create or update GitHub Release
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          VERSION: ${{ needs.prepare.outputs.version }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
-          ASSETS=(
-            "dist/Comusic-${VERSION}-macOS.zip"
-            "dist/Comusic-${VERSION}-unsigned.ipa"
-            "dist/altstore.json"
-          )
-          [ -f "dist/appcast.xml" ] && ASSETS+=("dist/appcast.xml")
-
+          TAG="v$VERSION"
+          ASSETS=("dist/GoCo-${VERSION}-unsigned.ipa" dist/altstore.json)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
-            gh release edit "$TAG" --title "Comusic $TAG" --notes-file dist/body.md
+            gh release edit "$TAG" --title "GoCo $TAG" --notes-file dist/release-notes.md
           else
-            gh release create "$TAG" "${ASSETS[@]}" --target "${{ github.sha }}" --title "Comusic $TAG" --notes-file dist/body.md
+            gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --title "GoCo $TAG" --notes-file dist/release-notes.md
           fi

@@ -1,8 +1,8 @@
 #if os(iOS)
 import AppIntents
 import Foundation
-#if !COMUSIC_IOS_WIDGET_EXTENSION
-import ComusicCore
+#if !GOCO_IOS_WIDGET_EXTENSION
+import GoCoCore
 #endif
 
 /// Toggles play/pause in the iOS host app's audio process from Lock Screen, Dynamic Island,
@@ -10,14 +10,14 @@ import ComusicCore
 @available(iOS 17.0, *)
 struct ToggleIOSPlaybackIntent: AudioPlaybackIntent, LiveActivityIntent {
     static var title: LocalizedStringResource = "播放或暂停"
-    static var description = IntentDescription("在后台切换 Comusic 播放或暂停状态。")
+    static var description = IntentDescription("在后台切换 GoCo 播放或暂停状态。")
     static var openAppWhenRun: Bool = false
 
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_IOS_WIDGET_EXTENSION
+        #if !GOCO_IOS_WIDGET_EXTENSION
         PlaybackLiveActivityController.shared.togglePlayPause()
         #endif
         return .result()
@@ -35,7 +35,7 @@ struct NextIOSTrackIntent: AudioPlaybackIntent, LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_IOS_WIDGET_EXTENSION
+        #if !GOCO_IOS_WIDGET_EXTENSION
         PlaybackLiveActivityController.shared.nextTrack()
         #endif
         return .result()
@@ -53,7 +53,7 @@ struct PreviousIOSTrackIntent: AudioPlaybackIntent, LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_IOS_WIDGET_EXTENSION
+        #if !GOCO_IOS_WIDGET_EXTENSION
         PlaybackLiveActivityController.shared.previousTrack()
         #endif
         return .result()
@@ -71,7 +71,7 @@ struct ToggleIOSFavoriteIntent: LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_IOS_WIDGET_EXTENSION
+        #if !GOCO_IOS_WIDGET_EXTENSION
         await PlaybackLiveActivityController.shared.toggleFavorite()
         #endif
         return .result()

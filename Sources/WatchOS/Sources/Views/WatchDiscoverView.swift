@@ -1,5 +1,6 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
+import UIKit
 
 struct WatchDiscoverView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
@@ -15,15 +16,18 @@ struct WatchDiscoverView: View {
     @State private var busyQuickAction: QuickActionKind?
     @State private var quickActionError: String?
     @State private var hapticTrigger = 0
-    @State private var boundaryHapticTrigger = 0
+    @State private var showTrackActions = false
+    /// The three pages of the app's front screen, owned by the root view:
+    /// Home, Library and Settings.
+    enum HomePage: Int, Hashable, CaseIterable {
+        case home
+        case library
+        case settings
+    }
 
     private enum QuickActionKind: Equatable {
         case fm
         case daily
-    }
-
-    private var accountSignature: String {
-        accountStore.accounts.map { "\($0.provider.rawValue):\($0.userID)" }.sorted().joined(separator: ",")
     }
 
     private let twoColumnGrid = [
@@ -31,65 +35,203 @@ struct WatchDiscoverView: View {
         GridItem(.flexible(), spacing: 8)
     ]
 
+    private var accountSignature: String {
+        accountStore.accounts.map { "\($0.provider.rawValue):\($0.userID)" }.sorted().joined(separator: ",")
+    }
+
     var body: some View {
         List {
-            heroMixSection
-
-            if let checkpoint = coordinator.restorableCheckpoint, coordinator.currentTrack == nil {
-                checkpointSection(checkpoint)
-            }
-
-            if let quickActionError {
-                Text(quickActionError)
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
-                    .listRowBackground(Color.clear)
+            if let track = coordinator.currentTrack {
+                nowPlayingCard(track)
+            } else if let checkpoint = coordinator.restorableCheckpoint {
+                checkpointCard(checkpoint)
             }
 
             if !pinnedPlaylists.isEmpty {
-                pinnedPlaylistsGridSection
+                pinnedPlaylistsSection
             }
+
+            shortcutGridSection
 
             recentHistorySection
         }
         .watchLibraryBackground()
-        .navigationTitle("现在就听")
+        .navigationTitle("主页")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
             }
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
-        .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
         .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)") {
             await reloadDiscoverContent()
         }
     }
 
-    // MARK: - Quick Play Cards
+    // MARK: - Now Playing Card
 
-    private var heroMixSection: some View {
+    /// The Apple Music home card: the cover, title and artist over a blurred
+    /// wash of the artwork itself, with the `…` button that opens the track's
+    /// actions and the download state in the corner.
+    private func nowPlayingCard(_ track: Track) -> some View {
         Section {
-            LazyVGrid(columns: twoColumnGrid, spacing: 8) {
-                mixSquareCard(
-                    title: "私人漫游",
-                    subtitle: "电台",
-                    systemImage: "dot.radiowaves.left.and.right",
-                    colors: WatchTheme.radioCard,
-                    isLoading: busyQuickAction == .fm,
-                    accessibilityHint: "轻点开始播放私人漫游电台"
-                ) {
-                    runQuickAction(.fm) {
-                        await coordinator.playPersonalFM()
-                        if coordinator.currentTrack != nil {
-                            router.openNowPlaying(subPage: .controls)
-                        } else if let error = coordinator.errorMessage {
-                            quickActionError = error
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    Button {
+                        router.openNowPlaying(subPage: .controls)
+                    } label: {
+                        WatchArtworkView(
+                            urlString: track.album.picUrl,
+                            cgImage: coordinator.artworkImage,
+                            size: 46,
+                            cornerRadiusRatio: 0.12
+                        )
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("打开正在播放")
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        showTrackActions = true
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 24, height: 24)
+                            .background(.white, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("更多选项")
                 }
 
-                mixSquareCard(
+                Spacer(minLength: 10)
+
+                Button {
+                    router.openNowPlaying(subPage: .controls)
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.name)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(track.artistNames)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+
+                HStack {
+                    Spacer()
+                    offlineBadge(track)
+                }
+            }
+            .padding(10)
+            .frame(height: 132)
+            // The backdrop ignores the safe area; clipping it to the card is
+            // what keeps it from stretching the row past its height.
+            .background {
+                WatchArtworkBackdrop(urlString: track.album.picUrl, cgImage: coordinator.artworkImage)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+            .listRowBackground(Color.clear)
+            .environment(\.colorScheme, .dark)
+            .confirmationDialog(track.name, isPresented: $showTrackActions, titleVisibility: .visible) {
+                Button("待播清单") {
+                    router.openNowPlaying(subPage: .queueOutput)
+                }
+                Button("实时歌词") {
+                    router.openNowPlaying(subPage: .lyrics)
+                }
+                if !track.isGoCoLocal {
+                    Button(coordinator.isFavorite ? "取消喜爱" : "喜爱") {
+                        coordinator.toggleFavorite()
+                    }
+                }
+                if offlineManager.isOffline(track) {
+                    Button("移除下载项", role: .destructive) {
+                        Task { await offlineManager.removeTrack(trackID: track.id) }
+                    }
+                } else if !track.isGoCoLocal {
+                    Button("下载到手表") {
+                        Task { await downloader.downloadTrack(track) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func offlineBadge(_ track: Track) -> some View {
+        if let progress = offlineManager.activeDownloads[track.id] {
+            ProgressView(value: progress)
+                .progressViewStyle(.circular)
+                .tint(.white)
+                .frame(width: 16, height: 16)
+                .accessibilityLabel("正在下载 \(Int(progress * 100))%")
+        } else if offlineManager.isOffline(track) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(.white.opacity(0.75))
+                .accessibilityLabel("已下载")
+        }
+    }
+
+    // MARK: - Cloud Checkpoint
+
+    @State private var checkpointArtworkImage: CGImage?
+
+    private func checkpointCard(_ checkpoint: WatchPlaybackCheckpoint) -> some View {
+        Section {
+            Button {
+                hapticTrigger += 1
+                coordinator.applyRestoredCheckpoint(checkpoint, autoplay: true)
+                router.openNowPlaying(subPage: .controls)
+            } label: {
+                HStack(spacing: 9) {
+                    WatchArtworkView(
+                        urlString: checkpoint.currentTrack.album.picUrl,
+                        cgImage: checkpointArtworkImage,
+                        size: 38
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(checkpoint.currentTrack.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text("\(checkpoint.sourceDeviceName) · \(WatchFormatters.timestamp(checkpoint.progress))")
+                            .font(.caption2)
+                            .foregroundStyle(WatchTheme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .task(id: checkpoint.currentTrack.id) {
+                if let url = await offlineManager.artworkFileURL(trackID: checkpoint.currentTrack.id) {
+                    checkpointArtworkImage = UIImage(contentsOfFile: url.path)?.cgImage
+                } else {
+                    checkpointArtworkImage = nil
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("继续播放 \(checkpoint.currentTrack.name)，来自 \(checkpoint.sourceDeviceName)")
+            .accessibilityHint("轻点从上次进度恢复播放")
+        } header: {
+            Label("继续播放", systemImage: "clock.arrow.circlepath")
+        }
+    }
+
+    // MARK: - Shortcut Grid
+
+    /// One grid of shortcuts, in two groups that read at a glance: what the
+    /// watch can start by itself, and where the library lives.
+    private var shortcutGridSection: some View {
+        Section {
+            LazyVGrid(columns: twoColumnGrid, spacing: 8) {
+                shortcutCard(
                     title: "每日推荐",
                     subtitle: "为你精选",
                     systemImage: "sparkles",
@@ -99,63 +241,66 @@ struct WatchDiscoverView: View {
                 ) {
                     runQuickAction(.daily) {
                         await coordinator.playDailyRecommendations()
-                        if coordinator.currentTrack != nil {
-                            router.openNowPlaying(subPage: .controls)
-                        } else if let error = coordinator.errorMessage {
-                            quickActionError = error
-                        }
+                        finishQuickAction()
                     }
                 }
+
+                shortcutCard(
+                    title: "私人漫游",
+                    subtitle: "电台",
+                    systemImage: "dot.radiowaves.left.and.right",
+                    colors: WatchTheme.radioCard,
+                    isLoading: busyQuickAction == .fm,
+                    accessibilityHint: "轻点开始播放私人漫游电台"
+                ) {
+                    runQuickAction(.fm) {
+                        await coordinator.playPersonalFM()
+                        finishQuickAction()
+                    }
+                }
+
+                NavigationLink(value: WatchLibraryDestination.offlineManager) {
+                    shortcutCardLabel(
+                        title: "已下载",
+                        subtitle: offlineManager.items.isEmpty ? "管理离线歌曲" : "\(offlineManager.items.count) 首",
+                        systemImage: "arrow.down.circle.fill",
+                        colors: WatchTheme.offlineCard
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("已下载，\(offlineManager.items.isEmpty ? "暂无离线歌曲" : "\(offlineManager.items.count) 首")")
+
+                NavigationLink(value: WatchLibraryDestination.search(nil)) {
+                    shortcutCardLabel(
+                        title: "搜索",
+                        subtitle: "在线音乐",
+                        systemImage: "magnifyingglass",
+                        colors: WatchTheme.searchCard
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("搜索在线音乐")
+                .accessibilityHint("支持听写与输入，聚合搜索多平台歌曲")
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
 
-            Button {
-                hapticTrigger += 1
-                quickActionError = nil
-                if offlineManager.items.isEmpty {
-                    router.openOfflineLibrary()
-                } else {
-                    coordinator.playOfflineLibrary()
-                    router.openNowPlaying(subPage: .controls)
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(WatchTheme.accent)
-                        .frame(width: 28, height: 28)
-                        .background(WatchTheme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("已下载音乐")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(WatchTheme.primaryText)
-                            .lineLimit(1)
-                        Text(offlineManager.items.isEmpty ? "管理离线歌曲" : "\(offlineManager.items.count) 首 · 点击播放")
-                            .font(.caption2)
-                            .foregroundStyle(WatchTheme.secondaryText)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 2)
-
-                    if !offlineManager.items.isEmpty {
-                        Image(systemName: "play.fill")
-                            .font(.caption2)
-                            .foregroundStyle(WatchTheme.accent)
-                    }
-                }
+            if let quickActionError {
+                Text(quickActionError)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
             }
-            .listRowBackground(WatchTheme.listRowSurface)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(offlineManager.items.isEmpty ? "已下载音乐，暂无离线歌曲" : "已下载音乐，\(offlineManager.items.count) 首，轻点播放")
+        } header: {
+            Label("快捷入口", systemImage: "square.grid.2x2")
         }
     }
 
-    private func mixSquareCard(
-        title: String,
-        subtitle: String,
+    private func shortcutCard(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey,
         systemImage: String,
         colors: [Color],
         isLoading: Bool,
@@ -163,50 +308,13 @@ struct WatchDiscoverView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(
-                    colors: colors,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        if isLoading {
-                            ProgressView()
-                                .tint(WatchTheme.primaryText)
-                        } else {
-                            Image(systemName: systemImage)
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(WatchTheme.primaryText)
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(8)
-
-                LinearGradient(
-                    colors: [.clear, Color.black.opacity(0.45)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(WatchTheme.primaryText)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(WatchTheme.secondaryText)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 7)
-            }
-            .aspectRatio(1.05, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous))
+            shortcutCardLabel(
+                title: title,
+                subtitle: subtitle,
+                systemImage: systemImage,
+                colors: colors,
+                isLoading: isLoading
+            )
         }
         .buttonStyle(.plain)
         .disabled(busyQuickAction != nil)
@@ -215,38 +323,69 @@ struct WatchDiscoverView: View {
         .accessibilityHint(accessibilityHint)
     }
 
-    // MARK: - Cloud Checkpoint
+    /// A square, gradient-filled tile with the icon top-trailing and the
+    /// title bottom-leading, the Apple Music shortcut layout on watchOS.
+    private func shortcutCardLabel(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey,
+        systemImage: String,
+        colors: [Color],
+        isLoading: Bool = false
+    ) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
 
-    private func checkpointSection(_ checkpoint: WatchPlaybackCheckpoint) -> some View {
-        Section("继续播放") {
-            Button {
-                hapticTrigger += 1
-                coordinator.applyRestoredCheckpoint(checkpoint, autoplay: true)
-                router.openNowPlaying(subPage: .controls)
-            } label: {
-                HStack(spacing: 9) {
-                    WatchArtworkView(urlString: checkpoint.currentTrack.album.picUrl, size: 38)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(checkpoint.currentTrack.name)
-                            .font(.system(size: 14, weight: .semibold))
-                            .lineLimit(1)
-                        Text("\(checkpoint.sourceDeviceName) · \(WatchFormatters.timestamp(checkpoint.progress))")
-                            .font(.caption2)
-                            .foregroundStyle(WatchTheme.secondaryText)
-                            .lineLimit(1)
+            VStack {
+                HStack {
+                    Spacer()
+                    if isLoading {
+                        ProgressView()
+                            .tint(.white)
+                    } else {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(.white)
                     }
                 }
+                Spacer()
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("继续播放 \(checkpoint.currentTrack.name)，来自 \(checkpoint.sourceDeviceName)")
-            .accessibilityHint("轻点从上次进度恢复播放")
+            .padding(8)
+
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.38)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 7)
+        }
+        .aspectRatio(1.05, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous))
+    }
+
+    private func finishQuickAction() {
+        if coordinator.currentTrack != nil {
+            router.openNowPlaying(subPage: .controls)
+        } else {
+            quickActionError = coordinator.errorMessage
         }
     }
 
-    // MARK: - Pinned Playlists (Apple Music 2-Column Artwork Grid)
+    // MARK: - Pinned Playlists
 
-    private var pinnedPlaylistsGridSection: some View {
-        Section("置顶与常听") {
+    private var pinnedPlaylistsSection: some View {
+        Section {
             LazyVGrid(columns: twoColumnGrid, spacing: 10) {
                 ForEach(pinnedPlaylists) { playlist in
                     NavigationLink(value: WatchLibraryDestination.playlist(playlist)) {
@@ -257,7 +396,7 @@ struct WatchDiscoverView: View {
                                         WatchTheme.favoritesArtwork
                                         Image(systemName: "heart.fill")
                                             .font(.system(size: geo.size.width * 0.36, weight: .semibold))
-                                            .foregroundStyle(WatchTheme.primaryText)
+                                            .foregroundStyle(.white)
                                     }
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 } else {
@@ -284,13 +423,15 @@ struct WatchDiscoverView: View {
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
+        } header: {
+            Label("置顶与常听", systemImage: "pin.fill")
         }
     }
 
     // MARK: - Recent History
 
     private var recentHistorySection: some View {
-        Section("最近播放") {
+        Section {
             if isLoadingContent && recentRecords.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity)
@@ -300,12 +441,10 @@ struct WatchDiscoverView: View {
                     Text(accountStore.accounts.isEmpty ? "请先在 iPhone 同步音乐账号" : "暂无最近播放记录")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
-                    if accountStore.accounts.isEmpty {
-                        Button("账号与同步") {
-                            router.openAccounts()
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(WatchTheme.accent)
+                }
+                if accountStore.accounts.isEmpty {
+                    NavigationLink(value: WatchLibraryDestination.accounts) {
+                        WatchLibraryRow(title: "账号与同步", systemImage: "person.crop.circle")
                     }
                 }
             } else {
@@ -331,13 +470,10 @@ struct WatchDiscoverView: View {
                         onDownload: { Task { await downloader.downloadTrack(track) } },
                         onRemove: { Task { await offlineManager.removeTrack(trackID: track.id) } }
                     )
-                    .onAppear {
-                        if index == 0 || index == recentRecords.count - 1 {
-                            boundaryHapticTrigger += 1
-                        }
-                    }
                 }
             }
+        } header: {
+            Label("最近播放", systemImage: "clock")
         }
     }
 

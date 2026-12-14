@@ -1,5 +1,5 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 import WatchConnectivity
 import WatchKit
@@ -34,7 +34,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             case .unsupported: return "当前设备不支持与 iPhone 通信。"
             case .notActivated: return "正在连接 iPhone，请稍后重试。"
             case .activationTimedOut: return "手表通信初始化超时，请重启手表应用后重试。"
-            case .unreachable: return "请确保 iPhone 在附近并已打开 Comusic。"
+            case .unreachable: return "请确保 iPhone 在附近并已打开 GoCo。"
             case .invalidReply: return "收到无效的 iPhone 响应数据。"
             case .emptyIPhoneAccounts: return "iPhone 端暂无已登录账号，请先在 iPhone 登录。"
             case .transport(let message): return message
@@ -59,6 +59,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     private var activationTimeoutTask: Task<Void, Never>?
     private var pendingBackgroundTasks: [WKWatchConnectivityRefreshBackgroundTask] = []
     private var contentPendingObservation: NSKeyValueObservation?
+    private var pendingOutgoing: [Data] = []
 
     private override init() {
         super.init()
@@ -128,6 +129,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     }
 
     private func completeActivationState(from session: WCSession, error: Error?) {
+        let wasActivated = isActivated
         activationTimeoutTask?.cancel()
         activationTimeoutTask = nil
         isActivationInFlight = false
@@ -141,6 +143,12 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         }
         if isActivated {
             _ = processContextIfPresent(session.receivedApplicationContext)
+            let queued = pendingOutgoing
+            pendingOutgoing.removeAll()
+            for data in queued { sendReliably(data) }
+            if !wasActivated {
+                Task { await reportOfflineSnapshot() }
+            }
         }
         if !session.hasContentPending {
             completePendingBackgroundTasks()
@@ -167,7 +175,8 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             applyRemoteState(state)
             return state
         }
-        return nil
+        if case .ack(let ack) = reply, ack.saved { return nil }
+        throw CompanionError.invalidReply
     }
 
     public func requestRemoteStateSnapshot() async throws -> WatchRemotePlaybackState? {
@@ -304,7 +313,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 try WatchAccountStore.shared.applyAccountBundle(bundle)
                 lastAccountSyncError = nil
                 let ack = WatchAccountTransferReply(accountCount: bundle.accounts.count, saved: true)
-                return (try? WatchWireEnvelope.ack(ack).encoded(), !bundle.accounts.isEmpty)
+                return (try? WatchWireEnvelope.ack(ack).encoded(), true)
             } catch {
                 lastAccountSyncError = error.localizedDescription
                 let ack = WatchAccountTransferReply(accountCount: 0, saved: false)
@@ -358,7 +367,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             // too. Its audio stays until a sweep or quota pass reclaims it,
             // so a resume point's current track is never yanked mid-launch.
             Task { @MainActor in
-                await WatchOfflineManager.shared.dropPlaylistFromIPhone(playlistID: deletion.playlistID)
+                await WatchOfflineManager.shared.dropPlaylistFromIPhone(deletion)
             }
             return (nil, false)
 
@@ -373,14 +382,20 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// show "已在手表" without asking again, and drop entries deleted here.
     public func sendOfflineInventory(_ summary: WatchOfflineInventorySummary) {
         guard let data = try? WatchWireEnvelope.offlineInventory(summary).encoded() else { return }
-        sendReliably(data)
+        sendReliably(data, contextKey: Self.envelopeUserInfoKey)
     }
 
     /// Send the watch's readiness for one or more playlists so the iPhone's
     /// "已在手表 N/M" reflects the watch, not an assumption.
     public func sendPlaylistStatuses(_ statuses: [WatchPlaylistStatus]) {
-        guard let data = try? WatchWireEnvelope.playlistStatus(statuses).encoded() else { return }
-        sendReliably(data)
+        if let data = try? WatchWireEnvelope.playlistStatus(statuses).encoded() {
+            sendReliably(data, contextKey: Self.playlistContextKey)
+        } else {
+            for status in statuses {
+                guard let data = try? WatchWireEnvelope.playlistStatus([status]).encoded() else { continue }
+                sendReliably(data)
+            }
+        }
     }
 
     /// Send one receipt after a file is stored (or failed) on the watch.
@@ -397,47 +412,40 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         sendReliably(data)
     }
 
-    /// Deliver one envelope without losing it to a stale reachability flag.
-    ///
-    /// A live `sendMessageData` is fast, but it can fail at any moment; when
-    /// it does, the same payload is also handed to the system's queued
-    /// `transferUserInfo`, which survives app exits and retries on its own.
-    /// `applicationContext` is the last resort, as it keeps the latest
-    /// payload until the counterpart app next launches.
-    private func sendReliably(_ data: Data) {
+    /// Merge each latest snapshot into the context so an inventory update
+    /// cannot erase playlist status. Point-in-time messages fall back to
+    /// queued delivery when their live message fails.
+    private func sendReliably(_ data: Data, contextKey: String? = nil) {
         let session = WCSession.default
         guard session.activationState == .activated else {
-            queueEnvelope(data, session: session)
+            pendingOutgoing.append(data)
+            activate()
             return
+        }
+        if let contextKey {
+            var context = session.applicationContext
+            context[contextKey] = data
+            try? session.updateApplicationContext(context)
         }
         guard session.isReachable else {
-            queueEnvelope(data, session: session)
+            session.transferUserInfo([Self.envelopeUserInfoKey: data])
             return
         }
-        session.sendMessageData(data, replyHandler: nil) { [weak self] _ in
+        session.sendMessageData(data, replyHandler: nil) { _ in
             Task { @MainActor in
-                self?.queueEnvelope(data, session: WCSession.default)
+                let activeSession = WCSession.default
+                guard activeSession.activationState == .activated else { return }
+                activeSession.transferUserInfo([Self.envelopeUserInfoKey: data])
             }
         }
     }
 
-    /// `transferUserInfo` queue survives app exits and retries on its own.
-    /// The context is only replaced by a newer inventory: it keeps exactly
-    /// one payload, so a receipt pushed there could erase it.
-    private func queueEnvelope(_ data: Data, session: WCSession) {
-        session.transferUserInfo([Self.envelopeUserInfoKey: data])
-        // The context keeps exactly one payload per key: only an inventory
-        // (which the iPhone reads at launch) and a playlist status belong there.
-        switch try? WatchWireEnvelope.decode(data) {
-        case .offlineInventory?:
-            try? session.updateApplicationContext([Self.envelopeUserInfoKey: data])
-        case .playlistStatus?:
-            var context = session.applicationContext
-            context[Self.playlistContextKey] = data
-            try? session.updateApplicationContext(context)
-        default:
-            break
+    private func reportOfflineSnapshot() async {
+        let offlineManager = WatchOfflineManager.shared
+        if let inventory = await offlineManager.inventorySummary() {
+            sendOfflineInventory(inventory)
         }
+        offlineManager.reportPlaylistStatuses()
     }
 
     /// The iPhone can still read the manifest's raw JSON bytes even when a
@@ -549,6 +557,7 @@ extension WatchCompanionClient: WCSessionDelegate {
             self.isReachable = reachable
             if reachable {
                 _ = try? await self.requestRemoteStateSnapshot()
+                await self.reportOfflineSnapshot()
             }
         }
     }
@@ -653,10 +662,12 @@ extension WatchCompanionClient: WCSessionDelegate {
                 // E.g. a delete was requested while this track played: the
                 // user's deletion stands, but it is not an error to show.
                 if case OfflineAudioError.retained = error {
-                    sendFailureReceipt(trackID: manifest.track.id, assetHash: manifest.assetHash,
+                    sendFailureReceipt(trackID: manifest.track.id, sourceName: manifest.sourceName,
+                                       assetHash: manifest.assetHash,
                                        reason: String(localized: "该曲目正在手表上播放并被删除，本次传输未保存"))
                 } else {
-                    sendFailureReceipt(trackID: manifest.track.id, assetHash: manifest.assetHash,
+                    sendFailureReceipt(trackID: manifest.track.id, sourceName: manifest.sourceName,
+                                       assetHash: manifest.assetHash,
                                        reason: error.localizedDescription,
                                        kind: Self.failureKind(for: error))
                 }

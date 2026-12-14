@@ -1,4 +1,4 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 
 // MARK: - Offline Library Management View
@@ -177,10 +177,11 @@ struct WatchOfflineManagementView: View {
 
     private var offlinePlaylistsSection: some View {
         Section("已缓存歌单") {
-            ForEach(playlistGroups) { group in
+                ForEach(playlistGroups) { group in
+                    let name = offlineManager.playlists.first { $0.playlistID == group.id }?.name ?? "歌单 #\(group.id)"
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("歌单 #\(group.id)")
+                            Text(name)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                         Text("\(group.trackCount) 首 · \(WatchFormatters.byteCount(group.totalBytes))")
@@ -196,7 +197,7 @@ struct WatchOfflineManagementView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
-                    .accessibilityLabel("删除歌单 \(group.id) 的全部离线缓存")
+                    .accessibilityLabel("删除\(name)的离线缓存")
                 }
                 .accessibilityElement(children: .contain)
             }
@@ -243,6 +244,7 @@ struct WatchAccountsSyncView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var companionClient: WatchCompanionClient
+    @EnvironmentObject private var offlineManager: WatchOfflineManager
 
     @State private var isSyncingIPhone = false
     @State private var showRemoveConfirm = false
@@ -251,13 +253,6 @@ struct WatchAccountsSyncView: View {
 
     var body: some View {
         List {
-            if !CloudSyncEngine.shared.isEnabled {
-                Section {
-                    Text("GoCo 首次启动从空资料库开始，不读取其他版本的账号或云端数据。这里只显示经 WatchConnectivity 从 iPhone 同步来的账号。")
-                        .font(.caption2)
-                        .foregroundStyle(WatchTheme.secondaryText)
-                }
-            }
             Section("同步状态") {
                 HStack {
                     Label("iPhone 连接", systemImage: companionClient.isReachable ? "iphone.radiowaves.left.and.right" : "iphone.slash")
@@ -287,7 +282,7 @@ struct WatchAccountsSyncView: View {
                 .disabled(isSyncingIPhone)
                 .accessibilityHint("通过 WatchConnectivity 从 iPhone 拉取全部平台账号")
 
-                if CloudSyncEngine.shared.isEnabled {
+                if CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled {
                     Button {
                         hapticTrigger += 1
                         Task { await accountStore.syncFromCloud() }
@@ -336,8 +331,8 @@ struct WatchAccountsSyncView: View {
                 Text("平台账号 (\(accountStore.signedInProviders.count)/5)")
             } footer: {
                 Text(CloudSyncEngine.shared.isEnabled
-                     ? "在 iPhone 端「设置 → Apple Watch 同步」中开启 iCloud 自动同步或手动同步全部 5 个平台账号。"
-                     : "GoCo 只通过 WatchConnectivity 与 iPhone 同步账号；在 iPhone 的 GoCo 中手动同步到手表。")
+                     ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。"
+                     : "在 iPhone 的 GoCo 设置中管理和同步平台账号。")
             }
 
             if !accountStore.accounts.isEmpty {

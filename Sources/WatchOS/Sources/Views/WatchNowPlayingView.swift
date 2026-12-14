@@ -1,9 +1,10 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 import WatchKit
 
 struct WatchNowPlayingView: View {
     @EnvironmentObject private var router: WatchNavigationRouter
+    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @State private var showMoreSheet = false
 
     private var showsControls: Bool {
@@ -14,7 +15,6 @@ struct WatchNowPlayingView: View {
         NavigationStack {
             TabView(selection: $router.nowPlayingSubPage) {
                 WatchNowPlayingControlsPage(showMoreSheet: $showMoreSheet)
-                    .tint(WatchTheme.accent)
                     .tag(WatchNowPlayingSubPage.controls)
 
                 WatchLyricsPageView()
@@ -25,18 +25,18 @@ struct WatchNowPlayingView: View {
             }
             .tabViewStyle(.verticalPage)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        router.dismissNowPlaying()
+                        if showsControls {
+                            router.dismissNowPlaying()
+                        } else {
+                            router.nowPlayingSubPage = .controls
+                        }
                     } label: {
                         Image(systemName: showsControls ? "xmark" : "chevron.backward")
-                            .font(.system(size: showsControls ? 16 : 13, weight: .bold))
-                            .foregroundStyle(WatchTheme.primaryText)
                     }
-                    .accessibilityLabel(showsControls ? "关闭正在播放" : "返回")
-                    .accessibilityHint("轻点返回浏览页面")
+                    .accessibilityLabel(showsControls ? "关闭正在播放" : "返回播放控制")
                 }
 
                 if showsControls {
@@ -44,17 +44,27 @@ struct WatchNowPlayingView: View {
                         Button {
                             showMoreSheet = true
                         } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 16, weight: .heavy))
-                                .foregroundStyle(WatchTheme.primaryText)
+                            // Apple Music shows the current audio route here and
+                            // opens the track's actions from the same button.
+                            Image(systemName: routeSymbol)
                         }
-                        .accessibilityLabel("更多选项")
+                        .accessibilityLabel("音频输出与更多选项")
+                        .accessibilityValue(routeName)
                     }
                 }
             }
         }
-        .tint(showsControls ? .white.opacity(0.18) : WatchTheme.accent)
         .sensoryFeedback(.selection, trigger: showMoreSheet) { _, isShowing in isShowing }
+    }
+
+    private var routeSymbol: String {
+        if coordinator.route == .remoteIPhone { return "iphone" }
+        return WatchAudioOutputRouteMonitor.currentSymbol
+    }
+
+    private var routeName: String {
+        if coordinator.route == .remoteIPhone { return "iPhone" }
+        return WatchAudioOutputRouteMonitor.currentName
     }
 }
 
@@ -88,308 +98,212 @@ private struct WatchNowPlayingControlsPage: View {
         return coordinator.iPhoneRemoteTrackSummary
     }
 
-    private var showsStatus: Bool {
-        (coordinator.isHandingOff && coordinator.handoffMessage != nil)
-            || coordinator.errorMessage != nil || iPhoneBanner != nil
-    }
-
     var body: some View {
-        GeometryReader { geometry in
-            let layout = WatchPlayerLayout(size: geometry.size)
-            ZStack {
-                if let track = coordinator.currentTrack {
-                    activePlayerContent(track: track, layout: layout)
-                } else {
-                    emptyPlayerContent
-                        .padding(.top, layout.statusY)
-                }
+        Group {
+            if let track = coordinator.currentTrack {
+                GeometryReader { geometry in
+                    // The artwork is what gives way: it is sized from the height
+                    // left after the fixed rows, so the progress bar and the
+                    // transport controls can never be pushed off the bottom.
+                    let artworkSize = max(72, min(geometry.size.width * 0.62,
+                                                  geometry.size.height - PlayerMetrics.chrome))
+                    VStack(spacing: 0) {
+                        if isLuminanceReduced {
+                            Spacer(minLength: 0)
+                            trackDetails(track)
+                                .frame(height: PlayerMetrics.detailsHeight)
+                                .padding(.bottom, PlayerMetrics.detailsSpacing)
+                            playbackProgress
+                                .padding(.bottom, PlayerMetrics.progressSpacing)
+                            Spacer(minLength: 0)
+                        } else {
+                            Spacer(minLength: 0)
+                            WatchArtworkView(
+                                urlString: track.album.picUrl,
+                                cgImage: coordinator.artworkImage,
+                                size: artworkSize,
+                                cornerRadiusRatio: 0.12
+                            )
+                            .accessibilityHidden(true)
+                            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                            .padding(.bottom, PlayerMetrics.artworkSpacing)
 
-                volumeControl
-                    .position(x: layout.volumeX, y: layout.volumeY(hasStatus: showsStatus))
+                            trackDetails(track)
+                                .frame(height: PlayerMetrics.detailsHeight)
+                                .padding(.bottom, PlayerMetrics.detailsSpacing)
+
+                            playbackProgress
+                                .padding(.bottom, PlayerMetrics.progressSpacing)
+
+                            transportRow
+                                .frame(height: PlayerMetrics.transportHeight)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, PlayerMetrics.bottomInset)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
+                }
+                .overlay(alignment: .topTrailing) { volumeControl }
+                .background {
+                    WatchArtworkBackdrop(
+                        urlString: track.album.picUrl,
+                        cgImage: coordinator.artworkImage,
+                        bleed: 40
+                    )
+                }
+                // The backdrop must reach the very bottom of the screen, so the
+                // page itself extends past the safe area instead of ending at it.
+                .ignoresSafeArea(edges: .bottom)
+            } else {
+                emptyPlayerContent
             }
-            .frame(width: layout.width, height: layout.height)
         }
-        .background {
-            WatchNowPlayingBackdrop(
-                artworkURL: coordinator.currentTrack?.album.picUrl,
-                cgImage: coordinator.artworkImage,
-                artworkRGB: coordinator.artworkRGB
-            )
-        }
-        .ignoresSafeArea()
+        // The backdrop is artwork, dimmed: the page always reads as dark,
+        // whatever appearance the watch is set to.
+        .environment(\.colorScheme, .dark)
         .sensoryFeedback(.impact(weight: .medium), trigger: skipHapticTrigger)
         .sensoryFeedback(.selection, trigger: playPauseHapticTrigger)
         .sensoryFeedback(.success, trigger: actionHapticTrigger)
         .sheet(isPresented: $showMoreSheet) {
             moreOptionsSheet(track: coordinator.currentTrack)
         }
-    }
-
-    private var volumeControl: some View {
-        WatchSystemVolumeControl(
-            origin: volumeOrigin,
-            isFocused: shouldFocusVolumeCrown
-        )
-        .id(volumeOrigin)
-        .frame(width: 22, height: 20)
-        // Keep the Crown handler mounted and let watchOS present volume feedback.
-        .opacity(0.001)
-        .accessibilityHidden(true)
-    }
-
-    private func activePlayerContent(track: Track, layout: WatchPlayerLayout) -> some View {
-        let artworkHeight = layout.artworkHeight(hasStatus: showsStatus)
-
-        return ZStack {
-            playbackStatus
-                .frame(width: layout.width - 16)
-                .position(x: layout.centerX, y: layout.statusY)
-
-            WatchArtworkView(
-                urlString: track.album.picUrl,
-                cgImage: coordinator.artworkImage,
-                width: layout.artworkWidth,
-                height: artworkHeight,
-                cornerRadiusRatio: 0.10
-            )
-            .shadow(color: .black.opacity(isLuminanceReduced ? 0 : 0.42), radius: 10, y: 4)
-            .position(x: layout.centerX, y: layout.artworkBottom - artworkHeight / 2)
-
-            VStack(spacing: 0) {
-                Text(track.name)
-                    .font(.system(size: 14 * layout.scale, weight: .heavy))
-                    .foregroundStyle(WatchTheme.primaryText)
-
-                Text(track.artistNames)
-                    .font(.system(size: 14 * layout.scale, weight: .semibold))
-                    .foregroundStyle(WatchTheme.secondaryText)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .multilineTextAlignment(.center)
-            .frame(width: layout.width - 20)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("当前播放 \(track.name)，歌手 \(track.artistNames)")
-            .position(x: layout.centerX, y: layout.metadataY)
-
-            transportRow(layout)
+        .sheet(isPresented: $showTrackActions) {
+            trackActionsSheet(track: coordinator.currentTrack)
         }
     }
 
-    private func transportRow(_ layout: WatchPlayerLayout) -> some View {
-        ZStack {
-            Button {
-                skipHapticTrigger += 1
+    /// Heights the controls page always needs below the artwork. The system
+    /// progress bar is budgeted at its full intrinsic height so a taller bar
+    /// on a future watchOS still leaves the transport row inside the screen.
+    private enum PlayerMetrics {
+        static let artworkSpacing: CGFloat = 10
+        static let detailsHeight: CGFloat = 40
+        static let detailsSpacing: CGFloat = 8
+        static let progressHeight: CGFloat = 30
+        static let progressSpacing: CGFloat = 8
+        static let transportHeight: CGFloat = 52
+        static let bottomInset: CGFloat = 4
+        static var chrome: CGFloat {
+            artworkSpacing + detailsHeight + detailsSpacing
+                + progressHeight + progressSpacing + transportHeight + bottomInset
+        }
+    }
+
+    private var volumeControl: some View {
+        WatchSystemVolumeControl(origin: volumeOrigin, isFocused: shouldFocusVolumeCrown)
+            .id(volumeOrigin)
+            .frame(width: 20, height: 20)
+            // The system presents volume feedback while the Crown has focus.
+            .opacity(0.001)
+            .accessibilityHidden(true)
+    }
+
+    private func trackDetails(_ track: Track) -> some View {
+        VStack(spacing: 2) {
+            Text(track.name)
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(.isHeader)
+            Text(coordinator.errorMessage ?? coordinator.handoffMessage ?? track.artistNames)
+                .font(.caption)
+                .foregroundStyle(.primary.opacity(0.72))
+        }
+        .lineLimit(1)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var playbackProgress: some View {
+        if coordinator.duration.isFinite, coordinator.duration > 0 {
+            let elapsed = coordinator.elapsed.isFinite ? coordinator.elapsed : 0
+            ProgressView(value: min(max(0, elapsed), coordinator.duration), total: coordinator.duration)
+                .progressViewStyle(.linear)
+                .tint(.white)
+                .accessibilityLabel("播放进度")
+                .accessibilityValue("\(WatchFormatters.timestamp(elapsed)) / \(WatchFormatters.timestamp(coordinator.duration))")
+        }
+    }
+
+    private var transportRow: some View {
+        HStack(spacing: 0) {
+            skipButton("上一首", symbol: "backward.end.fill", isEnabled: coordinator.canGoBack) {
                 coordinator.previous()
-            } label: {
-                transportIcon("backward.end.fill", diameter: layout.sideDiameter)
             }
-            .buttonStyle(WatchPlayerControlStyle(diameter: layout.sideDiameter))
-            .disabled(!coordinator.canGoBack)
-            .accessibilityLabel("上一首")
-            .accessibilityHint("轻点切回上一首或重播当前歌曲")
-            .position(x: layout.edgeX, y: layout.transportY)
+
+            Spacer(minLength: 0)
 
             Button {
                 playPauseHapticTrigger += 1
                 coordinator.togglePlayback()
             } label: {
-                if coordinator.isBuffering {
-                    ProgressView()
-                        .tint(WatchTheme.primaryText)
-                        .accessibilityHidden(true)
-                } else {
-                    transportIcon(
-                        coordinator.isPlaying ? "pause.fill" : "play.fill",
-                        diameter: layout.playDiameter
-                    )
-                    .offset(x: coordinator.isPlaying ? 0 : layout.playDiameter * 0.03)
+                ZStack {
+                    Circle()
+                        // Apple Music's play control: a translucent disc with
+                        // a white ring, the glyph in white.
+                        .fill(.white.opacity(0.22))
+                        .overlay(Circle().strokeBorder(.white, lineWidth: 2))
+                    if coordinator.isBuffering {
+                        ProgressView()
+                            .tint(.white)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
                 }
+                .frame(width: PlayerMetrics.transportHeight, height: PlayerMetrics.transportHeight)
             }
-            .buttonStyle(WatchPlayerControlStyle(diameter: layout.playDiameter, prominent: true))
+            .buttonStyle(.plain)
             .watchPrimaryHandGesture()
             .accessibilityLabel(coordinator.isPlaying ? "暂停" : "播放")
-            .accessibilityValue(coordinator.isBuffering ? "正在缓冲" : (coordinator.isPlaying ? "正在播放" : "已暂停"))
-            .accessibilityHint("轻点或双指互点两下切换播放状态")
-            .position(x: layout.centerX, y: layout.transportY)
+            .accessibilityValue(coordinator.isBuffering ? "正在缓冲" : "")
 
-            Button {
-                skipHapticTrigger += 1
+            Spacer(minLength: 0)
+
+            skipButton("下一首", symbol: "forward.end.fill", isEnabled: coordinator.canAdvance) {
                 coordinator.next()
-            } label: {
-                transportIcon("forward.end.fill", diameter: layout.sideDiameter)
             }
-            .buttonStyle(WatchPlayerControlStyle(diameter: layout.sideDiameter))
-            .disabled(!coordinator.canAdvance)
-            .accessibilityLabel("下一首")
-            .accessibilityHint("轻点切换下一首歌曲")
-            .position(x: layout.width - layout.edgeX, y: layout.transportY)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private func transportIcon(_ name: String, diameter: CGFloat) -> some View {
-        Image(systemName: name)
-            .resizable()
-            .scaledToFit()
-            .frame(width: diameter * 0.49, height: diameter * 0.43)
-    }
-
-    @ViewBuilder
-    private var playbackStatus: some View {
-        if coordinator.isHandingOff, let message = coordinator.handoffMessage {
-            handoffStatusPill(message)
-        } else if let message = coordinator.errorMessage {
-            Text(message)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(WatchTheme.primaryText)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.black.opacity(0.35), in: Capsule())
-        } else if let iPhoneBanner {
-            iPhoneActiveBanner(summary: iPhoneBanner)
+    private func skipButton(
+        _ title: LocalizedStringKey,
+        symbol: String,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            skipHapticTrigger += 1
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white.opacity(isEnabled ? 1 : 0.35))
+                .frame(width: 40, height: 40)
+                .background(.white.opacity(isEnabled ? 0.22 : 0.10), in: Circle())
+                .contentShape(Rectangle())
         }
-    }
-
-    // MARK: - Playback Status
-
-    private func iPhoneActiveBanner(summary: WatchRemoteTrackSummary) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "iphone.radiowaves.left.and.right")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(WatchTheme.accent)
-                .accessibilityHidden(true)
-
-            Text(summary.title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(WatchTheme.primaryText)
-                .lineLimit(1)
-
-            Spacer(minLength: 2)
-
-            Button("控制") {
-                playPauseHapticTrigger += 1
-                coordinator.switchRoute(to: .remoteIPhone)
-            }
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(WatchTheme.primaryText)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.white.opacity(0.18), in: Capsule())
-            .buttonStyle(.plain)
-
-            Button("接力") {
-                playPauseHapticTrigger += 1
-                Task { await coordinator.handoffToWatch() }
-            }
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(WatchTheme.accentInk)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(WatchTheme.accent, in: Capsule())
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(.ultraThinMaterial, in: Capsule())
-        .padding(.horizontal, 4)
-    }
-
-    private func handoffStatusPill(_ message: String) -> some View {
-        HStack(spacing: 6) {
-            ProgressView()
-                .scaleEffect(0.7)
-            Text(message)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(WatchTheme.accent.opacity(0.32), in: Capsule())
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(title)
     }
 
     // MARK: - More Options
 
+    @State private var showTrackActions = false
+    @State private var actionError: String?
+
+    /// The `…` sheet, in Apple Music's order: the audio route, the queue, then
+    /// what can be done to the song itself. GoCo-specific entries (lyrics,
+    /// repeat, handoff, offline) sit in their own sections so the top of the
+    /// sheet reads exactly like the system one.
     private func moreOptionsSheet(track: Track?) -> some View {
         List {
-            if let track {
-                Section {
-                    HStack(spacing: 8) {
-                        WatchArtworkView(urlString: track.album.picUrl, cgImage: coordinator.artworkImage, size: 36)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(track.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(WatchTheme.primaryText)
-                                .lineLimit(1)
-                            Text(track.artistNames)
-                                .font(.caption2)
-                                .foregroundStyle(WatchTheme.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                }
-            }
-
             Section {
-                if track != nil {
-                    Button {
-                        actionHapticTrigger += 1
-                        coordinator.toggleFavorite()
-                        showMoreSheet = false
-                    } label: {
-                        Label(
-                            coordinator.isFavorite ? "取消喜爱" : "喜爱歌曲",
-                            systemImage: coordinator.isFavorite ? "heart.fill" : "heart"
-                        )
-                        .foregroundStyle(coordinator.isFavorite ? WatchTheme.accent : .primary)
-                    }
-                }
-
-                Button {
-                    showMoreSheet = false
-                    router.nowPlayingSubPage = .lyrics
-                } label: {
-                    Label("实时歌词", systemImage: "quote.bubble")
-                }
-
-                Button {
-                    showMoreSheet = false
-                    router.nowPlayingSubPage = .queueOutput
-                } label: {
-                    Label("待播清单与设备", systemImage: "list.bullet")
-                }
-
-                if let track {
-                    if offlineManager.isOffline(track) {
-                        Button(role: .destructive) {
-                            showMoreSheet = false
-                            Task { await offlineManager.removeTrack(trackID: track.id) }
-                        } label: {
-                            Label("移除离线下载", systemImage: "trash")
-                        }
-                    } else {
-                        Button {
-                            showMoreSheet = false
-                            Task { await downloader.downloadTrack(track) }
-                        } label: {
-                            Label("下载到手表", systemImage: "arrow.down.circle")
-                        }
-                    }
-                }
-            }
-
-            Section("播放控制") {
-                if coordinator.duration > 0 {
-                    LabeledContent(
-                        "播放进度",
-                        value: "\(WatchFormatters.timestamp(coordinator.elapsed)) / \(WatchFormatters.timestamp(coordinator.duration))"
-                    )
-                    .font(.caption2)
-                }
-
+                // 隔空播放 <设备名>
                 Button {
                     showMoreSheet = false
                     if coordinator.route == .remoteIPhone {
@@ -398,22 +312,145 @@ private struct WatchNowPlayingControlsPage: View {
                         Task { await audioRouteMonitor.presentSystemRoutePicker() }
                     }
                 } label: {
-                    Label(
-                        coordinator.route == .remoteIPhone ? "iPhone 输出" : audioRouteMonitor.currentOutputName,
-                        systemImage: coordinator.route == .remoteIPhone ? "iphone" : audioRouteMonitor.currentOutputSymbol
-                    )
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("隔空播放")
+                                .font(.caption2)
+                                .foregroundStyle(WatchTheme.secondaryText)
+                            Text(routeDisplayName)
+                                .font(.headline)
+                                .foregroundStyle(WatchTheme.primaryText)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Image(systemName: routeDisplaySymbol)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(WatchTheme.primaryText)
+                    }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("隔空播放，\(routeDisplayName)")
+                .accessibilityHint("轻点选择音频输出设备")
 
+                // 待播清单
+                Button {
+                    showMoreSheet = false
+                    router.nowPlayingSubPage = .queueOutput
+                } label: {
+                    HStack {
+                        Text("待播清单")
+                            .font(.headline)
+                        Spacer(minLength: 6)
+                        Image(systemName: "list.bullet")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                }
+                .accessibilityLabel("待播清单")
+            }
+
+            Section {
+                // 随机播放
                 Button {
                     playPauseHapticTrigger += 1
                     coordinator.toggleShuffle()
                 } label: {
                     HStack {
-                        Label("随机播放", systemImage: "shuffle")
-                        Spacer()
-                        Text(coordinator.isShuffleEnabled ? "开" : "关")
-                            .font(.caption2)
-                            .foregroundStyle(coordinator.isShuffleEnabled ? WatchTheme.accent : .secondary)
+                        Text("随机播放")
+                            .font(.headline)
+                        Spacer(minLength: 6)
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(coordinator.isShuffleEnabled ? WatchTheme.accent : WatchTheme.primaryText)
+                    }
+                }
+                .accessibilityLabel("随机播放")
+                .accessibilityValue(coordinator.isShuffleEnabled ? "已开启" : "已关闭")
+                .accessibilityAddTraits(coordinator.isShuffleEnabled ? [.isSelected] : [])
+
+                // 喜爱
+                if let track, !track.isGoCoLocal {
+                    Button {
+                        actionHapticTrigger += 1
+                        coordinator.toggleFavorite()
+                        showMoreSheet = false
+                    } label: {
+                        HStack {
+                            Text("喜爱")
+                                .font(.headline)
+                            Spacer(minLength: 6)
+                            Image(systemName: coordinator.isFavorite ? "star.fill" : "star")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(coordinator.isFavorite ? WatchTheme.accent : WatchTheme.primaryText)
+                        }
+                    }
+                    .accessibilityLabel(coordinator.isFavorite ? "取消喜爱" : "喜爱")
+                }
+
+                // 减少推荐 — only a NetEase recommendation can be dismissed.
+                if let track, track.provider == .netease {
+                    Button {
+                        showMoreSheet = false
+                        Task { await dismissRecommendation(track) }
+                    } label: {
+                        HStack {
+                            Text("减少推荐")
+                                .font(.headline)
+                            Spacer(minLength: 6)
+                            Image(systemName: "hand.thumbsdown")
+                                .font(.system(size: 17, weight: .semibold))
+                        }
+                    }
+                    .accessibilityHint("让网易云音乐少推荐这类歌曲")
+                }
+            }
+
+            if let track {
+                Section {
+                    if let artist = track.artists.first {
+                        Button {
+                            showMoreSheet = false
+                            router.openArtist(id: artist.id, name: artist.name)
+                        } label: {
+                            HStack {
+                                Text("前往艺人")
+                                    .font(.headline)
+                                Spacer(minLength: 6)
+                                Image(systemName: "mic.fill")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                        }
+                        .accessibilityLabel("前往艺人，\(artist.name)")
+                    }
+
+                    if track.album.id != 0, !track.album.name.isEmpty {
+                        Button {
+                            showMoreSheet = false
+                            router.openAlbum(id: track.album.id, name: track.album.name)
+                        } label: {
+                            HStack {
+                                Text("前往专辑")
+                                    .font(.headline)
+                                Spacer(minLength: 6)
+                                Image(systemName: "square.stack")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                        }
+                        .accessibilityLabel("前往专辑，\(track.album.name)")
+                    }
+                }
+            }
+
+            Section {
+                Button {
+                    showMoreSheet = false
+                    router.nowPlayingSubPage = .lyrics
+                } label: {
+                    HStack {
+                        Text("实时歌词")
+                            .font(.headline)
+                        Spacer(minLength: 6)
+                        Image(systemName: "quote.bubble")
+                            .font(.system(size: 17, weight: .semibold))
                     }
                 }
 
@@ -422,14 +459,32 @@ private struct WatchNowPlayingControlsPage: View {
                     coordinator.cycleRepeatMode()
                 } label: {
                     HStack {
-                        Label("循环模式", systemImage: coordinator.repeatMode == .one ? "repeat.1" : "repeat")
-                        Spacer()
-                        Text(repeatModeText)
-                            .font(.caption2)
-                            .foregroundStyle(coordinator.repeatMode == .off ? .secondary : WatchTheme.accent)
+                        Text("循环播放")
+                            .font(.headline)
+                        Spacer(minLength: 6)
+                        Image(systemName: coordinator.repeatMode == .one ? "repeat.1" : "repeat")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(coordinator.repeatMode == .off ? WatchTheme.primaryText : WatchTheme.accent)
                     }
                 }
+                .accessibilityLabel("循环播放，\(repeatModeText)")
 
+                if coordinator.duration > 0 {
+                    HStack {
+                        Text("播放进度")
+                            .font(.caption2)
+                            .foregroundStyle(WatchTheme.secondaryText)
+                        Spacer(minLength: 6)
+                        Text("\(WatchFormatters.timestamp(coordinator.elapsed)) / \(WatchFormatters.timestamp(coordinator.duration))")
+                            .font(.caption2)
+                            .foregroundStyle(WatchTheme.secondaryText)
+                            .monospacedDigit()
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+
+            Section {
                 if coordinator.route == .local {
                     Button {
                         showMoreSheet = false
@@ -446,10 +501,128 @@ private struct WatchNowPlayingControlsPage: View {
                     }
                 }
             }
+
+            if let iPhoneBanner {
+                Section("iPhone 正在播放") {
+                    Text(iPhoneBanner.title).lineLimit(1)
+                    Button("控制 iPhone", systemImage: "iphone") {
+                        showMoreSheet = false
+                        coordinator.switchRoute(to: .remoteIPhone)
+                    }
+                }
+            }
+
+            if let actionError {
+                Text(actionError)
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
         }
         .navigationTitle("选项")
-        .scrollContentBackground(.hidden)
-        .background(WatchTheme.libraryBackground.ignoresSafeArea())
+        .listStyle(.plain)
+    }
+
+    /// Apple Music's track sheet: header, then what the watch can do to this
+    /// song's storage. Playlists are edited on the iPhone, where the full
+    /// library lives.
+    private func trackActionsSheet(track: Track?) -> some View {
+        List {
+            if let track {
+                Section {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.name)
+                            .font(.headline)
+                            .foregroundStyle(WatchTheme.primaryText)
+                            .lineLimit(2)
+                        Text(track.artistNames)
+                            .font(.caption)
+                            .foregroundStyle(WatchTheme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+
+                Section {
+                    if offlineManager.isOffline(track) {
+                        Button(role: .destructive) {
+                            Task { await offlineManager.removeTrack(trackID: track.id) }
+                        } label: {
+                            HStack {
+                                Text("从资料库删除")
+                                    .font(.headline)
+                                Spacer(minLength: 6)
+                                Image(systemName: "trash")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                        }
+                        .accessibilityHint("从手表离线曲库中删除这首歌")
+
+                        Button {
+                            Task { await offlineManager.removeTrack(trackID: track.id) }
+                        } label: {
+                            HStack {
+                                Text("移除下载项")
+                                    .font(.headline)
+                                Spacer(minLength: 6)
+                                Image(systemName: "xmark.circle")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                        }
+                    } else if !track.isGoCoLocal {
+                        Button {
+                            Task { await downloader.downloadTrack(track) }
+                        } label: {
+                            HStack {
+                                Text("下载到手表")
+                                    .font(.headline)
+                                Spacer(minLength: 6)
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                        }
+                    }
+
+                    Button {
+                        showTrackActions = false
+                        router.nowPlayingSubPage = .queueOutput
+                    } label: {
+                        HStack {
+                            Text("添加到播放列表…")
+                                .font(.headline)
+                            Spacer(minLength: 6)
+                            Image(systemName: "music.note.list")
+                                .font(.system(size: 17, weight: .semibold))
+                        }
+                    }
+                    .accessibilityHint("把这首歌加入待播清单的下一首")
+                }
+            }
+        }
+        .navigationTitle("")
+        .listStyle(.plain)
+    }
+
+    private var routeDisplayName: String {
+        coordinator.route == .remoteIPhone ? "iPhone" : audioRouteMonitor.currentOutputName
+    }
+
+    private var routeDisplaySymbol: String {
+        coordinator.route == .remoteIPhone ? "iphone" : audioRouteMonitor.currentOutputSymbol
+    }
+
+    /// Replaces the song with NetEase's own next recommendation, so the queue
+    /// keeps its length and the platform stops suggesting this one.
+    private func dismissRecommendation(_ track: Track) async {
+        do {
+            let replacement = try await NeteaseAPI.dislikeRecommendedSong(id: track.id)
+            PlatformMusicAPI.shared.restore(replacement)
+            var queue = coordinator.queue
+            guard let index = coordinator.currentIndex, queue.indices.contains(index) else { return }
+            queue[index] = replacement
+            coordinator.play(queue, startingAt: index, source: .daily)
+            actionError = nil
+        } catch {
+            actionError = "减少推荐失败：\(error.localizedDescription)"
+        }
     }
 
     private var repeatModeText: String {
@@ -463,90 +636,54 @@ private struct WatchNowPlayingControlsPage: View {
     // MARK: - Empty Now Playing State
 
     private var emptyPlayerContent: some View {
-        VStack(spacing: 10) {
-            Spacer(minLength: 0)
-
-            if coordinator.isIPhoneActivelyPlaying, let summary = coordinator.iPhoneRemoteTrackSummary {
-                VStack(spacing: 6) {
-                    Label("iPhone 正在播放", systemImage: "iphone.radiowaves.left.and.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(WatchTheme.accent)
-                    Text(summary.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text(summary.artist)
-                        .font(.caption2)
+        ScrollView {
+            VStack(spacing: 8) {
+                if let iPhoneBanner {
+                    Label("iPhone 正在播放", systemImage: "iphone")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    HStack(spacing: 6) {
-                        Button("控制") {
-                            playPauseHapticTrigger += 1
-                            coordinator.switchRoute(to: .remoteIPhone)
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            playPauseHapticTrigger += 1
-                            Task { await coordinator.handoffToWatch() }
-                        } label: {
-                            Text("接力")
-                                .foregroundStyle(WatchTheme.accentInk)
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .buttonStyle(.borderedProminent)
-                        .tint(WatchTheme.accent)
+                    Text(iPhoneBanner.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                    Button("控制", systemImage: "iphone") {
+                        coordinator.switchRoute(to: .remoteIPhone)
                     }
-                }
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.10))
-                        .frame(width: 56, height: 56)
-                    Image(systemName: "music.note")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(WatchTheme.accent)
-                }
-                .accessibilityHidden(true)
-
-                Text("未在播放")
-                    .font(.headline)
-
-                HStack(spacing: 8) {
-                    Button {
+                    Button("接力", systemImage: "applewatch.and.arrow.forward") {
+                        Task { await coordinator.handoffToWatch() }
+                    }
+                } else {
+                    Text("未在播放")
+                        .font(.headline)
+                    Button("私人漫游", systemImage: "dot.radiowaves.left.and.right") {
                         startQuickPlayback { await coordinator.playPersonalFM() }
-                    } label: {
-                        Label("漫游", systemImage: "dot.radiowaves.left.and.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(WatchTheme.accentInk)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(WatchTheme.accent)
                     .disabled(isLoadingQuickStart)
-
-                    Button {
+                    Button(
+                        offlineManager.items.isEmpty ? "每日推荐" : "已下载音乐",
+                        systemImage: offlineManager.items.isEmpty ? "sparkles" : "arrow.down.circle"
+                    ) {
                         if offlineManager.items.isEmpty {
                             startQuickPlayback { await coordinator.playDailyRecommendations() }
                         } else {
                             playPauseHapticTrigger += 1
                             coordinator.playOfflineLibrary()
                         }
-                    } label: {
-                        Label(
-                            offlineManager.items.isEmpty ? "日推" : "已下载",
-                            systemImage: offlineManager.items.isEmpty ? "sparkles" : "arrow.down.circle.fill"
-                        )
-                        .font(.caption2.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
                     .disabled(isLoadingQuickStart)
                 }
-            }
 
-            Spacer(minLength: 0)
+                if let message = coordinator.handoffMessage ?? coordinator.errorMessage {
+                    Text(message)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 10)
     }
 
     private func startQuickPlayback(_ action: @escaping () async -> Void) {
@@ -556,72 +693,5 @@ private struct WatchNowPlayingControlsPage: View {
             defer { isLoadingQuickStart = false }
             await action()
         }
-    }
-}
-
-/// Relative positions keep the transport inside the curved display edges
-/// on the 40 mm watch as well as larger cases.
-private struct WatchPlayerLayout {
-    let size: CGSize
-
-    var width: CGFloat { size.width }
-    var height: CGFloat { size.height }
-    var scale: CGFloat { min(width / 198, height / 242) }
-    var centerX: CGFloat { width / 2 }
-    var edgeX: CGFloat { max(sideDiameter / 2 + 12, width * 0.18) }
-
-    var statusY: CGFloat { height * 0.254 }
-    var artworkWidth: CGFloat { width * 0.632 }
-    var artworkBottom: CGFloat { height * 0.57 }
-    var volumeX: CGFloat { width - 21 * scale }
-    var metadataY: CGFloat { height * 0.681 }
-    var transportY: CGFloat { height - playDiameter / 2 - 13 * scale }
-
-    var sideDiameter: CGFloat { 36 * scale }
-    var playDiameter: CGFloat { 47 * scale }
-
-    func artworkHeight(hasStatus: Bool) -> CGFloat {
-        height * (hasStatus ? 0.245 : 0.322)
-    }
-
-    func volumeY(hasStatus: Bool) -> CGFloat {
-        artworkBottom - artworkHeight(hasStatus: hasStatus) + 7 * scale
-    }
-}
-
-private struct WatchPlayerControlStyle: ButtonStyle {
-    let diameter: CGFloat
-    var prominent = false
-
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(WatchTheme.primaryText.opacity(isEnabled ? 1 : 0.40))
-            .frame(width: diameter, height: diameter)
-            .background {
-                Circle()
-                    .fill(fillColor(isPressed: configuration.isPressed))
-                    .overlay {
-                        Circle().strokeBorder(
-                            (prominent ? WatchTheme.accent : WatchTheme.primaryText)
-                                .opacity(prominent ? 0.78 : 0.48),
-                            lineWidth: prominent ? 1.5 : 1
-                        )
-                    }
-            }
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .frame(width: max(44, diameter), height: max(44, diameter))
-            .contentShape(Circle())
-    }
-
-    private func fillColor(isPressed: Bool) -> Color {
-        if reduceTransparency || isLuminanceReduced {
-            return .black.opacity(0.85)
-        }
-        return (prominent ? WatchTheme.accent : WatchTheme.primaryText)
-            .opacity(isPressed ? 0.28 : (prominent ? 0.18 : 0.08))
     }
 }

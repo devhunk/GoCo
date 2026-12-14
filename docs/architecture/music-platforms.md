@@ -4,9 +4,7 @@
 
 Comusic 在同一套界面中接入网易云音乐、QQ 音乐、酷狗音乐和汽水音乐。各平台共用现有页面与组件，仅切换数据和可用功能；功能是否出现由 `MusicServiceCatalog` 的能力契约决定。
 
-<p align="center"><img src="../assets/platform-capabilities.png" alt="Comusic 四平台能力总览" width="100%"></p>
 
-<p align="center"><sub>能力总览图：<a href="../assets/platform-capabilities.html">platform-capabilities.html</a> 为源文件，重新生成方式见文件头注释。</sub></p>
 
 ## 能力总览
 

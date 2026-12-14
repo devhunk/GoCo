@@ -1,39 +1,23 @@
-# XcodeGen manifest for the iOS and watchOS app shells.
-# Regenerate the project with: cd ios && xcodegen generate
-#
-# Two products are built from the same sources: Comusic (Debug/Release) and
-# GoCo (GoCoDebug/GoCoRelease). Each product's targets take their identity from
-# its own xcconfig wrapper, so the only place an identifier is written is
-# Config/AppIdentity.xcconfig and Config/GoCoIdentity.xcconfig.
-name: ComusicIOS
+# Regenerate this project from the ios directory with xcodegen generate.
+name: GoCo
 options:
   deploymentTarget:
     iOS: "16.0"
     watchOS: "10.0"
   createIntermediateGroups: true
-# The same four build configurations for every target; each wrapper includes
-# the product identity and then the Comusic settings it derives.
-configs:
-  Debug: debug
-  Release: release
-  GoCoDebug: debug
-  GoCoRelease: release
-configFiles:
-  Debug: "../Sources/iOS&iPadOS/Config/Debug.xcconfig"
-  Release: "../Sources/iOS&iPadOS/Config/Release.xcconfig"
-  GoCoDebug: "../Sources/iOS&iPadOS/Config/GoCoDebug.xcconfig"
-  GoCoRelease: "../Sources/iOS&iPadOS/Config/GoCoRelease.xcconfig"
 packages:
-  Comusic:
+  GoCo:
     path: ..
 targets:
-  ComusicIOS:
+  GoCo:
     type: application
     platform: iOS
     sources:
-      - path: "../Sources/iOS&iPadOS/ComusicIOSApp.swift"
+      - path: "../Sources/iOS&iPadOS/GoCoIOSApp.swift"
       - path: ../Sources/iOSWidgets/Intents
-      - path: ComusicIOS/Assets.xcassets
+      - path: GoCo/Assets.xcassets
+        buildPhase: resources
+      - path: GoCoAppIcon.icon
         buildPhase: resources
       - path: ../ThirdPartyNotices
         type: folder
@@ -42,182 +26,126 @@ targets:
         buildPhase: resources
       - path: ../COPYING
         buildPhase: resources
-      - path: ../Sources/Comusic/Resources/PrivacyInfo.xcprivacy
+      - path: ../Sources/GoCo/Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
     configFiles:
       Debug: "../Sources/iOS&iPadOS/Config/Debug.xcconfig"
       Release: "../Sources/iOS&iPadOS/Config/Release.xcconfig"
-      GoCoDebug: "../Sources/iOS&iPadOS/Config/GoCoDebug.xcconfig"
-      GoCoRelease: "../Sources/iOS&iPadOS/Config/GoCoRelease.xcconfig"
     dependencies:
-      - package: Comusic
-        product: ComusicCore
-      - target: ComusicWatch
+      - package: GoCo
+        product: GoCoCore
+      - target: GoCoWatch
         embed: true
-      - target: ComusicIOSWidgets
+      - target: GoCoWidgets
         embed: true
     settings:
       base:
-        # CODE_SIGN_ENTITLEMENTS is deliberately NOT set here. Target-level build
-        # settings override xcconfig, which would pin the entitlements file and
-        # silently defeat the CarPlay overlay in Config/Shared.xcconfig. The
-        # setting lives there instead, behind $(COMUSIC_ENTITLEMENTS_FILE).
         ENABLE_PREVIEWS: YES
-        DEVELOPMENT_TEAM: J63VS8PU4Q
-    # An embedded target is built with the configuration name the embedding
-    # target is building with. The GoCo scheme passes GoCoDebug/GoCoRelease, so
-    # the embedded ComusicWatch and ComusicIOSWidgets are built with their GoCo
-    # wrappers too and carry GoCo's identifiers.
-  ComusicIOSWidgets:
+  GoCoWidgets:
     type: app-extension
     platform: iOS
     deploymentTarget: "16.1"
     configFiles:
       Debug: ../Sources/iOSWidgets/Config/IOSWidgets.xcconfig
       Release: ../Sources/iOSWidgets/Config/IOSWidgets.xcconfig
-      GoCoDebug: ../Sources/iOSWidgets/Config/GoCoIOSWidgets.xcconfig
-      GoCoRelease: ../Sources/iOSWidgets/Config/GoCoIOSWidgets.xcconfig
     sources:
       - ../Sources/iOSWidgets/Sources
       - ../Sources/iOSWidgets/Intents
-      - ../Sources/Comusic/Resources/PrivacyInfo.xcprivacy
+      - ../Sources/GoCo/Resources/PrivacyInfo.xcprivacy
     dependencies:
-      - package: Comusic
-        product: ComusicMusicKit
+      - package: GoCo
+        product: GoCoMusicKit
     settings:
       base:
-        GENERATE_INFOPLIST_FILE: YES
-        CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
         SWIFT_VERSION: "5.0"
-        DEVELOPMENT_TEAM: J63VS8PU4Q
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) COMUSIC_IOS_WIDGET_EXTENSION"
-  ComusicWatch:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) GOCO_IOS_WIDGET_EXTENSION"
+  GoCoWatch:
     type: application
     platform: watchOS
     configFiles:
       Debug: ../Sources/WatchOS/Config/WatchDebug.xcconfig
       Release: ../Sources/WatchOS/Config/WatchRelease.xcconfig
-      GoCoDebug: ../Sources/WatchOS/Config/GoCoWatchDebug.xcconfig
-      GoCoRelease: ../Sources/WatchOS/Config/GoCoWatchRelease.xcconfig
     sources:
       - ../Sources/WatchOS/Sources
       - ../Sources/WatchOS/Assets.xcassets
-      - ../Sources/Comusic/Resources/PrivacyInfo.xcprivacy
+      - path: GoCoAppIcon.icon
+        buildPhase: resources
+      - ../Sources/GoCo/Resources/PrivacyInfo.xcprivacy
     dependencies:
-      - package: Comusic
-        product: ComusicMusicKit
-      - target: ComusicWatchWidgets
+      - package: GoCo
+        product: GoCoMusicKit
+      - target: GoCoWatchWidgets
         embed: true
     settings:
       base:
-        GENERATE_INFOPLIST_FILE: YES
-        CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
         SWIFT_VERSION: "5.0"
-        DEVELOPMENT_TEAM: J63VS8PU4Q
-  ComusicWatchWidgets:
+  GoCoWatchWidgets:
     type: app-extension
     platform: watchOS
     configFiles:
       Debug: ../Sources/WatchOSWidgets/Config/WatchWidgets.xcconfig
       Release: ../Sources/WatchOSWidgets/Config/WatchWidgets.xcconfig
-      GoCoDebug: ../Sources/WatchOSWidgets/Config/GoCoWatchWidgets.xcconfig
-      GoCoRelease: ../Sources/WatchOSWidgets/Config/GoCoWatchWidgets.xcconfig
     sources:
       - ../Sources/WatchOSWidgets/Sources
       - ../Sources/WatchOS/Sources/Intents
-      - ../Sources/Comusic/Resources/PrivacyInfo.xcprivacy
+      - ../Sources/GoCo/Resources/PrivacyInfo.xcprivacy
     dependencies:
-      - package: Comusic
-        product: ComusicMusicKit
+      - package: GoCo
+        product: GoCoMusicKit
     settings:
       base:
-        GENERATE_INFOPLIST_FILE: YES
-        CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
         SWIFT_VERSION: "5.0"
-        DEVELOPMENT_TEAM: J63VS8PU4Q
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) COMUSIC_WATCH_WIDGET_EXTENSION"
-  ComusicIOSCoreTests:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) GOCO_WATCH_WIDGET_EXTENSION"
+  GoCoCoreTests:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - ../Tests/ComusicIOSCoreTests
+      - ../Tests/GoCoIOSCoreTests
     dependencies:
-      - package: Comusic
-        product: ComusicCore
+      - package: GoCo
+        product: GoCoCore
     settings:
       base:
-        PRODUCT_NAME: $(TARGET_NAME)
-        PRODUCT_BUNDLE_IDENTIFIER: $(COMUSIC_BUNDLE_IDENTIFIER).coretests
-        INFOPLIST_FILE: ""
-        CODE_SIGN_ENTITLEMENTS: ""
-  ComusicIOSUITests:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.iodevo.goco.coretests
+        TARGETED_DEVICE_FAMILY: "1"
+  GoCoUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - ComusicIOSUITests
+      - GoCoUITests
     configFiles:
       Debug: "../Sources/iOS&iPadOS/Config/Tests.xcconfig"
       Release: "../Sources/iOS&iPadOS/Config/Tests.xcconfig"
     dependencies:
-      - target: ComusicIOS
+      - target: GoCo
 schemes:
-  ComusicIOS:
-    build:
-      targets:
-        ComusicIOS: all
-    run:
-      config: Debug
-    test:
-      config: Debug
-      targets:
-        - ComusicIOSUITests
-    archive:
-      config: Release
-  # GoCo builds the same targets under its GoCoDebug/GoCoRelease configurations.
-  # Its companions are embedded by the app target above; the scheme's extra
-  # build entries make a clean build produce every piece.
   GoCo:
     build:
       targets:
-        ComusicIOS: all
-        ComusicIOSWidgets: all
-        ComusicWatch: all
-        ComusicWatchWidgets: all
+        GoCo: all
     run:
-      config: GoCoDebug
+      config: Debug
     test:
-      config: GoCoDebug
+      config: Debug
       targets:
-        - ComusicIOSUITests
+        - GoCoUITests
     archive:
-      config: GoCoRelease
-  ComusicIOSWidgets:
+      config: Release
+  GoCoWatch:
     build:
       targets:
-        ComusicIOSWidgets: all
+        GoCoWatch: all
     run:
       config: Debug
-  ComusicIOSCoreTests:
+  GoCoCoreTests:
     build:
       targets:
-        ComusicIOSCoreTests: [test]
+        GoCoCoreTests: [test]
     test:
       config: Debug
       targets:
-        - ComusicIOSCoreTests
-  ComusicWatch:
-    build:
-      targets:
-        ComusicWatch: all
-        ComusicWatchWidgets: all
-    run:
-      config: Debug
-  ComusicWatchWidgets:
-    build:
-      targets:
-        ComusicWatchWidgets: all
-    run:
-      config: Debug
+        - GoCoCoreTests

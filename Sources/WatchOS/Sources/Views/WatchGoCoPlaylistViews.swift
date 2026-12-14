@@ -1,76 +1,41 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 
 // MARK: - Playlists Carried From the iPhone
 
-/// Lists every playlist the iPhone has sent, in the order it was arranged,
-/// whether or not its audio has arrived yet. A playlist is readable as soon
-/// as its manifest lands; playing starts with whatever is stored.
-struct WatchGoCoPlaylistsDirectoryView: View {
-    @EnvironmentObject private var offlineManager: WatchOfflineManager
-    @EnvironmentObject private var router: WatchNavigationRouter
-
-    @State private var hapticTrigger = 0
+struct WatchGoCoPlaylistSummaryRow: View {
+    let playlist: WatchPlaylistManifest
+    let status: WatchPlaylistStatus?
 
     var body: some View {
-        List {
-            if offlineManager.playlists.isEmpty {
-                Text("iPhone 还没有传来歌单。在 iPhone 上把歌单传到手表后会出现在这里。")
-                    .font(.footnote)
+        HStack(spacing: 9) {
+            ZStack {
+                WatchTheme.secondarySurface
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(WatchTheme.accent)
+            }
+            .frame(width: 38, height: 38)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playlist.name)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                Text(subtitle)
+                    .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             }
-
-            ForEach(Array(offlineManager.playlists.enumerated()), id: \.element.id) { index, playlist in
-                NavigationLink(value: WatchLibraryDestination.goCoPlaylist(playlist.playlistID)) {
-                    HStack(spacing: 9) {
-                        ZStack {
-                            WatchTheme.secondarySurface
-                            Image(systemName: "music.note.list")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(WatchTheme.accent)
-                        }
-                        .frame(width: 38, height: 38)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(playlist.name)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(WatchTheme.primaryText)
-                                .lineLimit(2)
-                            Text(playlistSubtitle(playlist))
-                                .font(.caption2)
-                                .foregroundStyle(WatchTheme.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .simultaneousGesture(TapGesture().onEnded { hapticTrigger += 1 })
-                .onAppear {
-                    if index == offlineManager.playlists.count - 1 {
-                        hapticTrigger += 1
-                    }
-                }
-            }
+            Spacer(minLength: 2)
         }
-        .watchLibraryBackground()
-        .navigationTitle("手表歌单")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                WatchNowPlayingToolbarButton()
-            }
-        }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(playlist.name)，\(subtitle)")
     }
 
-    private func playlistSubtitle(_ playlist: WatchPlaylistManifest) -> String {
-        let stored = offlineManager.items.filter { item in
-            playlist.members.contains { $0.trackID == item.id }
-        }.count
-        var text = "已存 \(stored)/\(playlist.members.count) 首"
-        if playlist.isTruncated {
-            text += " · 已截取"
-        }
-        return text
+    private var subtitle: String {
+        guard let status, status.version == playlist.version else { return "正在核对离线歌曲" }
+        let count = "可播 \(status.readyCount)/\(status.memberCount) 首"
+        return playlist.isTruncated ? count + " · 部分曲目" : count
     }
 }
 
@@ -83,16 +48,20 @@ struct WatchGoCoPlaylistDetailView: View {
     @EnvironmentObject private var router: WatchNavigationRouter
     let playlistID: Int
 
-    @State private var manifest: WatchPlaylistManifest?
-    @State private var readiness: [WatchPlaylistMemberReadiness] = []
-    @State private var isLoading = true
     @State private var hapticTrigger = 0
+    @State private var startError: String?
 
-    private var readyMembers: [WatchPlaylistMemberReadiness] {
-        readiness.filter(\.isReady)
+    private var manifest: WatchPlaylistManifest? {
+        offlineManager.playlists.first { $0.playlistID == playlistID }
     }
 
-    private var readyCount: Int { readyMembers.count }
+    private var status: WatchPlaylistStatus? {
+        guard let manifest, let status = offlineManager.playlistStatusesByID[playlistID],
+              status.version == manifest.version else { return nil }
+        return status
+    }
+
+    private var readyCount: Int { status?.readyCount ?? 0 }
 
     var body: some View {
         List {
@@ -112,53 +81,40 @@ struct WatchGoCoPlaylistDetailView: View {
                             .font(.system(size: 15, weight: .bold))
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
-                        Text("已存 \(readyCount)/\(readiness.count) 首")
+                        Text(status.map { "可播 \($0.readyCount)/\($0.memberCount) 首" } ?? "正在核对离线歌曲")
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                     }
 
-                    if let manifest, !readyMembers.isEmpty {
+                    if readyCount > 0 {
                         HStack(spacing: 8) {
                             Button {
-                                hapticTrigger += 1
-                                coordinator.setShuffle(false)
-                                coordinator.playOfflinePlaylist(playlistID: manifest.playlistID)
-                                router.openNowPlaying(subPage: .controls)
+                                play()
                             } label: {
                                 Label("播放", systemImage: "play.fill")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(WatchTheme.accentInk)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(WatchTheme.accent, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
                             .accessibilityLabel("按顺序播放已存的 \(readyCount) 首歌曲")
 
                             Button {
-                                hapticTrigger += 1
-                                let tracks = readyTracks(in: manifest)
-                                guard !tracks.isEmpty else { return }
-                                coordinator.setShuffle(true)
-                                coordinator.play(tracks, startingAt: Int.random(in: 0..<tracks.count),
-                                                 source: .playlist(manifest.playlistID))
-                                router.openNowPlaying(subPage: .controls)
+                                play(shuffled: true)
                             } label: {
                                 Label("随机", systemImage: "shuffle")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(WatchTheme.accent)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(WatchTheme.secondarySurface, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
                             .accessibilityLabel("随机播放已存的歌曲")
                         }
                         .padding(.top, 2)
                     }
 
-                    if let manifest, readyCount < readiness.count, !readyMembers.isEmpty {
-                        Text("其余 \(readiness.count - readyCount) 首仍在 iPhone 上，可继续下载")
+                    if let status, readyCount < status.memberCount {
+                        Text("\(status.memberCount - readyCount) 首等待传表，可在 iPhone 查看进度")
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                             .multilineTextAlignment(.center)
@@ -169,19 +125,23 @@ struct WatchGoCoPlaylistDetailView: View {
                 .listRowBackground(Color.clear)
             }
 
+            if let startError {
+                Text(startError)
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
+
             Section("歌曲") {
-                if isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .accessibilityLabel("正在载入歌单")
-                } else if readiness.isEmpty {
-                    Text("歌单里还没有歌曲")
+                if let manifest, !manifest.members.isEmpty {
+                    let missing = Set(status?.missingTrackIDs ?? [])
+                    let stored = Dictionary(offlineManager.items.map { ($0.id, $0.track) }, uniquingKeysWith: { first, _ in first })
+                    ForEach(manifest.members, id: \.position) { member in
+                        memberRow(member, track: status != nil && !missing.contains(member.trackID) ? stored[member.trackID] : nil)
+                    }
+                } else {
+                    Text(manifest == nil ? "这张歌单已移除" : "歌单里还没有歌曲")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
-                } else {
-                    ForEach(readiness, id: \.member.trackID) { entry in
-                        memberRow(entry)
-                    }
                 }
             }
 
@@ -194,24 +154,18 @@ struct WatchGoCoPlaylistDetailView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
-        .task(id: playlistID) {
-            await reload()
-        }
-        .onReceive(offlineManager.$items) { _ in
-            Task { await reload() }
-        }
     }
 
     @ViewBuilder
-    private func memberRow(_ entry: WatchPlaylistMemberReadiness) -> some View {
-        if entry.isReady, let track = storedTrack(for: entry.member.trackID) {
+    private func memberRow(_ member: WatchPlaylistMember, track: Track?) -> some View {
+        if let track {
             Button {
-                hapticTrigger += 1
-                playStarting(at: entry.member.trackID)
+                play(startingAt: member.position)
             } label: {
                 WatchTrackRowView(
                     track: track,
-                    isCurrent: coordinator.currentTrack?.id == track.id,
+                    isCurrent: coordinator.route == .local && coordinator.currentTrack?.id == track.id,
+                    showsProvider: true,
                     isOffline: true
                 )
             }
@@ -237,12 +191,12 @@ struct WatchGoCoPlaylistDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.member.title)
+                    Text(member.title)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(WatchTheme.secondaryText)
                         .lineLimit(2)
-                    if !entry.member.artistNames.isEmpty {
-                        Text(entry.member.artistNames)
+                    if !member.artistNames.isEmpty {
+                        Text(member.artistNames)
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                             .lineLimit(1)
@@ -250,38 +204,32 @@ struct WatchGoCoPlaylistDetailView: View {
                 }
 
                 Spacer(minLength: 2)
-                Text("未传")
+                Text(status == nil ? "核对中" : "未就绪")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(entry.member.title)，\(entry.member.artistNames)，尚未传到手表")
+            .accessibilityLabel("\(member.title)，\(member.artistNames)，\(status == nil ? "核对中" : "离线音频尚未就绪")")
         }
     }
 
-    private func storedTrack(for trackID: Int) -> Track? {
-        offlineManager.items.first { $0.id == trackID }?.track
-    }
-
-    private func readyTracks(in manifest: WatchPlaylistManifest) -> [Track] {
-        readiness.filter(\.isReady).compactMap { storedTrack(for: $0.member.trackID) }
-    }
-
-    private func playStarting(at trackID: Int) {
-        let ready = readiness.filter(\.isReady)
-        guard let index = ready.firstIndex(where: { $0.member.trackID == trackID }) else { return }
-        // `playOfflinePlaylist` skips not-yet-stored members in the same
-        // order, so the ready index is the queue index.
-        coordinator.playOfflinePlaylist(playlistID: playlistID, startingAt: index)
-        router.openNowPlaying(subPage: .controls)
-    }
-
-    private func reload() async {
-        let loadedManifest = await offlineManager.playlist(id: playlistID)
-        let loadedReadiness = await offlineManager.playlistReadiness(playlistID: playlistID) ?? []
-        guard !Task.isCancelled else { return }
-        manifest = loadedManifest
-        readiness = loadedReadiness
-        isLoading = false
+    private func play(startingAt position: Int? = nil, shuffled: Bool = false) {
+        hapticTrigger += 1
+        startError = nil
+        // The displayed row can change while the user taps. Validate the same
+        // manifest revision and member before changing the playback route.
+        guard let manifest else { return }
+        Task {
+            if await coordinator.playOfflinePlaylist(
+                playlistID: playlistID,
+                version: manifest.version,
+                startingAt: position,
+                shuffled: shuffled
+            ) {
+                router.openNowPlaying(subPage: .controls)
+            } else {
+                startError = "歌曲状态已更新，请重新选择"
+            }
+        }
     }
 }

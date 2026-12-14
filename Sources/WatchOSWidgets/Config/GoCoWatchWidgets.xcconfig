@@ -1,7 +1,0 @@
-// GoCo's watch widget extension: shared widget settings under GoCo's identity.
-#include "WatchWidgets.xcconfig"
-#include "../../../Config/GoCoIdentity.xcconfig"
-
-// Same M1 reason as GoCoIOSWidgets.xcconfig: no App Group entitlement until
-// the GoCo App Group is provisioned.
-CODE_SIGN_ENTITLEMENTS =

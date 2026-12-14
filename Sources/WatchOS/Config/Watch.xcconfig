@@ -1,15 +1,15 @@
 #include "../../iOS&iPadOS/Config/Shared.xcconfig"
 
-PRODUCT_NAME = ComusicWatch
-PRODUCT_BUNDLE_IDENTIFIER = $(COMUSIC_BUNDLE_IDENTIFIER).watchkitapp
-INFOPLIST_KEY_WKCompanionAppBundleIdentifier = $(COMUSIC_BUNDLE_IDENTIFIER)
+PRODUCT_NAME = GoCoWatch
+PRODUCT_BUNDLE_IDENTIFIER = $(GOCO_BUNDLE_IDENTIFIER).watchkitapp
+INFOPLIST_KEY_WKCompanionAppBundleIdentifier = $(GOCO_BUNDLE_IDENTIFIER)
 INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES
 INFOPLIST_FILE = $(SRCROOT)/../Sources/WatchOS/Config/Info.plist
-CODE_SIGN_ENTITLEMENTS = $(SRCROOT)/../Sources/WatchOS/Config/ComusicWatch.entitlements
+CODE_SIGN_ENTITLEMENTS = $(SRCROOT)/../Sources/WatchOS/Config/GoCoWatch-$(GOCO_SIGNING_PROFILE).entitlements
 IPHONEOS_DEPLOYMENT_TARGET =
 WATCHOS_DEPLOYMENT_TARGET = 10.0
 INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad =
 TARGETED_DEVICE_FAMILY = 4
-ASSETCATALOG_COMPILER_APPICON_NAME = $(COMUSIC_APPICON_NAME)
+ASSETCATALOG_COMPILER_APPICON_NAME = $(GOCO_APPICON_NAME)
 ENABLE_DEBUG_DYLIB[sdk=watchos*] = NO

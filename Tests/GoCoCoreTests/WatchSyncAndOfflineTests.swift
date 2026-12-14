@@ -1,0 +1,431 @@
+import Foundation
+import Testing
+@testable import GoCoCore
+@testable import GoCoMusicKit
+
+@Suite("Watch Sync, Contracts & Offline Storage")
+struct WatchSyncAndOfflineTests {
+    private func makeTrack(id: Int, name: String = "Track", provider: MusicProvider = .netease) -> Track {
+        if provider == .netease {
+            let json: [String: Any] = [
+                "id": id,
+                "name": name,
+                "ar": [["id": 1, "name": "Artist"]],
+                "al": ["id": 10, "name": "Album", "picUrl": "https://example.com/cover.jpg"],
+                "dt": 180_000,
+            ]
+            let data = try! JSONSerialization.data(withJSONObject: json)
+            return try! JSONDecoder().decode(Track.self, from: data)
+        }
+        let source = ProviderSongSource(rawValue: provider.rawValue) ?? .qq
+        let song = ProviderSong(
+            id: abs(id),
+            name: name,
+            artists: "Artist",
+            album: "Album",
+            coverURL: URL(string: "https://example.com/cover.jpg"),
+            duration: 180,
+            source: source,
+            fee: 0
+        )
+        return Track(
+            id: id,
+            song: song,
+            artists: [ArtistRef(id: 1, name: "Artist")],
+            album: AlbumRef(id: 10, name: "Album", picUrl: "https://example.com/cover.jpg")
+        )
+    }
+
+    // MARK: - WatchWireEnvelope & v1 Fallback
+
+    @Test("WatchWireEnvelope round-trips v2 messages and decodes legacy v1 WatchAccountTransfer")
+    func wireEnvelopeRoundTripAndV1Fallback() throws {
+        let track = makeTrack(id: 1001, name: "Test Song")
+
+        // 1. Legacy v1 WatchAccountTransfer fallback
+        let legacyTransfer = WatchAccountTransfer(
+            accounts: [
+                WatchAccount(provider: .netease, userID: "12345", nickname: "Alice", credentials: ["MUSIC_U": "token-abc"]),
+            ],
+            qishuiSignerURL: URL(string: "https://signer.example.com/sign")
+        )
+        let legacyData = try legacyTransfer.encoded()
+        let decodedLegacy = try WatchWireEnvelope.decode(legacyData)
+        #expect(decodedLegacy == .accountTransfer(legacyTransfer))
+
+        // 2. Legacy v1 WatchAccountTransferReply fallback
+        let legacyReply = WatchAccountTransferReply(accountCount: 1, saved: true)
+        let replyData = try JSONEncoder().encode(legacyReply)
+        #expect(try WatchWireEnvelope.decode(replyData) == .ack(legacyReply))
+
+        // 3. v2 remoteCommand round-trip
+        let commandEnvelope = WatchWireEnvelope.remoteCommand(.playTracks([track], startIndex: 0))
+        let encodedCommand = try commandEnvelope.encoded()
+        #expect(try WatchWireEnvelope.decode(encodedCommand) == commandEnvelope)
+
+        // 4. v2 customUnblockRequest / Response round-trip
+        let reqID = UUID()
+        let unblockReq = WatchWireEnvelope.customUnblockRequest(.init(requestID: reqID, track: track, quality: .higher))
+        #expect(try WatchWireEnvelope.decode(try unblockReq.encoded()) == unblockReq)
+
+        let unblockResp = WatchWireEnvelope.customUnblockResponse(
+            .init(requestID: reqID, streamURL: URL(string: "https://cdn.example.com/song.m4a"), quality: .higher, bitrate: 192_000, sourceName: "Custom")
+        )
+        #expect(try WatchWireEnvelope.decode(try unblockResp.encoded()) == unblockResp)
+
+        // 5. v2 offlineSyncConfig round-trip
+        var config = WatchOfflineSyncConfig()
+        config.storageLimit = .fourGB
+        config.pinList.pinnedPlaylists = [WatchPinnedPlaylist(id: 99, provider: .qq, name: "Workout", trackCount: 25)]
+        let configEnvelope = WatchWireEnvelope.offlineSyncConfig(config)
+        #expect(try WatchWireEnvelope.decode(try configEnvelope.encoded()) == configEnvelope)
+
+        // 6. v2 syncRequest round-trip
+        #expect(try WatchWireEnvelope.decode(try WatchWireEnvelope.syncRequest.encoded()) == .syncRequest)
+    }
+
+    @Test("WatchRemotePlaybackState caps large queues to <= 40 tracks and stays under 60 KB")
+    func remotePlaybackStateCapping() throws {
+        let largeQueue = (1...200).map { makeTrack(id: $0, name: "Track \($0) with a reasonably descriptive title") }
+        let capped = WatchRemotePlaybackState.cappedWindow(queue: largeQueue, currentIndex: 100)
+        #expect(capped.tracks.count == 40)
+        #expect(capped.offset == 80)
+        #expect(capped.relativeIndex == 20)
+        #expect(capped.tracks[capped.relativeIndex].id == 101)
+
+        let state = WatchRemotePlaybackState(
+            currentTrack: largeQueue[100],
+            queue: largeQueue,
+            currentIndex: 100,
+            isPlaying: true,
+            isBuffering: false,
+            elapsed: 42.5,
+            duration: 180,
+            volume: 0.75,
+            isFavorite: true,
+            repeatMode: .all,
+            isShuffled: false
+        )
+        let data = try WatchWireEnvelope.remoteState(state).encoded()
+        #expect(data.count <= WatchWireEnvelope.maxPayloadBytes)
+
+        let decoded = try WatchWireEnvelope.decode(data)
+        guard case .remoteState(let decodedState) = decoded else {
+            Issue.record("Expected .remoteState")
+            return
+        }
+        #expect(decodedState.queue.count <= 40)
+        #expect(decodedState.currentTrack?.id == 101)
+    }
+
+    // MARK: - QQ Refresh-Token Stripping
+
+    @Test("WatchAccountCloudPayload always strips QQ refresh_token and refresh_key while preserving other credentials")
+    func qqRefreshTokenStripping() {
+        let payload = WatchAccountCloudPayload(
+            accounts: [
+                WatchAccount(
+                    provider: .qq,
+                    userID: "88888",
+                    nickname: "QQUser",
+                    credentials: [
+                        "uin": "88888",
+                        "qm_keyst": "live-key",
+                        "refresh_token": "secret-refresh-token",
+                        "refresh_key": "secret-refresh-key",
+                    ]
+                ),
+                WatchAccount(
+                    provider: .netease,
+                    userID: "12345",
+                    nickname: "NeteaseUser",
+                    credentials: [
+                        "MUSIC_U": "netease-token",
+                        "refresh_token": "should-stay-for-non-qq",
+                    ]
+                ),
+            ],
+            providerOrder: [.qq, .netease],
+            qishuiSignerURL: URL(string: "https://signer.example.com")
+        )
+
+        let sanitized = payload.sanitizedForWatch()
+        let qq = sanitized.accounts.first { $0.provider == .qq }
+        let netease = sanitized.accounts.first { $0.provider == .netease }
+
+        #expect(qq?.credentials["refresh_token"] == nil)
+        #expect(qq?.credentials["refresh_key"] == nil)
+        #expect(qq?.credentials["qm_keyst"] == "live-key")
+        #expect(qq?.credentials["uin"] == "88888")
+
+        #expect(netease?.credentials["MUSIC_U"] == "netease-token")
+        #expect(netease?.credentials["refresh_token"] == "should-stay-for-non-qq")
+
+        // Provider order is normalized to include all 5 platforms with user preferences first.
+        #expect(sanitized.providerOrder.prefix(2) == [.qq, .netease])
+        #expect(sanitized.providerOrder.count == MusicProvider.allCases.count)
+    }
+
+    // MARK: - App Group Now Playing & Quick Play Codec
+
+    @Test("GoCoAppGroup atomically writes and reads NowPlaying, QuickPlay, and artwork thumbnail")
+    func appGroupSnapshotCodec() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goco-appgroup-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let nowPlaying = WatchNowPlayingSnapshot(
+            trackID: 42,
+            provider: .qishui,
+            title: "Midnight City",
+            artist: "M83",
+            album: "Hurry Up",
+            artworkFilename: GoCoAppGroup.artworkThumbFilename,
+            artworkRGB: [0.25, 0.5, 0.85],
+            isPlaying: true,
+            isFavorite: true,
+            isOffline: true,
+            elapsed: 61.5,
+            duration: 243.0,
+            route: .local,
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        #expect(GoCoAppGroup.writeNowPlaying(nowPlaying, to: tempDir))
+        let readBack = GoCoAppGroup.readNowPlaying(from: tempDir)
+        #expect(readBack == nowPlaying)
+
+        let quickPlay = WatchQuickPlaySnapshot(
+            items: [
+                WatchQuickPlayItem(
+                    id: "daily",
+                    title: "每日推荐",
+                    subtitle: "5 平台聚合",
+                    systemImage: "sparkles",
+                    deepLink: WatchDeepLinks.url("daily")
+                ),
+            ],
+            offlineTrackCount: 12,
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        #expect(GoCoAppGroup.writeQuickPlay(quickPlay, to: tempDir))
+        #expect(GoCoAppGroup.readQuickPlay(from: tempDir) == quickPlay)
+
+        let thumbData = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02])
+        #expect(GoCoAppGroup.writeArtworkThumbnail(thumbData, to: tempDir))
+        let thumbURL = GoCoAppGroup.artworkThumbnailURL(in: tempDir)
+        #expect(thumbURL != nil)
+        #expect(try thumbURL.map { try Data(contentsOf: $0) } == thumbData)
+    }
+
+    // MARK: - 5-Provider Offline Validation
+
+    @Test("OfflineAudioDescriptor.validateForWatch accepts all 5 providers with optional MD5 while strict validate remains intact")
+    func fiveProviderOfflineValidation() throws {
+        for provider in MusicProvider.allCases {
+            let desc = OfflineAudioDescriptor(
+                identity: OfflineAudioIdentity(
+                    accountScope: "watch:\(provider.rawValue)",
+                    trackID: provider == .netease ? 42 : -42,
+                    source: provider.rawValue,
+                    quality: AudioQuality.standard.rawValue,
+                    format: .m4a,
+                    contentMD5: ""
+                ),
+                byteCount: 1024,
+                duration: 180
+            )
+            try desc.validateForWatch()
+        }
+
+        // Strict existing validation still rejects NetEase without 32-hex MD5.
+        let strictNetease = OfflineAudioDescriptor(
+            identity: OfflineAudioIdentity(
+                accountScope: "netease:1",
+                trackID: 42,
+                source: "netease",
+                quality: "exhigh",
+                format: .mp3,
+                contentMD5: ""
+            ),
+            byteCount: 1024,
+            duration: 180
+        )
+        #expect(throws: OfflineAudioError.invalidResource) {
+            try strictNetease.validate()
+        }
+    }
+
+    // MARK: - WatchOfflineStore: 5-Provider Import, Qishui CoW, Safe Lease & LRU Quota Eviction
+
+    @Test("WatchOfflineStore supports all 5 providers, Qishui copy-on-write import, lyrics, and safe lease release")
+    func offlineStoreImportLeaseAndQishuiSafety() async throws {
+        let fixture = try OfflineAudioFixture(.mp3)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goco-watch-offline-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = WatchOfflineStore(directory: root, minimumFreeBytes: 0)
+
+        // Simulate a Qishui prepared decrypted file in temp that gets discarded right after offline save.
+        let qishuiTemp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qishui-temp-\(UUID().uuidString).mp3")
+        try fixture.data.write(to: qishuiTemp)
+        defer { try? FileManager.default.removeItem(at: qishuiTemp) }
+
+        let qishuiTrack = makeTrack(id: -7001, name: "Qishui Song", provider: .qishui)
+        let lyrics = LyricResponse(
+            lrc: .init(lyric: "[00:00.00]Hello Watch"),
+            tlyric: nil, romalrc: nil, yrc: nil, ytlrc: nil, yromalrc: nil,
+            lyricUser: nil, transUser: nil, nolyric: false, uncollected: false, pureMusic: false
+        )
+
+        let saved = try await store.importAudio(
+            from: qishuiTemp,
+            track: qishuiTrack,
+            provider: .qishui,
+            quality: AudioQuality.standard.rawValue,
+            format: .mp3,
+            duration: 3,
+            lyrics: lyrics,
+            playlistID: 500,
+            isPinned: true,
+            copySource: true,
+            storageLimit: .unlimited
+        )
+
+        // Original Qishui temp file still exists before discardWatchPreparation, and discarding it
+        // does NOT affect WatchOffline storage!
+        #expect(FileManager.default.fileExists(atPath: qishuiTemp.path))
+        try FileManager.default.removeItem(at: qishuiTemp)
+
+        let storedURL = await store.audioFileURL(for: saved)
+        #expect(FileManager.default.fileExists(atPath: storedURL.path))
+        #expect(try storedURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        #expect(await store.lyrics(for: qishuiTrack.id)?.lrc?.lyric == "[00:00.00]Hello Watch")
+
+        // Acquiring and releasing an offline playback lease NEVER deletes the offline file.
+        let lease = try await store.acquirePlaybackLease(trackID: qishuiTrack.id)
+        #expect(lease?.url == storedURL)
+        if let lease {
+            try await store.releasePlaybackLease(lease)
+        }
+        #expect(FileManager.default.fileExists(atPath: storedURL.path))
+        #expect(try await store.item(trackID: qishuiTrack.id)?.lastPlayedAt != nil)
+    }
+
+    @Test("WatchOfflineStore LRU eviction removes oldest unpinned tracks while protecting pinned & leased tracks")
+    func offlineStoreQuotaAndLRUEviction() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goco-watch-lru-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Bypass AVAudioFile decode in this quota unit test so we can control exact byte sizes deterministically.
+        let store = WatchOfflineStore(
+            directory: root,
+            minimumFreeBytes: 0,
+            validateAudio: { _, _ in }
+        )
+
+        func seed(id: Int, bytes: Int, pinned: Bool, addedAt: Date, playlistID: Int? = nil) async throws {
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("seed-\(UUID().uuidString).m4a")
+            try Data(repeating: 0xAB, count: bytes).write(to: temp)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            _ = try await store.importAudio(
+                from: temp,
+                track: makeTrack(id: id, name: "Song \(id)"),
+                provider: .netease,
+                quality: AudioQuality.standard.rawValue,
+                format: .m4a,
+                duration: 180,
+                playlistID: playlistID,
+                isPinned: pinned,
+                copySource: false,
+                storageLimit: .unlimited,
+                now: addedAt
+            )
+        }
+
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        try await seed(id: 1, bytes: 400, pinned: true, addedAt: t0, playlistID: 10)              // Pinned — must survive
+        try await seed(id: 2, bytes: 400, pinned: false, addedAt: t0.addingTimeInterval(10))     // Played recently — survives over #3
+        try await seed(id: 3, bytes: 400, pinned: false, addedAt: t0.addingTimeInterval(20))     // Never played — oldest LRU -> evicted first
+        try await seed(id: 4, bytes: 400, pinned: false, addedAt: t0.addingTimeInterval(30))     // Active lease -> protected!
+
+        // Play track #2 at t0 + 100 so its lastPlayedAt becomes newer than track #3's addedAt.
+        let lease2 = try await store.acquirePlaybackLease(trackID: 2, now: t0.addingTimeInterval(100))
+        if let lease2 { try await store.releasePlaybackLease(lease2) }
+
+        // Hold an active lease on track #4 during quota enforcement.
+        let activeLease4 = try await store.acquirePlaybackLease(trackID: 4, now: t0.addingTimeInterval(15))
+        #expect(activeLease4 != nil)
+
+        // Total is 1600 bytes; enforce 1200-byte cap -> must evict track #3 (400 bytes).
+        let evictedFirst = try await store.enforceQuota(maxBytes: 1200)
+        #expect(evictedFirst == [3])
+        #expect(try await store.totalUsedBytes() == 1200)
+
+        // Enforce 800-byte cap -> #1 is pinned, #4 has active lease, so only #2 can be evicted!
+        let evictedSecond = try await store.enforceQuota(maxBytes: 800)
+        #expect(evictedSecond == [2])
+        #expect(try await store.item(trackID: 1) != nil)
+        #expect(try await store.item(trackID: 4) != nil)
+
+        // Release #4's lease and remove playlist 10 -> pinned track #1 removed when its only playlist is removed.
+        if let activeLease4 { try await store.releasePlaybackLease(activeLease4) }
+        try await store.removePlaylist(playlistID: 10)
+        #expect(try await store.item(trackID: 1) == nil)
+    }
+
+    // MARK: - CloudSyncEngine Graceful Fallback
+
+    @Test("CloudSyncEngine degrades gracefully when CloudKit and KVS are unavailable")
+    @MainActor
+    func cloudSyncGracefulFallback() async throws {
+        let engine = CloudSyncEngine(
+            containerIdentifier: "iCloud.com.iodevo.goco.test",
+            cloudKitEnabled: false,
+            useKVS: false,
+            keychainService: "com.iodevo.goco.test.\(UUID().uuidString)"
+        )
+        let available = await engine.checkAvailability()
+        #expect(!available)
+        #expect(try await engine.pullPlaybackCheckpoint() == nil)
+        #expect(try await engine.pullPinList() == nil)
+        #expect(try await engine.pullOfflineSyncConfig() == nil)
+    }
+
+    @Test("A product with cloud sync off never touches iCloud Keychain, CloudKit, or KVS")
+    @MainActor
+    func disabledCloudSyncIsInert() async throws {
+        let engine = CloudSyncEngine(
+            containerIdentifier: "iCloud.com.iodevo.goco.test",
+            cloudKitEnabled: true,
+            useKVS: true,
+            keychainService: "com.iodevo.goco.test.\(UUID().uuidString)",
+            isEnabled: false
+        )
+        #expect(!engine.isEnabled)
+        let available = await engine.checkAvailability()
+        #expect(!available)
+        #expect(!engine.isCloudAvailable)
+        // Every entry point is a no-op: pulls return nil, pushes do not throw.
+        #expect(try await engine.pullAccounts() == nil)
+        #expect(try await engine.pullPlaybackCheckpoint() == nil)
+        #expect(try await engine.pullPinList() == nil)
+        #expect(try await engine.pullOfflineSyncConfig() == nil)
+        let checkpoint = WatchPlaybackCheckpoint(
+            currentTrack: makeTrack(id: 1, name: "Fixture"),
+            queue: [makeTrack(id: 1, name: "Fixture")],
+            currentIndex: 0,
+            progress: 0,
+            repeatMode: .all,
+            isShuffled: false,
+            sourceDeviceName: "Test",
+            updatedAt: Date()
+        )
+        try await engine.pushPlaybackCheckpoint(checkpoint)
+        try await engine.clearSyncedAccounts()
+        let notificationHandled = await engine.handleRemoteNotification([:])
+        #expect(!notificationHandled)
+    }
+}

@@ -45,7 +45,7 @@
 相关测试覆盖统一名称、无损与高解析码率重叠、无效/缺失码率、QQ 平均码率与“约”标识、高品质去重、旧酷狗 hash 修复、真实会员播放及最高档回退。
 
 ```sh
-COMUSIC_KUGOU_LIVE_AUDIT=1 swift test --filter 'UnifiedAudioQuality|Kugou|MusicProviderTests|QQMusicFeatureTests'
+GOCO_KUGOU_LIVE_AUDIT=1 swift test --filter 'UnifiedAudioQuality|Kugou|MusicProviderTests|QQMusicFeatureTests'
 ```
 
 真实会员检查为显式启用项，仅用于本机已保存账号；测试不输出登录凭据、不改写账号、不启动真机自动化 Runner。

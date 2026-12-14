@@ -1,4 +1,4 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 
 enum WatchNowPlayingSubPage: Int, Hashable {
@@ -8,9 +8,15 @@ enum WatchNowPlayingSubPage: Int, Hashable {
 }
 
 enum WatchLibraryDestination: Hashable {
+    case radio
+    case library
+    case artists
+    case albums
+    case artist(id: Int, name: String)
+    case album(id: Int, name: String)
     case home
     case playlists
-    case search
+    case search(MusicProvider?)
     case offlineManager
     case accounts
     case playlist(WatchProviderPlaylist)
@@ -18,14 +24,14 @@ enum WatchLibraryDestination: Hashable {
     /// A playlist arranged on the iPhone, browsed in its sent order. The
     /// manifest may arrive before any of its audio.
     case goCoPlaylist(Int)
-    case goCoPlaylists
 }
 
 @MainActor
 final class WatchNavigationRouter: ObservableObject {
-    /// Apple Music on watchOS opens directly on "现在就听" (Home),
-    /// with the native top-left `<` back button returning to "资料库" (Library).
-    @Published var libraryPath: [WatchLibraryDestination] = [.home]
+    /// The front screen's three pages: Home, Library and Settings. Opening the
+    /// app lands here; every other page is pushed on top of it.
+    @Published var frontPage: WatchDiscoverView.HomePage = .home
+    @Published var libraryPath: [WatchLibraryDestination] = []
     @Published var isShowingNowPlaying: Bool = false
     @Published var nowPlayingSubPage: WatchNowPlayingSubPage = .controls
 
@@ -40,36 +46,73 @@ final class WatchNavigationRouter: ObservableObject {
 
     func openHome() {
         isShowingNowPlaying = false
-        libraryPath = [.home]
+        frontPage = .home
+        libraryPath = []
+    }
+
+    func openFrontPage(_ page: WatchDiscoverView.HomePage) {
+        isShowingNowPlaying = false
+        frontPage = page
+        libraryPath = []
+    }
+
+    func openRadio() {
+        isShowingNowPlaying = false
+        libraryPath = [.radio]
+    }
+
+    func openArtists() {
+        isShowingNowPlaying = false
+        libraryPath = [.artists]
+    }
+
+    func openAlbums() {
+        isShowingNowPlaying = false
+        libraryPath = [.albums]
     }
 
     func openOfflineLibrary() {
         isShowingNowPlaying = false
-        libraryPath = [.offlineManager]
+        libraryPath = [.library, .offlineManager]
     }
 
     func openAccounts() {
         isShowingNowPlaying = false
-        libraryPath = [.accounts]
+        libraryPath = [.library, .accounts]
     }
 
     func openPlaylist(_ playlist: WatchProviderPlaylist) {
         isShowingNowPlaying = false
-        libraryPath = [.playlist(playlist)]
+        libraryPath = [.library, .playlists, .playlist(playlist)]
     }
 
     func openPlaylist(id: Int) {
         isShowingNowPlaying = false
-        libraryPath = [.playlistByID(id)]
+        libraryPath = [.library, .playlists, .playlistByID(id)]
     }
 
     func openGoCoPlaylist(playlistID: Int) {
         isShowingNowPlaying = false
-        libraryPath = [.goCoPlaylist(playlistID)]
+        libraryPath = [.library, .playlists, .goCoPlaylist(playlistID)]
+    }
+
+    func openSearch(provider: MusicProvider? = nil) {
+        isShowingNowPlaying = false
+        libraryPath = [.search(provider)]
+    }
+
+    func openArtist(id: Int, name: String) {
+        isShowingNowPlaying = false
+        libraryPath = [.library, .artists, .artist(id: id, name: name)]
+    }
+
+    func openAlbum(id: Int, name: String) {
+        isShowingNowPlaying = false
+        libraryPath = [.library, .albums, .album(id: id, name: name)]
     }
 
     func handleDeepLink(_ url: URL, coordinator: WatchPlaybackCoordinator) {
-        guard url.scheme?.lowercased() == ComusicIdentity.watchURLScheme.lowercased() else { return }
+        guard url.scheme?.lowercased() == GoCoIdentity.watchURLScheme.lowercased() else { return }
         let host = (url.host ?? "").lowercased()
         let pathComponents = url.pathComponents.filter { $0 != "/" }
 
@@ -84,11 +127,16 @@ final class WatchNavigationRouter: ObservableObject {
             openNowPlaying(subPage: .queueOutput)
 
         case "offline":
-            if WatchOfflineManager.shared.items.isEmpty {
-                openOfflineLibrary()
-            } else {
-                coordinator.playOfflineLibrary()
-                openNowPlaying(subPage: .controls)
+            Task { @MainActor in
+                if WatchOfflineManager.shared.items.isEmpty {
+                    await WatchOfflineManager.shared.refreshState()
+                }
+                if WatchOfflineManager.shared.items.isEmpty {
+                    openOfflineLibrary()
+                } else {
+                    coordinator.playOfflineLibrary()
+                    openNowPlaying(subPage: .controls)
+                }
             }
 
         case "daily":

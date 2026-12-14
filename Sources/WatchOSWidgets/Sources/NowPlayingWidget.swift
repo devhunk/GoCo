@@ -1,5 +1,5 @@
 import AppIntents
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -57,7 +57,7 @@ struct NowPlayingTimelineProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: NowPlayingWidgetConfigurationIntent, in context: Context) async -> NowPlayingEntry {
-        if context.isPreview, ComusicAppGroup.readNowPlaying() == nil {
+        if context.isPreview, GoCoAppGroup.readNowPlaying() == nil {
             return .placeholder
         }
         return currentEntry(at: Date())
@@ -119,7 +119,7 @@ struct NowPlayingTimelineProvider: AppIntentTimelineProvider {
     }
 
     private func currentEntry(at date: Date) -> NowPlayingEntry {
-        let snapshot = ComusicAppGroup.readNowPlaying()
+        let snapshot = GoCoAppGroup.readNowPlaying()
         let thumbnail = WatchWidgetArtworkLoader.loadNowPlayingThumbnail(for: snapshot)
         let relevance = Self.makeRelevance(for: snapshot, at: date)
         return NowPlayingEntry(
@@ -149,7 +149,7 @@ struct NowPlayingTimelineProvider: AppIntentTimelineProvider {
 // MARK: - Widget Configuration
 
 struct NowPlayingWidget: Widget {
-    let kind: String = ComusicWatchWidgetKind.nowPlaying
+    let kind: String = GoCoWatchWidgetKind.nowPlaying
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
@@ -191,7 +191,7 @@ private struct NowPlayingWidgetEntryView: View {
                 NowPlayingRectangularView(entry: entry)
             }
         }
-        .widgetURL(ComusicWatchDeepLink.nowPlaying)
+        .widgetURL(GoCoWatchDeepLink.nowPlaying)
         .containerBackground(for: .widget) {
             backgroundFill
         }
@@ -274,7 +274,7 @@ private struct NowPlayingRectangularView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Comusic")
+                    Text("GoCo")
                         .font(.caption.weight(.semibold))
                     Text("轻点开始听歌")
                         .font(.caption2)
@@ -283,7 +283,7 @@ private struct NowPlayingRectangularView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Comusic，当前未在播放，轻点打开播放器")
+            .accessibilityLabel("GoCo，当前未在播放，轻点打开播放器")
         }
     }
 
@@ -383,7 +383,7 @@ private struct NowPlayingCircularView: View {
                     .foregroundStyle(WatchWidgetPalette.accent)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Comusic，未在播放")
+            .accessibilityLabel("GoCo，未在播放")
         }
     }
 
@@ -449,10 +449,10 @@ private struct NowPlayingCornerView: View {
                 .foregroundStyle(WatchWidgetPalette.accent)
                 .widgetCurvesContent()
                 .widgetLabel {
-                    Text("Comusic")
+                    Text("GoCo")
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Comusic，未在播放")
+                .accessibilityLabel("GoCo，未在播放")
         }
     }
 }
@@ -467,8 +467,8 @@ private struct NowPlayingInlineView: View {
             Label(line, systemImage: snapshot.isPlaying ? "waveform" : "pause.fill")
                 .accessibilityLabel(snapshot.accessibilitySummary)
         } else {
-            Label("Comusic", systemImage: "music.note")
-                .accessibilityLabel("Comusic，轻点打开")
+            Label("GoCo", systemImage: "music.note")
+                .accessibilityLabel("GoCo，轻点打开")
         }
     }
 }

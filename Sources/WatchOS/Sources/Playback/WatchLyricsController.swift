@@ -1,5 +1,5 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 
 /// One word/phrase block inside a timed lyric line, pre-segmented for smooth
@@ -137,6 +137,17 @@ final class WatchLyricsController: ObservableObject {
                 self.cache(offline, for: track.id)
                 self.isLoading = false
                 self.apply(offline, for: track, playbackTime: self.lastPlaybackTime)
+                return
+            }
+
+            if track.isGoCoLocal {
+                guard !Task.isCancelled, self.trackID == expectedTrackID else { return }
+                self.isLoading = false
+                self.lines = []
+                self.parsedLines = []
+                self.activeLineIDs = []
+                self.highlightedLineID = nil
+                self.errorMessage = nil
                 return
             }
 

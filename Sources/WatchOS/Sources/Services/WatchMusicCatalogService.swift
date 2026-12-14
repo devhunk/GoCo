@@ -1,5 +1,5 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 
 /// A playlist paired with the platform it originated from.
@@ -116,7 +116,7 @@ enum WatchCatalogDeduplicator {
     }
 }
 
-/// Unified 5-platform catalog facade over `ComusicMusicKit` for watchOS.
+/// Unified 5-platform catalog facade over `GoCoMusicKit` for watchOS.
 /// Returns canonical `Track`, `PlaylistSummary`, and `LyricResponse` models
 /// without per-platform switching.
 @MainActor
@@ -155,16 +155,16 @@ final class WatchMusicCatalogService: ObservableObject {
 
     // MARK: - Active Providers
 
-    /// Signed-in platforms ordered by user preference (`ComusicMusicKitHooks.platformOrderProvider`).
+    /// Signed-in platforms ordered by user preference (`GoCoMusicKitHooks.platformOrderProvider`).
     var signedInProviders: [MusicProvider] {
-        let ordered = ComusicMusicKitHooks.platformOrderProvider()
+        let ordered = GoCoMusicKitHooks.platformOrderProvider()
         return ordered.filter { MusicProvider.hasLiveSession($0) }
     }
 
-    /// Preferred providers for search (signed-in first; falls back to preferred order for guest search).
+    /// Signed-in platforms are preferred without dropping guest-capable providers.
     var searchableProviders: [MusicProvider] {
         let signedIn = signedInProviders
-        return signedIn.isEmpty ? ComusicMusicKitHooks.platformOrderProvider() : signedIn
+        return signedIn + GoCoMusicKitHooks.platformOrderProvider().filter { !signedIn.contains($0) }
     }
 
     /// Call whenever accounts change so cached NetEase UID, FM cursors, and favorite caches refresh.
@@ -522,8 +522,14 @@ final class WatchMusicCatalogService: ObservableObject {
     // MARK: - Aggregated Search, History & Hot Keywords
 
     /// Searches tracks across all active platforms via `AggregateSearch` and records query history.
-    func search(query: String, limit: Int = 30, offset: Int = 0) async throws -> [Track] {
-        let result = try await searchResult(query: query, type: .songs, limit: limit, offset: offset)
+    func search(query: String, provider: MusicProvider? = nil, limit: Int = 30, offset: Int = 0) async throws -> [Track] {
+        let result: NeteaseAPI.SearchResult
+        if let provider {
+            if offset == 0 { recordSearchHistory(query) }
+            result = try await AggregateSearch.request(provider, query, .songs, limit, offset)
+        } else {
+            result = try await searchResult(query: query, type: .songs, limit: limit, offset: offset)
+        }
         let songs = result.songs ?? []
         songs.forEach { PlatformMusicAPI.shared.restore($0) }
         return songs
@@ -617,7 +623,7 @@ final class WatchMusicCatalogService: ObservableObject {
     private func currentAggregateSearch() -> AggregateSearch {
         if let aggregateSearch { return aggregateSearch }
         let search = AggregateSearch(providers: { [weak self] in
-            self?.searchableProviders ?? ComusicMusicKitHooks.platformOrderProvider()
+            self?.searchableProviders ?? GoCoMusicKitHooks.platformOrderProvider()
         })
         aggregateSearch = search
         return search

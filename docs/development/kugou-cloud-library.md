@@ -55,7 +55,7 @@
 只读网络集成检查可在 Mac 上显式运行：
 
 ```sh
-COMUSIC_KUGOU_LIBRARY_LIVE_AUDIT=1 swift test --filter KugouLibraryLiveTests
+GOCO_KUGOU_LIBRARY_LIVE_AUDIT=1 swift test --filter KugouLibraryLiveTests
 ```
 
 该检查通过系统钥匙串读取当前酷狗账号，只查询历史/排行/云盘，并下载一个临时音频文件验证；不启动客户端播放、不写平台数据，也不运行 iPhone/iPad 自动化。不会输出 token、账号 ID 或签名 URL。
@@ -63,12 +63,12 @@ COMUSIC_KUGOU_LIBRARY_LIVE_AUDIT=1 swift test --filter KugouLibraryLiveTests
 真实播放写入检查与上述只读检查分开：
 
 ```sh
-COMUSIC_KUGOU_REPORT_LIVE_AUDIT=1 swift test --filter KugouPlaybackReportLiveTests
+GOCO_KUGOU_REPORT_LIVE_AUDIT=1 swift test --filter KugouPlaybackReportLiveTests
 ```
 
 该检查会在 Mac 静音播放 65 秒真实音频，并提交一次历史及开始/结束事件，核对服务端回读；它会改变该账号的真实播放记录。若 CSCC 不可达或回读仍未确认，检查保留失败，不用“本地测试通过”替代线上成功。
 
-需要核对自然结束时，可额外指定 `COMUSIC_KUGOU_REPORT_FULL_TRACK=1`。该模式真实播放完整音频，保留引擎实测进度，不用总时长补造收听时间；结束后最多约四分钟只读核对历史和排行，并输出上报应答、前后次数与实际毫秒数。未见增量仍判为未通过，不重传事件。
+需要核对自然结束时，可额外指定 `GOCO_KUGOU_REPORT_FULL_TRACK=1`。该模式真实播放完整音频，保留引擎实测进度，不用总时长补造收听时间；结束后最多约四分钟只读核对历史和排行，并输出上报应答、前后次数与实际毫秒数。未见增量仍判为未通过，不重传事件。
 
 当前账号云盘为空，已验证空云盘和容量读取；非空歌曲列表、播放地址参数与所有者检查由夹具覆盖，非空真实云盘播放仍需实际歌曲验证。
 
@@ -90,7 +90,7 @@ COMUSIC_KUGOU_REPORT_LIVE_AUDIT=1 swift test --filter KugouPlaybackReportLiveTes
 写入检查会改动账号云盘，需显式运行（优先读取开发版登录）：
 
 ```sh
-COMUSIC_KUGOU_CLOUD_LIVE_AUDIT=1 COMUSIC_KUGOU_CLOUD_FILE=/path/to/song.flac swift test --filter KugouCloudChangesLiveTests
+GOCO_KUGOU_CLOUD_LIVE_AUDIT=1 GOCO_KUGOU_CLOUD_FILE=/path/to/song.flac swift test --filter KugouCloudChangesLiveTests
 ```
 
 若文件已在云盘中，检查拒绝运行，避免删除原有副本。

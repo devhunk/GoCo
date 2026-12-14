@@ -21,7 +21,7 @@ Icon?
 build/
 dist/
 DerivedData/
-Comusic-Package*/
+GoCo-Package*/
 *.xcarchive
 *.ipa
 *.app
@@ -29,10 +29,3 @@ Comusic-Package*/
 *.dSYM.zip
 xcuserdata/
 *.xcuserstate
-
-# Generated iOS CarPlay local overlay (created by `make configure-carplay`)
-Sources/iOS&iPadOS/Config/CarPlay.local.xcconfig
-Sources/iOS&iPadOS/Config/Generated/
-
-# Optional local version override (read by Scripts/build-app.sh)
-version.env

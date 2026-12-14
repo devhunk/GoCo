@@ -1,5 +1,5 @@
 import AppIntents
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 #if canImport(WidgetKit)
 import WidgetKit
@@ -11,14 +11,14 @@ import WidgetKit
 /// Used by interactive Watch widgets (`Button(intent:)`), Siri, and Shortcuts.
 struct ToggleWatchPlaybackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "播放或暂停"
-    static var description = IntentDescription("在手表音频进程中切换 Comusic 的播放与暂停状态。")
+    static var description = IntentDescription("在手表音频进程中切换 GoCo 的播放与暂停状态。")
     static var openAppWhenRun: Bool = false
 
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_WATCH_WIDGET_EXTENSION
+        #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
         coordinator.activate()
         coordinator.togglePlayback()
@@ -37,7 +37,7 @@ struct NextTrackIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_WATCH_WIDGET_EXTENSION
+        #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
         coordinator.activate()
         coordinator.next()
@@ -56,7 +56,7 @@ struct PreviousTrackIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_WATCH_WIDGET_EXTENSION
+        #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
         coordinator.activate()
         coordinator.previous()
@@ -75,7 +75,7 @@ struct ToggleFavoriteIntent: AudioPlaybackIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_WATCH_WIDGET_EXTENSION
+        #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
         coordinator.activate()
         coordinator.toggleFavorite()
@@ -86,17 +86,17 @@ struct ToggleFavoriteIntent: AudioPlaybackIntent {
 
 // MARK: - Launch Intents (Siri & Apple Watch Ultra Action Button)
 
-/// Launches Comusic on Apple Watch and starts the aggregated 5-platform Daily Mix.
+/// Launches GoCo on Apple Watch and starts the aggregated 5-platform Daily Mix.
 struct PlayDailyMixIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "播放每日推荐"
-    static var description = IntentDescription("打开 Comusic 并播放全平台聚合每日推荐歌单。")
+    static var description = IntentDescription("打开 GoCo 并播放全平台聚合每日推荐歌单。")
     static var openAppWhenRun: Bool = true
 
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_WATCH_WIDGET_EXTENSION
+        #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
         coordinator.activate()
         await coordinator.playDailyRecommendations()
@@ -105,36 +105,39 @@ struct PlayDailyMixIntent: AudioPlaybackIntent {
     }
 }
 
-/// Launches Comusic on Apple Watch and immediately plays the downloaded offline library.
+/// Launches GoCo on Apple Watch and immediately plays the downloaded offline library.
 struct PlayOfflineFavoritesIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "播放离线曲库"
-    static var description = IntentDescription("打开 Comusic 并直接播放已缓存到手表本地的离线歌曲。")
+    static var description = IntentDescription("打开 GoCo 并直接播放已缓存到手表本地的离线歌曲。")
     static var openAppWhenRun: Bool = true
 
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_WATCH_WIDGET_EXTENSION
+        #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
         coordinator.activate()
+        if WatchOfflineManager.shared.items.isEmpty {
+            await WatchOfflineManager.shared.refreshState()
+        }
         coordinator.playOfflineLibrary()
         #endif
         return .result()
     }
 }
 
-/// Launches Comusic on Apple Watch and starts Personal FM radio.
+/// Launches GoCo on Apple Watch and starts Personal FM radio.
 struct PlayPersonalFMIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "播放私人漫游"
-    static var description = IntentDescription("打开 Comusic 并启动私人漫游电台。")
+    static var description = IntentDescription("打开 GoCo 并启动私人漫游电台。")
     static var openAppWhenRun: Bool = true
 
     init() {}
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        #if !COMUSIC_WATCH_WIDGET_EXTENSION
+        #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
         coordinator.activate()
         await coordinator.playPersonalFM()

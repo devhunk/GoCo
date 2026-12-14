@@ -1,7 +1,8 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 
 struct WatchAggregatedSearchView: View {
+    let provider: MusicProvider?
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var catalog: WatchMusicCatalogService
     @EnvironmentObject private var offlineManager: WatchOfflineManager
@@ -51,7 +52,7 @@ struct WatchAggregatedSearchView: View {
             }
         }
         .watchLibraryBackground()
-        .navigationTitle("搜索")
+        .navigationTitle(provider?.name ?? "搜索")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
@@ -71,7 +72,7 @@ struct WatchAggregatedSearchView: View {
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
         .task {
-            hotKeywords = await catalog.fetchHotKeywords(limit: 8)
+            if provider == nil { hotKeywords = await catalog.fetchHotKeywords(limit: 8) }
         }
         .task(id: "\(submittedQuery)|\(searchNonce)") {
             await performSearch()
@@ -118,7 +119,7 @@ struct WatchAggregatedSearchView: View {
 
     private var searchResultsSection: some View {
         Section("搜索结果") {
-            if let warning = catalog.lastWarning, !isSearching {
+            if provider == nil, let warning = catalog.lastWarning, !isSearching {
                 Text(warning)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
@@ -143,7 +144,7 @@ struct WatchAggregatedSearchView: View {
                 ForEach(Array(results.enumerated()), id: \.element.id) { index, track in
                     Button {
                         hapticTrigger += 1
-                        coordinator.play(results, startingAt: index, source: .none)
+                        coordinator.play(results, startingAt: index, onWatch: true)
                         router.openNowPlaying(subPage: .controls)
                     } label: {
                         WatchTrackRowView(
@@ -191,7 +192,7 @@ struct WatchAggregatedSearchView: View {
         defer { isSearching = false }
 
         do {
-            let tracks = try await catalog.search(query: query, limit: 30, offset: 0)
+            let tracks = try await catalog.search(query: query, provider: provider)
             guard !Task.isCancelled else { return }
             results = tracks
         } catch is CancellationError {
@@ -222,15 +223,13 @@ private struct WatchKeywordChipsGrid: View {
                 } label: {
                     Text(keyword)
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(isHighlighted ? WatchTheme.accent : WatchTheme.primaryText)
+                        .foregroundStyle(WatchTheme.primaryText)
                         .lineLimit(1)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity)
                         .background(
-                            isHighlighted
-                                ? WatchTheme.accent.opacity(0.18)
-                                : WatchTheme.secondarySurface,
+                            isHighlighted ? WatchTheme.accent.opacity(0.22) : WatchTheme.secondarySurface,
                             in: Capsule()
                         )
                 }

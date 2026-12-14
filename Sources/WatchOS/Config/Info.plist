@@ -33,21 +33,21 @@
             <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
             <key>CFBundleURLSchemes</key>
             <array>
-                <string>$(COMUSIC_WATCH_URL_SCHEME)</string>
+                <string>$(GOCO_WATCH_URL_SCHEME)</string>
             </array>
         </dict>
     </array>
-    <key>ComusicAppGroup</key>
-    <string>$(COMUSIC_APP_GROUP)</string>
-    <key>ComusicCloudContainerIdentifier</key>
-    <string>$(COMUSIC_ICLOUD_CONTAINER)</string>
-    <key>ComusicCloudSyncEnabled</key>
-    <string>$(COMUSIC_CLOUD_SYNC_ENABLED)</string>
-    <key>ComusicWatchURLScheme</key>
-    <string>$(COMUSIC_WATCH_URL_SCHEME)</string>
-    <key>ComusicWatchWidgetKindPrefix</key>
-    <string>$(COMUSIC_WATCH_WIDGET_KIND_PREFIX)</string>
-    <key>ComusicWatchBackgroundSessionIdentifier</key>
-    <string>$(COMUSIC_WATCH_BACKGROUND_SESSION_ID)</string>
+    <key>GoCoAppGroup</key>
+    <string>$(GOCO_APP_GROUP)</string>
+    <key>GoCoCloudContainerIdentifier</key>
+    <string>$(GOCO_ICLOUD_CONTAINER)</string>
+    <key>GoCoCloudSyncEnabled</key>
+    <string>$(GOCO_CLOUD_SYNC_ENABLED)</string>
+    <key>GoCoWatchURLScheme</key>
+    <string>$(GOCO_WATCH_URL_SCHEME)</string>
+    <key>GoCoWatchWidgetKindPrefix</key>
+    <string>$(GOCO_WATCH_WIDGET_KIND_PREFIX)</string>
+    <key>GoCoWatchBackgroundSessionIdentifier</key>
+    <string>$(GOCO_WATCH_BACKGROUND_SESSION_ID)</string>
 </dict>
 </plist>

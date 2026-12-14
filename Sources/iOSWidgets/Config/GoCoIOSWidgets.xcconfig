@@ -1,7 +1,0 @@
-// GoCo's iOS widget extension: the shared widget settings under GoCo's identity.
-#include "IOSWidgets.xcconfig"
-#include "../../../Config/GoCoIdentity.xcconfig"
-
-// M1 ships the GoCo extension without an App Group it has not been provisioned
-// for yet; the extension exists so the container's plugin identifier matches.
-CODE_SIGN_ENTITLEMENTS =

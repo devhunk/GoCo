@@ -1,9 +1,76 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 
+/// The watch app's front screen: three pages the user swipes between — Home,
+/// Library and Settings. Opening the app lands here directly.
 struct WatchLibraryRootView: View {
-    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
+    @EnvironmentObject private var router: WatchNavigationRouter
+
+    var body: some View {
+        NavigationStack(path: $router.libraryPath) {
+            TabView(selection: $router.frontPage) {
+                WatchDiscoverView()
+                    .tag(WatchDiscoverView.HomePage.home)
+
+                WatchLibraryView()
+                    .tag(WatchDiscoverView.HomePage.library)
+
+                WatchAppSettingsView()
+                    .tag(WatchDiscoverView.HomePage.settings)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .watchLibraryBackground()
+            .navigationDestination(for: WatchLibraryDestination.self) { destination in
+                WatchLibraryDestinationView(destination: destination)
+            }
+        }
+    }
+}
+
+private struct WatchLibraryDestinationView: View {
+    let destination: WatchLibraryDestination
+
+    var body: some View {
+        switch destination {
+        case .radio:
+            WatchRadioView()
+        case .library:
+            WatchLibraryView()
+        case .home:
+            WatchDiscoverView()
+        case .artists:
+            WatchArtistsDirectoryView()
+        case .albums:
+            WatchAlbumsDirectoryView()
+        case .artist(let id, let name):
+            WatchArtistDetailView(artistID: id, artistName: name)
+        case .album(let id, let name):
+            WatchAlbumDetailView(albumID: id, albumName: name)
+        case .playlists:
+            WatchPlaylistsDirectoryView()
+        case .search(let provider):
+            WatchAggregatedSearchView(provider: provider)
+        case .offlineManager:
+            WatchOfflineManagementView()
+        case .accounts:
+            WatchAccountsSyncView()
+        case .playlist(let playlist):
+            WatchPlaylistDetailView(playlist: playlist)
+        case .playlistByID(let playlistID):
+            WatchPlaylistByIDDetailView(playlistID: playlistID)
+        case .goCoPlaylist(let playlistID):
+            WatchGoCoPlaylistDetailView(playlistID: playlistID)
+        }
+    }
+}
+
+/// Apple Music's "资料库": Playlists / Artists / Albums, then Downloads and
+/// Recently Added. Every row here is backed by real data: playlists and
+/// downloads come from the watch's own state, artists and albums from the
+/// signed-in platforms' collections.
+struct WatchLibraryView: View {
     @EnvironmentObject private var catalog: WatchMusicCatalogService
+    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var companionClient: WatchCompanionClient
@@ -13,145 +80,141 @@ struct WatchLibraryRootView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var refreshNonce = 0
-    @State private var boundaryHapticTrigger = 0
+    @State private var hapticTrigger = 0
+
+    private let twoColumnGrid = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
 
     private var accountSignature: String {
         accountStore.accounts.map { "\($0.provider.rawValue):\($0.userID)" }.sorted().joined(separator: ",")
     }
 
+    /// Offline songs in the order they reached the watch: what "最近添加"
+    /// means on a device that only stores what was sent to it.
+    private var recentlyAddedItems: [WatchOfflineItem] {
+        offlineManager.items.sorted { $0.addedAt > $1.addedAt }
+    }
+
     var body: some View {
-        NavigationStack(path: $router.libraryPath) {
-            List {
-                Section {
-                    NavigationLink(value: WatchLibraryDestination.home) {
-                        libraryCategoryRow(title: "现在就听", systemImage: "play.square.stack.fill")
+        List {
+            Section {
+                NavigationLink(value: WatchLibraryDestination.search(nil)) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(WatchTheme.secondaryText)
+                            .accessibilityHidden(true)
+                        Text("搜索艺人、歌曲、歌词")
+                            .foregroundStyle(WatchTheme.secondaryText)
+                            .lineLimit(1)
                     }
-
-                    NavigationLink(value: WatchLibraryDestination.search) {
-                        libraryCategoryRow(title: "搜索", systemImage: "magnifyingglass")
-                    }
-                    .accessibilityLabel("搜索")
-                    .accessibilityHint("支持听写与输入，聚合搜索多平台歌曲")
-
-                    NavigationLink(value: WatchLibraryDestination.playlists) {
-                        libraryCategoryRow(
-                            title: "播放列表",
-                            systemImage: "music.note.list",
-                            badge: library.allPlaylists.isEmpty ? nil : "\(library.allPlaylists.count)"
-                        )
-                    }
-
-                    if !offlineManager.playlists.isEmpty {
-                        NavigationLink(value: WatchLibraryDestination.goCoPlaylists) {
-                            libraryCategoryRow(
-                                title: "手表歌单",
-                                systemImage: "music.note.list",
-                                badge: "\(offlineManager.playlists.count)"
-                            )
-                        }
-                        .accessibilityLabel("手表歌单，共 \(offlineManager.playlists.count) 个")
-                    }
-
-                    NavigationLink(value: WatchLibraryDestination.offlineManager) {
-                        libraryCategoryRow(
-                            title: "已下载",
-                            systemImage: "arrow.down.circle.fill",
-                            badge: "\(offlineManager.items.count) 首"
-                        )
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("已下载音乐，共 \(offlineManager.items.count) 首，已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))")
-
-                    NavigationLink(value: WatchLibraryDestination.accounts) {
-                        libraryCategoryRow(
-                            title: "账号与同步",
-                            systemImage: "person.crop.circle",
-                            badge: "\(accountStore.signedInProviders.count)/5"
-                        )
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("账号与同步，已登录 \(accountStore.signedInProviders.count) 个平台，iPhone \(companionClient.isReachable ? "已连接" : "未连接")")
                 }
-                .listRowBackground(WatchTheme.listRowSurface)
-
-                if let warning = catalog.lastWarning {
-                    Text(warning)
-                        .font(.caption2)
-                        .foregroundStyle(WatchTheme.secondaryText)
-                }
-
-                recentOrPinnedPlaylistsSection
+                .accessibilityLabel("搜索艺人、歌曲、歌词")
+                .accessibilityHint("支持听写与输入，聚合搜索多平台歌曲")
             }
-            .watchLibraryBackground()
-            .navigationTitle("资料库")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    WatchNowPlayingToolbarButton()
-                }
-            }
-            .navigationDestination(for: WatchLibraryDestination.self) { destination in
-                switch destination {
-                case .home:
-                    WatchDiscoverView()
-                case .playlists:
-                    WatchPlaylistsDirectoryView(
-                        library: library,
-                        isLoading: isLoading,
-                        errorMessage: errorMessage,
-                        onRetry: { refreshNonce += 1 }
+
+            Section {
+                NavigationLink(value: WatchLibraryDestination.playlists) {
+                    WatchLibraryRow(
+                        title: "播放列表",
+                        systemImage: "music.note.list",
+                        detail: playlistCount > 0 ? "\(playlistCount)" : nil
                     )
-                case .search:
-                    WatchAggregatedSearchView()
-                case .offlineManager:
-                    WatchOfflineManagementView()
-                case .accounts:
-                    WatchAccountsSyncView()
-                case .playlist(let playlist):
-                    WatchPlaylistDetailView(playlist: playlist)
-                case .playlistByID(let playlistID):
-                    WatchPlaylistByIDDetailView(playlistID: playlistID)
-                case .goCoPlaylist(let playlistID):
-                    WatchGoCoPlaylistDetailView(playlistID: playlistID)
-                case .goCoPlaylists:
-                    WatchGoCoPlaylistsDirectoryView()
+                }
+
+                NavigationLink(value: WatchLibraryDestination.artists) {
+                    WatchLibraryRow(title: "艺人", systemImage: "mic.fill")
+                }
+
+                NavigationLink(value: WatchLibraryDestination.albums) {
+                    WatchLibraryRow(title: "专辑", systemImage: "square.stack")
                 }
             }
-            .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
-            .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)|\(refreshNonce)") {
-                await loadPlaylists()
+
+            Section {
+                NavigationLink(value: WatchLibraryDestination.offlineManager) {
+                    WatchLibraryRow(
+                        title: "已下载",
+                        systemImage: "arrow.down.circle",
+                        detail: "\(offlineManager.items.count) 首"
+                    )
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("已下载音乐，共 \(offlineManager.items.count) 首，已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))")
+
+                NavigationLink(value: WatchLibraryDestination.accounts) {
+                    WatchLibraryRow(
+                        title: "账号与同步",
+                        systemImage: "person.crop.circle",
+                        detail: "\(accountStore.signedInProviders.count)/5"
+                    )
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("账号与同步，已登录 \(accountStore.signedInProviders.count) 个平台，iPhone \(companionClient.isReachable ? "已连接" : "未连接")")
             }
+
+            if let warning = catalog.lastWarning {
+                Text(warning)
+                    .font(.footnote)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
+
+            recentlyAddedSection
+        }
+        .watchLibraryBackground()
+        .navigationTitle("资料库")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                WatchNowPlayingToolbarButton()
+            }
+        }
+        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)|\(refreshNonce)") {
+            await loadPlaylists()
         }
     }
 
-    private func libraryCategoryRow(title: String, systemImage: String, badge: String? = nil) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(WatchTheme.accent)
-                .frame(width: 27, height: 27)
-                .background(WatchTheme.accent.opacity(0.13), in: .rect(cornerRadius: 8))
-            Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(WatchTheme.primaryText)
-            Spacer(minLength: 4)
-            if let badge {
-                Text(badge)
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
-            }
-        }
+    private var playlistCount: Int {
+        library.allPlaylists.count + offlineManager.playlists.count
     }
 
     @ViewBuilder
-    private var recentOrPinnedPlaylistsSection: some View {
-        if isLoading && library.isEmpty {
+    private var recentlyAddedSection: some View {
+        if !recentlyAddedItems.isEmpty {
+            Section("最近添加") {
+                LazyVGrid(columns: twoColumnGrid, spacing: 10) {
+                    ForEach(Array(recentlyAddedItems.prefix(8))) { item in
+                        Button {
+                            hapticTrigger += 1
+                            coordinator.playOfflineLibrary(
+                                startingAt: offlineManager.items.firstIndex(where: { $0.id == item.id }) ?? 0
+                            )
+                            router.openNowPlaying(subPage: .controls)
+                        } label: {
+                            WatchArtworkView(
+                                urlString: item.track.album.picUrl,
+                                size: 62,
+                                cornerRadiusRatio: 0.10
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(item.track.name)，\(item.track.artistNames)")
+                        .accessibilityHint("轻点播放")
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+            }
+        } else if isLoading {
             Section("最近添加") {
                 ProgressView()
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel("正在载入歌单")
+                    .accessibilityLabel("正在载入资料库")
             }
-        } else if let errorMessage, library.isEmpty {
-            Section("歌单") {
+        } else if let errorMessage, library.isEmpty, offlineManager.playlists.isEmpty {
+            Section("资料库") {
                 Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
@@ -162,23 +225,6 @@ struct WatchLibraryRootView: View {
                 } else {
                     Button("重试") {
                         refreshNonce += 1
-                    }
-                }
-            }
-        } else if !library.isEmpty {
-            let previewPlaylists = Array(library.allPlaylists.prefix(8))
-            Section("最近添加的歌单") {
-                ForEach(Array(previewPlaylists.enumerated()), id: \.element.id) { index, playlist in
-                    NavigationLink(value: WatchLibraryDestination.playlist(playlist)) {
-                        WatchPlaylistSummaryRow(
-                            playlist: playlist,
-                            isPinned: catalog.isPinned(playlistID: playlist.id)
-                        )
-                    }
-                    .onAppear {
-                        if index == previewPlaylists.count - 1 {
-                            boundaryHapticTrigger += 1
-                        }
                     }
                 }
             }
@@ -203,23 +249,273 @@ struct WatchLibraryRootView: View {
     }
 }
 
-// MARK: - Playlists Directory View ("播放列表")
-
-struct WatchPlaylistsDirectoryView: View {
-    @EnvironmentObject private var catalog: WatchMusicCatalogService
+/// Apple Music's "广播": what the watch can start by itself from the signed-in
+/// platforms. Each entry is a real feed, not a shortcut to another page.
+struct WatchRadioView: View {
+    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var accountStore: WatchAccountStore
+    @EnvironmentObject private var offlineManager: WatchOfflineManager
+    @EnvironmentObject private var router: WatchNavigationRouter
 
-    let library: WatchLibraryPlaylists
-    let isLoading: Bool
-    let errorMessage: String?
-    let onRetry: () -> Void
+    @State private var busyKind: FeedKind?
+    @State private var errorMessage: String?
+    @State private var hapticTrigger = 0
+
+    private enum FeedKind: Equatable {
+        case fm
+        case daily
+    }
+
+    private let twoColumnGrid = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
 
     var body: some View {
         List {
+            if accountStore.accounts.isEmpty {
+                Section {
+                    Text("请先在 iPhone 同步音乐账号")
+                        .font(.footnote)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                    NavigationLink(value: WatchLibraryDestination.accounts) {
+                        WatchLibraryRow(title: "账号与同步", systemImage: "person.crop.circle")
+                    }
+                }
+            }
+
+            Section {
+                LazyVGrid(columns: twoColumnGrid, spacing: 8) {
+                    feedCard(
+                        title: "私人漫游",
+                        subtitle: "电台",
+                        systemImage: "dot.radiowaves.left.and.right",
+                        colors: WatchTheme.radioCard,
+                        kind: .fm
+                    ) {
+                        await coordinator.playPersonalFM()
+                    }
+
+                    feedCard(
+                        title: "每日推荐",
+                        subtitle: "为你精选",
+                        systemImage: "sparkles",
+                        colors: WatchTheme.dailyCard,
+                        kind: .daily
+                    ) {
+                        await coordinator.playDailyRecommendations()
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                        .listRowBackground(Color.clear)
+                }
+            } header: {
+                Label("为你推荐", systemImage: "radio")
+            }
+
+            if !offlineManager.items.isEmpty {
+                Section("离线") {
+                    Button {
+                        hapticTrigger += 1
+                        coordinator.playOfflineLibrary()
+                        router.openNowPlaying(subPage: .controls)
+                    } label: {
+                        WatchLibraryRow(
+                            title: "已下载音乐",
+                            systemImage: "arrow.down.circle.fill",
+                            detail: "\(offlineManager.items.count) 首"
+                        )
+                    }
+                }
+            }
+        }
+        .watchLibraryBackground()
+        .navigationTitle("广播")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                WatchNowPlayingToolbarButton()
+            }
+        }
+        .sensoryFeedback(.selection, trigger: hapticTrigger)
+    }
+
+    private func feedCard(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey,
+        systemImage: String,
+        colors: [Color],
+        kind: FeedKind,
+        action: @escaping () async -> Void
+    ) -> some View {
+        Button {
+            hapticTrigger += 1
+            errorMessage = nil
+            busyKind = kind
+            Task {
+                defer { busyKind = nil }
+                await action()
+                if coordinator.currentTrack != nil {
+                    router.openNowPlaying(subPage: .controls)
+                } else {
+                    errorMessage = coordinator.errorMessage
+                }
+            }
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+
+                VStack {
+                    HStack {
+                        Spacer()
+                        if busyKind == kind {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            Image(systemName: systemImage)
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(8)
+
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.38)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 7)
+            }
+            .aspectRatio(1.05, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(busyKind != nil)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title)，\(subtitle)")
+        .accessibilityHint("轻点开始播放")
+    }
+}
+
+/// Consistent label and status treatment across the launch and library lists.
+struct WatchLibraryRow: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    var detail: String? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: systemImage)
+                    .foregroundStyle(WatchTheme.accent)
+                    .accessibilityHidden(true)
+            }
+            .labelStyle(.titleAndIcon)
+
+            if let detail {
+                Spacer(minLength: 0)
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
+// MARK: - Playlists Directory View ("播放列表")
+
+/// "播放列表" grouped the way the user owns them: pinned first, then one
+/// section per platform, and the playlists the iPhone arranged at the end.
+struct WatchPlaylistsDirectoryView: View {
+    @EnvironmentObject private var catalog: WatchMusicCatalogService
+    @EnvironmentObject private var accountStore: WatchAccountStore
+    @EnvironmentObject private var offlineManager: WatchOfflineManager
+
+    @State private var library: WatchLibraryPlaylists = .empty
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var refreshNonce = 0
+
+    private var accountSignature: String {
+        accountStore.accounts.map { "\($0.provider.rawValue):\($0.userID)" }.sorted().joined(separator: ",")
+    }
+
+    /// Platforms in the user's own order, each with its lists as
+    /// 「喜爱」→「创建」→「收藏」.
+    private var providerGroups: [(provider: MusicProvider, playlists: [WatchProviderPlaylist])] {
+        let pinnedIDs = Set(library.pinnedPlaylists.map(\.id))
+        return accountStore.providerOrder.compactMap { provider in
+            let playlists = library.allPlaylists
+                .filter { $0.provider == provider && !pinnedIDs.contains($0.id) }
+                .sorted { rank($0) < rank($1) }
+            return playlists.isEmpty ? nil : (provider, playlists)
+        }
+    }
+
+    private func rank(_ playlist: WatchProviderPlaylist) -> Int {
+        if playlist.isLikedSongsList { return 0 }
+        if playlist.isSubscribed { return 2 }
+        return 1
+    }
+
+    var body: some View {
+        List {
+            if !library.pinnedPlaylists.isEmpty {
+                Section("置顶") {
+                    ForEach(library.pinnedPlaylists) { playlist in
+                        playlistLink(playlist)
+                    }
+                }
+            }
+
+            ForEach(providerGroups, id: \.provider.id) { group in
+                Section(group.provider.name) {
+                    ForEach(group.playlists) { playlist in
+                        playlistLink(playlist)
+                    }
+                }
+            }
+
+            if !offlineManager.playlists.isEmpty {
+                Section("从 iPhone 同步") {
+                    ForEach(offlineManager.playlists) { playlist in
+                        NavigationLink(value: WatchLibraryDestination.goCoPlaylist(playlist.playlistID)) {
+                            WatchGoCoPlaylistSummaryRow(
+                                playlist: playlist,
+                                status: offlineManager.playlistStatusesByID[playlist.playlistID]
+                            )
+                        }
+                    }
+                }
+            }
+
             if isLoading && library.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity)
-            } else if let errorMessage, library.isEmpty {
+                    .accessibilityLabel("正在载入歌单")
+            } else if let errorMessage, library.isEmpty, offlineManager.playlists.isEmpty {
                 Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
@@ -228,25 +524,18 @@ struct WatchPlaylistsDirectoryView: View {
                         Label("前往账号与同步", systemImage: "person.crop.circle")
                     }
                 } else {
-                    Button("重试", action: onRetry)
+                    Button("重试") { refreshNonce += 1 }
                 }
-            } else if library.isEmpty {
+            } else if library.isEmpty && offlineManager.playlists.isEmpty && !isLoading {
                 Text("暂无播放列表")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
-            } else {
-                if !library.pinnedPlaylists.isEmpty {
-                    playlistSection("置顶歌单", playlists: library.pinnedPlaylists)
-                }
-                if !library.likedPlaylists.isEmpty {
-                    playlistSection("喜爱的音乐", playlists: library.likedPlaylists)
-                }
-                if !library.createdPlaylists.isEmpty {
-                    playlistSection("创建的歌单", playlists: library.createdPlaylists)
-                }
-                if !library.subscribedPlaylists.isEmpty {
-                    playlistSection("收藏的歌单", playlists: library.subscribedPlaylists)
-                }
+            }
+
+            if let warning = catalog.lastWarning {
+                Text(warning)
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
             }
         }
         .watchLibraryBackground()
@@ -256,18 +545,34 @@ struct WatchPlaylistsDirectoryView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
+        .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)|\(refreshNonce)") {
+            await loadPlaylists()
+        }
     }
 
-    private func playlistSection(_ title: String, playlists: [WatchProviderPlaylist]) -> some View {
-        Section(title) {
-            ForEach(playlists) { playlist in
-                NavigationLink(value: WatchLibraryDestination.playlist(playlist)) {
-                    WatchPlaylistSummaryRow(
-                        playlist: playlist,
-                        isPinned: catalog.isPinned(playlistID: playlist.id)
-                    )
-                }
-            }
+    private func playlistLink(_ playlist: WatchProviderPlaylist) -> some View {
+        NavigationLink(value: WatchLibraryDestination.playlist(playlist)) {
+            WatchPlaylistSummaryRow(
+                playlist: playlist,
+                isPinned: catalog.isPinned(playlistID: playlist.id)
+            )
+        }
+    }
+
+    private func loadPlaylists() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let loaded = try await catalog.fetchPinnedAndLibraryPlaylists()
+            guard !Task.isCancelled else { return }
+            library = loaded
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
         }
     }
 }
@@ -296,7 +601,7 @@ struct WatchPlaylistSummaryRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.name)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.headline)
                     .lineLimit(1)
                 Text("\(playlist.provider.name) · \(playlist.trackCount) 首")
                     .font(.caption2)
@@ -360,7 +665,7 @@ struct WatchPlaylistDetailView: View {
 
                     VStack(spacing: 2) {
                         Text(playlist.name)
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.headline)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
 
@@ -378,13 +683,8 @@ struct WatchPlaylistDetailView: View {
                                 router.openNowPlaying(subPage: .controls)
                             } label: {
                                 Label("播放", systemImage: "play.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(WatchTheme.accentInk)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(WatchTheme.accent, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.borderedProminent)
                             .accessibilityLabel("播放全部 \(tracks.count) 首歌曲")
 
                             Button {
@@ -395,13 +695,8 @@ struct WatchPlaylistDetailView: View {
                                 router.openNowPlaying(subPage: .controls)
                             } label: {
                                 Label("随机", systemImage: "shuffle")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(WatchTheme.accent)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(WatchTheme.secondarySurface, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.bordered)
                             .accessibilityLabel("随机播放歌单")
                         }
                         .padding(.top, 2)
@@ -550,13 +845,8 @@ struct WatchPlaylistByIDDetailView: View {
                             router.openNowPlaying(subPage: .controls)
                         } label: {
                             Label("播放", systemImage: "play.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(WatchTheme.accentInk)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(WatchTheme.accent, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderedProminent)
 
                         Button {
                             let randomIndex = Int.random(in: 0..<tracks.count)
@@ -565,13 +855,8 @@ struct WatchPlaylistByIDDetailView: View {
                             router.openNowPlaying(subPage: .controls)
                         } label: {
                             Label("随机", systemImage: "shuffle")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(WatchTheme.accent)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(WatchTheme.secondarySurface, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.bordered)
                     }
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowBackground(Color.clear)

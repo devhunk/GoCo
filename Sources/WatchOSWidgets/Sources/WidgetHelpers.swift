@@ -1,26 +1,26 @@
 import AppIntents
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 import SwiftUI
 import UIKit
 import WidgetKit
 
-enum ComusicWatchWidgetKind {
+enum GoCoWatchWidgetKind {
     // Kinds are persisted by WidgetKit, so they come from the build
-    // configuration (ComusicWatchWidgetKindPrefix) rather than a literal in
-    // this file: GoCo's widgets must not collide with Comusic's.
-    static let nowPlaying = ComusicIdentity.watchWidgetKindPrefix + ".nowplaying"
-    static let quickPlay = ComusicIdentity.watchWidgetKindPrefix + ".quickplay"
+    // configuration (GoCoWatchWidgetKindPrefix) rather than a literal in
+    // this file: GoCo's widgets must not collide with GoCo's.
+    static let nowPlaying = GoCoIdentity.watchWidgetKindPrefix + ".nowplaying"
+    static let quickPlay = GoCoIdentity.watchWidgetKindPrefix + ".quickplay"
 }
 
 enum WatchWidgetPalette {
-    static let accent = Color(red: 0.83, green: 0.73, blue: 0.58)
-    static let radio = Color(red: 0.81, green: 0.66, blue: 0.60)
-    static let offline = Color(red: 0.64, green: 0.80, blue: 0.69)
-    static let slate = Color(red: 0.18, green: 0.22, blue: 0.24)
+    static let accent = Color.cyan
+    static let radio = Color.cyan
+    static let offline = Color.green
+    static let slate = Color(white: 0.13)
 }
 
-enum ComusicWatchDeepLink {
+enum GoCoWatchDeepLink {
     static let nowPlaying = WatchDeepLinks.url("nowplaying")
     static let daily = WatchDeepLinks.url("daily")
     static let fm = WatchDeepLinks.url("fm")
@@ -34,7 +34,7 @@ enum WatchWidgetArtworkLoader {
     /// Never performs network I/O so WidgetKit stays well inside its ~30 MB memory ceiling.
     static func loadNowPlayingThumbnail(for snapshot: WatchNowPlayingSnapshot?) -> UIImage? {
         guard let snapshot, snapshot.artworkFilename != nil,
-              let url = ComusicAppGroup.artworkThumbnailURL() else {
+              let url = GoCoAppGroup.artworkThumbnailURL() else {
             return nil
         }
         return UIImage(contentsOfFile: url.path)
@@ -116,32 +116,32 @@ enum WatchSmartStackRelevance {
         let intents: [RelevantIntent] = [
             RelevantIntent(
                 NowPlayingWidgetConfigurationIntent(),
-                widgetKind: ComusicWatchWidgetKind.nowPlaying,
+                widgetKind: GoCoWatchWidgetKind.nowPlaying,
                 relevance: .hardware(headphones: .connected)
             ),
             RelevantIntent(
                 NowPlayingWidgetConfigurationIntent(),
-                widgetKind: ComusicWatchWidgetKind.nowPlaying,
+                widgetKind: GoCoWatchWidgetKind.nowPlaying,
                 relevance: .fitness(.workoutActive)
             ),
             RelevantIntent(
                 NowPlayingWidgetConfigurationIntent(),
-                widgetKind: ComusicWatchWidgetKind.nowPlaying,
+                widgetKind: GoCoWatchWidgetKind.nowPlaying,
                 relevance: .location(inferred: .commute)
             ),
             RelevantIntent(
                 QuickPlayWidgetConfigurationIntent(destination: .offline),
-                widgetKind: ComusicWatchWidgetKind.quickPlay,
+                widgetKind: GoCoWatchWidgetKind.quickPlay,
                 relevance: .fitness(.workoutActive)
             ),
             RelevantIntent(
                 QuickPlayWidgetConfigurationIntent(destination: .daily),
-                widgetKind: ComusicWatchWidgetKind.quickPlay,
+                widgetKind: GoCoWatchWidgetKind.quickPlay,
                 relevance: .hardware(headphones: .connected)
             ),
             RelevantIntent(
                 QuickPlayWidgetConfigurationIntent(destination: .fm),
-                widgetKind: ComusicWatchWidgetKind.quickPlay,
+                widgetKind: GoCoWatchWidgetKind.quickPlay,
                 relevance: .location(inferred: .commute)
             ),
         ]

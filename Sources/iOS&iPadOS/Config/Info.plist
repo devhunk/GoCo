@@ -24,7 +24,7 @@
         <string>remote-notification</string>
     </array>
     <!-- Expose the app's Documents folder in the Files app (On My iPhone ▸
-         Comusic) so a downloaded update IPA is findable and can be imported into
+         GoCo) so a downloaded update IPA is findable and can be imported into
          a signing tool. (#73, #50) -->
     <key>UIFileSharingEnabled</key>
     <true/>
@@ -38,26 +38,21 @@
     <!-- Custom keys cannot come from INFOPLIST_KEY_ build settings (Xcode only
          maps keys it knows), so they are declared here and expanded from
          Config/AppIdentity.xcconfig at build time. -->
-    <key>ComusicReleaseRepository</key>
-    <string>$(COMUSIC_REPOSITORY)</string>
-    <key>ComusicDeveloperName</key>
-    <string>$(COMUSIC_DEVELOPER_NAME)</string>
-    <key>ComusicAppGroup</key>
-    <string>$(COMUSIC_APP_GROUP)</string>
-    <key>ComusicCloudContainerIdentifier</key>
-    <string>$(COMUSIC_ICLOUD_CONTAINER)</string>
-    <key>ComusicCloudSyncEnabled</key>
-    <string>$(COMUSIC_CLOUD_SYNC_ENABLED)</string>
-    <key>ComusicWatchURLScheme</key>
-    <string>$(COMUSIC_WATCH_URL_SCHEME)</string>
-    <key>ComusicWatchWidgetKindPrefix</key>
-    <string>$(COMUSIC_WATCH_WIDGET_KIND_PREFIX)</string>
-    <key>ComusicWatchBackgroundSessionIdentifier</key>
-    <string>$(COMUSIC_WATCH_BACKGROUND_SESSION_ID)</string>
-    <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
-         CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected
-         into a generated copy of this plist by `make configure-carplay`, because the
-         CarPlay audio entitlement they depend on requires per-app approval from Apple.
-         See Scripts/configure-ios.sh and the CarPlay section of the README. -->
+    <key>GoCoReleaseRepository</key>
+    <string>$(GOCO_REPOSITORY)</string>
+    <key>GoCoDeveloperName</key>
+    <string>$(GOCO_DEVELOPER_NAME)</string>
+    <key>GoCoAppGroup</key>
+    <string>$(GOCO_APP_GROUP)</string>
+    <key>GoCoCloudContainerIdentifier</key>
+    <string>$(GOCO_ICLOUD_CONTAINER)</string>
+    <key>GoCoCloudSyncEnabled</key>
+    <string>$(GOCO_CLOUD_SYNC_ENABLED)</string>
+    <key>GoCoWatchURLScheme</key>
+    <string>$(GOCO_WATCH_URL_SCHEME)</string>
+    <key>GoCoWatchWidgetKindPrefix</key>
+    <string>$(GOCO_WATCH_WIDGET_KIND_PREFIX)</string>
+    <key>GoCoWatchBackgroundSessionIdentifier</key>
+    <string>$(GOCO_WATCH_BACKGROUND_SESSION_ID)</string>
 </dict>
 </plist>

@@ -1,5 +1,5 @@
 import AppIntents
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 import WidgetKit
 
@@ -19,21 +19,21 @@ struct QuickPlayEntry: TimelineEntry {
                     title: "每日推荐",
                     subtitle: "聚合精选",
                     systemImage: "sparkles",
-                    deepLink: ComusicWatchDeepLink.daily
+                    deepLink: GoCoWatchDeepLink.daily
                 ),
                 WatchQuickPlayItem(
                     id: "fm",
                     title: "私人漫游",
                     subtitle: "随心电台",
                     systemImage: "dot.radiowaves.left.and.right",
-                    deepLink: ComusicWatchDeepLink.fm
+                    deepLink: GoCoWatchDeepLink.fm
                 ),
                 WatchQuickPlayItem(
                     id: "offline",
                     title: "离线曲库",
                     subtitle: "无网也能听",
                     systemImage: "arrow.down.circle.fill",
-                    deepLink: ComusicWatchDeepLink.offline
+                    deepLink: GoCoWatchDeepLink.offline
                 ),
             ],
             offlineTrackCount: 0,
@@ -84,7 +84,7 @@ struct QuickPlayTimelineProvider: AppIntentTimelineProvider {
 
     func snapshot(for configuration: QuickPlayWidgetConfigurationIntent, in context: Context) async -> QuickPlayEntry {
         let now = Date()
-        let stored = ComusicAppGroup.readQuickPlay() ?? QuickPlayEntry.defaultSnapshot(at: now)
+        let stored = GoCoAppGroup.readQuickPlay() ?? QuickPlayEntry.defaultSnapshot(at: now)
         return QuickPlayEntry(
             date: now,
             destination: configuration.destination,
@@ -100,7 +100,7 @@ struct QuickPlayTimelineProvider: AppIntentTimelineProvider {
         WatchSmartStackRelevance.registerWatchOS10RelevantIntents()
 
         let now = Date()
-        let stored = ComusicAppGroup.readQuickPlay() ?? QuickPlayEntry.defaultSnapshot(at: now)
+        let stored = GoCoAppGroup.readQuickPlay() ?? QuickPlayEntry.defaultSnapshot(at: now)
         let entry = QuickPlayEntry(
             date: now,
             destination: configuration.destination,
@@ -140,7 +140,7 @@ struct QuickPlayTimelineProvider: AppIntentTimelineProvider {
 // MARK: - Widget Configuration
 
 struct QuickPlayWidget: Widget {
-    let kind: String = ComusicWatchWidgetKind.quickPlay
+    let kind: String = GoCoWatchWidgetKind.quickPlay
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
@@ -198,7 +198,7 @@ private struct QuickPlayWidgetEntryView: View {
 }
 
 /// Rectangular / Smart Stack card with three one-tap deep-link tiles:
-/// Daily Mix (`comusicwatch://daily`), Personal FM (`comusicwatch://fm`), Offline (`comusicwatch://offline`).
+/// Daily Mix (`gocowatch://daily`), Personal FM (`gocowatch://fm`), Offline (`gocowatch://offline`).
 private struct QuickPlayRectangularView: View {
     let entry: QuickPlayEntry
 
@@ -220,8 +220,8 @@ private struct QuickPlayRectangularView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(
                 entry.snapshot.offlineTrackCount > 0
-                    ? "Comusic 快捷播放，本地已缓存 \(entry.snapshot.offlineTrackCount) 首离线歌曲"
-                    : "Comusic 快捷播放"
+                    ? "GoCo 快捷播放，本地已缓存 \(entry.snapshot.offlineTrackCount) 首离线歌曲"
+                    : "GoCo 快捷播放"
             )
 
             HStack(spacing: 5) {
@@ -329,7 +329,7 @@ private struct QuickPlayInlineView: View {
             if entry.destination == .offline, entry.snapshot.offlineTrackCount > 0 {
                 return "\(entry.destination.title) · \(entry.snapshot.offlineTrackCount)首"
             }
-            return "Comusic · \(entry.destination.title)"
+            return "GoCo · \(entry.destination.title)"
         }()
 
         Label(labelText, systemImage: entry.destination.systemImage)

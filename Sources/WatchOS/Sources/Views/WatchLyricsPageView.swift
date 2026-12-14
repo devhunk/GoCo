@@ -1,5 +1,5 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 
 struct WatchLyricsPageView: View {
@@ -8,9 +8,7 @@ struct WatchLyricsPageView: View {
     var body: some View {
         WatchLyricsContent(
             coordinator: coordinator,
-            track: coordinator.currentTrack,
-            artworkImage: coordinator.artworkImage,
-            artworkRGB: coordinator.artworkRGB
+            track: coordinator.currentTrack
         )
         .equatable()
     }
@@ -19,8 +17,6 @@ struct WatchLyricsPageView: View {
 private struct WatchLyricsContent: View, Equatable {
     let coordinator: WatchPlaybackCoordinator
     let track: Track?
-    let artworkImage: CGImage?
-    let artworkRGB: [Double]?
 
     @EnvironmentObject private var lyrics: WatchLyricsController
     @EnvironmentObject private var router: WatchNavigationRouter
@@ -42,8 +38,6 @@ private struct WatchLyricsContent: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.coordinator === rhs.coordinator
             && lhs.track == rhs.track
-            && lhs.artworkImage === rhs.artworkImage
-            && lhs.artworkRGB == rhs.artworkRGB
     }
 
     private var isLyricsPageVisible: Bool {
@@ -62,22 +56,24 @@ private struct WatchLyricsContent: View, Equatable {
     }
 
     var body: some View {
-        ZStack {
-            WatchNowPlayingBackdrop(
-                artworkURL: track?.album.picUrl,
-                cgImage: artworkImage,
-                artworkRGB: artworkRGB,
-                dimmed: true
-            )
-
-            VStack(spacing: 0) {
-                if !isLuminanceReduced {
-                    lyricsHeaderBar
-                }
-
-                lyricsBody
+        VStack(spacing: 0) {
+            if !isLuminanceReduced {
+                lyricsHeaderBar
             }
+
+            lyricsBody
         }
+        .background {
+            WatchArtworkBackdrop(
+                urlString: track?.album.picUrl,
+                cgImage: coordinator.artworkImage,
+                bleed: 40
+            )
+        }
+        .ignoresSafeArea(edges: .bottom)
+        // The backdrop is artwork, dimmed: the page always reads as dark,
+        // whatever appearance the watch is set to.
+        .environment(\.colorScheme, .dark)
         .sensoryFeedback(.selection, trigger: seekHapticTrigger)
         .sheet(isPresented: $showOptionsSheet) {
             lyricsOptionsSheet
@@ -95,27 +91,36 @@ private struct WatchLyricsContent: View, Equatable {
 
     // MARK: - Top Header & Translation / Romaji Menu
 
+    /// The lyrics page keeps only the song's title and artist above the lines:
+    /// the lyrics themselves need the height. The translation / romaji switch
+    /// sits at the end of the row.
     private var lyricsHeaderBar: some View {
         HStack(spacing: 6) {
-            Text(track?.name ?? "歌词")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(WatchTheme.secondaryText)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(track?.name ?? "歌词")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if let artistNames = track?.artistNames, !artistNames.isEmpty {
+                    Text(artistNames)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.primary.opacity(0.72))
+                        .lineLimit(1)
+                }
+            }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             if manualLineIndex != nil {
-                Button("回到当前") {
+                Button {
                     resumeFollowing()
+                } label: {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
                 }
-                .font(.system(size: 10, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(WatchTheme.accentInk)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(WatchTheme.accent, in: Capsule())
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
+                .buttonBorderShape(.circle)
                 .accessibilityLabel("回到当前歌词")
             }
 
@@ -123,16 +128,16 @@ private struct WatchLyricsContent: View, Equatable {
                 showOptionsSheet = true
             } label: {
                 Image(systemName: "captions.bubble")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle((lyrics.showTranslation || lyrics.showRomaji) ? WatchTheme.accent : WatchTheme.secondaryText)
-                    .frame(width: 26, height: 26)
-                    .background(WatchTheme.secondarySurface, in: Circle())
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
+            .buttonBorderShape(.circle)
+            .accessibilityValue((lyrics.showTranslation || lyrics.showRomaji) ? "已显示翻译或罗马音" : "未显示")
             .accessibilityLabel("歌词显示选项")
             .accessibilityHint("切换翻译与罗马音显示")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 6)
         .padding(.top, 2)
         .padding(.bottom, 2)
     }
@@ -181,7 +186,9 @@ private struct WatchLyricsContent: View, Equatable {
 
     private var karaokeScrollView: some View {
         GeometryReader { geometry in
-            lyricScroller(edgePadding: geometry.size.height / 2)
+            // The first and last lines rest at the middle of the lyrics area,
+            // so the current line always sits where the eye already is.
+            lyricScroller(edgePadding: geometry.size.height * 0.36)
         }
     }
 
@@ -254,13 +261,11 @@ private struct WatchLyricsContent: View, Equatable {
                 Toggle(isOn: $lyrics.showTranslation) {
                     Label("显示翻译", systemImage: "character.book.closed")
                 }
-                .tint(WatchTheme.accent)
                 .accessibilityHint(lyrics.hasTranslation ? "开启或关闭歌词翻译" : "当前歌曲暂无翻译")
 
                 Toggle(isOn: $lyrics.showRomaji) {
                     Label("显示罗马音", systemImage: "textformat.abc")
                 }
-                .tint(WatchTheme.accent)
                 .accessibilityHint(lyrics.hasRomaji ? "开启或关闭罗马音注音" : "当前歌曲暂无罗马音")
             }
 
@@ -276,6 +281,7 @@ private struct WatchLyricsContent: View, Equatable {
             }
         }
         .navigationTitle("歌词选项")
+        .listStyle(.plain)
     }
 
     // MARK: - Helpers
@@ -333,7 +339,7 @@ private struct WatchLyricsContent: View, Equatable {
 // MARK: - Apple Music Word-by-Word Karaoke Line Row
 
 private struct WatchKaraokeLyricLineRow: View, Equatable {
-    fileprivate static let lyricFont = Font.system(size: 16, weight: .bold)
+    fileprivate static let lyricFont = Font.headline.weight(.semibold)
 
     let line: TimedLyricLine
     let segments: [WatchLyricWordSegment]
@@ -372,7 +378,7 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
             // playback. The highlight cannot rewrap the stack during scrolling.
             Text(line.text)
                 .font(Self.lyricFont)
-                .foregroundStyle(isActive ? WatchTheme.primaryText : WatchTheme.primaryText.opacity(isPast ? 0.44 : 0.58))
+                .foregroundStyle(WatchTheme.primaryText.opacity(isActive ? 1 : (isPast ? 0.40 : 0.56)))
                 .fixedSize(horizontal: false, vertical: true)
                 .opacity(isActive && shouldAnimateHighlight && !isAOD ? 0 : 1)
                 .overlay(alignment: .topLeading) {
@@ -389,14 +395,14 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
             if let romaji {
                 Text(romaji)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(WatchTheme.secondaryText.opacity(isActive ? 1 : 0.64))
+                    .foregroundStyle(WatchTheme.primaryText.opacity(isActive ? 0.74 : 0.42))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if let translation {
                 Text(translation)
                     .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText.opacity(isActive ? 1 : 0.64))
+                    .foregroundStyle(WatchTheme.primaryText.opacity(isActive ? 0.74 : 0.42))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -447,7 +453,7 @@ private struct WatchLyricHighlight: View {
         for segment in segments {
             let progress = controller.wordRevealProgress(for: segment, at: playbackTime)
             var word = AttributedString(segment.text)
-            word.foregroundColor = WatchTheme.primaryText.opacity(0.68 + 0.32 * progress)
+            word.foregroundColor = WatchTheme.primaryText.opacity(0.50 + 0.50 * progress)
             text.append(word)
         }
         return Text(text)
@@ -461,8 +467,8 @@ private struct WatchLyricHighlight: View {
                     stops: [
                         .init(color: WatchTheme.primaryText, location: 0),
                         .init(color: WatchTheme.primaryText, location: max(0.01, progress)),
-                        .init(color: WatchTheme.primaryText.opacity(0.68), location: min(1.0, progress + 0.08)),
-                        .init(color: WatchTheme.primaryText.opacity(0.68), location: 1.0)
+                        .init(color: WatchTheme.primaryText.opacity(0.50), location: min(1.0, progress + 0.08)),
+                        .init(color: WatchTheme.primaryText.opacity(0.50), location: 1.0)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing

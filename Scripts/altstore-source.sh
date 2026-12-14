@@ -6,8 +6,7 @@
 #
 # The JSON is published as a release asset, so the URL users add to AltStore —
 # .../releases/latest/download/altstore.json — is a permalink that always
-# resolves to the newest release, the same trick Scripts/build-app.sh uses for
-# the Sparkle feed. So users add the source once and AltStore picks up every
+# resolves to the newest release, so users add the source once and AltStore picks up every
 # later release on its own, which is why this file lists only the version being
 # published.
 #
@@ -50,9 +49,16 @@ MIN_OS="$(setting IPHONEOS_DEPLOYMENT_TARGET)"
 [ -n "$MIN_OS" ] || { echo "ERROR: no IPHONEOS_DEPLOYMENT_TARGET in $XCCONFIG" >&2; exit 1; }
 
 REPO="${GITHUB_REPOSITORY:-$REPO}"
-RELEASE_BASE="https://github.com/$REPO/releases/download/v$VERSION"
-ICON_URL="https://raw.githubusercontent.com/$REPO/main/docs/assets/icon.png"
-TINT="#EC4949" # Theme.accent — Sources/Comusic/DesignSystem/Theme.swift
+if [ -n "$REPO" ]; then
+  RELEASE_BASE="https://github.com/$REPO/releases/download/v$VERSION"
+  ICON_URL="https://raw.githubusercontent.com/$REPO/main/docs/assets/icon.png"
+  WEBSITE_URL="https://github.com/$REPO"
+else
+  RELEASE_BASE="https://example.invalid/releases/download/v$VERSION"
+  ICON_URL="https://example.invalid/docs/assets/icon.png"
+  WEBSITE_URL="https://example.invalid"
+fi
+TINT="#141416"
 SIZE="$(wc -c < "$IPA" | tr -d '[:space:]')"
 DATE="$(date -u +%Y-%m-%d)"
 
@@ -82,19 +88,19 @@ NOTES_JSON="$(
 
 cat <<JSON
 {
-  "name": "Comusic",
-  "subtitle": "多平台原生音乐客户端 · Native music client",
-  "description": "Comusic 是独立维护的原生音乐客户端，支持网易云音乐、QQ 音乐、酷狗音乐与汽水音乐，各平台能力不同。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nAn independently maintained native music client for NetEase Cloud Music, QQ Music, KuGou and Qishui. Service capabilities vary. The iOS IPA requires signing before installation.",
+  "name": "$APP_NAME",
+  "subtitle": "iPhone 备歌，Apple Watch 听歌",
+  "description": "GoCo 支持在 iPhone 选歌、编单和传表，在 Apple Watch 独立听歌。IPA 安装前需要相应的 iPhone 与 Apple Watch 签名。",
   "iconURL": "$ICON_URL",
-  "website": "https://github.com/$REPO",
+  "website": "$WEBSITE_URL",
   "tintColor": "$TINT",
   "featuredApps": ["$BUNDLE_ID"],
   "apps": [
     {
-      "name": "Comusic",
+      "name": "$APP_NAME",
       "bundleIdentifier": "$BUNDLE_ID",
       "developerName": "$DEVELOPER_NAME",
-      "subtitle": "多平台原生音乐客户端 · Native music client",
+      "subtitle": "iPhone 备歌，Apple Watch 听歌",
       "localizedDescription": "原生播放、歌词、歌单与多平台账号管理，各音乐服务支持的功能不同。安装前需对 IPA 签名。\n\nNative playback, lyrics, playlists and multi-provider account management. Sign the IPA with an applicable sideloading tool before installation.",
       "iconURL": "$ICON_URL",
       "tintColor": "$TINT",

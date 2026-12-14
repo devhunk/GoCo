@@ -1,0 +1,198 @@
+import Combine
+import CryptoKit
+import Foundation
+import Security
+
+ public enum MusicProvider: String, Codable, CaseIterable, Identifiable, Sendable {
+    case netease, qq, kugou, qishui, bodian
+     public var id: String { rawValue }
+    public var supportsFavoriteChanges: Bool { supports(.favoriteChanges) }
+    /// NetEase's playlistChanges covers track edits only; renaming is wired per platform.
+    public var supportsPlaylistRename: Bool { self != .netease && supports(.playlistChanges) }
+
+    @MainActor
+    public static func hasLiveSession(_ provider: MusicProvider) -> Bool {
+        switch provider {
+        case .netease: return NeteaseClient.shared.isLoggedIn
+        case .qq: return QQMusicAuth.shared.isLoggedIn
+        case .qishui: return QishuiMusicAPI.shared.isLoggedIn
+        case .bodian: return BodianMusicAPI.shared.isLoggedIn
+        case .kugou: return KugouMusicAuth.shared.isLoggedIn
+        }
+    }
+     public var name: String {
+        switch self { case .netease: return "网易云音乐"; case .qq: return "QQ 音乐"; case .kugou: return "酷狗音乐"; case .qishui: return "汽水音乐"; case .bodian: return "波点音乐" }
+    }
+}
+
+/// Readable by networking code without depending on the UI's executor.
+ public final class MusicProviderContext: @unchecked Sendable {
+     public static let shared = MusicProviderContext()
+    private let lock = NSLock()
+    private let defaults: UserDefaults
+    private var provider: MusicProvider
+     public init(provider: MusicProvider? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.provider = provider ?? MusicProvider(rawValue: defaults.string(forKey: "music.provider") ?? "") ?? .netease
+    }
+    private var revision = UUID()
+    /// Aggregated loading talks to several platforms at once. Work inside a scope
+    /// reads its own platform as `current`; everything else keeps the active one.
+    @TaskLocal public static var scoped: MusicProvider?
+     public var current: MusicProvider { Self.scoped ?? lock.withLock { provider } }
+
+     public static func scope<T>(_ provider: MusicProvider, isolation: isolated (any Actor)? = #isolation,
+                         _ operation: () async throws -> T) async rethrows -> T {
+        try await $scoped.withValue(provider, operation: operation, isolation: isolation)
+    }
+
+    private var fmSource: MusicProvider?
+    /// The platform whose personal FM is playing.
+     public var fmProvider: MusicProvider? {
+        get { lock.withLock { fmSource } }
+        set { lock.withLock { fmSource = newValue } }
+    }
+    /// The platform a request for `id` must use, or nil when it is already current.
+    public func route(for id: Int?) async -> MusicProvider? {
+        guard let id,
+              let owner = await PlatformMusicAPI.shared.provider(ofID: id), owner != current else { return nil }
+        return owner
+    }
+     public var authenticationKey: String? {
+        "\(current.rawValue):\(ticket):\(current == .netease ? NeteaseClient.shared.authenticationFingerprint ?? "guest" : "platform")"
+    }
+     public var ticket: UUID { lock.withLock { revision } }
+     public func activate(_ value: MusicProvider) {
+        lock.withLock { provider = value; revision = UUID() }
+        defaults.set(value.rawValue, forKey: "music.provider")
+    }
+     public func requireNetease() throws {
+        guard current == .netease else { throw MusicProviderError.unsupported }
+    }
+     public func check(_ ticket: UUID) throws {
+        try Task.checkCancellation()
+        guard self.ticket == ticket else { throw CancellationError() }
+    }
+}
+
+ public enum MusicAccountValidity: String {
+    case checking = "验证中…"
+    case valid = "有效"
+    case invalid = "失效"
+    case unknown = "暂无法验证"
+}
+
+ public enum MusicProviderError: LocalizedError {
+    case unsupported, missingTrack, storage(OSStatus)
+     public var errorDescription: String? {
+        switch self {
+        case .unsupported: return "当前音乐平台暂不支持此功能"
+        case .missingTrack: return "歌曲来源信息已失效，请重新加载歌单或搜索"
+        case .storage(let code): return "账号凭证保存失败（\(code)）"
+        }
+    }
+}
+
+/// Adapter persistence and saved account sessions live in this app's keychain.
+/// No cookies or tokens are written to UserDefaults or logs.
+ public final class ProviderCredentialDefaults {
+     public static let shared = ProviderCredentialDefaults()
+    private let service = GoCoIdentity.keychainService("music-accounts")
+    private var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] }
+     public private(set) var lastError: OSStatus?
+    #if os(macOS)
+    // Providers repeatedly read their defaults during request signing. Ask for
+    // each credential once per process, including after cancelled authorization.
+    // Successful writes replace this cache so a new login takes effect at once.
+    private let credentialLock = NSRecursiveLock()
+    private var cachedCredentials: [String: Data] = [:]
+    private var attemptedReads: Set<String> = []
+    #endif
+     public func data(forKey key: String) -> Data? {
+        #if os(macOS)
+        credentialLock.lock()
+        defer { credentialLock.unlock() }
+        if attemptedReads.contains(key) { return cachedCredentials[key] }
+        #endif
+        var q = query
+        q[kSecAttrAccount as String] = key
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        lastError = status == errSecSuccess ? nil : status
+        let data = status == errSecSuccess ? result as? Data : nil
+        #if os(macOS)
+        // Only a definitive answer may be cached. A transient failure — a locked
+        // or unresponsive keychain, user-denied access — says nothing about
+        // whether the credential exists, so it must not be remembered as "no
+        // credential" for the rest of the process (which would report every
+        // account as signed out until something writes). Let the next read retry.
+        if status == errSecSuccess || status == errSecItemNotFound {
+            attemptedReads.insert(key)
+            cachedCredentials[key] = data
+        }
+        #endif
+        return data
+    }
+     public func dictionary(forKey key: String) -> [String: Any]? {
+        guard let data = data(forKey: key) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+     public func string(forKey key: String) -> String? { data(forKey: key).flatMap { String(data: $0, encoding: .utf8) } }
+    @discardableResult public func set(_ value: Any, forKey key: String) -> Bool {
+        #if os(macOS)
+        credentialLock.lock()
+        defer { credentialLock.unlock() }
+        #endif
+        let data: Data?
+        if let bytes = value as? Data { data = bytes }
+        else if let text = value as? String { data = Data(text.utf8) }
+        else { data = try? JSONSerialization.data(withJSONObject: value) }
+        guard let data else { return false }
+        var q = query
+        q[kSecAttrAccount as String] = key
+        let attributes = [kSecValueData as String: data]
+        var status = SecItemUpdate(q as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            q[kSecValueData as String] = data
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
+        lastError = status == errSecSuccess ? nil : status
+        #if os(macOS)
+        if status == errSecSuccess {
+            attemptedReads.insert(key)
+            cachedCredentials[key] = data
+        }
+        #endif
+        return status == errSecSuccess
+    }
+     public func removeObject(forKey key: String) {
+        #if os(macOS)
+        credentialLock.lock()
+        defer { credentialLock.unlock() }
+        #endif
+        var q = query; q[kSecAttrAccount as String] = key
+        let status = SecItemDelete(q as CFDictionary)
+        lastError = status == errSecSuccess || status == errSecItemNotFound ? nil : status
+        #if os(macOS)
+        if status == errSecSuccess || status == errSecItemNotFound {
+            attemptedReads.insert(key)
+            cachedCredentials[key] = nil
+        }
+        #endif
+    }
+}
+
+extension Notification.Name {
+     public static let qqLoginDidUpdate = Notification.Name("goco.qqLoginDidUpdate")
+     public static let kugouLoginDidUpdate = Notification.Name("goco.kugouLoginDidUpdate")
+}
+
+extension Data {
+     public func md5Hex() -> String { Insecure.MD5.hash(data: self).map { String(format: "%02x", $0) }.joined() }
+}
+ public func providerLocalized(_ chinese: String, _ english: String) -> String {
+    Locale.preferredLanguages.first?.hasPrefix("zh") == true ? chinese : english
+}

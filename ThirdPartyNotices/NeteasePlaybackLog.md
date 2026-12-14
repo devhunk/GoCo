@@ -1,6 +1,6 @@
 # NetEase client-log protocol
 
-`Sources/Comusic/Core/API/NeteasePlaybackLog.swift` adapts the NCBL v3 framing,
+`Sources/GoCoMusicKit/API/NeteasePlaybackLog.swift` adapts the NCBL v3 framing,
 ChaCha20 stream encryption, fixed-modulus key wrapping and multipart upload
 contract from NeteaseCloudMusicApiEnhanced/api-enhanced, commit
 `984cc021b8598cf94c22134f32a8426887fb2de7`, `util/ncbl.js` and
@@ -13,7 +13,7 @@ implements the binary protocol in Swift without a JavaScript runtime. Its
 event builder reports actual playback data and omits upstream's fabricated
 UI referral chains and hardcoded fee/membership/audio-effect values.
 
-The fixture `Tests/ComusicCoreTests/Fixtures/ncbl-reference.json` was generated
+The fixture `Tests/GoCoCoreTests/Fixtures/ncbl-reference.json` was generated
 offline using that JavaScript implementation, fixed entropy, synthetic
 credentials and Node 24 Zstandard compression. It contains no user data.
 Production uses standards-compliant raw-block Zstandard frames; independent

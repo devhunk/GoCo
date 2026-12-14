@@ -1,54 +1,38 @@
 import AVFoundation
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 import WatchKit
 
 // MARK: - Watch Color Palette
 
 enum WatchTheme {
-    static let accentUI = UIColor(red: 0.83, green: 0.73, blue: 0.58, alpha: 1)
-    static let accent = Color(uiColor: accentUI)
-    static let accentInk = Color(red: 0.13, green: 0.10, blue: 0.07)
-    static let primaryText = Color(red: 0.98, green: 0.96, blue: 0.93)
-    static let secondaryText = Color(red: 0.85, green: 0.82, blue: 0.78)
-    static let connected = Color(red: 0.64, green: 0.80, blue: 0.69)
-    static let secondarySurface = primaryText.opacity(0.12)
-    static let elevatedSurface = primaryText.opacity(0.20)
-    static let listRowSurface = Color(red: 0.16, green: 0.17, blue: 0.18)
-    static let ambientStone = Color(red: 0.41, green: 0.40, blue: 0.37)
-    static let ambientSlate = Color(red: 0.25, green: 0.30, blue: 0.32)
-    static let playerStone = Color(red: 0.57, green: 0.55, blue: 0.51)
-    static let playerSlate = Color(red: 0.40, green: 0.45, blue: 0.46)
-    static let cardCornerRadius: CGFloat = 14
+    /// The app tint. Leaving it to `Color.accentColor` keeps the watch on the
+    /// system accent instead of a hand-picked hue, so every control, focus
+    /// ring and page indicator matches what watchOS draws around it.
+    static let accent = Color.accentColor
+    /// Label colour on a filled accent surface, as the system uses for
+    /// prominent buttons.
+    static let accentInk = Color.white
+    static let primaryText = Color.primary
+    static let secondaryText = Color.secondary
+    static let connected = Color.green
+    /// Fill for chips and unselected capsules. A hierarchical secondary at low
+    /// opacity adapts to the system background in both appearances.
+    static let secondarySurface = Color.secondary.opacity(0.16)
+    static let listRowSurface = Color.secondary.opacity(0.14)
     static let artworkCornerRatio: CGFloat = 0.16
-
-    static let libraryBackground = LinearGradient(
-        colors: [
-            Color(red: 0.14, green: 0.15, blue: 0.16),
-            Color(red: 0.06, green: 0.07, blue: 0.08)
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-
-    static let radioCard = [
-        Color(red: 0.43, green: 0.34, blue: 0.27),
-        Color(red: 0.24, green: 0.19, blue: 0.16)
-    ]
-
-    static let dailyCard = [
-        Color(red: 0.28, green: 0.37, blue: 0.40),
-        Color(red: 0.14, green: 0.20, blue: 0.23)
-    ]
-
     static let favoritesArtwork = LinearGradient(
-        colors: [
-            Color(red: 0.46, green: 0.34, blue: 0.32),
-            Color(red: 0.26, green: 0.17, blue: 0.19)
-        ],
+        colors: [.pink, .red],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
+    /// Home quick-play cards. Each is one system hue pair, so the grid reads
+    /// as a set of shortcuts rather than a wall of identical rows.
+    static let dailyCard = [Color.indigo, Color.purple]
+    static let radioCard = [Color.teal, Color.cyan]
+    static let offlineCard = [Color.green, Color.mint]
+    static let searchCard = [Color.orange, Color.pink]
+    static let cardCornerRadius: CGFloat = 14
 }
 
 // MARK: - Formatting Helpers
@@ -126,96 +110,67 @@ struct WatchArtworkView: View {
 
     private var placeholder: some View {
         ZStack {
-            LinearGradient(
-                colors: [WatchTheme.listRowSurface, WatchTheme.ambientSlate],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            WatchTheme.listRowSurface
             Image(systemName: "music.note")
                 .font(.system(size: min(width, height) * 0.36, weight: .semibold))
-                .foregroundStyle(WatchTheme.accent)
+                .foregroundStyle(WatchTheme.secondaryText)
         }
     }
 }
 
 // MARK: - Playback Backdrop
 
-struct WatchNowPlayingBackdrop: View {
-    let artworkURL: String?
+/// The Now Playing backdrop Apple Music uses on watchOS: the cover itself,
+/// enlarged and blurred so its colours wash the whole screen, with a light
+/// scrim only where the text and controls sit. Always-on display falls back
+/// to plain black so the dimmed screen never renders a large blur.
+struct WatchArtworkBackdrop: View {
+    let urlString: String?
     let cgImage: CGImage?
-    let artworkRGB: [Double]?
-    var dimmed: Bool = false
+    /// How far the wash extends past its container on every side. A page that
+    /// sits inside the watch's safe area needs this to reach the screen edges.
+    var bleed: CGFloat = 0
 
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
-
-    private var artworkTint: Color {
-        guard let rgb = artworkRGB, rgb.count >= 3, rgb.prefix(3).allSatisfy(\.isFinite) else {
-            return dimmed ? WatchTheme.ambientStone : WatchTheme.playerStone
-        }
-        let lift = dimmed ? 0 : 0.10
-        return Color(
-            red: 0.29 + lift + 0.33 * min(max(rgb[0], 0), 1),
-            green: 0.28 + lift + 0.33 * min(max(rgb[1], 0), 1),
-            blue: 0.26 + lift + 0.33 * min(max(rgb[2], 0), 1)
-        )
-    }
 
     var body: some View {
         Group {
             if isLuminanceReduced {
                 Color.black
             } else {
-                GeometryReader { geometry in
-                    ZStack {
-                        LinearGradient(
-                            colors: dimmed
-                                ? [WatchTheme.ambientStone, WatchTheme.ambientSlate]
-                                : [WatchTheme.playerStone, WatchTheme.playerSlate],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-
-                        RadialGradient(
-                            colors: [artworkTint.opacity(0.85), .clear],
-                            center: UnitPoint(x: 0.16, y: 0.56),
-                            startRadius: 0,
-                            endRadius: geometry.size.height * 0.78
-                        )
-
-                        if !dimmed {
-                            blurredArtwork
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .saturation(0.43)
-                                .blur(radius: 23)
-                                .opacity(0.29)
-                        }
-
-                        LinearGradient(
-                            colors: [
-                                .black.opacity(dimmed ? 0.47 : 0.08),
-                                .black.opacity(dimmed ? 0.70 : 0.29)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
+                ZStack {
+                    Color.black
+                    artwork
+                        .saturation(1.25)
+                        .blur(radius: 34)
+                        .scaleEffect(1.6)
+                        .opacity(0.95)
+                        // The blur is enlarged past its own bounds; left
+                        // unclipped, the spill below the page escapes the
+                        // scrim and shows as a bright band under the controls.
+                        .clipped()
+                    LinearGradient(
+                        colors: [.black.opacity(0.08), .black.opacity(0.22), .black.opacity(0.48)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(-bleed)
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     @ViewBuilder
-    private var blurredArtwork: some View {
+    private var artwork: some View {
         if let cgImage {
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .scaledToFill()
-        } else if let artworkURL, let url = URL(string: artworkURL) {
+        } else if let urlString, let url = URL(string: urlString) {
             AsyncImage(url: url) { phase in
                 if let image = phase.image {
                     image
@@ -241,13 +196,15 @@ struct WatchNowPlayingToolbarButton: View {
         Button {
             router.openNowPlaying(subPage: .controls)
         } label: {
-            Image(systemName: hasActiveTrack ? "waveform" : "play.fill")
+            // Apple Music keeps the same now-playing glyph on every page and
+            // animates it only while something plays.
+            Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(WatchTheme.primaryText)
+                .foregroundStyle(hasActiveTrack ? WatchTheme.primaryText : WatchTheme.secondaryText)
                 .symbolEffect(.variableColor.iterative, options: .repeating, isActive: coordinator.isPlaying && hasActiveTrack)
         }
         .accessibilityLabel("正在播放")
-        .accessibilityHint("轻点打开正在播放控制界面")
+        .accessibilityHint(hasActiveTrack ? "轻点打开正在播放控制界面" : "当前没有播放内容")
     }
 }
 
@@ -264,7 +221,7 @@ struct WatchTrackRowView: View {
     /// NetEase for such tracks, so name it "本地文件" rather than labelling
     /// the user's own audio with a music service.
     private var providerLabel: String {
-        track.platformSong == nil ? "本地文件" : track.provider.name
+        track.isGoCoLocal ? "本地文件" : track.provider.name
     }
 
     private var subtitle: String {
@@ -296,7 +253,7 @@ struct WatchTrackRowView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.name)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.headline)
                     .lineLimit(1)
                     .foregroundStyle(isCurrent ? WatchTheme.accent : WatchTheme.primaryText)
 
@@ -323,7 +280,6 @@ struct WatchTrackRowView: View {
             ProgressView(value: progress)
                 .progressViewStyle(.circular)
                 .frame(width: 16, height: 16)
-                .tint(WatchTheme.accent)
         } else if isCurrent {
             Image(systemName: "waveform")
                 .font(.caption2.weight(.semibold))
@@ -381,10 +337,7 @@ struct WatchPrimaryActionGestureModifier: ViewModifier {
 
 extension View {
     func watchLibraryBackground() -> some View {
-        scrollContentBackground(.hidden)
-            .background {
-                WatchLibraryBackground()
-            }
+        listStyle(.plain)
     }
 
     func watchPrimaryHandGesture() -> some View {
@@ -409,22 +362,6 @@ extension View {
     }
 }
 
-private struct WatchLibraryBackground: View {
-    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
-
-    var body: some View {
-        Group {
-            if isLuminanceReduced {
-                Color.black
-            } else {
-                WatchTheme.libraryBackground
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
-    }
-}
-
 private struct WatchTrackOfflineActionsModifier: ViewModifier {
     let track: Track
     let isOffline: Bool
@@ -444,7 +381,6 @@ private struct WatchTrackOfflineActionsModifier: ViewModifier {
                     Button(action: onDownload) {
                         Label("下载到手表", systemImage: "arrow.down.circle")
                     }
-                    .tint(WatchTheme.accent)
                 }
             }
             .simultaneousGesture(
@@ -452,13 +388,91 @@ private struct WatchTrackOfflineActionsModifier: ViewModifier {
                     showActionDialog = true
                 }
             )
-            .confirmationDialog(track.name, isPresented: $showActionDialog, titleVisibility: .visible) {
-                if isOffline {
-                    Button("移除离线缓存", role: .destructive, action: onRemove)
-                } else {
-                    Button("下载到手表", action: onDownload)
+            .sheet(isPresented: $showActionDialog) {
+                WatchTrackActionsSheet(
+                    track: track,
+                    isOffline: isOffline,
+                    onDownload: onDownload,
+                    onRemove: onRemove
+                )
+            }
+    }
+}
+
+/// Apple Music's long-press sheet for a song: its title and artist on top,
+/// then what can be done to it on this device.
+struct WatchTrackActionsSheet: View {
+    let track: Track
+    let isOffline: Bool
+    let onDownload: () -> Void
+    let onRemove: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
+    @EnvironmentObject private var router: WatchNavigationRouter
+
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.name)
+                        .font(.headline)
+                        .foregroundStyle(WatchTheme.primaryText)
+                        .lineLimit(2)
+                    Text(track.artistNames)
+                        .font(.caption)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                        .lineLimit(1)
                 }
             }
+
+            Section {
+                if isOffline {
+                    Button(role: .destructive) {
+                        onRemove()
+                        dismiss()
+                    } label: {
+                        actionLabel("从资料库删除", systemImage: "trash")
+                    }
+                    .accessibilityHint("从手表离线曲库中删除这首歌")
+
+                    Button {
+                        onRemove()
+                        dismiss()
+                    } label: {
+                        actionLabel("移除下载项", systemImage: "xmark.circle")
+                    }
+                } else if !track.isGoCoLocal {
+                    Button {
+                        onDownload()
+                        dismiss()
+                    } label: {
+                        actionLabel("下载到手表", systemImage: "arrow.down.circle")
+                    }
+                }
+
+                Button {
+                    coordinator.playNext(track)
+                    dismiss()
+                    router.openNowPlaying(subPage: .queueOutput)
+                } label: {
+                    actionLabel("添加到播放列表…", systemImage: "music.note.list")
+                }
+                .accessibilityHint("把这首歌加入待播清单的下一首")
+            }
+        }
+        .navigationTitle("")
+        .listStyle(.plain)
+    }
+
+    private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.headline)
+            Spacer(minLength: 6)
+            Image(systemName: systemImage)
+                .font(.system(size: 17, weight: .semibold))
+        }
     }
 }
 
@@ -466,6 +480,34 @@ private struct WatchTrackOfflineActionsModifier: ViewModifier {
 
 @MainActor
 final class WatchAudioOutputRouteMonitor: ObservableObject {
+    /// The route as it stands right now, for a toolbar button that shows the
+    /// output without owning an observer of its own.
+    static var currentSymbol: String {
+        WatchAudioOutputRouteMonitor.describe().symbol
+    }
+
+    static var currentName: String {
+        WatchAudioOutputRouteMonitor.describe().name
+    }
+
+    private static func describe() -> (name: String, symbol: String) {
+        guard let output = AVAudioSession.sharedInstance().currentRoute.outputs.first else {
+            return ("选择音频输出", "airplayaudio")
+        }
+        let name = output.portName.isEmpty ? "蓝牙音频" : output.portName
+        switch output.portType {
+        case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
+            let symbol = name.localizedCaseInsensitiveContains("AirPods") ? "airpodspro" : "headphones"
+            return (name, symbol)
+        case .airPlay:
+            return (name, "airplayaudio")
+        case .builtInSpeaker:
+            return (name, "applewatch.radiowaves.left.and.right")
+        default:
+            return (name, "hifispeaker.fill")
+        }
+    }
+
     @Published private(set) var currentOutputName: String = "手表扬声器"
     @Published private(set) var currentOutputSymbol: String = "applewatch.radiowaves.left.and.right"
     @Published private(set) var isExternalOutputConnected: Bool = false

@@ -1,5 +1,5 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 #if os(watchOS)
 import WatchKit
@@ -7,7 +7,7 @@ import WatchKit
 
 /// Hybrid Apple Watch offline audio & lyrics manager.
 ///
-/// Storage location: `ComusicPaths.applicationSupport/WatchOffline/` (`isExcludedFromBackup = true`).
+/// Storage location: `GoCoPaths.applicationSupport/WatchOffline/` (`isExcludedFromBackup = true`).
 /// NEVER stores offline audio in `Caches/` or `QishuiAudio.directory`.
 ///
 /// Supports two acquisition paths:
@@ -21,9 +21,11 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// Must match the identifier the system hands back in
     /// `WKURLSessionRefreshBackgroundTask.sessionIdentifier`; the product
     /// supplies it through the watch Info.plist.
-    public static var backgroundSessionIdentifier: String { ComusicIdentity.watchBackgroundSessionIdentifier }
+    public static var backgroundSessionIdentifier: String { GoCoIdentity.watchBackgroundSessionIdentifier }
 
+    // Keep the setting from earlier GoCo installations.
     private static let configDefaultsKey = "comusic.watch.offlineConfig.v1"
+    private static let deletedPlaylistsKey = "goco.watch.deletedPlaylists.v1"
     private static let pendingDownloadsFilename = "pending-downloads.json"
 
     private struct PendingDownloadMeta: Codable, Sendable {
@@ -43,6 +45,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// Playlists the iPhone arranged, kept in their sent order so the watch
     /// can show every member before the audio arrives.
     @Published public private(set) var playlists: [WatchPlaylistManifest] = []
+    @Published public private(set) var playlistStatusesByID: [Int: WatchPlaylistStatus] = [:]
 
     public var offlineTrackIDs: Set<Int> {
         Set(items.map(\.id))
@@ -50,6 +53,10 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     private let store: WatchOfflineStore
     private var pendingDownloads: [Int: PendingDownloadMeta] = [:]
+    private var pendingDownloadsReadable = false
+    private var didValidateOfflineStore = false
+    private var deletedPlaylists: [Int: Date] = [:]
+    private var refreshRevision = 0
     private var backgroundSession: URLSession!
     #if os(watchOS)
     private var pendingRefreshTasks: [WKURLSessionRefreshBackgroundTask] = []
@@ -64,7 +71,11 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             self.config = WatchOfflineSyncConfig()
         }
         super.init()
-        loadPendingDownloads()
+        _ = loadPendingDownloads()
+        if let data = UserDefaults.standard.data(forKey: Self.deletedPlaylistsKey),
+           let decoded = try? JSONDecoder().decode([Int: Date].self, from: data) {
+            deletedPlaylists = decoded
+        }
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.backgroundSessionIdentifier)
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
@@ -99,9 +110,38 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         try? await store.playlistStatus(playlistID: playlistID)
     }
 
+    func playablePlaylist(playlistID: Int, version: Int) async -> [(position: Int, track: Track)]? {
+        guard let readiness = try? await store.playlistReadiness(playlistID: playlistID),
+              let items = try? await store.playableItems(),
+              let manifest = try? await store.playlist(id: playlistID),
+              manifest.version == version,
+              readiness.map(\.member) == manifest.members else { return nil }
+        let stored = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        return readiness.compactMap { entry in
+            let member = entry.member
+            guard entry.isReady, let item = stored[member.trackID],
+                  member.assetHash == nil || item.assetHash == member.assetHash else { return nil }
+            return (member.position, item.track)
+        }
+    }
+
+    /// Confirms the old index and download state can be read before a transfer
+    /// replaces assets or quota management removes any files.
+    private func validateOfflineStorage() async throws {
+        if !pendingDownloadsReadable && !loadPendingDownloads() {
+            throw OfflineAudioError.database("手表下载记录暂时无法读取")
+        }
+        guard !didValidateOfflineStore else { return }
+        try await store.validateExistingData()
+        didValidateOfflineStore = true
+    }
+
     /// Applies a manifest and tells the iPhone how much is now playable.
     /// Membership is versioned in the store; an older send is ignored.
     public func applyPlaylistManifest(_ manifest: WatchPlaylistManifest) async {
+        guard manifest.updatedAt > (deletedPlaylists[manifest.playlistID] ?? .distantPast) else { return }
+        guard (try? await validateOfflineStorage()) != nil else { return }
+        guard manifest.updatedAt > (deletedPlaylists[manifest.playlistID] ?? .distantPast) else { return }
         guard let applied = try? await store.applyPlaylistManifest(manifest) else { return }
         await refreshState()
         reportPlaylistStatuses(only: applied.playlistID)
@@ -128,11 +168,20 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     }
 
     public func refreshState() async {
+        refreshRevision += 1
+        let revision = refreshRevision
         do {
-            let loaded = try await store.allItems()
-            items = loaded
-            usedBytes = loaded.reduce(0) { $0 + $1.byteCount }
-            playlists = (try? await store.playlists()) ?? playlists
+            let loadedItems = try await store.playableItems()
+            let loadedPlaylists = try await store.playlists()
+            let loadedStatuses = try await store.playlistStatuses()
+            guard revision == refreshRevision else { return }
+            if items != loadedItems {
+                items = loadedItems
+                usedBytes = loadedItems.reduce(0) { $0 + $1.byteCount }
+            }
+            if playlists != loadedPlaylists { playlists = loadedPlaylists }
+            let statuses = Dictionary(uniqueKeysWithValues: loadedStatuses.map { ($0.playlistID, $0) })
+            playlistStatusesByID = statuses
         } catch {
             // Preserve previous snapshot on transient storage read errors.
         }
@@ -143,11 +192,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// Returns a safe playback lease pointing into `WatchOffline/audio/`.
     /// Releasing this lease NEVER deletes an offline file.
     public func acquireOfflinePlayback(for track: Track) async -> OfflinePlaybackLease? {
-        guard let lease = try? await store.acquirePlaybackLease(trackID: track.id) else {
-            return nil
-        }
-        await refreshState()
-        return lease
+        try? await store.acquirePlaybackLease(trackID: track.id)
     }
 
     public func releaseOfflinePlayback(_ lease: OfflinePlaybackLease) async {
@@ -183,6 +228,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         playlistID: Int? = nil,
         isPinned: Bool = true
     ) {
+        guard pendingDownloadsReadable || loadPendingDownloads() else { return }
         let meta = PendingDownloadMeta(
             track: track,
             quality: quality.rawValue,
@@ -252,6 +298,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     public var currentCheckpointTrackIDs: (() -> Set<Int>)?
 
     public func importTransferredFile(at fileURL: URL, manifest: WatchOfflineTransferManifest) async throws {
+        try await validateOfflineStorage()
         receivedTrackIDs.insert(manifest.track.id)
         _ = try await store.importAudio(
             from: fileURL,
@@ -270,7 +317,6 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         )
         await refreshState()
         reportPlaylistStatuses()
-        reportInventory()
     }
 
     /// Tells the iPhone what the watch holds (including files adopted without
@@ -305,6 +351,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// playlist manifest or the playback checkpoint names; files for those
     /// without a record are adopted, everything else is reclaimed.
     public func collectOrphans(keepingTrackIDs: Set<Int>) async {
+        guard (try? await validateOfflineStorage()) != nil else { return }
         let leasedFileNames = (try? await store.leasedFileNames()) ?? []
         let report = (try? await store.collectOrphans(
             keepingTrackIDs: keepingTrackIDs,
@@ -322,7 +369,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// What the watch currently holds and how much room is left, for the
     /// iPhone's capacity pre-check and "已在手表" display.
     public func inventorySummary() async -> WatchOfflineInventorySummary? {
-        guard let items = try? await store.allItems() else { return nil }
+        guard let items = try? await store.playableItems() else { return nil }
         // Every playable item is listed, even one stored without a hash: the
         // iPhone reads absence as "not on the watch", so it must not omit a
         // file the user can play. `""` stands for "stored, version unknown".
@@ -334,11 +381,42 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         // watchOS; report the plain free size instead.
         let values = try? URL(fileURLWithPath: NSHomeDirectory())
             .resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        return WatchOfflineInventorySummary(
+        let available = values?.volumeAvailableCapacity.map(Int64.init)
+        let summaries = items.map { item in
+            WatchStoredTrackSummary(
+                trackID: item.id,
+                title: item.track.name,
+                artist: item.track.artistNames,
+                sourceName: item.sourceName,
+                byteCount: item.byteCount,
+                stableKey: item.track.watchIdentityKey ?? item.track.platformIdentityKey
+            )
+        }
+        // Keep the summary safely under the 60 KB WatchConnectivity wire limit.
+        var candidate = WatchOfflineInventorySummary(
             storedHashes: hashes,
             usedBytes: used,
-            availableBytes: values?.volumeAvailableCapacity.map(Int64.init)
+            availableBytes: available,
+            storedTracks: summaries
         )
+        if let encoded = try? WatchWireEnvelope.offlineInventory(candidate).encoded(),
+           encoded.count > 48_000 {
+            var trimmed = summaries
+            while !trimmed.isEmpty {
+                trimmed = Array(trimmed.prefix(trimmed.count / 2))
+                candidate = WatchOfflineInventorySummary(
+                    storedHashes: hashes,
+                    usedBytes: used,
+                    availableBytes: available,
+                    storedTracks: trimmed.isEmpty ? nil : trimmed
+                )
+                if let check = try? WatchWireEnvelope.offlineInventory(candidate).encoded(),
+                   check.count <= 48_000 {
+                    break
+                }
+            }
+        }
+        return candidate
     }
 
     // MARK: - Path 3: Qishui Decrypted Offline Save (APFS CoW before discardWatchPreparation)
@@ -354,6 +432,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         playlistID: Int? = nil,
         isPinned: Bool = true
     ) async throws {
+        try await validateOfflineStorage()
         _ = try await store.importAudio(
             from: preparedFileURL,
             track: track,
@@ -368,6 +447,8 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             storageLimit: config.storageLimit
         )
         await refreshState()
+        reportInventory()
+        reportPlaylistStatuses()
     }
 
     // MARK: - Deletion, Quota & Config
@@ -395,16 +476,34 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// keep listing a playlist the watch can never open. The audio is left
     /// alone: a file may still be the resume point's current track, so the
     /// cold-start sweep / quota reclaims it later.
-    public func dropPlaylistFromIPhone(playlistID: Int) async {
-        try? await store.removePlaylistMembership(playlistID: playlistID)
-        await refreshState()
-        reportPlaylistStatuses()
+    public func dropPlaylistFromIPhone(_ deletion: WatchPlaylistDeletion) async {
+        guard (try? await validateOfflineStorage()) != nil,
+              let stored = try? await store.playlists() else { return }
+        let playlistID = deletion.playlistID
+        if let current = stored.first(where: { $0.playlistID == playlistID }),
+           current.updatedAt > deletion.deletedAt { return }
+        if deletion.deletedAt > (deletedPlaylists[playlistID] ?? .distantPast) {
+            deletedPlaylists[playlistID] = deletion.deletedAt
+            if let data = try? JSONEncoder().encode(deletedPlaylists) {
+                UserDefaults.standard.set(data, forKey: Self.deletedPlaylistsKey)
+            }
+        }
+        do {
+            try await store.removePlaylistMembership(playlistID: playlistID)
+            await refreshState()
+            reportPlaylistStatuses()
+        } catch {
+            // A repeated deletion retries the store mutation.
+        }
     }
 
     public func clearUnpinnedCache() async {
+        guard (try? await validateOfflineStorage()) != nil else { return }
+        await pinResumeTracks(currentCheckpointTrackIDs?() ?? [])
         _ = try? await store.clearUnpinned()
         await refreshState()
         reportInventory()
+        reportPlaylistStatuses()
     }
 
     /// The iPhone's "清理手表" on an "空间不足" row. The resume point is kept:
@@ -416,16 +515,8 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// A fresh inventory (with the new free space) lets the iPhone retry.
     public func runCleanupRequest(_ request: WatchOfflineCleanupRequest) async {
         switch request.scope {
-        case .unpinned:
-            // Read first, pin second: a tick in progress between the two
-            // steps can only add to the pin list, never remove from it.
-            let checkpointIDs = currentCheckpointTrackIDs?() ?? Set<Int>()
-            await pinResumeTracks(checkpointIDs)
-            _ = try? await store.clearUnpinned()
+        case .unpinned: await clearUnpinnedCache()
         }
-        await refreshState()
-        reportInventory()
-        reportPlaylistStatuses()
     }
 
     /// Tracks this launch's cleanup must never reclaim. Written through to the
@@ -469,6 +560,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     }
 
     public func enforceStorageQuota() async {
+        guard (try? await validateOfflineStorage()) != nil else { return }
         let evicted = (try? await store.enforceQuota(limit: config.storageLimit)) ?? []
         await refreshState()
         // Eviction is a real deletion: the iPhone must stop claiming those
@@ -491,15 +583,21 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         store.directory.appendingPathComponent(Self.pendingDownloadsFilename)
     }
 
-    private func loadPendingDownloads() {
-        guard let data = try? Data(contentsOf: pendingDownloadsURL),
-              let decoded = try? JSONDecoder().decode([Int: PendingDownloadMeta].self, from: data) else {
-            return
+    private func loadPendingDownloads() -> Bool {
+        do {
+            let data = try Data(contentsOf: pendingDownloadsURL)
+            pendingDownloads = try JSONDecoder().decode([Int: PendingDownloadMeta].self, from: data)
+            pendingDownloadsReadable = true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            pendingDownloadsReadable = true
+        } catch {
+            pendingDownloadsReadable = false
         }
-        pendingDownloads = decoded
+        return pendingDownloadsReadable
     }
 
     private func savePendingDownloads() {
+        guard pendingDownloadsReadable else { return }
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(pendingDownloads) {
             try? data.write(to: pendingDownloadsURL, options: .atomic)
@@ -560,7 +658,8 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
                 self.pendingDownloads[trackID] = nil
                 self.savePendingDownloads()
             }
-            guard let meta = self.pendingDownloads[trackID] else { return }
+            guard (try? await self.validateOfflineStorage()) != nil,
+                  let meta = self.pendingDownloads[trackID] else { return }
             _ = try? await self.store.importAudio(
                 from: staged,
                 track: meta.track,
@@ -576,6 +675,7 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
             )
             await self.refreshState()
             self.reportInventory()
+            self.reportPlaylistStatuses()
         }
     }
 

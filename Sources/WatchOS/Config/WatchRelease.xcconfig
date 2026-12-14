@@ -1,4 +1,3 @@
-#include "../../../Config/AppIdentity.xcconfig"
 #include "Watch.xcconfig"
 
-COMUSIC_APS_ENVIRONMENT = production
+GOCO_APS_ENVIRONMENT = production

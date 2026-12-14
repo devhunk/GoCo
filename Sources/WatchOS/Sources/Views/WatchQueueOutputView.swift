@@ -1,6 +1,8 @@
-import ComusicMusicKit
+import GoCoMusicKit
 import SwiftUI
 
+/// The third page of Now Playing: what plays next and where it plays. App-wide
+/// settings (accounts, sync, storage) live on the home screen, not here.
 struct WatchQueueOutputView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var offlineManager: WatchOfflineManager
@@ -23,21 +25,12 @@ struct WatchQueueOutputView: View {
     }
 
     var body: some View {
-        ZStack {
-            WatchNowPlayingBackdrop(
-                artworkURL: coordinator.currentTrack?.album.picUrl,
-                cgImage: coordinator.artworkImage,
-                artworkRGB: coordinator.artworkRGB,
-                dimmed: true
-            )
-
-            List {
-                playingNextHeaderSection
-                outputAndRouteSection
-                queueSection
-            }
-            .scrollContentBackground(.hidden)
+        List {
+            playingNextHeaderSection
+            outputAndRouteSection
+            queueSection
         }
+        .watchLibraryBackground()
         .sensoryFeedback(.selection, trigger: actionHapticTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
     }
@@ -51,21 +44,15 @@ struct WatchQueueOutputView: View {
                     actionHapticTrigger += 1
                     coordinator.toggleShuffle()
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "shuffle")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text("随机")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(coordinator.isShuffleEnabled ? WatchTheme.accentInk : WatchTheme.primaryText)
+                    Label("随机", systemImage: "shuffle")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(
-                        coordinator.isShuffleEnabled ? WatchTheme.accent : WatchTheme.secondarySurface,
-                        in: Capsule()
-                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(coordinator.isShuffleEnabled ? WatchTheme.accent : WatchTheme.secondaryText)
                 .accessibilityLabel("随机播放")
                 .accessibilityValue(coordinator.isShuffleEnabled ? "已开启" : "已关闭")
 
@@ -73,23 +60,15 @@ struct WatchQueueOutputView: View {
                     actionHapticTrigger += 1
                     coordinator.cycleRepeatMode()
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: repeatModeIcon)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(repeatModeLabel)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(coordinator.repeatMode != .off ? WatchTheme.accentInk : WatchTheme.primaryText)
+                    Label(repeatModeLabel, systemImage: repeatModeIcon)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(
-                        coordinator.repeatMode != .off ? WatchTheme.accent : WatchTheme.secondarySurface,
-                        in: Capsule()
-                    )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(coordinator.repeatMode != .off ? WatchTheme.accent : WatchTheme.secondaryText)
                 .accessibilityLabel("循环模式：\(repeatModeLabel)")
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -219,23 +198,15 @@ struct WatchQueueOutputView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.footnote.weight(.semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(selected ? WatchTheme.accentInk : WatchTheme.secondaryText)
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(
-                selected ? WatchTheme.accent : WatchTheme.secondarySurface,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(selected ? WatchTheme.accent : WatchTheme.secondaryText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(selected ? "已选中" : "未选中")
@@ -274,4 +245,5 @@ struct WatchQueueOutputView: View {
             }
         }
     }
+
 }

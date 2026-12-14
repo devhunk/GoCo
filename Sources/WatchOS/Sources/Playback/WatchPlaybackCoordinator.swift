@@ -1,5 +1,5 @@
 import Combine
-import ComusicMusicKit
+import GoCoMusicKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -277,6 +277,12 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     /// first, those bytes and files left by an interrupted import are only
     /// findable here.
     private func sweepOfflineStorageOnColdStart() async {
+        if hasUnreadableLocalCheckpoint() {
+            await WatchOfflineManager.shared.reportOfflineTransferState(
+                checkpointTrackIDs: checkpointTrackIDs
+            )
+            return
+        }
         let manifests = await WatchOfflineManager.shared.playlists()
         var keep = Set(manifests.flatMap(\.members).map(\.trackID))
         // The resume point needs its files at the next launch even when no
@@ -299,8 +305,16 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
 
     // MARK: - Unified Playback Controls
 
-    func play(_ tracks: [Track], startingAt index: Int = 0, source: PlaySource = .none) {
+    func play(
+        _ tracks: [Track],
+        startingAt index: Int = 0,
+        source: PlaySource = .none,
+        onWatch: Bool = false
+    ) {
         guard tracks.indices.contains(index) else { return }
+        if onWatch || (route == .remoteIPhone && !remotePlayer.isReachable) {
+            switchRoute(to: .local)
+        }
         switch route {
         case .local:
             localPlayer.play(tracks, startingAt: index, position: 0, autoplay: true, source: source)
@@ -310,8 +324,9 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     }
 
     func togglePlayback() {
+        let wasPlaying = wantsPlayback
         activeEngine.togglePlayback()
-        scheduleCheckpointSave(immediate: false)
+        scheduleCheckpointSave(immediate: wasPlaying)
     }
 
     func resume() {
@@ -340,10 +355,24 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         activeEngine.jump(to: index)
     }
 
+    /// Queues `track` to play right after the current song. Only the watch's
+    /// own player can insert without interrupting playback; the iPhone's queue
+    /// is owned by the phone, so there the song starts playing instead.
+    func playNext(_ track: Track) {
+        PlatformMusicAPI.shared.restore(track)
+        switch route {
+        case .local:
+            localPlayer.insertNext(track)
+        case .remoteIPhone:
+            play([track], startingAt: 0)
+        }
+    }
+
     func seek(to seconds: TimeInterval) {
         activeEngine.seek(to: seconds)
         lyricsController.update(playbackTime: seconds)
         writeNowPlayingSnapshot()
+        scheduleCheckpointSave(immediate: true)
     }
 
     func cycleRepeatMode() {
@@ -384,6 +413,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
 
     func setFavorite(_ desired: Bool) {
         guard let track = currentTrack else { return }
+        guard !track.isGoCoLocal else { return }
         if route == .remoteIPhone {
             isFavorite = desired
             remotePlayer.setFavorite(desired)
@@ -433,7 +463,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
     }
 
-    func playOfflineLibrary(startingAt index: Int = 0) {
+    func playOfflineLibrary(startingAt index: Int = 0, shuffled: Bool = false) {
         let tracks = WatchOfflineManager.shared.items.map(\.track)
         guard !tracks.isEmpty else {
             errorMessage = "手表上暂无离线歌曲"
@@ -443,32 +473,33 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         if route != .local {
             switchRoute(to: .local)
         }
-        localPlayer.play(tracks, startingAt: safeIndex, position: 0, autoplay: true, source: .none)
+        localPlayer.setShuffle(shuffled)
+        localPlayer.play(tracks, startingAt: safeIndex, offlineOnly: true)
     }
 
     /// Plays the playable members of a playlist sent from the iPhone, in the
     /// order it was arranged. Members whose audio has not arrived are skipped
     /// in the queue but keep their place in the detail view.
-    func playOfflinePlaylist(playlistID: Int, startingAt index: Int = 0) {
-        Task { [weak self] in
-            guard let readiness = await WatchOfflineManager.shared.playlistReadiness(playlistID: playlistID) else {
-                self?.errorMessage = "手表上暂无这个歌单"
-                return
-            }
-            let items = await WatchOfflineManager.shared.items
-            let stored = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.track) })
-            let tracks = readiness.filter(\.isReady).compactMap { stored[$0.member.trackID] }
-            guard let self, !tracks.isEmpty else {
-                self?.errorMessage = "歌单里的歌曲还没有传到手表"
-                return
-            }
-            let safeIndex = tracks.indices.contains(index) ? index : 0
-            if self.route != .local {
-                self.switchRoute(to: .local)
-            }
-            self.localPlayer.play(tracks, startingAt: safeIndex, position: 0, autoplay: true,
-                                  source: .playlist(playlistID))
+    func playOfflinePlaylist(
+        playlistID: Int,
+        version: Int,
+        startingAt position: Int? = nil,
+        shuffled: Bool = false
+    ) async -> Bool {
+        let manager = WatchOfflineManager.shared
+        guard let selection = await manager.playablePlaylist(playlistID: playlistID, version: version),
+              !selection.isEmpty, !Task.isCancelled else { return false }
+        let index: Int
+        if let position {
+            guard let match = selection.firstIndex(where: { $0.position == position }) else { return false }
+            index = match
+        } else {
+            index = shuffled ? Int.random(in: selection.indices) : 0
         }
+        switchRoute(to: .local)
+        localPlayer.setShuffle(shuffled)
+        localPlayer.play(selection.map(\.track), startingAt: index, source: .playlist(playlistID), offlineOnly: true)
+        return true
     }
 
     // MARK: - Route Switching & Seamless Handoff
@@ -529,7 +560,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
 
         // Fallback: try cloud checkpoint if iPhone is currently unreachable.
-        if CloudSyncEngine.shared.isEnabled,
+        if CloudSyncEngine.shared.isEnabled && WatchOfflineManager.shared.config.iCloudAutoSyncEnabled,
            let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() {
             applyRestoredCheckpoint(checkpoint, autoplay: true)
             return
@@ -547,7 +578,11 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
         guard WatchCompanionClient.shared.isReachable else {
             await saveCloudCheckpoint()
-            errorMessage = "iPhone 暂不可达，已将进度同步至 iCloud"
+            if CloudSyncEngine.shared.isEnabled && WatchOfflineManager.shared.config.iCloudAutoSyncEnabled {
+                errorMessage = "iPhone 暂不可达，已将进度同步至 iCloud"
+            } else {
+                errorMessage = "iPhone 暂不可达，无法接力播放"
+            }
             return
         }
 
@@ -599,7 +634,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         guard let root = appGroupDirectoryOverride
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return nil }
-        return root.appendingPathComponent(ComusicIdentity.namespace, isDirectory: true)
+        return root.appendingPathComponent(GoCoIdentity.namespace, isDirectory: true)
             .appendingPathComponent("WatchOffline", isDirectory: true)
             .appendingPathComponent(Self.localCheckpointFilename)
     }
@@ -609,15 +644,22 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         do {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(checkpoint).write(to: url, options: .atomic)
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             var fileURL = url
             try fileURL.setResourceValues(values)
-            try JSONEncoder().encode(checkpoint).write(to: url, options: .atomic)
         } catch {
             // A checkpoint that cannot be written today is retried on the
             // next tick; nothing else depends on this file.
         }
+    }
+
+    private func hasUnreadableLocalCheckpoint() -> Bool {
+        guard let url = localCheckpointURL, FileManager.default.fileExists(atPath: url.path) else {
+            return false
+        }
+        return readLocalCheckpoint() == nil
     }
 
     private func readLocalCheckpoint() -> WatchPlaybackCheckpoint? {
@@ -625,14 +667,13 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         return try? JSONDecoder().decode(WatchPlaybackCheckpoint.self, from: data)
     }
 
-    func saveCloudCheckpoint() async {
-        guard let track = currentTrack else { return }
+    private func buildCurrentCheckpoint() -> WatchPlaybackCheckpoint? {
+        guard let track = currentTrack else { return nil }
         let sourceQueue = queue.isEmpty ? [track] : queue
         let sourceIndex = currentIndex ?? (sourceQueue.firstIndex(where: { $0.id == track.id }) ?? 0)
         let capped = WatchRemotePlaybackState.cappedWindow(queue: sourceQueue, currentIndex: sourceIndex, maxCount: 40)
-        guard capped.tracks.indices.contains(capped.relativeIndex) else { return }
-
-        let checkpoint = WatchPlaybackCheckpoint(
+        guard capped.tracks.indices.contains(capped.relativeIndex) else { return nil }
+        return WatchPlaybackCheckpoint(
             currentTrack: track,
             queue: capped.tracks,
             currentIndex: capped.relativeIndex,
@@ -642,9 +683,24 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             sourceDeviceName: WKInterfaceDevice.current().name,
             updatedAt: Date()
         )
+    }
+
+    func saveLocalCheckpointNow() {
+        guard let checkpoint = buildCurrentCheckpoint() else { return }
         lastCheckpointSavedAt = Date()
         writeLocalCheckpoint(checkpoint)
-        if CloudSyncEngine.shared.isEnabled {
+        let resumeIDs = Self.trackIDs(of: checkpoint)
+        Task {
+            await WatchOfflineManager.shared.pinResumeTracks(resumeIDs)
+            reportCheckpointTrackIDs(resumeIDs)
+        }
+    }
+
+    func saveCloudCheckpoint() async {
+        guard let checkpoint = buildCurrentCheckpoint() else { return }
+        lastCheckpointSavedAt = Date()
+        writeLocalCheckpoint(checkpoint)
+        if CloudSyncEngine.shared.isEnabled && WatchOfflineManager.shared.config.iCloudAutoSyncEnabled {
             try? await CloudSyncEngine.shared.pushPlaybackCheckpoint(checkpoint)
         }
         // The tracks this queue names may change (manual skip, autoplay of
@@ -659,24 +715,33 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     @discardableResult
     func restoreCloudCheckpointIfNeeded() async -> WatchPlaybackCheckpoint? {
         guard localPlayer.currentTrack == nil else { return nil }
-        if CloudSyncEngine.shared.isEnabled,
-           let checkpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint() {
-            restorableCheckpoint = checkpoint
-            return checkpoint
+        let cloudCheckpoint: WatchPlaybackCheckpoint?
+        if CloudSyncEngine.shared.isEnabled && WatchOfflineManager.shared.config.iCloudAutoSyncEnabled {
+            cloudCheckpoint = try? await CloudSyncEngine.shared.pullPlaybackCheckpoint()
+        } else {
+            cloudCheckpoint = nil
         }
-        // No cloud (GoCo): the local copy is the resume point. Only a
-        // checkpoint this queue can still reach counts; a track removed
-        // since it was written leaves no "继续播放" card.
-        guard let local = readLocalCheckpoint(), local.currentTrack.id != 0 else { return nil }
-        // The manager loads its items in its own startup task; restore must
-        // not read an empty list as "the file is gone" and drop the card.
+        let local = readLocalCheckpoint().flatMap { $0.currentTrack.id != 0 ? $0 : nil }
         if WatchOfflineManager.shared.items.isEmpty {
             await WatchOfflineManager.shared.refreshState()
         }
         let playable = Set(WatchOfflineManager.shared.items.map(\.id))
-        guard playable.contains(local.currentTrack.id) else { return nil }
-        restorableCheckpoint = local
-        return local
+        let validLocal = local.flatMap { playable.contains($0.currentTrack.id) ? $0 : nil }
+
+        switch (cloudCheckpoint, validLocal) {
+        case (.some(let cloud), .some(let localValid)):
+            let chosen = localValid.updatedAt >= cloud.updatedAt ? localValid : cloud
+            restorableCheckpoint = chosen
+            return chosen
+        case (.some(let cloud), .none):
+            restorableCheckpoint = cloud
+            return cloud
+        case (.none, .some(let localValid)):
+            restorableCheckpoint = localValid
+            return localValid
+        case (.none, .none):
+            return nil
+        }
     }
 
     /// Tracks the "继续播放" checkpoint still names: the sweep keeps their
@@ -749,7 +814,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         ]
 
         for playlist in pinned.prefix(3) {
-            if let url = URL(string: "\(ComusicIdentity.watchURLScheme)://playlist/\(playlist.id)") {
+            if let url = URL(string: "\(GoCoIdentity.watchURLScheme)://playlist/\(playlist.id)") {
                 items.append(
                     WatchQuickPlayItem(
                         id: "playlist:\(playlist.id)",
@@ -767,7 +832,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             offlineTrackCount: offlineCount,
             updatedAt: Date()
         )
-        ComusicAppGroup.writeQuickPlay(snapshot, to: appGroupDirectoryOverride)
+        GoCoAppGroup.writeQuickPlay(snapshot, to: appGroupDirectoryOverride)
         scheduleWidgetReload()
     }
 
@@ -779,7 +844,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             title: track.name,
             artist: track.artistNames,
             album: track.album.name,
-            artworkFilename: artworkThumbnailData != nil ? ComusicAppGroup.artworkThumbFilename : nil,
+            artworkFilename: artworkThumbnailData != nil ? GoCoAppGroup.artworkThumbFilename : nil,
             artworkRGB: artworkRGB,
             isPlaying: wantsPlayback,
             isFavorite: isFavorite,
@@ -789,13 +854,13 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             route: route,
             updatedAt: Date()
         )
-        ComusicAppGroup.writeNowPlaying(snapshot, to: appGroupDirectoryOverride)
+        GoCoAppGroup.writeNowPlaying(snapshot, to: appGroupDirectoryOverride)
     }
 
     private func clearWidgetNowPlaying() {
-        ComusicAppGroup.writeArtworkThumbnail(nil, to: appGroupDirectoryOverride)
-        if let root = appGroupDirectoryOverride ?? ComusicAppGroup.containerURL {
-            try? FileManager.default.removeItem(at: root.appendingPathComponent(ComusicAppGroup.nowPlayingFilename))
+        GoCoAppGroup.writeArtworkThumbnail(nil, to: appGroupDirectoryOverride)
+        if let root = appGroupDirectoryOverride ?? GoCoAppGroup.containerURL {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent(GoCoAppGroup.nowPlayingFilename))
         }
         lastWidgetSignature = nil
         scheduleWidgetReload()
@@ -986,6 +1051,8 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         if trackChanged || currentTrack?.id != lastLoadedTrackID {
             lastLoadedTrackID = currentTrack?.id
             handleTrackTransition(to: currentTrack)
+        } else if wantsPlayback, currentTrack != nil {
+            scheduleCheckpointSave(immediate: false)
         }
 
         syncWidgetStateIfNeeded(force: forceWidgetCheck)
@@ -1053,7 +1120,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
                 self.localPlayer.setArtworkImage(processed.image)
             }
             if let jpeg = processed.jpegData {
-                ComusicAppGroup.writeArtworkThumbnail(jpeg, to: self.appGroupDirectoryOverride)
+                GoCoAppGroup.writeArtworkThumbnail(jpeg, to: self.appGroupDirectoryOverride)
             }
             self.syncWidgetStateIfNeeded()
         }
@@ -1117,7 +1184,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
                 self.localPlayer.setArtworkImage(processed.image)
             }
             if let jpeg = processed.jpegData {
-                ComusicAppGroup.writeArtworkThumbnail(jpeg, to: self.appGroupDirectoryOverride)
+                GoCoAppGroup.writeArtworkThumbnail(jpeg, to: self.appGroupDirectoryOverride)
             }
             self.syncWidgetStateIfNeeded()
         }

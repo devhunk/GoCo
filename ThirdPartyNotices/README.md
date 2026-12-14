@@ -14,7 +14,7 @@
 
 | 仓库 | 版本 | 许可证 | 在 Comusic 中的位置 | 说明文件 |
 | --- | --- | --- | --- | --- |
-| [dimitris-c/AudioStreaming](https://github.com/dimitris-c/AudioStreaming) | 1.2.8 `4d9bb98` | MIT | `Sources/Comusic/Core/Player/Streaming`（iOS 播放） | [AudioStreaming.md](AudioStreaming.md) |
+| [dimitris-c/AudioStreaming](https://github.com/dimitris-c/AudioStreaming) | 1.2.8 `4d9bb98` | MIT | `Sources/GoCo/Core/Player/Streaming`（iOS 播放） | [AudioStreaming.md](AudioStreaming.md) |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | `a41ea0e`、`09713ed` | GPL-3.0-only | `Core/Player/Lyrics`、`LyricsCursor`、`DesktopLyricScrollTransition`、歌词排版与网易云歌词请求 | [MeloX.md](MeloX.md) |
 | [XIaodou0416/Beans-Music](https://github.com/XIaodou0416/Beans-Music) | `f988131` | MIT | QQ 音乐 / 酷狗 API 与登录（`Core/API/Providers`） | [Beans-Music.md](Beans-Music.md) |
 | [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) | `77e7acb` | Apache-2.0 | `AlternativeLyricsAPI.swift`（QQ / 酷狗 / LRCLIB 歌词、KRC 解码） | [Lyricify-Lyrics-Helper.md](Lyricify-Lyrics-Helper.md) |
@@ -33,7 +33,6 @@
 
 | 仓库 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
-| [sparkle-project/Sparkle](https://github.com/sparkle-project/Sparkle) | 2.9.x | MIT 类（见上游 LICENSE） | macOS 自动更新（Swift Package 依赖） |
 | 字节跳动浏览器安全 SDK（`bdms.js`） | — | 各自条款 | 汽水音乐登录页运行时加载，未复制进仓库 |
 | [facebook/react](https://github.com/facebook/react) React / ReactDOM | 17.0.2 UMD 生产版 | MIT（[React-LICENSE](React-LICENSE)） | 原样内置于 `Core/API/QishuiVerificationAssets`，供汽水二次验证组件使用 |
 
