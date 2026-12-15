@@ -60,8 +60,6 @@ struct GoCoAccountsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(GoCoShelfStyle.background)
         .navigationTitle("账号管理")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -184,8 +182,6 @@ private struct GoCoProviderAccountsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(GoCoShelfStyle.background)
         .navigationTitle(provider.name)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: accounts.map(\.id)) {

@@ -89,8 +89,6 @@ struct GoCoStorageView: View {
                 .disabled(isCleaning)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(GoCoShelfStyle.background)
         .navigationTitle("存储空间")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.reload() }

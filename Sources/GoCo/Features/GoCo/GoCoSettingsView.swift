@@ -34,8 +34,6 @@ struct GoCoSettingsView: View {
 
             CustomSourcesSection(presentation: customSourcesPresentation)
         }
-        .scrollContentBackground(.hidden)
-        .background(GoCoShelfStyle.background)
         .environmentObject(fileImporter)
         .environment(\.editMode, $editMode)
         .modifier(CustomSourcesPresenter(presentation: customSourcesPresentation))

@@ -6,6 +6,7 @@ struct GoCoAboutView: View {
     @ObservedObject private var settings = SettingsManager.shared
     @ObservedObject private var updater = IOSUpdater.shared
     @State private var showsDisclaimer = false
+    @Environment(\.colorScheme) private var colorScheme
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -20,8 +21,7 @@ struct GoCoAboutView: View {
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
-        .background(GoCoShelfStyle.background.ignoresSafeArea())
-        .foregroundStyle(GoCoShelfStyle.ink)
+        .background(Theme.LikedMusic.background(colorScheme).ignoresSafeArea())
         .navigationTitle("关于 GoCo")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $updater.showSheet) {
@@ -36,7 +36,7 @@ struct GoCoAboutView: View {
         VStack(alignment: .leading, spacing: 14) {
             AppIconImage(cornerRadius: 18)
                 .frame(width: 68, height: 68)
-                .tint(GoCoShelfStyle.background)
+                .tint(.white)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 5) {
@@ -47,10 +47,10 @@ struct GoCoAboutView: View {
                     .font(.footnote.monospacedDigit())
             }
         }
-        .foregroundStyle(GoCoShelfStyle.background)
+        .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(22)
-        .background(GoCoShelfStyle.accent, in: RoundedRectangle(cornerRadius: 22))
+        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 22))
         .textSelection(.enabled)
     }
 
@@ -66,11 +66,11 @@ struct GoCoAboutView: View {
             Divider().padding(.horizontal, 16)
 
             Toggle("启动时自动检查更新", isOn: $settings.autoCheckUpdates)
-                .tint(GoCoShelfStyle.accent)
+                .tint(Theme.accent)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
         }
-        .background(GoCoShelfStyle.surface, in: RoundedRectangle(cornerRadius: 16))
+        .background(Theme.LikedMusic.surface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var informationCard: some View {
@@ -108,11 +108,11 @@ struct GoCoAboutView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .background(GoCoShelfStyle.surface, in: RoundedRectangle(cornerRadius: 16))
+            .background(Theme.LikedMusic.surface(colorScheme), in: RoundedRectangle(cornerRadius: 16))
 
             Text("\(info.name) 以 GNU AGPL v3.0 开源。音乐内容由各音乐平台提供，版权归原权利人所有。")
                 .font(.footnote)
-                .foregroundStyle(GoCoShelfStyle.muted)
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
         }
     }
@@ -132,13 +132,13 @@ struct GoCoAboutView: View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .frame(width: 22)
-                .foregroundStyle(GoCoShelfStyle.accent)
+                .foregroundStyle(Theme.accent)
                 .accessibilityHidden(true)
             Text(title)
             Spacer(minLength: 8)
             Image(systemName: trailing)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(GoCoShelfStyle.muted)
+                .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
         .frame(minHeight: 44)

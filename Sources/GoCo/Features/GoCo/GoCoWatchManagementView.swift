@@ -53,7 +53,7 @@ struct GoCoWatchManagementView: View {
                             bridge.clearLegacyDecodeGuardAndResync()
                         }
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(GoCoShelfStyle.accent)
+                        .foregroundStyle(Theme.accent)
                     }
                     .padding(.vertical, 4)
                 }
@@ -64,8 +64,6 @@ struct GoCoWatchManagementView: View {
             failuresSection
             storedTracksSection
         }
-        .scrollContentBackground(.hidden)
-        .background(GoCoShelfStyle.background)
         .task {
             bridge.activate()
             await loadFallbackIndex()
@@ -95,7 +93,7 @@ struct GoCoWatchManagementView: View {
             } else {
                 Text("等待 Apple Watch 同步容量与曲库状态。")
                     .font(.caption)
-                    .foregroundStyle(GoCoShelfStyle.muted)
+                    .foregroundStyle(.secondary)
             }
 
             if bridge.isPaired && bridge.isWatchAppInstalled {
@@ -122,25 +120,25 @@ struct GoCoWatchManagementView: View {
                                     .lineLimit(1)
                                 Text(item.artist)
                                     .font(.caption)
-                                    .foregroundStyle(GoCoShelfStyle.muted)
+                                    .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                             Spacer()
                             Text(item.isFinished ? "等待入库确认" : "\(Int(item.progress * 100))%")
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(GoCoShelfStyle.accent)
+                                .foregroundStyle(Theme.accent)
                             Button {
                                 bridge.cancelTransfer(id: item.id)
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(GoCoShelfStyle.muted)
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("取消传输\(item.trackTitle)")
                         }
                         if !item.isFinished {
                             ProgressView(value: item.progress)
-                                .tint(GoCoShelfStyle.accent)
+                                .tint(Theme.accent)
                         }
                     }
                     .padding(.vertical, 2)
@@ -155,18 +153,18 @@ struct GoCoWatchManagementView: View {
                                 .lineLimit(1)
                             Text(task.playlistName ?? task.track.artistNames)
                                 .font(.caption)
-                                .foregroundStyle(GoCoShelfStyle.muted)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Spacer()
                         Text("排队中")
                             .font(.caption)
-                            .foregroundStyle(GoCoShelfStyle.muted)
+                            .foregroundStyle(.secondary)
                         Button {
                             bridge.cancelQueuedTransfers(trackIDs: [task.trackID])
                         } label: {
                             Image(systemName: "xmark.circle")
-                                .foregroundStyle(GoCoShelfStyle.muted)
+                                .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -196,7 +194,7 @@ struct GoCoWatchManagementView: View {
                             bridge.retryFailedTransfers(trackIDs: [failure.trackID])
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(GoCoShelfStyle.accent)
+                        .foregroundStyle(Theme.accent)
                         .buttonStyle(.bordered)
                     }
                     .padding(.vertical, 2)
@@ -206,7 +204,7 @@ struct GoCoWatchManagementView: View {
                     bridge.retryFailedTransfers()
                 } label: {
                     Label("全部重试（\(failures.count) 首）", systemImage: "arrow.clockwise")
-                        .foregroundStyle(GoCoShelfStyle.accent)
+                        .foregroundStyle(Theme.accent)
                 }
             } header: {
                 Text("失败与重试")
@@ -219,7 +217,7 @@ struct GoCoWatchManagementView: View {
             if storedRows.isEmpty {
                 Text("手表上还没有确认入库的歌曲。")
                     .font(.caption)
-                    .foregroundStyle(GoCoShelfStyle.muted)
+                    .foregroundStyle(.secondary)
             } else {
                 ForEach(storedRows) { row in
                     HStack {
@@ -229,14 +227,14 @@ struct GoCoWatchManagementView: View {
                                 .lineLimit(1)
                             Text(row.artist.isEmpty ? row.sourceName : "\(row.artist) · \(row.sourceName)")
                                 .font(.caption)
-                                .foregroundStyle(GoCoShelfStyle.muted)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Spacer()
                         if row.byteCount > 0 {
                             Text(formatBytes(row.byteCount))
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(GoCoShelfStyle.muted)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -249,10 +247,10 @@ struct GoCoWatchManagementView: View {
             Text(title)
             Spacer()
             Circle()
-                .fill(active ? GoCoShelfStyle.accent : GoCoShelfStyle.muted.opacity(0.4))
+                .fill(active ? Theme.accent : .secondary.opacity(0.4))
                 .frame(width: 8, height: 8)
             Text(value)
-                .foregroundStyle(GoCoShelfStyle.muted)
+                .foregroundStyle(.secondary)
         }
     }
 

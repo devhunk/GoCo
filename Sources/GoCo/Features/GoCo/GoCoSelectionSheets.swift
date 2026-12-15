@@ -33,8 +33,6 @@ struct GoCoSelectionSheet: View {
                     .onMove { selected.move(fromOffsets: $0, toOffset: $1) }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(GoCoShelfStyle.background)
             .safeAreaInset(edge: .bottom, spacing: 0) { actions }
             .navigationTitle("待传 · \(selected.count) 首")
             .navigationBarTitleDisplayMode(.inline)
@@ -86,12 +84,12 @@ struct GoCoSelectionSheet: View {
             if !selected.isEmpty {
                 Text("\(encoding.displayName) · \(storageEstimate)")
                     .font(.caption)
-                    .foregroundStyle(GoCoShelfStyle.muted)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if !canSend {
                     Text("配对并安装手表端 GoCo 后可传送歌曲。")
                         .font(.caption)
-                        .foregroundStyle(GoCoShelfStyle.muted)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -115,7 +113,7 @@ struct GoCoSelectionSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(GoCoShelfStyle.background)
+        .background(.bar)
     }
 
     @ViewBuilder
@@ -127,10 +125,10 @@ struct GoCoSelectionSheet: View {
             Text("保存为歌单")
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(GoCoShelfStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.large))
         }
         .buttonStyle(.plain)
-        .foregroundStyle(GoCoShelfStyle.ink)
+        .foregroundStyle(.primary)
         .disabled(selected.isEmpty || isWorking)
 
         Button {
@@ -139,8 +137,8 @@ struct GoCoSelectionSheet: View {
             Label("传到手表", systemImage: "applewatch")
                 .font(.subheadline.weight(.bold))
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(GoCoShelfStyle.background)
-                .background(GoCoShelfStyle.accent, in: RoundedRectangle(cornerRadius: 10))
+                .foregroundStyle(.white)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.large))
         }
         .buttonStyle(.plain)
         .disabled(!canSend || selected.isEmpty || isWorking)
@@ -254,7 +252,7 @@ struct GoCoPickerPlaylistSheet: View {
                     }
                 }
                 if let statusNotice {
-                    Text(statusNotice).font(.footnote).foregroundStyle(GoCoShelfStyle.accent)
+                    Text(statusNotice).font(.footnote).foregroundStyle(Theme.accent)
                 }
                 if tracks.isEmpty && error == nil && !loading {
                     Text("歌单里还没有歌曲").foregroundStyle(.secondary)
@@ -271,8 +269,6 @@ struct GoCoPickerPlaylistSheet: View {
                     if !tracks.isEmpty { Text("\(tracks.count) 首") }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(GoCoShelfStyle.background)
             .navigationTitle(displayTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -361,10 +357,10 @@ struct GoCoPickerPlaylistSheet: View {
             } label: {
                 HStack(spacing: 5) {
                     GoCoSelectedTrackRow(item: item)
-                        .foregroundStyle(GoCoShelfStyle.ink)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: picked ? "checkmark.circle.fill" : "plus.circle")
-                        .foregroundStyle(picked ? GoCoShelfStyle.accent : GoCoShelfStyle.muted)
+                        .foregroundStyle(picked ? Theme.accent : .secondary)
                         .frame(width: 32, height: 44)
                         .accessibilityHidden(true)
                 }
