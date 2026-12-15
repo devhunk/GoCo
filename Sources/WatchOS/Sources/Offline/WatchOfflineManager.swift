@@ -315,6 +315,10 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             copySource: false,
             storageLimit: config.storageLimit
         )
+        GoCoRunLog.info(
+            .watch,
+            "stored trackID=\(manifest.track.id) bytes=\(manifest.byteCount)"
+        )
         await refreshState()
         reportPlaylistStatuses()
     }

@@ -753,6 +753,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             watchFailures[trackID] = nil
         }
         transferTasks.requeueFailures(only: ids)
+        GoCoRunLog.info(.transfer, "retry count=\(ids.count)")
         persistTransferTasks()
         drainTransferQueue()
     }
@@ -816,9 +817,16 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // An already-confirmed version does not need another send.
             if let hash = stamped.assetHash, isStoredOnWatch(trackID: task.trackID, assetHash: hash) {
                 transferTasks.remove(trackIDs: [task.trackID])
+                GoCoRunLog.info(.transfer, "skip trackID=\(task.trackID) reason=confirmed-version")
             } else if !canonical.isGoCoLocal,
                       (persistedStoredState[task.trackID] != nil || watchStoredTrackIDs.contains(task.trackID)) {
                 transferTasks.remove(trackIDs: [task.trackID])
+                GoCoRunLog.info(.transfer, "skip trackID=\(task.trackID) reason=stored")
+            } else {
+                GoCoRunLog.info(
+                    .transfer,
+                    "queued trackID=\(task.trackID) priority=\(task.priority) playlist=\(request.playlistID.map(String.init) ?? "none")"
+                )
             }
             if let hash = stamped.assetHash {
                 notePlaylistIntent(trackID: task.trackID, playlistID: request.playlistID,
@@ -1215,6 +1223,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     isFinished: true,
                     errorMessage: error.localizedDescription
                 ))
+                GoCoRunLog.error(
+                    .transfer,
+                    "prepare-failed trackID=\(watchTrack.id) reason=\(GoCoRunLog.describe(error))"
+                )
             }
         }
     }
@@ -1480,6 +1492,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     ) {
         let transferID = transfer.file.fileURL.lastPathComponent
         activeFileTransfers[transferID] = transfer
+        GoCoRunLog.info(.transfer, "started trackID=\(track.id)")
         let status = WatchOfflineTransferStatus(
             id: transferID,
             trackID: track.id,
@@ -1500,7 +1513,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             let fraction = progress.fractionCompleted
             Task { @MainActor [weak self] in
                 guard let self, let index = self.transfers.firstIndex(where: { $0.id == transferID }) else { return }
+                let previous = self.transfers[index].progress
                 self.transfers[index].progress = fraction
+                for milestone in [0.25, 0.5, 0.75] where previous < milestone && fraction >= milestone {
+                    GoCoRunLog.info(
+                        .transfer,
+                        "progress trackID=\(track.id) percent=\(Int(milestone * 100))"
+                    )
+                }
             }
         }
         progressObservations[transferID] = obs
@@ -1962,6 +1982,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             if receipt.assetHash == nil, inFlightTasks[trackID] != nil || sentTrackVersions[trackID] != nil {
                 return
             }
+            GoCoRunLog.info(
+                .receipt,
+                "stored trackID=\(trackID) hasHash=\(receipt.assetHash?.isEmpty == false)"
+            )
             watchFailures[trackID] = nil
             for index in transfers.indices where transfers[index].trackID == trackID {
                 if let hash = receipt.assetHash, let own = transfers[index].assetHash, hash != own {
@@ -1987,6 +2011,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             }
             persistTransferTasks()
         case .failed:
+            GoCoRunLog.error(
+                .receipt,
+                "failed trackID=\(trackID) kind=\(receipt.failureKind?.rawValue ?? "unknown") reason=\(receipt.failureReason ?? "unknown")"
+            )
             watchFailures[trackID] = receipt.failureReason ?? String(localized: "手表未能保存")
             if var failed = inFlightTasks.removeValue(forKey: trackID) ?? transferTasks.tasks.first(where: { $0.trackID == trackID }) {
                 failed.assetHash = receipt.assetHash ?? failed.assetHash
@@ -2022,6 +2050,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         lastInventoryDate = summary.updatedAt
         let stored = summary.storedHashes
         watchStoredTrackIDs = summary.storedTrackIDs
+        GoCoRunLog.info(
+            .inventory,
+            "applied count=\(stored.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
+        )
         persistWatchState()
         for (trackID, hash) in stored {
             // A receipt that arrived after this snapshot was taken named a
@@ -2349,6 +2381,17 @@ extension WatchCompanionBridge: WCSessionDelegate {
         let message = error?.localizedDescription
         let manifest = WatchOfflineTransferManifest.fromTransferMetadata(fileTransfer.file.metadata)
         Task { @MainActor in
+            if let error {
+                GoCoRunLog.error(
+                    .transfer,
+                    "system-failed trackID=\(manifest?.track.id ?? -1) reason=\(GoCoRunLog.describe(error))"
+                )
+            } else if let manifest {
+                GoCoRunLog.info(
+                    .transfer,
+                    "handover-complete trackID=\(manifest.track.id) awaitingReceipt=true"
+                )
+            }
             self.progressObservations[id]?.invalidate()
             self.progressObservations[id] = nil
             self.activeFileTransfers[id] = nil

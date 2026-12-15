@@ -146,11 +146,14 @@ import Foundation
      public static func score(_ candidate: LyricsCandidate, for track: Track) -> Double? {
         guard candidate.source != .automatic,
               let quality = qualityScore(candidate.response, duration: track.duration, track: track) else { return nil }
-        if candidate.matchedByID { return 100 + quality }
+        // Curated TTML is reviewed and often has vocal roles and background
+        // vocals unavailable from the platform feeds.
+        let curated: Double = candidate.response.ttml == nil ? 0 : 4
+        if candidate.matchedByID { return 100 + quality + curated }
         guard let metadata = metadataScore(title: candidate.title, artists: candidate.artists, album: candidate.album,
                                            duration: candidate.duration, track: track,
                                            instrumental: isInstrumental(candidate)) else { return nil }
-        return metadata + quality
+        return metadata + quality + curated
     }
 
     /// Each platform reports instrumentals its own way; providers translate

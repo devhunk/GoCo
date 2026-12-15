@@ -5,6 +5,7 @@ import WatchKit
 @MainActor
 final class GoCoWatchAppDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() {
+        GoCoRunLog.recordLaunch()
         WatchAccountStore.shared.activate()
         WatchCompanionClient.shared.activate()
         WatchPlaybackCoordinator.shared.activate()

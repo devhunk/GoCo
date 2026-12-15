@@ -205,6 +205,9 @@ public struct GoCoRootView: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .gocoPlaylistsDidChange)) { _ in
+            Task { await model.refresh() }
+        }
         .sheet(item: $sheet, onDismiss: {
             feedback = pendingFeedback
             pendingFeedback = nil

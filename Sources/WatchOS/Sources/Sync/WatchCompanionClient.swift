@@ -382,6 +382,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// show "已在手表" without asking again, and drop entries deleted here.
     public func sendOfflineInventory(_ summary: WatchOfflineInventorySummary) {
         guard let data = try? WatchWireEnvelope.offlineInventory(summary).encoded() else { return }
+        GoCoRunLog.info(
+            .inventory,
+            "sent count=\(summary.storedHashes.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
+        )
         sendReliably(data, contextKey: Self.envelopeUserInfoKey)
     }
 
@@ -401,6 +405,12 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// Send one receipt after a file is stored (or failed) on the watch.
     public func sendOfflineReceipt(_ receipt: WatchOfflineReceipt) {
         guard let data = try? WatchWireEnvelope.offlineReceipt(receipt).encoded() else { return }
+        let level: GoCoLogLevel = receipt.status == .stored ? .info : .error
+        GoCoRunLog.shared.write(
+            level,
+            category: .receipt,
+            message: "sent trackID=\(receipt.trackID) status=\(receipt.status.rawValue)"
+        )
         sendReliably(data)
     }
 
@@ -654,11 +664,19 @@ extension WatchCompanionClient: WCSessionDelegate {
         Task { @MainActor in
             defer { try? FileManager.default.removeItem(at: stagedURL) }
             do {
+                GoCoRunLog.info(
+                    .watch,
+                    "received trackID=\(manifest.track.id) bytes=\(manifest.byteCount)"
+                )
                 try await WatchOfflineManager.shared.importTransferredFile(at: stagedURL, manifest: manifest)
                 // The receipt names the version actually stored.
                 sendOfflineReceipt(WatchOfflineReceipt(
                     manifest: manifest, status: .stored, byteCount: manifest.byteCount))
             } catch {
+                GoCoRunLog.error(
+                    .watch,
+                    "import-failed trackID=\(manifest.track.id) reason=\(GoCoRunLog.describe(error))"
+                )
                 // E.g. a delete was requested while this track played: the
                 // user's deletion stands, but it is not an error to show.
                 if case OfflineAudioError.retained = error {

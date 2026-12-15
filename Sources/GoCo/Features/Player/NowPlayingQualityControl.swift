@@ -130,7 +130,10 @@ struct NowPlayingQualityControl: View {
     private var qualityOptions: some View {
         ForEach(options) { option in
             Toggle(option.title, isOn: Binding(
-                get: { !settings.alwaysHighestAudioQuality && settings.audioQuality == option.quality },
+                get: {
+                    !settings.prefersHighestQuality
+                        && settings.preferredPlaybackQuality == option.quality
+                },
                 set: { selected in
                     guard selected else { return }
                     Task { await player.switchAudioQuality(to: option.quality, alwaysHighest: false) }
@@ -144,9 +147,14 @@ struct NowPlayingQualityControl: View {
             Text("当前音源暂无可切换音质")
         }
         Toggle("总是最高", isOn: Binding(
-            get: { settings.alwaysHighestAudioQuality },
+            get: { settings.prefersHighestQuality },
             set: { selected in
-                Task { await player.switchAudioQuality(to: selected ? nil : settings.audioQuality, alwaysHighest: selected) }
+                Task {
+                    await player.switchAudioQuality(
+                        to: selected ? nil : .hires,
+                        alwaysHighest: selected
+                    )
+                }
             }
         ))
     }

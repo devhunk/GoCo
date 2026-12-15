@@ -18,6 +18,9 @@ import Foundation
      public let nolyric: Bool?
      public let uncollected: Bool?
      public var pureMusic: Bool? = nil
+    /// Curated TTML, preserved so the shared timeline parser can retain
+    /// word timing, vocal roles and background vocals.
+     public var ttml: LyricBody? = nil
 }
 
  public struct LyricContributor: Codable {

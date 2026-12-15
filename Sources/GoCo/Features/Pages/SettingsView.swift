@@ -20,6 +20,7 @@ struct SettingsView: View {
     /// show them in the main content column and push shared destinations.
     private enum SettingsPage: Hashable {
         case licenses
+        case runLog
         #if os(iOS)
         case watchSync
         #endif
@@ -141,6 +142,13 @@ struct SettingsView: View {
                 }
                 #endif
 
+                Section("诊断") {
+                    NavigationLink(value: SettingsPage.runLog) {
+                        Label("运行日志", systemImage: "doc.text.magnifyingglass")
+                    }
+                    .pageFormNavigationRow()
+                }
+
                 if account.provider == .netease { SyncSettingsSection() }
 
                 if usesMainColumn {
@@ -167,6 +175,8 @@ struct SettingsView: View {
             switch page {
             case .licenses:
                 OpenSourceLicensesView()
+            case .runLog:
+                RunLogView()
             #if os(iOS)
             case .watchSync:
                 WatchSyncSettingsView()

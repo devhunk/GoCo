@@ -15,7 +15,8 @@
 | 仓库 | 版本 | 许可证 | 在 Comusic 中的位置 | 说明文件 |
 | --- | --- | --- | --- | --- |
 | [dimitris-c/AudioStreaming](https://github.com/dimitris-c/AudioStreaming) | 1.2.8 `4d9bb98` | MIT | `Sources/GoCo/Core/Player/Streaming`（iOS 播放） | [AudioStreaming.md](AudioStreaming.md) |
-| [youshen2/MeloX](https://github.com/youshen2/MeloX) | `a41ea0e`、`09713ed` | GPL-3.0-only | `Core/Player/Lyrics`、`LyricsCursor`、`DesktopLyricScrollTransition`、歌词排版与网易云歌词请求 | [MeloX.md](MeloX.md) |
+| [youshen2/MeloX](https://github.com/youshen2/MeloX) | `a41ea0e`、`09713ed`、`8dc1142` | GPL-3.0-only | `GoCoMusicKit/Lyrics`、`LyricsCursor`、`DesktopLyricScrollTransition`、TTML 解析、歌词排版与网易云歌词请求 | [MeloX.md](MeloX.md) |
+| [amll-dev/amll-ttml-db](https://github.com/amll-dev/amll-ttml-db) | `main` | CC0-1.0 | AMLL TTML 运行时歌词源与索引 | [AMLL-TTML-DB.md](AMLL-TTML-DB.md) |
 | [XIaodou0416/Beans-Music](https://github.com/XIaodou0416/Beans-Music) | `f988131` | MIT | QQ 音乐 / 酷狗 API 与登录（`Core/API/Providers`） | [Beans-Music.md](Beans-Music.md) |
 | [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) | `77e7acb` | Apache-2.0 | `AlternativeLyricsAPI.swift`（QQ / 酷狗 / LRCLIB 歌词、KRC 解码） | [Lyricify-Lyrics-Helper.md](Lyricify-Lyrics-Helper.md) |
 | [guowenye/qishui-api](https://github.com/guowenye/qishui-api) | `e409c10` | MIT | `QishuiMusicAPI.swift` | [Qishui-API.md](Qishui-API.md) |

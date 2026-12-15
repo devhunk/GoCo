@@ -48,7 +48,7 @@ enum PlaybackSourceResolver {
         do {
             return Official(data: try await NeteaseAPI.preferredSongURL(
                 id: track.id, quality: settings.preferredPlaybackQuality,
-                alwaysHighest: settings.alwaysHighestAudioQuality))
+                alwaysHighest: settings.prefersHighestQuality))
         } catch {
             return Official(error: error)
         }

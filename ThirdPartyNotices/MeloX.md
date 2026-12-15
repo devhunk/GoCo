@@ -10,6 +10,8 @@ The playback-detail line-position cascade adapts `AppleMusicLyricsLinePositionPl
 
 The files in `Sources/GoCo/Core/Player/Lyrics/` retain the upstream parser, models, duet resolution, playback clock, focus timeline, cascade planner, character timing and highlight progress algorithms. The unused upstream accessibility-string helper is omitted in favor of Kumone’s existing accessibility representation. The timing attribute omits SwiftUI's iOS 18+ TextAttribute conformance to support iPadOS 16; its timing fields are unchanged. The text builder retains the timing functions and adapts their output to the existing Core Text host.
 
+`GoCoMusicKit/Lyrics/TTMLLyricParser.swift` adapts MeloX commit `8dc1142308582a4e26e11598bd0d26e6418365a9` to GoCo's shared lyric models: word timing, translations, transliterations, vocal agents and background vocals are preserved for both the phone and Apple Watch.
+
 `LyricsCursor` adapts MeloX's NowPlayingLyricSynchronizer to Kumone's ObservableObject service and engine samples. Raw response parsing and per-frame highlighting delegate to these upstream algorithms. No song-specific or Bluetooth offsets are applied.
 
 The NetEase lyric request profile and primary/legacy EAPI parameters follow `MeloX/Core/Networking/NeteaseAPI.swift` and `NeteaseDirectClient.swift`: mobile EAPI header, `e_r=false`, v1 word/translation/romanization versions set to zero, legacy `_nmclfl=1`, cancellation without fallback, and `pureMusic` decoding.

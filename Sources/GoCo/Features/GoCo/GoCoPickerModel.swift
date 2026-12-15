@@ -354,7 +354,15 @@ public final class GoCoPickerModel: ObservableObject {
             do {
                 let imported = try await importer.importFile(at: url)
                 await LocalTrackLibrary.shared.recordImport(imported, format: format)
+                GoCoRunLog.info(
+                    .importing,
+                    "stored trackID=\(imported.track.id) format=\(format.rawValue)"
+                )
             } catch {
+                GoCoRunLog.error(
+                    .importing,
+                    "failed reason=\(GoCoRunLog.describe(error))"
+                )
                 failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
             }
         }

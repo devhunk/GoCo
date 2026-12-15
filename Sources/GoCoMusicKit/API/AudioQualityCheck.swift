@@ -33,7 +33,7 @@ import Foundation
     }
 
      public static func flacTier(header: Data) -> AudioQuality? {
-        let bytes = Array(header.prefix(42))
+        let bytes = Array(audioBytes(header).prefix(42))
         guard bytes.count == 42, bytes.prefix(4).elementsEqual("fLaC".utf8),
               bytes[4] & 0x7f == 0, bytes[5] == 0, bytes[6] == 0, bytes[7] == 34 else { return nil }
         let info = bytes[18..<26].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
@@ -63,11 +63,27 @@ import Foundation
     /// Tier from the first bytes of a stream (at least 42 for FLAC), e.g. a
     /// Range probe that already fetched them.
      public static func tier(header: Data, mimeType: String?, bitrate: Double? = nil) -> AudioQuality? {
+        if let container = AudioContainer.sniff(header) {
+            switch container {
+            case .flac:
+                return flacTier(header: header)
+            case .mp3, .aac, .m4a, .ogg:
+                return lossyTier(bitrate: bitrate) ?? .standard
+            case .wav:
+                return .lossless
+            }
+        }
         if let tier = flacTier(header: header) { return tier }
         let type = mimeType?.lowercased()
         let mp3 = type == "audio/mpeg" && header.starts(with: "ID3".utf8)
         let adts = type == "audio/aac" && header.count >= 2 && header[0] == 0xff && header[1] & 0xf6 == 0xf0
         return mp3 || adts ? (lossyTier(bitrate: bitrate) ?? .standard) : nil
+    }
+
+    private static func audioBytes(_ header: Data) -> Data {
+        let bytes = [UInt8](header)
+        guard let tagEnd = AudioContainer.id3End(bytes), bytes.count > tagEnd else { return header }
+        return Data(bytes[tagEnd...])
     }
 
 #if canImport(AudioToolbox)

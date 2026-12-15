@@ -4,12 +4,15 @@ import Foundation
 import zlib
 
  public enum LyricsSource: String, CaseIterable, Identifiable {
-    case automatic, netease, qqMusic, kugou, qishui, bodian, lrclib
-     public static let providers: [Self] = [.netease, .qqMusic, .kugou, .qishui, .bodian, .lrclib]
+    case automatic, amll, netease, qqMusic, kugou, qishui, bodian, lrclib
+    /// Curated TTML wins equal-quality ties; the rest keep the user's
+    /// existing platform order.
+     public static let providers: [Self] = [.amll, .netease, .qqMusic, .kugou, .qishui, .bodian, .lrclib]
      public var id: String { rawValue }
      public var title: String {
         switch self {
         case .automatic: return "自动优选"
+        case .amll: return "AMLL TTML"
         case .netease: return "网易云音乐"
         case .qqMusic: return "QQ 音乐"
         case .kugou: return "酷狗音乐"
@@ -114,6 +117,7 @@ extension LyricsSource {
         try Task.checkCancellation()
         switch source {
         case .automatic: return []
+        case .amll: return try await AMLLLyricsAPI.candidates(for: track)
         case .netease:
             // A QQ, Kugou or Qishui track's id is a local handle, not a Netease id.
             guard track.platformSong == nil else { return [] }

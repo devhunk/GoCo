@@ -1115,6 +1115,15 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         pause()
         waitingForNetwork = shouldWait
         errorMessage = shouldWait ? "等待网络恢复…" : error?.localizedDescription ?? "音频暂时无法播放"
+        let trackID = currentTrack?.id ?? -1
+        if shouldWait {
+            GoCoRunLog.warning(.watch, "playback-waiting trackID=\(trackID) reason=network-offline")
+        } else {
+            GoCoRunLog.error(
+                .watch,
+                "playback-failed trackID=\(trackID) reason=\(error.map(GoCoRunLog.describe) ?? "unknown")"
+            )
+        }
         // The path monitor does not always flip back to `.satisfied` on its
         // own (it can stay on a stale Wi-Fi sample for minutes). A bounded
         // retry keeps Wi-Fi-only playback recoverable without polling.

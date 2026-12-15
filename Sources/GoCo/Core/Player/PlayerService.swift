@@ -799,8 +799,12 @@ final class PlayerService: ObservableObject {
     private func switchStream(to quality: AudioQuality?, alwaysHighest: Bool, choice: PlaybackSourceChoice?) async {
         guard !isSwitchingAudioQuality else { return }
         let settings = SettingsManager.shared
-        let preferenceChanged = choice == nil && (settings.alwaysHighestAudioQuality != alwaysHighest
-            || (quality.map { $0 != settings.audioQuality } ?? false))
+        let requestedLevel = PlaybackQualityLevel(
+            quality: quality ?? settings.preferredPlaybackQuality,
+            alwaysHighest: alwaysHighest
+        )
+        let preferenceChanged = choice == nil
+            && settings.activePlaybackQualityLevel != requestedLevel
         if choice == nil {
             settings.alwaysHighestAudioQuality = alwaysHighest
             if let quality { settings.audioQuality = quality }
@@ -865,11 +869,11 @@ final class PlayerService: ObservableObject {
                 let data: SongURLData?
                 if case .official(let quality)? = choice {
                     data = try await NeteaseAPI.songURL(ids: [track.id], level: quality.rawValue).first
-                } else if alwaysHighest {
+                } else if settings.prefersHighestQuality {
                     data = try await NeteaseAPI.preferredSongURL(id: track.id,
                         quality: settings.preferredPlaybackQuality, alwaysHighest: true)
                 } else {
-                    data = try await NeteaseAPI.songURL(ids: [track.id], level: settings.audioQuality.rawValue).first
+                    data = try await NeteaseAPI.songURL(ids: [track.id], level: settings.preferredPlaybackQuality.rawValue).first
                 }
                 guard !Task.isCancelled, generation == resolveGeneration,
                       currentTrack?.id == track.id, scope == offlineAccountScope else { return }
@@ -1472,7 +1476,7 @@ final class PlayerService: ObservableObject {
                                purpose: UnblockResolver.Purpose = .playback,
                                official: PlaybackSourceResolver.Official? = nil,
                                onFailure: ((PlaybackFailure) -> Void)? = nil) async -> ResolvedSource? {
-        let quality = SettingsManager.shared.audioQuality.rawValue
+        let quality = SettingsManager.shared.preferredPlaybackQuality.rawValue
         let isNetease = track.provider == .netease
         let resolution = await PlaybackSourceResolver.resolve(
             track, official: official, excluding: excludedSources, purpose: purpose)
@@ -1514,12 +1518,10 @@ final class PlayerService: ObservableObject {
         let ranks = AudioQuality.allCases
         func rank(_ level: String) -> Int? { AudioQuality(rawValue: level).flatMap(ranks.firstIndex(of:)) }
         let minimum: Int?
-        if anyQuality {
+        if anyQuality || settings.prefersHighestQuality {
             minimum = nil
-        } else if settings.alwaysHighestAudioQuality {
-            minimum = official.flatMap(Self.fullQuality).flatMap(rank)
         } else {
-            minimum = rank(settings.audioQuality.rawValue)
+            minimum = rank(settings.preferredPlaybackQuality.rawValue)
         }
         // Another platform's song may share the numeric ID.
         let ownSource = track.platformSong?.source.rawValue ?? "netease"
@@ -1600,14 +1602,14 @@ final class PlayerService: ObservableObject {
             }
         }
         let settings = SettingsManager.shared
-        let resolveHighestFirst = settings.alwaysHighestAudioQuality
+        let resolveHighestFirst = settings.prefersHighestQuality
             && track.provider == .netease && !usesOfflineQueue
         // "Always highest" needs to know what the highest is before choosing
         // a local copy. Only the track's own platform is asked: the other
         // sources (imported scripts included) wait until nothing local plays.
         // Qishui decrypts a whole file per request, so it is never asked here.
         var official = official
-        if official == nil, settings.alwaysHighestAudioQuality, !usesOfflineQueue,
+        if official == nil, settings.prefersHighestQuality, !usesOfflineQueue,
            track.platformSong?.source != .qishui {
             official = await PlaybackSourceResolver.official(track)
             guard generation == resolveGeneration else { return }
@@ -1679,7 +1681,7 @@ final class PlayerService: ObservableObject {
         // start, so "整首闷" is answerable with one grep.
         PlaybackJournal.note(
             "now playing id=\(track.id) level=\(resolved.level ?? "?") "
-            + "wanted=\(SettingsManager.shared.alwaysHighestAudioQuality ? "highest" : SettingsManager.shared.audioQuality.rawValue) "
+            + "wanted=\(SettingsManager.shared.prefersHighestQuality ? "highest" : SettingsManager.shared.preferredPlaybackQuality.rawValue) "
             + (resolved.unblockSource.map { "unblock=\($0.id.rawValue) " } ?? "")
             + (resolved.isTrial ? "trial " : ""))
         scheduleAudioUnitReadback()
@@ -2049,7 +2051,7 @@ final class PlayerService: ObservableObject {
         // The same order as playback: a good-enough cache copy needs no
         // network, and "always highest" asks only the platform first.
         var official: PlaybackSourceResolver.Official?
-        if SettingsManager.shared.alwaysHighestAudioQuality, !usesOfflineQueue,
+        if SettingsManager.shared.prefersHighestQuality, !usesOfflineQueue,
            track.platformSong?.source != .qishui {
             official = await PlaybackSourceResolver.official(track)
         }
@@ -3120,7 +3122,7 @@ final class PlayerService: ObservableObject {
         // Same telemetry as the direct-start path: most tracks arrive here.
         PlaybackJournal.note(
             "now playing id=\(next.id) level=\(prefetchedNext?.level ?? "?") "
-            + "wanted=\(SettingsManager.shared.audioQuality.rawValue) via=handover")
+            + "wanted=\(SettingsManager.shared.preferredPlaybackQuality.rawValue) via=handover")
         scheduleAudioUnitReadback()
         unblockSource = prefetchedNext?.unblockSource
         externalQualityTitle = prefetchedNext?.externalQualityTitle
@@ -3578,8 +3580,9 @@ final class PlayerService: ObservableObject {
         }
         if lease == nil {
             lease = try? await OfflineStore.shared.acquire(accountScope: DownloadManager.scope, trackID: track.id,
-                preferredQuality: preferredQuality ?? SettingsManager.shared.audioQuality.rawValue,
-                allowLowerQuality: anyQuality || usesOfflineQueue || (preferredQuality == nil && !networkState.connected))
+                preferredQuality: preferredQuality ?? SettingsManager.shared.preferredPlaybackQuality.rawValue,
+                allowLowerQuality: anyQuality || SettingsManager.shared.prefersHighestQuality
+                    || usesOfflineQueue || (preferredQuality == nil && !networkState.connected))
         }
         guard let lease else { return nil }
         guard generation == resolveGeneration else {
@@ -3679,7 +3682,7 @@ final class PlayerService: ObservableObject {
         offlineScan = Task { [weak self] in
             guard let self, !Task.isCancelled, self.offlineScanID == requestID else { return }
             let selected = try? await OfflineQueueSelector.firstAvailable(candidates,
-                quality: SettingsManager.shared.audioQuality.rawValue, store: .shared,
+                quality: SettingsManager.shared.preferredPlaybackQuality.rawValue, store: .shared,
                 isCached: { await EngineAudioCache.shared.cachedFileURL(trackID: $0) != nil })
             guard !Task.isCancelled, self.offlineScanID == requestID, self.resolveGeneration == generation else {
                 if let lease = selected?.lease { try? await OfflineStore.shared.release(lease) }

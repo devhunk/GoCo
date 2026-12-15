@@ -189,16 +189,22 @@ import Foundation
     }
 
      public static func parseTimed(_ response: LyricResponse) -> (lines: [TimedLyricLine], isInstrumental: Bool) {
-        let lrc = removingCredits(fromLRC: response.lrc?.lyric ?? "")
-        // Netease writes only credit lines as JSON inside YRC.
-        let yrc = (response.yrc?.lyric ?? "").components(separatedBy: .newlines)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }.joined(separator: "\n")
-        var native = TimedLyricParser.parse(
-            yrc: yrc, lrc: lrc,
-            translatedYRC: response.ytlrc?.lyric ?? "",
-            translatedLRC: response.tlyric?.lyric ?? "",
-            romanizedYRC: response.yromalrc?.lyric ?? "",
-            romanizedLRC: response.romalrc?.lyric ?? "")
+        let ttml = response.ttml?.lyric.map(TTMLLyricParser.parse) ?? []
+        var native: [TimedLyricLine]
+        if !ttml.isEmpty {
+            native = ttml
+        } else {
+            let lrc = removingCredits(fromLRC: response.lrc?.lyric ?? "")
+            // Netease writes only credit lines as JSON inside YRC.
+            let yrc = (response.yrc?.lyric ?? "").components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }.joined(separator: "\n")
+            native = TimedLyricParser.parse(
+                yrc: yrc, lrc: lrc,
+                translatedYRC: response.ytlrc?.lyric ?? "",
+                translatedLRC: response.tlyric?.lyric ?? "",
+                romanizedYRC: response.yromalrc?.lyric ?? "",
+                romanizedLRC: response.romalrc?.lyric ?? "")
+        }
         var isInstrumental = response.pureMusic == true
         // Preserve the provider's instrumental designation, which is outside
         // synchronization and is used by track matching and the empty state.

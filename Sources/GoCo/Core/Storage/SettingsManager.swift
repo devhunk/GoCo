@@ -77,6 +77,8 @@ final class SettingsManager: ObservableObject {
     enum Keys {
         static let quality = "settings.audioQuality"
         static let highestQuality = "settings.alwaysHighestAudioQuality"
+        static let wifiQuality = "settings.wifiPlaybackQuality"
+        static let cellularQuality = "settings.cellularPlaybackQuality"
         static let autoPreferSource = "settings.autoPreferSource"
         static let downloadQuality = "settings.downloadQuality"
         static let appearance = "settings.appearance"
@@ -114,15 +116,82 @@ final class SettingsManager: ObservableObject {
     }
 
     @Published var audioQuality: AudioQuality {
-        didSet { UserDefaults.standard.set(audioQuality.rawValue, forKey: Keys.quality) }
+        didSet {
+            UserDefaults.standard.set(audioQuality.rawValue, forKey: Keys.quality)
+            storeActivePlaybackLevel()
+        }
     }
 
     @Published var alwaysHighestAudioQuality: Bool {
-        didSet { UserDefaults.standard.set(alwaysHighestAudioQuality, forKey: Keys.highestQuality) }
+        didSet {
+            UserDefaults.standard.set(alwaysHighestAudioQuality, forKey: Keys.highestQuality)
+            storeActivePlaybackLevel()
+        }
+    }
+
+    /// The expected tier on each kind of network. Only the active network is
+    /// allowed to move the song that is already playing.
+    @Published var wifiPlaybackQuality: PlaybackQualityLevel {
+        didSet {
+            UserDefaults.standard.set(wifiPlaybackQuality.rawValue, forKey: Keys.wifiQuality)
+            if !usesCellularQuality, !isApplyingPlaybackLevel {
+                applyActivePlaybackLevelToLegacy()
+            }
+        }
+    }
+
+    @Published var cellularPlaybackQuality: PlaybackQualityLevel {
+        didSet {
+            UserDefaults.standard.set(cellularPlaybackQuality.rawValue, forKey: Keys.cellularQuality)
+            if usesCellularQuality, !isApplyingPlaybackLevel {
+                applyActivePlaybackLevelToLegacy()
+            }
+        }
+    }
+
+    private var isApplyingPlaybackLevel = false
+
+    var usesCellularQuality: Bool {
+        PlaybackNetworkMonitor.shared.kind == .cellular
+    }
+
+    var activePlaybackQualityLevel: PlaybackQualityLevel {
+        usesCellularQuality ? cellularPlaybackQuality : wifiPlaybackQuality
     }
 
     var preferredPlaybackQuality: AudioQuality {
-        alwaysHighestAudioQuality ? .jymaster : audioQuality
+        activePlaybackQualityLevel.quality ?? .jymaster
+    }
+
+    var prefersHighestQuality: Bool {
+        activePlaybackQualityLevel == .highest
+    }
+
+    private func storeActivePlaybackLevel() {
+        guard !isApplyingPlaybackLevel else { return }
+        let level = PlaybackQualityLevel(
+            quality: audioQuality,
+            alwaysHighest: alwaysHighestAudioQuality
+        )
+        isApplyingPlaybackLevel = true
+        defer { isApplyingPlaybackLevel = false }
+        if usesCellularQuality {
+            if cellularPlaybackQuality != level { cellularPlaybackQuality = level }
+        } else if wifiPlaybackQuality != level {
+            wifiPlaybackQuality = level
+        }
+    }
+
+    func applyActivePlaybackLevelToLegacy() {
+        let level = activePlaybackQualityLevel
+        isApplyingPlaybackLevel = true
+        defer { isApplyingPlaybackLevel = false }
+        if let quality = level.quality {
+            if alwaysHighestAudioQuality { alwaysHighestAudioQuality = false }
+            if audioQuality != quality { audioQuality = quality }
+        } else if !alwaysHighestAudioQuality {
+            alwaysHighestAudioQuality = true
+        }
     }
 
     /// Kept per device: what fits one device's storage may not fit another's.
@@ -134,7 +203,8 @@ final class SettingsManager: ObservableObject {
     /// highest" to the best tier a custom source can serve.
     var preferredDownloadQuality: AudioQuality {
         if let fixed = downloadQuality.fixedQuality { return fixed }
-        return alwaysHighestAudioQuality ? .hires : audioQuality
+        let level = activePlaybackQualityLevel
+        return level == .highest ? .hires : (level.quality ?? .hires)
     }
 
     static let audioCacheSizeRangeMB = 100...10_000
@@ -322,8 +392,21 @@ final class SettingsManager: ObservableObject {
     }
     private init() {
         let defaults = UserDefaults.standard
-        audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
-        alwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)
+        let legacyQuality = defaults.string(forKey: Keys.quality)
+            .flatMap(AudioQuality.init) ?? .exhigh
+        let legacyHighest = defaults.bool(forKey: Keys.highestQuality)
+        let levels = PlaybackQualityMigration.levels(
+            legacyQuality: legacyQuality,
+            alwaysHighest: legacyHighest,
+            storedWiFi: defaults.string(forKey: Keys.wifiQuality),
+            storedCellular: defaults.string(forKey: Keys.cellularQuality)
+        )
+        audioQuality = legacyQuality
+        alwaysHighestAudioQuality = legacyHighest
+        wifiPlaybackQuality = levels.wifi
+        cellularPlaybackQuality = levels.cellular
+        defaults.set(levels.wifi.rawValue, forKey: Keys.wifiQuality)
+        defaults.set(levels.cellular.rawValue, forKey: Keys.cellularQuality)
         autoPreferSource = defaults.bool(forKey: Keys.autoPreferSource)
         downloadQuality = defaults.string(forKey: Keys.downloadQuality).flatMap(DownloadQuality.init) ?? .followPlayback
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true

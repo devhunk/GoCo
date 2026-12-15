@@ -1605,6 +1605,8 @@ struct NowPlayingTrackMoreMenu: View {
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
     @State private var showsMorePopover = false
+    #else
+    @State private var showsGoCoPlaylistSheet = false
     #endif
 
     var body: some View {
@@ -1614,6 +1616,12 @@ struct NowPlayingTrackMoreMenu: View {
                   (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             await PlaybackPlatforms.shared.prepare(track)
         }
+        #if os(iOS)
+        .sheet(isPresented: $showsGoCoPlaylistSheet) {
+            GoCoAddToPlaylistSheet(track: track)
+                .environmentObject(ToastCenter.shared)
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -1701,6 +1709,13 @@ struct NowPlayingTrackMoreMenu: View {
         }
         #if os(iOS)
         Divider()
+        Button {
+            showsGoCoPlaylistSheet = true
+        } label: {
+            Label("加入 GoCo 歌单", systemImage: "music.note.list")
+        }
+        .accessibilityIdentifier("addToGoCoPlaylist")
+        Divider()
         SleepTimerMenu(player: player)
         #endif
         Divider()
@@ -1752,6 +1767,13 @@ struct NowPlayingTrackMoreMenu: View {
         }
 
         #if os(iOS)
+        Divider()
+        Button {
+            showsGoCoPlaylistSheet = true
+        } label: {
+            Label("加入 GoCo 歌单", systemImage: "music.note.list")
+        }
+        .accessibilityIdentifier("addToGoCoPlaylist")
         Divider()
         SleepTimerMenu(player: player)
         #endif

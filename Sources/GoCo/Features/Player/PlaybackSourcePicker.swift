@@ -7,6 +7,7 @@ struct PlaybackSourcePicker: View {
     let track: Track
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var network = PlaybackNetworkMonitor.shared
     @StateObject private var search: DownloadSourceSearch
     @State private var official: [AudioQualityOption] = []
     @State private var officialState = OfficialState.loading
@@ -33,6 +34,14 @@ struct PlaybackSourcePicker: View {
                         Text(currentDescription).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     }
                     .padding(.vertical, 2)
+                }
+                Section {
+                    qualityPicker(title: String(localized: "Wi-Fi"), cellular: false)
+                    qualityPicker(title: String(localized: "蜂窝网络"), cellular: true)
+                } header: {
+                    Text("期望音质")
+                } footer: {
+                    Text("按当前网络使用对应档位。修改当前网络的档位会从原位置切换正在播放的歌；切换网络只影响下一首。优先请求目标档，音源只能提供较低档时播放实际可用档，失败则继续原音质。")
                 }
                 Section {
                     Toggle("播放时自动优选", isOn: $settings.autoPreferSource)
@@ -88,6 +97,47 @@ struct PlaybackSourcePicker: View {
     }
 
     // MARK: - Official
+
+    private func qualityPicker(title: String, cellular: Bool) -> some View {
+        let isActive = (network.kind == .cellular) == cellular
+        let selection = cellular
+            ? settings.cellularPlaybackQuality
+            : settings.wifiPlaybackQuality
+        return Picker(selection: Binding(
+            get: { selection },
+            set: { setQuality($0, cellular: cellular) }
+        )) {
+            ForEach(PlaybackQualityLevel.allCases) { level in
+                Text(level.title).tag(level)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(title)
+                if isActive {
+                    Text("当前网络")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tint)
+                }
+            }
+        }
+        .accessibilityValue(selection.title)
+    }
+
+    private func setQuality(_ level: PlaybackQualityLevel, cellular: Bool) {
+        let isActive = (network.kind == .cellular) == cellular
+        if isActive {
+            Task {
+                await player.switchAudioQuality(
+                    to: level.quality,
+                    alwaysHighest: level == .highest
+                )
+            }
+        } else if cellular {
+            settings.cellularPlaybackQuality = level
+        } else {
+            settings.wifiPlaybackQuality = level
+        }
+    }
 
     @ViewBuilder
     private var officialSection: some View {

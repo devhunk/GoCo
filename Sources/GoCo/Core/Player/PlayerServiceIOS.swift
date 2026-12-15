@@ -870,7 +870,7 @@ final class PlayerService: ObservableObject {
                     result = try await NeteaseAPI.preferredSongURL(id: track.id,
                         quality: settings.preferredPlaybackQuality, alwaysHighest: true)
                 } else {
-                    result = try await NeteaseAPI.songURL(ids: [track.id], level: settings.audioQuality.rawValue).first
+                    result = try await NeteaseAPI.songURL(ids: [track.id], level: settings.preferredPlaybackQuality.rawValue).first
                 }
                 guard !Task.isCancelled, generation == resolveGeneration,
                       currentTrack?.id == track.id, scope == offlineAccountScope else { return }
@@ -1428,7 +1428,7 @@ final class PlayerService: ObservableObject {
         // lower-tier prefetch must never silently override "always highest".
         // Qishui decrypts a whole file per request, so it is asked only once nothing local plays.
         var official: PlaybackSourceResolver.Official?
-        if settings.alwaysHighestAudioQuality, networkState.connected, track.platformSong?.source != .qishui {
+        if settings.prefersHighestQuality, networkState.connected, track.platformSong?.source != .qishui {
             official = await PlaybackSourceResolver.official(track)
             guard generation == resolveGeneration else { return }
         }
@@ -1586,6 +1586,10 @@ final class PlayerService: ObservableObject {
     }
 
     private func noteFailure(source: AudioSourceID, reason: String) {
+        GoCoRunLog.error(
+            .playback,
+            "source-failed source=\(source.rawValue) reason=\(reason)"
+        )
         guard var failure = playbackFailure else { return }
         failure.sources.removeAll { $0.source == source }
         failure.sources.append(.init(source: source, reason: reason))
@@ -1594,6 +1598,10 @@ final class PlayerService: ObservableObject {
 
     private func handleUnplayable(_ track: Track) {
         consecutiveFailures += 1
+        GoCoRunLog.error(
+            .playback,
+            "playback-failed trackID=\(track.id) provider=\(track.provider.rawValue) consecutive=\(consecutiveFailures)"
+        )
         let failure = playbackFailure ?? PlaybackFailure(
             platform: PlaybackSourceResolver.platformName(track), official: String(localized: "没有返回播放地址"))
         ToastCenter.shared.show(failure.message(for: track))
@@ -1695,7 +1703,7 @@ final class PlayerService: ObservableObject {
         if let remoteURL, SettingsManager.shared.enableAudioCache, !isTrial {
             let writer = await StreamingAudioCacheWriter.make(
                 url: remoteURL, track: track,
-                requestedQuality: SettingsManager.shared.alwaysHighestAudioQuality
+                requestedQuality: SettingsManager.shared.prefersHighestQuality
                     ? (servedQuality ?? SettingsManager.shared.preferredPlaybackQuality.rawValue)
                     : SettingsManager.shared.preferredPlaybackQuality.rawValue,
                 servedQuality: servedQuality,
@@ -2007,6 +2015,7 @@ final class PlayerService: ObservableObject {
             SettingsManager.shared.$enableAudioCache.map { _ in }.eraseToAnyPublisher(),
             SettingsManager.shared.$audioQuality.map { _ in }.eraseToAnyPublisher(),
             SettingsManager.shared.$alwaysHighestAudioQuality.map { _ in }.eraseToAnyPublisher(),
+            PlaybackNetworkMonitor.shared.$kind.map { _ in }.eraseToAnyPublisher(),
             NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { _ in }.eraseToAnyPublisher(),
         ]
         Publishers.MergeMany(player + environment)
@@ -2044,7 +2053,7 @@ final class PlayerService: ObservableObject {
             return
         }
         cancelQishuiPrefetch()
-        guard !SettingsManager.shared.alwaysHighestAudioQuality else { queuePrefetcher.update(nil); return }
+        guard !SettingsManager.shared.prefersHighestQuality else { queuePrefetcher.update(nil); return }
         let upcoming = PrefetchLimits().window(nextCandidates().map(\.track))
         guard !upcoming.isEmpty else { queuePrefetcher.update(nil); return }
         let pending = Set(DownloadManager.shared.pendingJobs.map(\.track.id))
@@ -2067,7 +2076,8 @@ final class PlayerService: ObservableObject {
         if lease == nil {
             lease = try? await OfflineStore.shared.acquire(accountScope: DownloadManager.scope, trackID: track.id,
                 preferredQuality: preferredQuality ?? SettingsManager.shared.preferredPlaybackQuality.rawValue,
-                allowLowerQuality: anyQuality || !networkState.connected)
+                allowLowerQuality: anyQuality || SettingsManager.shared.prefersHighestQuality
+                    || !networkState.connected)
         }
         guard let lease else { return nil }
         guard generation == resolveGeneration else {

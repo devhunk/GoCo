@@ -26,12 +26,12 @@ struct PlaybackResolutionTests {
         UnblockStream(url: URL(string: "https://\(host)/a.mp3")!, quality: .exhigh)
     }
 
-    @Test func preferredSourceWinsEvenWhenSlower() async {
+    @Test func fasterSourceMeetingTargetWins() async {
         let (winner, _) = await UnblockResolver.race([
             StubSource(id: .custom, delay: 0.2) { Self.stream("custom") },
-            StubSource(id: .netease) { Self.stream("netease") },
+            StubSource(id: .netease, delay: 0.02) { Self.stream("netease") },
         ], query: Self.query("优先"), quality: .exhigh)
-        #expect(winner?.id == .custom)
+        #expect(winner?.id == .netease)
     }
 
     @Test func aReadySourceIsNotLostWhenThePreferredOneStalls() async {

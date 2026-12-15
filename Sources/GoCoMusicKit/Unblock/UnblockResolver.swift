@@ -34,8 +34,8 @@ import os.log
      public static let sourceTimeout: TimeInterval = 10
     /// Imported scripts load, search and call their own servers in turn.
      public static let importedTimeout: TimeInterval = 25
-    /// How long a preferred source may keep a ready, less preferred one waiting.
-     public static let preferenceWindow: TimeInterval = 12
+    /// How long a ready answer below the wanted tier may wait for a better one.
+     public static let preferenceWindow: TimeInterval = QualityRace.defaultWindow
     /// Qishui runs after the others and needs time to fetch and decrypt.
      public static let qishuiTimeout: TimeInterval = 20
 
@@ -125,7 +125,6 @@ import os.log
     }
 
     private enum Outcome: Sendable { case found(UnblockStream), failed(String) }
-    private enum Event: Sendable { case finished(Int, Outcome), preferenceWindowEnded }
 
      public static func race(
         _ sources: [any UnblockSource],
@@ -133,44 +132,27 @@ import os.log
         quality: AudioQuality,
         preferenceWindow: TimeInterval = UnblockResolver.preferenceWindow
     ) async -> (ResolvedAudioSource?, [Failure]) {
-        await withTaskGroup(of: Event.self) { group in
-            for (index, source) in sources.enumerated() {
+        let entries: [@Sendable () async -> QualityRace.Answer<UnblockStream>] = sources.map { source in
+            {
                 let timeout = source.id.isImported ? importedTimeout : sourceTimeout
-                group.addTask {
-                    .finished(index, await attempt(source, query: query, quality: quality, timeout: timeout))
+                switch await attempt(source, query: query, quality: quality, timeout: timeout) {
+                case .found(let stream):
+                    return .found(stream, quality: stream.quality)
+                case .failed(let reason):
+                    return .failed(reason)
                 }
             }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(preferenceWindow * 1_000_000_000))
-                return .preferenceWindowEnded
-            }
-            defer { group.cancelAll() }
-
-            var outcomes: [Outcome?] = Array(repeating: nil, count: sources.count)
-            var takesAny = false
-            func failures() -> [Failure] {
-                outcomes.enumerated().compactMap { index, outcome in
-                    guard case .failed(let reason)? = outcome else { return nil }
-                    return Failure(source: sources[index].id, reason: reason)
-                }
-            }
-            for await event in group {
-                switch event {
-                case .finished(let index, let outcome): outcomes[index] = outcome
-                case .preferenceWindowEnded: takesAny = true
-                }
-                // The first source in order wins once everything before it
-                // failed, or has had its window.
-                for (index, outcome) in outcomes.enumerated() {
-                    if case .found(let stream)? = outcome {
-                        return (ResolvedAudioSource(id: sources[index].id, stream: stream), failures())
-                    }
-                    if outcome == nil, !takesAny { break }
-                }
-                if !outcomes.contains(where: { $0 == nil }) { break }
-            }
-            return (nil, failures())
         }
+        let raced = await QualityRace.run(entries, wanted: quality, window: preferenceWindow)
+        let failures = raced.answers.enumerated().compactMap { index, answer -> Failure? in
+            guard case .failed(let reason)? = answer else { return nil }
+            return Failure(source: sources[index].id, reason: reason)
+        }
+        guard let index = raced.winner,
+              case .found(let stream, quality: _)? = raced.answers[index] else {
+            return (nil, failures)
+        }
+        return (ResolvedAudioSource(id: sources[index].id, stream: stream), failures)
     }
 
     /// One source's answer, with the reason when it has no stream.

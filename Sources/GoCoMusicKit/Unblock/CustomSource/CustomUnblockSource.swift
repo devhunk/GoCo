@@ -286,8 +286,8 @@ import Foundation
             return UnblockStream(url: url, quality: nil)
         }
         let seconds = Double(durationMS) / 1000
-        let served = AudioQualityCheck.flacTier(header: file.header)
-            ?? AudioQualityCheck.lossyTier(bitrate: bitrate.map { $0 * 0.95 })
+        let served = AudioQualityCheck.tier(
+            header: file.header, mimeType: nil, bitrate: bitrate.map { $0 * 0.95 })
         let title = served.map {
             AudioQualityOption.unifiedTitle(quality: $0, reportedBitrate: nil,
                                             byteCount: file.byteCount, durationSeconds: seconds)
@@ -310,8 +310,8 @@ import Foundation
         }
         let seconds = Double(durationMS) / 1000
         let bitrate = AudioQualityOption.estimatedBitrate(byteCount: file.byteCount, durationSeconds: seconds)
-        // AAC in MP4 sounds full at rates where an MP3 could only be a preview.
-        let minimum = file.isMP4 ? minimumBitrate / 2 : minimumBitrate
+        // AAC and Ogg sound full at rates where an MP3 could only be a preview.
+        let minimum = file.isCompact ? minimumBitrate / 2 : minimumBitrate
         if let bitrate, bitrate < minimum { throw UnblockMiss.noStream(String(localized: "仅提供试听片段")) }
         return (file, bitrate)
     }
@@ -385,7 +385,10 @@ import Foundation
     private struct Probe {
         let header: Data
         let byteCount: Double?
-        var isMP4: Bool { header.count >= 8 && header.dropFirst(4).prefix(4).elementsEqual(Data("ftyp".utf8)) }
+        var isCompact: Bool {
+            guard let container = AudioContainer.sniff(header) else { return false }
+            return [.m4a, .aac, .ogg].contains(container)
+        }
     }
 
     private static func probe(_ url: URL, ranged: Bool) async -> ProbeResult {
@@ -406,6 +409,15 @@ import Foundation
                 if header.count == 42 { break }
             }
         } catch { return .unknown }
+        // QQ and several scripts put an ID3 tag in front of FLAC. Read the
+        // actual container header just past the tag instead of trusting the
+        // snippet or the server's MIME type.
+        if ranged, let tagEnd = AudioContainer.id3End([UInt8](header)),
+           let inner = await audioBytes(of: url, from: tagEnd),
+           AudioContainer.sniff(inner) != nil {
+            header = inner
+        }
+        guard AudioContainer.sniff(header) != nil else { return .notAudio }
         let total: Double?
         if http.statusCode == 206,
            let range = http.value(forHTTPHeaderField: "Content-Range"),
@@ -417,6 +429,25 @@ import Foundation
             total = nil
         }
         return .file(Probe(header: header, byteCount: total))
+    }
+
+    /// 42 bytes from an arbitrary offset, for audio hidden behind an ID3v2 tag.
+    private static func audioBytes(of url: URL, from offset: Int) async -> Data? {
+        guard offset >= 0 else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 4)
+        request.setValue("bytes=\(offset)-\(offset + 41)", forHTTPHeaderField: "Range")
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        guard let (bytes, response) = try? await probeSession.bytes(for: request),
+              let http = response as? HTTPURLResponse,
+              http.statusCode == 206 else { return nil }
+        var header = Data()
+        do {
+            for try await byte in bytes {
+                header.append(byte)
+                if header.count == 42 { break }
+            }
+        } catch { return nil }
+        return header
     }
 }
 
