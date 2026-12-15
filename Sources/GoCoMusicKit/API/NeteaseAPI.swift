@@ -65,17 +65,110 @@ extension NeteaseAPI {
         return try JSONDecoder().decode(QRCheckResponse.self, from: data)
     }
 
+    /// Mainland China phone numbers, as typed, pasted, or filled by the system.
+    public static func mainlandPhone(_ text: String) -> String? {
+        var digits = text.filter { $0.isASCII && $0.isNumber }
+        for prefix in ["0086", "86"]
+        where digits.count == 11 + prefix.count && digits.hasPrefix(prefix) {
+            digits.removeFirst(prefix.count)
+        }
+        return digits.count == 11 && digits.first == "1" ? digits : nil
+    }
+
+    public static func smsCode(_ text: String) -> String? {
+        let digits = text.filter { $0.isASCII && $0.isNumber }
+        return (4...8).contains(digits.count) ? digits : nil
+    }
+
+    static func smsCodePayload(phone: String, countryCode: String) -> [String: String] {
+        [
+            "ctcode": countryCode,
+            "cellphone": phone,
+            "secrete": "music_middleuser_pclogin",
+        ]
+    }
+
+    static func cellphoneLoginPayload(
+        phone: String,
+        captcha: String,
+        countryCode: String
+    ) -> [String: String] {
+        [
+            "type": "1",
+            "https": "true",
+            "phone": phone,
+            "countrycode": countryCode,
+            "captcha": captcha,
+            "remember": "true",
+            "secureCaptcha": "",
+        ]
+    }
+
+    /// Texts an SMS code through a fresh client, including for adding an
+    /// account without touching the active login.
+    public static func sendSMSCode(phone: String, countryCode: String = "86") async throws -> Int {
+        try MusicProviderContext.shared.requireNetease()
+        return try await sendSMSCode(phone: phone, countryCode: countryCode, using: client)
+    }
+
+    public static func sendSMSCode(
+        phone: String,
+        countryCode: String = "86",
+        using client: NeteaseClient
+    ) async throws -> Int {
+        guard let phone = mainlandPhone(phone) else {
+            throw NeteaseAPIError.business(code: -1, message: String(localized: "请填写 11 位大陆手机号"))
+        }
+        let data = try await client.weapi(
+            "/sms/captcha/sent",
+            smsCodePayload(phone: phone, countryCode: countryCode)
+        )
+        _ = try client.decoded(CodeOnly.self, from: data)
+        return 60
+    }
+
     /// Phone-number login with an SMS code (upstream: `/api/w/login/cellphone`).
     /// Auth cookies arrive via Set-Cookie.
-     public static func loginCellphone(phone: String, captcha: String, countryCode: String = "86") async throws {
+    public static func loginCellphone(
+        phone: String,
+        captcha: String,
+        countryCode: String = "86"
+    ) async throws {
         try MusicProviderContext.shared.requireNetease()
-        let data = try await client.api("/w/login/cellphone",
-                                          ["type": "1", "https": "true",
-                                           "phone": phone, "countrycode": countryCode,
-                                           "captcha": captcha, "remember": "true"])
+        try await loginCellphone(
+            phone: phone,
+            captcha: captcha,
+            countryCode: countryCode,
+            using: client
+        )
+    }
+
+    public static func loginCellphone(
+        phone: String,
+        captcha: String,
+        countryCode: String = "86",
+        using client: NeteaseClient
+    ) async throws {
+        guard let phone = mainlandPhone(phone), let captcha = smsCode(captcha) else {
+            throw NeteaseAPIError.business(
+                code: -1,
+                message: String(localized: "请填写手机号和短信中的验证码")
+            )
+        }
+        let data = try await client.api(
+            "/w/login/cellphone",
+            cellphoneLoginPayload(
+                phone: phone,
+                captcha: captcha,
+                countryCode: countryCode
+            )
+        )
         _ = try client.decoded(CodeOnly.self, from: data)
         guard client.isLoggedIn else {
-            throw NeteaseAPIError.business(code: -1, message: String(localized: "登录失败，请重试"))
+            throw NeteaseAPIError.business(
+                code: -1,
+                message: String(localized: "登录成功但未取得账号凭证，请重试")
+            )
         }
     }
 
