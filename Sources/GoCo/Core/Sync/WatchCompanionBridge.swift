@@ -1379,8 +1379,11 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
         if sourceURL.isFileURL {
             let ext = sourceURL.pathExtension.lowercased()
+            if OfflineAudioFormat(rawValue: ext) == nil, syncConfig.qualityPolicy.transferEncoding == .original {
+                throw QMCAudio.Failure.unsupportedTransfer(ext.uppercased())
+            }
             let format = OfflineAudioFormat(rawValue: ext) ?? .m4a
-            let dest = stagingRoot.appendingPathComponent("\(track.id)-\(UUID().uuidString).\(format.rawValue)")
+            let dest = stagingRoot.appendingPathComponent("\(track.id)-\(UUID().uuidString)").appendingPathExtension(ext)
             try FileManager.default.copyItem(at: sourceURL, to: dest)
             return (dest, format, track.duration)
         }
