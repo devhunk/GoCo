@@ -7,6 +7,7 @@
 | 仓库 | 许可证 | 说明 |
 | --- | --- | --- |
 | [missuo/kumone](https://github.com/missuo/kumone) | LGPL-3.0（[Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)） | Comusic 的上游项目。保留原作者版权；派生前的版本历史见[上游变更记录](https://github.com/missuo/kumone/blob/main/CHANGELOG.md)。 |
+| [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) | AGPL-3.0-or-later | GoCo 的派生上游。0.1.7 `1e8deb6` 提供插件格式、运行时、SDK 与设置界面的来源，详见 [Coda.md](Coda.md)。 |
 
 ## 2. 集成或改编的代码与资源
 
