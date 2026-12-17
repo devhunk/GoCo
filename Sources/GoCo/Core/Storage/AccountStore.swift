@@ -23,12 +23,14 @@ final class AccountStore: ObservableObject {
     }
     var hasAuthCookie: Bool { Self.hasSession(provider) }
     static func hasSession(_ provider: MusicProvider) -> Bool {
+        if !provider.isBuiltIn { return MusicProvider.hasLiveSession(provider) }
         switch provider {
         case .netease: return NeteaseClient.shared.isLoggedIn
         case .qq: return QQMusicAuth.shared.isLoggedIn
         case .qishui: return QishuiMusicAPI.shared.isLoggedIn
         case .bodian: return BodianMusicAPI.shared.isLoggedIn
         case .kugou: return KugouMusicAuth.shared.isLoggedIn
+        default: return false
         }
     }
     var authenticatedAccountID: Int? {
@@ -43,6 +45,7 @@ final class AccountStore: ObservableObject {
         case .qishui: return QishuiMusicAPI.shared.userID
         case .bodian: return BodianMusicAPI.shared.userID
         case .kugou: return KugouMusicAuth.shared.userId
+        default: return PluginManager.shared.adapter(for: provider)?.sessionUserID ?? ""
         }
     }
     var offlineScope: String? {
@@ -118,6 +121,14 @@ final class AccountStore: ObservableObject {
             userPlaylists = snapshot.playlists
             profileBinding = snapshot.authenticationFingerprint
         }
+    }
+
+    func refreshPluginSessions() async {
+        if !provider.isBuiltIn && !MusicProvider.allCases.contains(provider) {
+            MusicProviderContext.shared.activate(.netease)
+            await changeProvider(.netease)
+        }
+        await AggregateMode.shared.refresh()
     }
 
     func changeProvider(_ value: MusicProvider) async {
@@ -341,6 +352,12 @@ final class AccountStore: ObservableObject {
         try MusicAccountManager.shared.forgetCurrent()
         PlayerService.shared.resetForMusicAccountChange()
         if provider != .netease {
+            if !provider.isBuiltIn {
+                await PluginManager.shared.adapter(for: provider)?.logout()
+                MusicProviderContext.shared.activate(provider)
+                await changeProvider(provider)
+                return
+            }
             if provider == .qishui { try QishuiMusicAPI.shared.logout() }
             else if provider == .bodian { try BodianMusicAPI.shared.logout() }
             else if provider == .qq { QQMusicAuth.shared.logout() } else { KugouMusicAuth.shared.logout() }
@@ -382,6 +399,9 @@ final class AccountStore: ObservableObject {
         bootstrapGeneration += 1
         let generation = bootstrapGeneration
         defer { if generation == bootstrapGeneration { isBootstrapped = true } }
+        if !provider.isBuiltIn {
+            await MusicAccountManager.shared.restoreInactiveSessions()
+        }
         guard hasAuthCookie else { applyProfile(nil, binding: nil); return }
         if provider == .qq {
             await QQMusicAuth.shared.refreshCredentialIfNeeded()
@@ -423,12 +443,23 @@ final class AccountStore: ObservableObject {
     }
 
     private func platformProfile() -> UserProfile? {
+        if !provider.isBuiltIn {
+            guard let adapter = PluginManager.shared.adapter(for: provider), adapter.hasSession else { return nil }
+            let userID = adapter.sessionUserID ?? adapter.sessionNickname ?? provider.rawValue
+            let id = PlatformMusicAPI.identifier(provider: provider, kind: "account", value: userID)
+            return try? PlatformMusicAPI.decode(UserProfile.self, [
+                "userId": id,
+                "nickname": adapter.sessionNickname ?? "\(provider.name)用户",
+                "avatarUrl": adapter.sessionAvatar ?? "",
+            ])
+        }
         let userID: String, nickname: String, avatar: String?
         switch provider {
         case .qishui: (userID, nickname, avatar) = (QishuiMusicAPI.shared.userID, QishuiMusicAPI.shared.nickname, QishuiMusicAPI.shared.credentials["avatar"])
         case .bodian: (userID, nickname, avatar) = (BodianMusicAPI.shared.userID, BodianMusicAPI.shared.nickname, BodianMusicAPI.shared.avatarURL)
         case .qq: (userID, nickname, avatar) = (QQMusicAuth.shared.uin, QQMusicAuth.shared.nickname, QQMusicAuth.shared.exportedCredentials["logo"])
         case .kugou, .netease: (userID, nickname, avatar) = (KugouMusicAuth.shared.userId, KugouMusicAuth.shared.nickname, KugouMusicAuth.shared.avatarURL?.absoluteString)
+        default: return nil
         }
         let vip = provider == .kugou ? KugouMusicAuth.shared.vipType : 0
         let id = PlatformMusicAPI.identifier(provider: provider, kind: "account", value: userID)

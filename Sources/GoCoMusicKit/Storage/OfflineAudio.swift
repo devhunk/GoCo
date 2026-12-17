@@ -64,7 +64,7 @@ import UniformTypeIdentifiers
 
     /// All 5 platform providers, custom source and imported local files,
     /// supported for Apple Watch offline storage.
-    public static let watchSources: Set<String> = Set(MusicProvider.allCases.map(\.rawValue))
+    public static let watchSources: Set<String> = Set(MusicProvider.builtIn.map(\.rawValue))
         .union([customSource, "local"])
 
      public var scopeDirectory: String {
@@ -99,6 +99,8 @@ import UniformTypeIdentifiers
     /// with optional `contentMD5` (empty or 32-char lowercase/uppercase hex).
     public func validateForWatch() throws {
         let validSource = OfflineAudioIdentity.watchSources.contains(identity.source)
+            || (identity.trackID < 0 && identity.accountScope == "watch:\(identity.source)"
+                && !identity.source.hasPrefix(".") && MusicProvider(rawValue: identity.source) != nil)
         let validChecksum = identity.contentMD5.isEmpty
             || (identity.contentMD5.count == 32 && identity.contentMD5.allSatisfy({ $0.isASCII && $0.isHexDigit }))
         guard !identity.accountScope.isEmpty,

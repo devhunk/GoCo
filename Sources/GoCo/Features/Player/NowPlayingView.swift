@@ -2130,6 +2130,7 @@ private struct PlaybackPlatformMenu: View {
 /// Shared by the iPad/iPhone detail controls and the desktop detail menu.
 private struct LyricsSourceMenu: View {
     @EnvironmentObject private var player: PlayerService
+    @State private var sources = LyricsSource.allCases
 
     private var selectedSourceTitle: String {
         let mode = LyricsSource.saved(for: player.currentTrack?.id ?? 0)
@@ -2142,7 +2143,7 @@ private struct LyricsSourceMenu: View {
 
     var body: some View {
         Menu {
-            ForEach(LyricsSource.allCases) { source in
+            ForEach(sources) { source in
                 Button {
                     Task { await player.selectLyricsSource(source) }
                 } label: {
@@ -2161,6 +2162,9 @@ private struct LyricsSourceMenu: View {
             Label(player.lyricsSourceLoading ? "歌词来源（加载中…）" : "歌词来源", systemImage: "quote.bubble")
         }
         .disabled(player.currentTrack == nil)
+        .onReceive(NotificationCenter.default.publisher(for: PluginSourceDirectory.didChange)) { _ in
+            sources = LyricsSource.allCases
+        }
         .accessibilityIdentifier("lyricsSourceMenu")
     }
 }

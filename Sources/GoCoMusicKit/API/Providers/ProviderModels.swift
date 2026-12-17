@@ -31,18 +31,46 @@ import Foundation
     }
 }
 
-/// 歌曲来源（网易云 / QQ音乐 / 酷狗音乐）
- public enum ProviderSongSource: String, Codable, Sendable {
-    case netease
-    case qq
-    case kugou
-    case qishui
-    case bodian
+/// 歌曲来源：内置平台或已安装插件提供的平台。
+public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    public let rawValue: String
 
-    /// 兼容旧版本地收藏：未知或已下线来源统一回退为网易云
-     public init(from decoder: Decoder) throws {
+    public init?(rawValue: String) {
+        guard MusicProvider.isValid(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
+
+    private init(known rawValue: String) { self.rawValue = rawValue }
+
+    public static let netease = ProviderSongSource(known: "netease")
+    public static let qq = ProviderSongSource(known: "qq")
+    public static let kugou = ProviderSongSource(known: "kugou")
+    public static let qishui = ProviderSongSource(known: "qishui")
+    public static let bodian = ProviderSongSource(known: "bodian")
+
+    public static let builtIn: [ProviderSongSource] = [.netease, .qq, .kugou, .qishui, .bodian]
+    public var isBuiltIn: Bool { Self.builtIn.contains(self) }
+    public var description: String { rawValue }
+
+    public init(provider: MusicProvider) {
+        self = ProviderSongSource(rawValue: provider.rawValue) ?? .netease
+    }
+
+    public var musicProvider: MusicProvider {
+        MusicProvider(rawValue: rawValue) ?? .netease
+    }
+
+    public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
-        self = ProviderSongSource(rawValue: raw) ?? .netease
+        guard let value = ProviderSongSource(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid song source \(raw)"))
+        }
+        self = value
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -80,21 +108,22 @@ import Foundation
      public let qishui: QishuiTrackReference?
      public var bodian: BodianTrackReference? = nil
      public let kugouCloud: KugouCloudReference?
+    /// Plugin-owned handles and fields, returned to the plugin unchanged.
+     public var pluginData: PluginData? = nil
     /// 付费/VIP 标记（网易云：0 免费、1 VIP、4 付费单曲；QQ：0 免费、非 0 付费）
      public let fee: Int
 
     /// 跨平台唯一标识（避免网易云与 QQ 音乐歌曲 id 撞车）
      public var identityKey: String {
-        switch source {
-        case .qq: return "qq-\(qqMid ?? String(id))"
-        case .qishui: return "qishui-\(qishui?.trackID ?? String(id))"
-        case .bodian: return "bodian-\(bodian?.musicID ?? String(id))"
-        case .kugou: return "kugou-\(id)"
-        case .netease: return "netease-\(id)"
-        }
+        if source == .qq { return "qq-\(qqMid ?? String(id))" }
+        if source == .qishui { return "qishui-\(qishui?.trackID ?? String(id))" }
+        if source == .bodian { return "bodian-\(bodian?.musicID ?? String(id))" }
+        if source == .kugou { return "kugou-\(id)" }
+        if source == .netease { return "netease-\(id)" }
+        return "\(source.rawValue)-\(pluginData?["_id"]?.string ?? String(id))"
     }
 
-     public init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: ProviderSongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, qqAlbumMID: String? = nil, qqArtistReferences: [ProviderArtist]? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouMixSongID: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, kugouCloud: KugouCloudReference? = nil, qishui: QishuiTrackReference? = nil, bodian: BodianTrackReference? = nil, fee: Int = 0) {
+     public init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: ProviderSongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, qqAlbumMID: String? = nil, qqArtistReferences: [ProviderArtist]? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouMixSongID: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, kugouCloud: KugouCloudReference? = nil, qishui: QishuiTrackReference? = nil, bodian: BodianTrackReference? = nil, fee: Int = 0, pluginData: PluginData? = nil) {
         self.id = id
         self.name = name
         self.artists = artists
@@ -115,6 +144,7 @@ import Foundation
         self.bodian = bodian
         self.kugouCloud = kugouCloud
         self.fee = fee
+        self.pluginData = pluginData
     }
 
      public init?(json: [String: Any]) {
@@ -149,10 +179,11 @@ import Foundation
         kugouMixSongID = nil
         kugouAlbumId = nil
         kugouQualityHashes = nil
+        pluginData = nil
         fee = json["fee"] as? Int ?? 0
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, qqAlbumMID, qqArtistReferences, kugouHash, kugouAlbumAudioId, kugouMixSongID, kugouAlbumId, kugouQualityHashes, kugouCloud, qishui, bodian, fee }
+    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, qqAlbumMID, qqArtistReferences, kugouHash, kugouAlbumAudioId, kugouMixSongID, kugouAlbumId, kugouQualityHashes, kugouCloud, qishui, bodian, fee, pluginData }
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -177,6 +208,7 @@ import Foundation
         qishui = try c.decodeIfPresent(QishuiTrackReference.self, forKey: .qishui)
         bodian = try c.decodeIfPresent(BodianTrackReference.self, forKey: .bodian)
         kugouCloud = try c.decodeIfPresent(KugouCloudReference.self, forKey: .kugouCloud)
+        pluginData = try c.decodeIfPresent(PluginData.self, forKey: .pluginData)
         fee = try c.decodeIfPresent(Int.self, forKey: .fee) ?? 0
         if let exact = Int(exactly: rawID) {
             id = exact
@@ -212,6 +244,7 @@ import Foundation
         try c.encodeIfPresent(qishui, forKey: .qishui)
         try c.encodeIfPresent(bodian, forKey: .bodian)
         try c.encodeIfPresent(kugouCloud, forKey: .kugouCloud)
+        try c.encodeIfPresent(pluginData, forKey: .pluginData)
         try c.encode(fee, forKey: .fee)
     }
 }
@@ -222,6 +255,7 @@ import Foundation
      public let name: String
      public let coverURL: URL?
      public let source: ProviderSongSource
+     public var pluginData: PluginData? = nil
 }
 
 /// 专辑搜索结果（网易云 / QQ音乐通用）
@@ -234,6 +268,7 @@ import Foundation
      public var trackCount: Int?
      public var releaseType: String? = nil
      public var releaseDateMS: Int? = nil
+     public var pluginData: PluginData? = nil
 }
 
  public struct ProviderPlaylist: Identifiable, Hashable, Codable, Sendable {
@@ -263,6 +298,7 @@ import Foundation
      public let trackCount: Int
      public let creatorName: String
      public let specialType: Int
+     public var pluginData: PluginData? = nil
     /// 歌单来源（网易云 / QQ音乐），非网易云歌单用对应接口加载
      public let source: ProviderSongSource
 

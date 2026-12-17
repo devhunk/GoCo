@@ -110,7 +110,7 @@ struct MusicAccountsSection: View {
                     // Scanning adds the account to the list; the enabled ones stay as they are.
                     // The sheet switches platforms itself; start on the first one not signed in yet.
                     let signedIn = Set(manager.accounts.map(\.provider))
-                    presentation.addingProvider = aggregate.order.first { !signedIn.contains($0) } ?? aggregate.order.first ?? .netease
+                    presentation.addingProvider = aggregate.order.first { $0.supports(.login) && !signedIn.contains($0) } ?? .netease
                 } label: {
                     actionLabel("登录账号", systemImage: "person.badge.plus")
                 }
@@ -235,12 +235,16 @@ struct MusicAccountsSection: View {
         return cardButton(.guest(provider), isOn: isOn, entry: entry) { aggregate.toggleGuest(provider) }
             .contextMenu(isReordering ? nil : ContextMenu {
                 Button(isOn ? "关闭平台" : "启用平台", systemImage: isOn ? "minus" : "checkmark") { aggregate.toggleGuest(provider) }
-                Button("登录\(provider.name)", systemImage: "person.badge.plus") { presentation.addingProvider = provider }
+                if provider.supports(.login) {
+                    Button("登录\(provider.name)", systemImage: "person.badge.plus") { presentation.addingProvider = provider }
+                }
                 moveButtons(provider)
             })
             .accessibilityValue(isOn ? "已启用" : "已关闭")
             .accessibilityHint(isReordering ? "使用操作调整顺序" : isOn ? "轻点关闭此平台" : "轻点以游客身份启用此平台")
-            .accessibilityAction(named: "登录\(provider.name)") { presentation.addingProvider = provider }
+            .accessibilityActions {
+                if provider.supports(.login) { Button("登录\(provider.name)") { presentation.addingProvider = provider } }
+            }
     }
 
     /// While reordering, a tap does nothing and a drag anywhere on the card moves it.
@@ -489,7 +493,8 @@ struct PlatformLoginPanel: View {
             switcher
             Group {
                 if provider == .netease { NeteaseLoginSheet(addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
-                else { PlatformLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
+                else if provider.isBuiltIn { PlatformLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
+                else { PluginLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
             }
             // A fresh view per platform, so leaving one cancels its QR and polling.
             .id(provider)
@@ -498,7 +503,7 @@ struct PlatformLoginPanel: View {
 
     private var switcher: some View {
         HStack(spacing: 4) {
-            ForEach(MusicProvider.allCases) { item in
+            ForEach(MusicProvider.allCases.filter { $0.supports(.login) }) { item in
                 let selected = item == provider
                 Button {
                     guard item != provider else { return }
@@ -532,6 +537,7 @@ struct PlatformLoginPanel: View {
         case .kugou: return "酷狗"
         case .qishui: return "汽水"
         case .bodian: return "波点"
+        default: return PluginSourceDirectory.shared.descriptor(for: provider)?.shortName ?? provider.name
         }
     }
 }

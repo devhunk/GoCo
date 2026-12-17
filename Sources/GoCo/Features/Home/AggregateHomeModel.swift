@@ -301,22 +301,19 @@ final class AggregateHomeModel: ObservableObject {
                                action: .open(.aggregate(.daily(provider))), tracks: home.daily))
         }
         // Continuous recommendations follow the account's taste.
-        switch home.isSignedIn ? provider : nil {
-        case .qishui:
+        let signedInProvider = home.isSignedIn ? provider : nil
+        if signedInProvider == .qishui {
             mixes.append(.init(id: "scene:\(home.id)", provider: provider, artwork: .mix(variant: 1),
                                headline: String(localized: "汽水推荐"), caption: String(localized: "连续推荐"),
                                detail: String(localized: "根据你的口味，一首接一首"), action: .qishuiScene))
-        case .qq:
+        } else if signedInProvider == .qq {
             mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
                                headline: String(localized: "猜你喜欢"), caption: String(localized: "连续推荐"),
                                detail: String(localized: "根据你的口味，一首接一首"), action: .qqScene))
-        case nil: break
-        default:
-            if provider.supports(.personalFM) {
+        } else if signedInProvider != nil, provider.supports(.personalFM) {
                 mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
                                    headline: String(localized: "私人漫游"), caption: String(localized: "连续推荐"),
                                    detail: String(localized: "根据你的口味，一首接一首"), action: .fm(provider)))
-            }
         }
         var covers = home.radars.prefix(3).map { radar in
             AggregateFeature(id: "radar:\(radar.id)", provider: provider,

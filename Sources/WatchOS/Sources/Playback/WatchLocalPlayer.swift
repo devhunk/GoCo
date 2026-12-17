@@ -676,6 +676,9 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 bitrate: data.br > 0 ? data.br : nil,
                 sourceName: provider.name
             )
+
+        default:
+            return nil
         }
     }
 

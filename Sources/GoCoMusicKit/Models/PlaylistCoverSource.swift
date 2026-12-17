@@ -17,6 +17,12 @@ extension NeteaseAPI {
     /// List endpoints often omit tracks. Fetch one entry only when artwork is absent.
      public static func playlistCover(id: Int, using client: NeteaseClient = .shared) async throws -> String? {
         if id < 0 {
+            #if canImport(JavaScriptCore)
+            if let owner = await PlatformMusicAPI.shared.provider(ofID: id),
+               let plugin = await PluginManager.shared.adapter(for: owner) {
+                return try await MusicProviderContext.scope(owner) { try await plugin.playlistCover(id: id) }
+            }
+            #endif
             let detail = try await playlistDetail(id: id).playlist
             return PlaylistCoverSource.firstValid([detail.coverURL, detail.tracks.first?.album.picUrl])
         }

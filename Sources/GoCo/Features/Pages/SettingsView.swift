@@ -57,6 +57,14 @@ struct SettingsView: View {
 
                 CustomSourcesSection(presentation: customSourcesPresentation)
 
+                Section("扩展") {
+                    NavigationLink {
+                        PluginsView()
+                    } label: {
+                        PluginSettingsLabel()
+                    }
+                }
+
                 #if os(iOS)
                 Section("杂项") {
                     Picker("主题", selection: $settings.appearance) {
@@ -185,4 +193,20 @@ struct SettingsView: View {
         }
     }
 
+}
+
+struct PluginSettingsLabel: View {
+    @ObservedObject private var manager = PluginManager.shared
+
+    var body: some View {
+        HStack {
+            Label("插件", systemImage: "puzzlepiece.extension")
+            Spacer()
+            if !manager.updates.isEmpty {
+                Text("\(manager.updates.count) 个可更新").foregroundStyle(.secondary)
+            } else if !manager.plugins.isEmpty {
+                Text("\(manager.plugins.count) 个").foregroundStyle(.secondary)
+            }
+        }
+    }
 }

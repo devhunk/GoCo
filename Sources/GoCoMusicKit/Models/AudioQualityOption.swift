@@ -1,9 +1,19 @@
 import Foundation
 
 /// Keep service wording separate from the internal cross-service quality key.
- public struct AudioQualityOption: Identifiable, Equatable {
+ public struct AudioQualityOption: Identifiable, Equatable, Sendable {
      public let quality: AudioQuality
-     public let title: String
+     public var title: String
+     public var actual: AudioQuality?
+     public var restriction: String?
+     public var namesOwnTiers = false
+     public var isPlayable: Bool { restriction == nil }
+     public var servedQuality: AudioQuality { actual ?? quality }
+     public var detail: String {
+         if let restriction { return restriction }
+         guard let actual, actual != quality else { return "" }
+         return String(localized: "实际播放为\(actual.displayName)")
+     }
      public var id: String { quality.rawValue }
 
      public init(quality: AudioQuality, title: String) {
@@ -82,10 +92,14 @@ import Foundation
     }
 
      public static func unified(_ options: [AudioQualityOption]) -> [AudioQualityOption] {
+        if options.contains(where: \.namesOwnTiers) {
+            var seen: Set<AudioQuality> = []
+            return options.filter { seen.insert($0.quality).inserted }
+        }
         var result: [AudioQualityOption] = []
         for option in options.sorted(by: { (AudioQuality.allCases.firstIndex(of: $0.quality) ?? 0) < (AudioQuality.allCases.firstIndex(of: $1.quality) ?? 0) }) {
             guard [.standard, .higher, .exhigh, .lossless, .hires].contains(option.quality) else { continue }
-            if option.quality == .exhigh { result.removeAll { $0.quality == .higher } }
+            if option.quality == .exhigh, option.isPlayable { result.removeAll { $0.quality == .higher } }
             if !result.contains(where: { $0.quality == option.quality }) { result.append(option) }
         }
         return result

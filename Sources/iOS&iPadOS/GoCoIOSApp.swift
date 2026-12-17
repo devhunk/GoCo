@@ -32,6 +32,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         }
         Task { @MainActor in
             let handled = await CloudSyncEngine.shared.handleRemoteNotification(userInfo)
+            if handled { await PluginCloudSync.shared.finishRemoteChange() }
             completionHandler(handled ? .newData : .noData)
         }
     }

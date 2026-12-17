@@ -12,6 +12,7 @@ public enum GoCoLogCategory: String, CaseIterable, Identifiable, Sendable {
     case storage = "存储"
     case sync = "同步"
     case settings = "设置"
+    case plugin = "插件"
 
     public var id: String { rawValue }
 }

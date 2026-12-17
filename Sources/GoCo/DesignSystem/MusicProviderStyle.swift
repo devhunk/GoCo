@@ -2,12 +2,16 @@ import SwiftUI
 
 extension MusicProvider {
     var shortName: String {
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn {
+            return descriptor.shortName
+        }
         switch self {
         case .netease: return "网易云"
         case .qq: return "QQ音乐"
         case .kugou: return "酷狗"
         case .qishui: return "汽水"
         case .bodian: return "波点"
+        default: return name
         }
     }
 
@@ -19,6 +23,7 @@ extension MusicProvider {
         case .kugou: return "PlaylistAddKugou"
         case .qishui: return "PlaylistAddQishui"
         case .bodian: return "PlaylistAddBodian"
+        default: return "playlist.badge.plus"
         }
     }
 
@@ -33,6 +38,14 @@ extension MusicProvider {
         case .kugou: return [0x0062FF, 0x5FB2FF, 0x0040C2, 0x8FB4FF].map(rgb)
         case .qishui: return [0x18A83A, 0x9AD03A, 0x0B2A1C, 0x22B3A0].map(rgb)
         case .bodian: return [0x05C995, 0x3FD9B4, 0x067A63, 0x7FE3C6].map(rgb)
+        default:
+            let palette = PluginSourceDirectory.shared.descriptor(for: self)?.palette ?? []
+            let colors = palette.compactMap { value -> Color? in
+                let hex = value.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                guard let number = UInt32(hex, radix: 16) else { return nil }
+                return rgb(number)
+            }
+            return colors.count >= 4 ? Array(colors.prefix(4)) : [0x8E8E93, 0xAEAEB2, 0x636366, 0xC7C7CC].map(rgb)
         }
     }
 }

@@ -5,6 +5,7 @@ import Foundation
 enum ExploreFeed: Hashable {
     case recommended, highQuality
     case netease(String), qq(Int), kugou(KugouMusicAPI.PlaylistSort), bodian(Int)
+    case plugin(String)
 }
 
 /// One kind of playlist, gathered from every platform that offers it.
@@ -30,7 +31,8 @@ struct ExploreCategory: Identifiable, Equatable {
     ]
 
     /// `qqCategories` come from the server; they join existing shelves or follow them.
-    static func all(of providers: [MusicProvider], qqCategories: [QQMusicCatalogOption] = []) -> [ExploreCategory] {
+    static func all(of providers: [MusicProvider], qqCategories: [QQMusicCatalogOption] = [],
+                    pluginShelves: [MusicProvider: [PluginExploreShelf]] = [:]) -> [ExploreCategory] {
         var result: [ExploreCategory] = []
         func add(_ title: String, _ provider: MusicProvider, _ feed: ExploreFeed) {
             let title = aliases[title] ?? title
@@ -42,8 +44,19 @@ struct ExploreCategory: Identifiable, Equatable {
                 result.append(.init(title: title, sources: [source]))
             }
         }
-        for provider in providers {
+        func addPluginShelves(_ tier: PluginExploreShelf.Tier) {
+            for provider in providers where !provider.isBuiltIn {
+                for shelf in pluginShelves[provider] ?? [] where shelf.tier == tier {
+                    add(shelf.title, provider, .plugin(shelf.id))
+                }
+            }
+        }
+        for provider in providers where provider.isBuiltIn {
             add("推荐歌单", provider, provider == .kugou ? .kugou(.recommended) : .recommended)
+        }
+        addPluginShelves(.recommended)
+        for provider in providers where !provider.isBuiltIn && provider.supports(.recommendedPlaylists) {
+            add("推荐歌单", provider, .recommended)
         }
         if providers.contains(.netease) {
             add("热门歌单", .netease, .netease("全部"))
@@ -51,6 +64,7 @@ struct ExploreCategory: Identifiable, Equatable {
         if providers.contains(.kugou) {
             add("热门歌单", .kugou, .kugou(.hottest))
         }
+        addPluginShelves(.popular)
         if providers.contains(.netease) {
             add("精品歌单", .netease, .highQuality)
             add("官方", .netease, .netease("官方"))
@@ -60,6 +74,7 @@ struct ExploreCategory: Identifiable, Equatable {
             add("热藏", .kugou, .kugou(.mostCollected))
             add("飙升", .kugou, .kugou(.rising))
         }
+        addPluginShelves(.curated)
         if providers.contains(.netease) {
             for style in neteaseStyles { add(style, .netease, .netease(style)) }
         }
@@ -69,6 +84,7 @@ struct ExploreCategory: Identifiable, Equatable {
         if providers.contains(.qq) {
             for category in qqCategories { add(category.name, .qq, .qq(category.id)) }
         }
+        addPluginShelves(.styles)
         return result.map { category in
             var category = category
             category.sources.sort { order(of: $0.provider, in: providers) < order(of: $1.provider, in: providers) }
@@ -86,6 +102,8 @@ struct ExploreCategory: Identifiable, Equatable {
 final class ExploreCatalog: ObservableObject {
     static let shared = ExploreCatalog()
     @Published private var qqCategories: [QQMusicCatalogOption] = []
+    @Published private var pluginShelves: [MusicProvider: [PluginExploreShelf]] = [:]
+    private var pluginKey = ""
     private let gate = PanelRefreshGate()
 
     /// Guests browse the platform they chose.
@@ -95,12 +113,40 @@ final class ExploreCatalog: ObservableObject {
         return AccountStore.shared.hasAuthCookie ? [] : [AccountStore.shared.provider]
     }
 
-    var categories: [ExploreCategory] { ExploreCategory.all(of: Self.providers, qqCategories: qqCategories) }
+    static var refreshKey: String {
+        let sources = providers.map { "\($0.rawValue):\(AggregateMode.shared.userID(of: $0) ?? "")" }
+        return sources.joined(separator: "|") + ":\(MusicProviderContext.shared.ticket)"
+    }
+
+    var categories: [ExploreCategory] {
+        var shelves = pluginKey == Self.refreshKey ? pluginShelves : [:]
+        for provider in Self.providers where !provider.isBuiltIn && shelves[provider] == nil {
+            shelves[provider] = PluginManager.shared.adapter(for: provider)?.exploreShelves
+        }
+        return ExploreCategory.all(of: Self.providers, qqCategories: qqCategories, pluginShelves: shelves)
+    }
 
     func category(titled title: String) -> ExploreCategory? { categories.first { $0.title == title } }
 
     /// Without the answer QQ still takes part in 「推荐歌单」; the next visit asks again.
     func load() async {
+        async let plugins: Void = loadPluginShelves()
+        await loadQQCategories()
+        await plugins
+    }
+
+    private func loadPluginShelves() async {
+        let key = Self.refreshKey
+        if key != pluginKey { pluginKey = key; pluginShelves = [:] }
+        for provider in Self.providers where !provider.isBuiltIn {
+            guard let plugin = PluginManager.shared.adapter(for: provider), plugin.supportsExplore else { continue }
+            let fresh = try? await MusicProviderContext.scope(provider) { try await plugin.refreshExploreShelves() }
+            guard !Task.isCancelled, key == Self.refreshKey else { return }
+            if let fresh, !fresh.isEmpty, fresh != pluginShelves[provider] { pluginShelves[provider] = fresh }
+        }
+    }
+
+    private func loadQQCategories() async {
         guard Self.providers.contains(.qq), let ticket = gate.begin(key: "qq", lifetime: 3600) else { return }
         await Task {
             let fresh = try? await MusicProviderContext.scope(.qq) { try await QQMusicAPI.shared.playlistCategories() }
@@ -177,7 +223,7 @@ final class ExploreCategoryModel: ObservableObject {
     private(set) var revision = 0
 
     static func refreshKey(of category: ExploreCategory) -> String {
-        category.sources.map { "\($0.provider.rawValue):\(AggregateMode.shared.userID(of: $0.provider) ?? "")" }
+        category.sources.map { "\($0.provider.rawValue):\($0.feed):\(AggregateMode.shared.userID(of: $0.provider) ?? "")" }
             .joined(separator: "|") + ":\(MusicProviderContext.shared.ticket)"
     }
 
@@ -256,6 +302,10 @@ final class ExploreCategoryModel: ObservableObject {
             var next = cursor
             next.offset += size
             switch source.feed {
+            case .plugin(let id):
+                guard let plugin = PluginManager.shared.adapter(for: source.provider) else { throw MusicProviderError.unsupported }
+                let page = try await plugin.explorePage(id: id, offset: cursor.offset, limit: size)
+                return .init(playlists: page.playlists, next: page.more ? next : nil)
             case .recommended where source.provider == .qishui:
                 let page = try await api.qishuiFeaturedPlaylists(excluding: cursor.exposureIDs)
                 var seen = Set(cursor.exposureIDs)

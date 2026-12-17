@@ -8,7 +8,7 @@ import os.log
  public enum UnblockResolver {
      public enum Purpose {
         case playback
-        /// Prefetch skips Qishui, which downloads the whole file up front.
+        /// Skip Qishui and plugins that download the entire file before playback.
         case prefetch
     }
 
@@ -52,6 +52,15 @@ import os.log
     }()
     private static let lastSource: any UnblockSource = QishuiUnblockSource()
 
+    private static func availableSources() async -> [any UnblockSource] {
+        var sources = parallelSources
+#if canImport(JavaScriptCore)
+        let plugins = await MainActor.run { PluginManager.shared.foreignAudioSources }
+        sources.insert(contentsOf: plugins, at: min(1, sources.count))
+#endif
+        return sources
+    }
+
      public static func resolve(
         _ track: Track,
         quality: AudioQuality,
@@ -61,8 +70,13 @@ import os.log
     ) async -> Resolution {
         let query = UnblockQuery(track: track)
         let origin = AudioSourceID(platform: query.origin)
+        let available = await availableSources()
         var usable: [any UnblockSource] = []
-        for source in parallelSources where source.id != origin && !excluded.contains(source.id) {
+        for source in available where source.id != origin && !excluded.contains(source.id) {
+            #if canImport(JavaScriptCore)
+            if purpose == .prefetch, let plugin = source as? PluginAudioSource,
+               await plugin.adapter.fetchesWholeFile { continue }
+            #endif
             if await source.isAvailable() { usable.append(source) }
         }
         let ordered: [any UnblockSource]
@@ -98,9 +112,47 @@ import os.log
         }
     }
 
+    /// Resolve only the selected source, even if installed plugins change during the request.
+    public static func resolve(_ track: Track, source id: AudioSourceID, quality: AudioQuality) async -> Resolution {
+        let query = UnblockQuery(track: track)
+        let sources = await availableSources()
+        guard id != AudioSourceID(platform: query.origin),
+              let source = (sources + [lastSource]).first(where: { $0.id == id }),
+              await source.isAvailable(), !Task.isCancelled else {
+            return Resolution(source: nil, attemptedSources: [])
+        }
+        let timeout = id == .qishui ? qishuiTimeout : (id.isImported ? importedTimeout : sourceTimeout)
+        switch await attempt(source, query: query, quality: quality, timeout: timeout) {
+        case .found(let stream):
+            return Resolution(source: ResolvedAudioSource(id: id, stream: stream), attemptedSources: [id])
+        case .failed(let reason):
+            return Resolution(source: nil, attemptedSources: [id], failures: [.init(source: id, reason: reason)])
+        }
+    }
+
+    /// A source without declared tiers can still accept a playback request.
+    public static func pluginQualityOptions(for query: UnblockQuery, source id: AudioSourceID) async throws -> [AudioQualityOption] {
+        #if canImport(JavaScriptCore)
+        let plugins = await MainActor.run { PluginManager.shared.foreignAudioSources }
+        guard id != AudioSourceID(platform: query.origin),
+              let plugin = plugins.first(where: { $0.id == id }) as? PluginAudioSource,
+              await plugin.isAvailable() else {
+            throw UnblockMiss.noStream(String(localized: "音源未配置或已停用"))
+        }
+        let options = try await plugin.qualityOptions(query)
+        if options.isEmpty, await plugin.adapter.has("playback.audio@1", "qualityOptions") {
+            throw UnblockMiss.noMatch
+        }
+        return AudioQualityOption.unified(options)
+        #else
+        throw MusicProviderError.unsupported
+        #endif
+    }
+
     /// The tiers the source serving a gray track offers, for the quality menu.
      public static func qualityOptions(for track: Track, source id: AudioSourceID) async -> [AudioQualityOption] {
-        guard let source = (parallelSources + [lastSource]).first(where: { $0.id == id }) else { return [] }
+        let available = await availableSources()
+        guard let source = (available + [lastSource]).first(where: { $0.id == id }) else { return [] }
         let options = (try? await source.qualityOptions(UnblockQuery(track: track))) ?? []
         return AudioQualityOption.unified(options)
     }

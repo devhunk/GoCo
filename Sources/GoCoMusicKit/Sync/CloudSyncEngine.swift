@@ -1,5 +1,6 @@
 import CloudKit
 import Combine
+import CryptoKit
 import Foundation
 import Security
 
@@ -24,6 +25,8 @@ public final class CloudSyncEngine: ObservableObject {
         public static let playbackCheckpoint = "PlaybackCheckpoint"
         public static let watchPinList = "WatchPinList"
         public static let watchOfflineSyncConfig = "WatchOfflineSyncConfig"
+        public static let pluginCatalog = "GoCoPluginCatalog"
+        public static let pluginPackage = "GoCoPluginPackage"
     }
 
     private enum RecordName {
@@ -31,6 +34,8 @@ public final class CloudSyncEngine: ObservableObject {
         static let playbackCheckpoint = "comusic.playback.checkpoint.v1"
         static let watchPinList = "comusic.watch.pinlist.v1"
         static let watchOfflineSyncConfig = "comusic.watch.syncconfig.v1"
+        static let pluginCatalog = "goco.plugins.catalog.v1"
+        static let pluginPackagePrefix = "goco.plugins.package.v1."
     }
 
     private enum KVSKey {
@@ -471,6 +476,145 @@ public final class CloudSyncEngine: ObservableObject {
         _ = try? await db.save(subscription)
     }
 }
+
+#if canImport(JavaScriptCore)
+extension CloudSyncEngine: PluginCloudTransport {
+    private static let catalogLimit = 800 * 1024
+    nonisolated private static let packageLimit = 70 * 1024 * 1024
+
+    func pluginCloudAccount() async throws -> String {
+        guard let container = resolvedContainer(), await checkAvailability() else {
+            throw CloudSyncError.unavailable
+        }
+        let user = try await container.userRecordID()
+        try Task.checkCancellation()
+        let identity = Data("\(containerIdentifier):\(user.recordName)".utf8)
+        return Data(SHA256.hash(data: identity)).hexString
+    }
+
+    private func pluginRecord(_ id: CKRecord.ID, in database: CKDatabase, keys: [String]? = nil) async throws -> CKRecord? {
+        try Task.checkCancellation()
+        do {
+            let records = try await database.records(for: [id], desiredKeys: keys)
+            guard let result = records[id] else { throw CloudSyncError.cloudKitFailed("未收到插件记录") }
+            return try result.get()
+        } catch let error as CKError where error.code == .unknownItem {
+            return nil
+        }
+    }
+
+    func fetchPluginCatalog() async throws -> (data: Data, tag: String)? {
+        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        let id = CKRecord.ID(recordName: RecordName.pluginCatalog)
+        guard let record = try await pluginRecord(id, in: database) else { return nil }
+        guard record.recordType == RecordType.pluginCatalog, let tag = record.recordChangeTag,
+              let data = record["payload"] as? Data, !data.isEmpty, data.count <= Self.catalogLimit else {
+            throw CloudSyncError.cloudKitFailed("云端插件目录无效或过大")
+        }
+        return (data, tag)
+    }
+
+    func savePluginCatalog(_ data: Data, replacing tag: String?) async throws {
+        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        guard !data.isEmpty, data.count <= Self.catalogLimit else {
+            throw CloudSyncError.cloudKitFailed("插件目录为空或超过 800 KiB")
+        }
+        let id = CKRecord.ID(recordName: RecordName.pluginCatalog)
+        let record: CKRecord
+        if let tag {
+            guard let existing = try await pluginRecord(id, in: database, keys: []),
+                  existing.recordType == RecordType.pluginCatalog, existing.recordChangeTag == tag else {
+                throw PluginCloudError.conflict
+            }
+            record = existing
+        } else {
+            record = CKRecord(recordType: RecordType.pluginCatalog, recordID: id)
+        }
+        record["payload"] = data as CKRecordValue
+        try Task.checkCancellation()
+        do {
+            let result = try await database.modifyRecords(saving: [record], deleting: [],
+                                                          savePolicy: .ifServerRecordUnchanged, atomically: false)
+            guard let saved = result.saveResults[id] else { throw CloudSyncError.cloudKitFailed("未收到插件目录保存结果") }
+            _ = try saved.get()
+        } catch let error as CKError where error.code == .serverRecordChanged || error.code == .unknownItem {
+            throw PluginCloudError.conflict
+        }
+    }
+
+    private static func packageID(_ digest: String) throws -> CKRecord.ID {
+        guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw CloudSyncError.cloudKitFailed("插件包标识无效")
+        }
+        return CKRecord.ID(recordName: RecordName.pluginPackagePrefix + digest)
+    }
+
+    nonisolated static func validatePluginPackage(_ data: Data, digest: String) async throws {
+        try Task.checkCancellation()
+        guard !data.isEmpty, data.count <= packageLimit else { throw CloudSyncError.cloudKitFailed("插件包为空或超过 70 MiB") }
+        guard Data(SHA256.hash(data: data)).hexString == digest else { throw CloudSyncError.cloudKitFailed("插件包摘要不匹配") }
+    }
+
+    nonisolated private static func readPackage(at url: URL, digest: String) async throws -> Data {
+        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0, size <= packageLimit else {
+            throw CloudSyncError.cloudKitFailed("云端插件包为空或超过 70 MiB")
+        }
+        let data = try Data(contentsOf: url)
+        try await validatePluginPackage(data, digest: digest)
+        return data
+    }
+
+    func fetchPluginPackage(_ digest: String) async throws -> Data {
+        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        let id = try Self.packageID(digest)
+        guard let record = try await pluginRecord(id, in: database), record.recordType == RecordType.pluginPackage,
+              record["digest"] as? String == digest, let asset = record["package"] as? CKAsset,
+              let url = asset.fileURL else { throw CloudSyncError.cloudKitFailed("云端插件包缺失或损坏") }
+        return try await Self.readPackage(at: url, digest: digest)
+    }
+
+    func deletePluginPackage(_ digest: String) async throws {
+        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        let id = try Self.packageID(digest)
+        try Task.checkCancellation()
+        do {
+            _ = try await database.deleteRecord(withID: id)
+        } catch let error as CKError where error.code == .unknownItem {
+            return
+        }
+    }
+
+    nonisolated private static func writePackage(_ data: Data, to url: URL) async throws {
+        try Task.checkCancellation()
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    func storePluginPackage(_ data: Data, digest: String) async throws {
+        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        let id = try Self.packageID(digest)
+        try await Self.validatePluginPackage(data, digest: digest)
+        if let existing = try await pluginRecord(id, in: database, keys: ["digest"]) {
+            guard existing.recordType == RecordType.pluginPackage, existing["digest"] as? String == digest else {
+                throw CloudSyncError.cloudKitFailed("云端插件包标识不匹配")
+            }
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("goco-plugin-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await Self.writePackage(data, to: url)
+        let record = CKRecord(recordType: RecordType.pluginPackage, recordID: id)
+        record["digest"] = digest as CKRecordValue
+        record["package"] = CKAsset(fileURL: url)
+        try Task.checkCancellation()
+        do {
+            _ = try await database.save(record)
+        } catch let error as CKError where error.code == .serverRecordChanged {
+            guard let existing = try await pluginRecord(id, in: database, keys: ["digest"]),
+                  existing.recordType == RecordType.pluginPackage, existing["digest"] as? String == digest else { throw error }
+        }
+    }
+}
+#endif
 
 // MARK: - Synchronizable iCloud Keychain Helper
 

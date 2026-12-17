@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 @MainActor
 public struct GoCoRootView: View {
     @StateObject private var model = GoCoPickerModel()
+    @StateObject private var pluginImport = PluginInstallFlow()
     @StateObject private var filePicker = FilePicker()
     @ObservedObject private var bridge = WatchCompanionBridge.shared
     @ObservedObject private var player = PlayerService.shared
@@ -85,6 +86,21 @@ public struct GoCoRootView: View {
             .environmentObject(player)
             .tint(Theme.accent)
             .preferredColorScheme(settings.appearance.colorScheme)
+            .modifier(PluginInterfaceHost())
+            .modifier(PluginInstallPresenter(flow: pluginImport))
+            .onOpenURL { url in
+                guard url.isFileURL, ["codaplugin", "gocoplugin"].contains(url.pathExtension.lowercased()) else { return }
+                pluginImport.stage {
+                    await PluginManager.shared.bootstrap()
+                    return try await PluginManager.shared.stage(fileAt: url)
+                }
+            }
+            .task {
+                PluginCloudSync.shared.activate()
+                if CloudSyncEngine.shared.isEnabled && PluginCloudSync.shared.enabled {
+                    UIApplication.shared.registerForRemoteNotifications()
+                }
+            }
     }
 
     @ViewBuilder
@@ -161,6 +177,7 @@ public struct GoCoRootView: View {
                     }
                 }
                 Button("管理平台账号") { present(.accounts) }
+                PluginBrowseActions(open: openPlayerDestination)
             } label: {
                 Image(systemName: "music.note")
             }
@@ -236,12 +253,17 @@ public struct GoCoRootView: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
+                if CloudSyncEngine.shared.isEnabled { PluginCloudSync.shared.request() }
                 refreshCount += 1
                 Task {
                     await WatchCompanionBridge.shared.syncDirtyPlaylists()
                     await model.syncAllFollowedPlaylists()
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PluginSourceDirectory.didChange).receive(on: DispatchQueue.main)) { _ in
+            if let provider = model.provider, !MusicProvider.allCases.contains(provider) { model.provider = nil }
+            refreshCount += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: .gocoPlaylistsDidChange)) { _ in
             Task { await model.refresh() }
@@ -646,6 +668,27 @@ public struct GoCoRootView: View {
                 }
             case .failure(let error):
                 feedback = Feedback(title: "无法导入音乐", message: error.localizedDescription)
+            }
+        }
+    }
+}
+
+private struct PluginBrowseActions: View {
+    @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var aggregate = AggregateMode.shared
+    let open: (Destination) -> Void
+
+    var body: some View {
+        if aggregate.browsingProviders.contains(where: { !$0.isBuiltIn && !$0.homeModules.isEmpty }) {
+            Button { open(.sidebar(.home)) } label: { Label("音乐推荐", systemImage: "music.note.list") }
+        }
+        if ExploreCatalog.providers.contains(where: { PluginManager.shared.adapter(for: $0)?.supportsExplore == true }) {
+            Button { open(.sidebar(.search)) } label: { Label("探索歌单", systemImage: "square.grid.2x2") }
+        }
+        if !account.provider.isBuiltIn, account.isLoggedIn,
+           account.provider.supports(.playRanking) || account.provider.supports(.profileStatistics) {
+            Button { open(.playRanking) } label: {
+                Label("\(account.provider.name)听歌统计", systemImage: "chart.bar")
             }
         }
     }

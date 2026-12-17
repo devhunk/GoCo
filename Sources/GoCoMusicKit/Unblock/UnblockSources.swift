@@ -40,13 +40,14 @@ private func probeTiers(_ source: any UnblockSource, _ query: UnblockQuery,
     private struct Key: Hashable {
         let source: AudioSourceID
         let query: UnblockQuery
+        let revision: UUID?
     }
 
     private var entries: [Key: (expiry: Date, song: ProviderSong?)] = [:]
 
-     public func song(_ source: AudioSourceID, _ query: UnblockQuery,
+     public func song(_ source: AudioSourceID, _ query: UnblockQuery, revision: UUID? = nil,
               search: @Sendable () async throws -> [ProviderSong]) async throws -> ProviderSong? {
-        let key = Key(source: source, query: query)
+        let key = Key(source: source, query: query, revision: revision)
         let now = Date()
         if let entry = entries[key], entry.expiry > now { return entry.song }
         let song = AudioSourceTrackMatcher.best(query, in: candidates(try await search()))

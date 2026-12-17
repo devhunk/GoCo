@@ -237,6 +237,11 @@ import Foundation
  public struct AlbumDetailResponse: Decodable {
      public let album: AlbumDetail
      public let songs: [Track]
+
+     public init(album: AlbumDetail, songs: [Track]) {
+        self.album = album
+        self.songs = songs
+     }
 }
 
  public struct AlbumDetail: Decodable, Hashable {

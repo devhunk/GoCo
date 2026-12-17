@@ -143,6 +143,11 @@ extension NeteaseAPI {
 
      public static func homeDiscovery(refresh: Bool = false, using client: NeteaseClient = .shared) async throws
         -> [HomeDiscoverySlot: HomeDiscoveryContent] {
+#if canImport(JavaScriptCore)
+        if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current) {
+            return try await plugin.homeDiscovery(refresh: refresh)
+        }
+#endif
         if MusicProviderContext.shared.current != .netease { return try await PlatformMusicAPI.shared.homeDiscovery() }
         try MusicProviderContext.shared.requireNetease()
         let ticket = MusicProviderContext.shared.ticket
@@ -156,6 +161,14 @@ extension NeteaseAPI {
     /// Same discovery/new/songs source as MeloX's regional fallback.
     /// areaId: 0 all, 7 Chinese, 96 Western, 8 Japanese, 16 Korean.
      public static func homeTopSongs(areaID: Int, using client: NeteaseClient = .shared) async throws -> [Track] {
+#if canImport(JavaScriptCore)
+        if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current) {
+            if areaID == 0, await !plugin.has("coda.home@1", "getHomeSongs") {
+                return try await plugin.recommendations(fm: false)
+            }
+            return try await plugin.songList("coda.home@1", "getHomeSongs", [.number(Double(areaID))])
+        }
+#endif
         if MusicProviderContext.shared.current != .netease {
             guard areaID == 0 else { throw MusicProviderError.unsupported }
             return try await PlatformMusicAPI.shared.recommendations()

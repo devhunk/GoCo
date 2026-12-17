@@ -11,6 +11,14 @@ struct PlaybackSourcePicker: View {
     @StateObject private var search: DownloadSourceSearch
     @State private var official: [AudioQualityOption] = []
     @State private var officialState = OfficialState.loading
+    @State private var plugins: [AudioSourceID] = []
+    @State private var pluginTiers: [AudioSourceID: PluginTiers] = [:]
+    @State private var reloadID = UUID()
+
+    private enum PluginTiers: Sendable {
+        case loaded([AudioQualityOption])
+        case failed(String)
+    }
     @Environment(\.dismiss) private var dismiss
 
     private enum OfficialState: Equatable { case loading, loaded, failed(String) }
@@ -18,6 +26,7 @@ struct PlaybackSourcePicker: View {
     private enum Best: Equatable {
         case official(AudioQuality)
         case custom(CustomSourcePin, AudioQuality)
+        case plugin(AudioSourceID, AudioQuality)
     }
 
     init(track: Track) {
@@ -57,6 +66,7 @@ struct PlaybackSourcePicker: View {
                     Text("开启后，每首歌开始播放时比对官方音源与自定义音源，自定义音源能提供更高音质时自动切换；已下载的歌曲不受影响。")
                 }
                 officialSection
+                ForEach(plugins, id: \.self) { pluginSection($0) }
                 CustomSourceSections(search: search, bestPin: bestPin, currentPin: currentPin) { pin, _ in
                     choose(.custom(pin))
                 }
@@ -90,6 +100,10 @@ struct PlaybackSourcePicker: View {
         .frame(minWidth: 520, idealWidth: 560, minHeight: 560, idealHeight: 680)
         #endif
         .task { reload() }
+        .task(id: reloadID) { await loadPluginTiers() }
+        .onReceive(NotificationCenter.default.publisher(for: PluginSourceDirectory.didChange)) { _ in
+            reloadPlugins()
+        }
         .onDisappear { search.cancel() }
         .onChange(of: player.currentTrack?.id) { id in
             if id != track.id { dismiss() }
@@ -156,11 +170,12 @@ struct PlaybackSourcePicker: View {
                 }
                 ForEach(official) { option in
                     Button { choose(.official(option.quality)) } label: {
-                        SourceOptionLabel(title: option.title, detail: "",
+                        SourceOptionLabel(title: option.title, detail: option.detail, isAvailable: option.isPlayable,
                                           isBest: best == .official(option.quality),
                                           isCurrent: isCurrentOfficial(option.quality))
                     }
                     .buttonStyle(.plain)
+                    .disabled(!option.isPlayable)
                 }
             }
         } header: {
@@ -183,6 +198,63 @@ struct PlaybackSourcePicker: View {
         } catch {
             guard !Task.isCancelled else { return }
             officialState = .failed(PlaybackFailure.describe(error))
+        }
+    }
+
+    // MARK: - Plugin sources
+
+    private func reloadPlugins() {
+        plugins = PluginSourceDirectory.shared.audioSources
+            .compactMap(AudioSourceID.init(rawValue:))
+            .filter { $0 != AudioSourceID(platform: track.provider) }
+        pluginTiers = [:]
+        reloadID = UUID()
+    }
+
+    private func pluginSection(_ id: AudioSourceID) -> some View {
+        Section {
+            switch pluginTiers[id] {
+            case nil:
+                ProgressView("正在获取音质…")
+            case .failed(let reason):
+                Text(reason).font(.callout).foregroundStyle(.secondary)
+            case .loaded(let options):
+                if options.isEmpty {
+                    // The SDK permits a source with getAudioSource only.
+                    Button("按当前音质偏好播放") { choose(.plugin(id, settings.preferredPlaybackQuality)) }
+                }
+                ForEach(options) { option in
+                    Button { choose(.plugin(id, option.quality)) } label: {
+                        SourceOptionLabel(title: option.title, detail: option.detail, isAvailable: option.isPlayable,
+                                          isBest: best == .plugin(id, option.quality),
+                                          isCurrent: isPlaying(.plugin(id, option.quality)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!option.isPlayable)
+                }
+            }
+        } header: {
+            Text("插件音源 · \(id.displayName)")
+        }
+    }
+
+    private func loadPluginTiers() async {
+        let query = UnblockQuery(track: track)
+        let request = reloadID
+        await withTaskGroup(of: (AudioSourceID, PluginTiers).self) { group in
+            for id in plugins {
+                group.addTask {
+                    do {
+                        return (id, .loaded(try await UnblockResolver.pluginQualityOptions(for: query, source: id)))
+                    } catch {
+                        return (id, .failed(PlaybackFailure.describe(error)))
+                    }
+                }
+            }
+            for await (id, result) in group {
+                guard !Task.isCancelled, reloadID == request else { return }
+                pluginTiers[id] = result
+            }
         }
     }
 
@@ -221,21 +293,32 @@ struct PlaybackSourcePicker: View {
         return String(localized: "当前：官方音源 · \(quality)")
     }
 
-    private var isComparing: Bool { search.isSearching || officialState == .loading }
+    private var isComparing: Bool {
+        search.isSearching || officialState == .loading || plugins.contains { pluginTiers[$0] == nil }
+    }
 
     /// The highest tier on offer; the platform's own stream wins a tie.
     private var best: Best? {
         guard !isComparing else { return nil }
-        let officialBest = official.max { DownloadSourceSearch.rank($0.quality) < DownloadSourceSearch.rank($1.quality) }
-        let custom = search.best
-        switch (officialBest, custom) {
-        case let (o?, c?):
-            return DownloadSourceSearch.rank(c.found.quality) > DownloadSourceSearch.rank(o.quality)
-                ? .custom(c.pin, c.found.quality) : .official(o.quality)
-        case let (o?, nil): return .official(o.quality)
-        case let (nil, c?): return .custom(c.pin, c.found.quality)
-        case (nil, nil): return nil
+        var result: Best?
+        var highest = Int.min
+        func consider(_ choice: Best, _ quality: AudioQuality) {
+            let rank = DownloadSourceSearch.rank(quality)
+            if rank > highest { result = choice; highest = rank }
         }
+        for option in official where option.isPlayable {
+            consider(.official(option.quality), option.servedQuality)
+        }
+        if let custom = search.best {
+            consider(.custom(custom.pin, custom.found.quality), custom.found.quality)
+        }
+        for id in plugins {
+            guard case .loaded(let options) = pluginTiers[id] else { continue }
+            for option in options where option.isPlayable {
+                consider(.plugin(id, option.quality), option.servedQuality)
+            }
+        }
+        return result
     }
 
     private var bestPin: CustomSourcePin? {
@@ -244,10 +327,12 @@ struct PlaybackSourcePicker: View {
     }
 
     private var bestDescription: String {
-        if isComparing { return String(localized: "正在比对官方音源与自定义音源…") }
+        if isComparing { return String(localized: "正在比对可用音源…") }
         switch best {
         case .official(let quality)?:
             return String(localized: "官方音源 · \(AudioQualityOption.unifiedTitle(quality: quality))")
+        case .plugin(let id, let quality)?:
+            return "\(id.displayName) · \(quality.displayName)"
         case .custom(let pin, let quality)?:
             return String(localized: "\(pin.sourceName) · \(CustomSourcePin.platformName(pin.platform)) · \(AudioQualityOption.unifiedTitle(quality: quality))")
         case nil:
@@ -259,6 +344,8 @@ struct PlaybackSourcePicker: View {
         switch best {
         case .official(let quality)?: return isCurrentOfficial(quality)
         case .custom(let pin, _)?: return currentPin == pin
+        case .plugin(let id, let quality)?:
+            return isCurrentTrack && player.currentUnblockSourceID == id && servedQuality == quality
         case nil: return false
         }
     }
@@ -266,6 +353,7 @@ struct PlaybackSourcePicker: View {
     // MARK: - Actions
 
     private func reload() {
+        reloadPlugins()
         search.start()
         Task { await loadOfficial() }
     }
@@ -274,6 +362,7 @@ struct PlaybackSourcePicker: View {
         switch best {
         case .official(let quality): choose(.official(quality))
         case .custom(let pin, _): choose(.custom(pin))
+        case .plugin(let id, let quality): choose(.plugin(id, quality))
         }
     }
 

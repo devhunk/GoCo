@@ -4,6 +4,7 @@ struct ArtistDetailView: View {
     let artistID: Int
 
     @State private var artist: ArtistSummary?
+    @State private var pluginAliases: [String] = []
     @State private var hotSongs: [Track] = []
     @StateObject private var albumPages = HorizontalPageSource<AlbumSummary>(pageSize: 60)
     private var albums: [AlbumSummary] { albumPages.items.filter { !$0.isEPOrSingle } }
@@ -105,6 +106,13 @@ struct ArtistDetailView: View {
         .panelRefresh(key: "artist:\(artistID):\(account.libraryRevision):\(MusicProviderContext.shared.authenticationKey ?? "guest")") {
             await load(force: $0)
         }
+        .task(id: "\(artistID):\(MusicProviderContext.shared.authenticationKey ?? "guest")") {
+            pluginAliases = []
+            guard !provider.isBuiltIn, let names = try? await NeteaseAPI.artistAliases(id: artistID),
+                  !Task.isCancelled else { return }
+            pluginAliases = names
+            LyricsArtistAliases.shared.store(names, for: artistID)
+        }
         .safeAreaInset(edge: .top) {
             PanelRefreshFailure(message: artist == nil ? nil : errorMessage) { Task { await load() } }
         }
@@ -165,12 +173,14 @@ struct ArtistDetailView: View {
             }
             isLoadingFollow = false
 
+            if provider.isBuiltIn || provider.supports(.artistAlbums) {
             do {
                 let result = try await NeteaseAPI.artistAlbums(id: artistID, limit: 60)
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 albumPages.replace(result.hotAlbums, hasMore: result.more ?? (result.hotAlbums.count == 60))
             }
             catch { errorMessage = error.localizedDescription }
+            }
             if account.isLoggedIn(on: provider) && provider.supports(.similarArtists) {
                 if let result = try? await NeteaseAPI.similarArtists(id: artistID) {
                     guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
@@ -191,10 +201,11 @@ struct ArtistDetailView: View {
     }
 
     private func detailHeader(_ artist: ArtistSummary) -> some View {
-        PlaylistDetailHero(
+        let aliases = artist.alias.isEmpty ? pluginAliases : artist.alias
+        return PlaylistDetailHero(
             artworkURL: artist.picUrl,
             title: artist.name,
-            subtitle: artist.alias.isEmpty ? String(localized: "歌手") : artist.alias.joined(separator: " / "),
+            subtitle: aliases.isEmpty ? String(localized: "歌手") : aliases.joined(separator: " / "),
             avatarURL: nil,
             metadataText: provider == .netease ? "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑" : "\(hotSongs.count) 首热门歌曲",
             circularArtwork: true, showsAvatar: false
@@ -354,22 +365,17 @@ struct ArtistSectionView: View {
         do {
             switch section {
             case .songs:
-                if AccountStore.shared.provider(for: artistID) == .qishui {
-                    let page = try await MusicProviderContext.scope(.qishui) {
-                        try await PlatformMusicAPI.shared.qishuiArtistTracks(id: artistID, limit: 50, offset: offset)
-                    }
-                    try Task.checkCancellation()
-                    artistName = page.name
-                    songs += page.tracks
-                    offset += page.tracks.count
-                    hasMore = page.hasMore && !page.tracks.isEmpty
-                } else {
-                    let result = try await NeteaseAPI.artist(id: artistID)
-                    try Task.checkCancellation()
-                    artistName = result.artist.name
-                    songs = result.hotSongs
-                    hasMore = false
+                let owner = AccountStore.shared.provider(for: artistID)
+                let page = try await MusicProviderContext.scope(owner) {
+                    try await PlatformMusicAPI.shared.artistTracks(id: artistID, limit: 50, offset: offset)
                 }
+                try Task.checkCancellation()
+                artistName = page.name
+                var existing = Set(songs.map(\.id))
+                let added = page.tracks.filter { existing.insert($0.id).inserted }
+                songs += added
+                offset += page.tracks.count
+                hasMore = page.hasMore && !added.isEmpty
             case .similar:
                 let result = try await NeteaseAPI.similarArtists(id: artistID)
                 try Task.checkCancellation()

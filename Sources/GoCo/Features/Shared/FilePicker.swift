@@ -19,6 +19,7 @@ final class FilePicker: ObservableObject {
         /// Copy picked files into the app's sandbox (files only, never folders).
         let asCopy: Bool
         let allowsMultipleSelection: Bool
+        let reportCancellation: Bool
         let completion: @MainActor (Result<[URL], Error>) -> Void
     }
 
@@ -26,9 +27,11 @@ final class FilePicker: ObservableObject {
     @Published private(set) var request: Request?
 
     func present(_ allowedContentTypes: [UTType], asCopy: Bool = false, allowsMultipleSelection: Bool = false,
+                 reportCancellation: Bool = false,
                  completion: @escaping @MainActor (Result<[URL], Error>) -> Void) {
         let request = Request(allowedContentTypes: allowedContentTypes, asCopy: asCopy,
-                              allowsMultipleSelection: allowsMultipleSelection, completion: completion)
+                              allowsMultipleSelection: allowsMultipleSelection, reportCancellation: reportCancellation,
+                              completion: completion)
         #if os(iOS)
         presentDocumentPicker(request)
         #else
@@ -63,7 +66,9 @@ final class FilePicker: ObservableObject {
         let delegate = PickerDelegate { [weak self] urls in
             guard let self else { return }
             self.pickerDelegate = nil
-            if let urls { self.finish(.success(urls)) } else { self.request = nil }
+            if let urls { self.finish(.success(urls)) }
+            else if request.reportCancellation { self.finish(.failure(CocoaError(.userCancelled))) }
+            else { self.request = nil }
         }
         pickerDelegate = delegate
         picker.delegate = delegate

@@ -1,0 +1,337 @@
+import CoreImage.CIFilterBuiltins
+import GoCoMusicKit
+import SwiftUI
+
+@MainActor
+struct PluginLoginSheet: View {
+    let provider: MusicProvider
+    var addsAccount = false
+    @Binding var isBusy: Bool
+    var onDone: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var pluginInterface = PluginInterface.shared
+
+    private enum Method: String, CaseIterable, Identifiable {
+        case qr, sms, web
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .qr: "扫码"
+            case .sms: "短信验证码"
+            case .web: "网页登录"
+            }
+        }
+    }
+
+    @State private var method: Method?
+    @State private var qrImage: PlatformImage?
+    @State private var qrKey: String?
+    @State private var channel: String?
+    @State private var status = "正在准备登录…"
+    @State private var error: String?
+    @State private var isWorking = false
+    @State private var phone = ""
+    @State private var code = ""
+    @State private var resendSeconds = 0
+    @State private var polling = UUID()
+    @State private var completed = false
+    @State private var signingIn: PluginPlatformAdapter?
+
+    private var adapter: PluginPlatformAdapter? {
+        PluginManager.shared.adapter(for: provider)
+    }
+
+    private var methods: [Method] {
+        guard let adapter else { return [] }
+        var result: [Method] = []
+        if adapter.supportsQRLogin { result.append(.qr) }
+        if adapter.supportsSMSLogin { result.append(.sms) }
+        if adapter.supportsWebLogin { result.append(.web) }
+        return result
+    }
+
+    var body: some View {
+        VStack(spacing: Theme.Spacing.section) {
+            if methods.count > 1 {
+                Picker("登录方式", selection: Binding(
+                    get: { method ?? methods.first ?? .qr },
+                    set: { method = $0 }
+                )) {
+                    ForEach(methods) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+            }
+
+            if adapter == nil {
+                Text("插件未启用，请先在设置 › 插件中启用它。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            } else if methods.isEmpty {
+                Text("此插件没有提供登录方式。").foregroundStyle(.secondary)
+            } else {
+                content
+            }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
+        }
+        .task {
+            guard let adapter else { return }
+            signingIn = adapter
+            pluginInterface.beginLogin(adapter)
+            channel = adapter.qrChannels.first?.id
+            if method == nil { method = methods.first }
+            else if method == .qr { await startQR() }
+        }
+        .onChange(of: method) { value in
+            guard let value else { return }
+            if value == .qr { Task { await startQR() } }
+            else {
+                polling = UUID()
+                if let key = qrKey, let signingIn { Task { await signingIn.cancelQR(key: key) } }
+                qrKey = nil
+            }
+        }
+        .onChange(of: isWorking) { isBusy = $0 }
+        .onDisappear {
+            guard let adapter = signingIn else { return }
+            pluginInterface.endLogin(adapter)
+            signingIn = nil
+            polling = UUID()
+            if let key = qrKey { Task { await adapter.cancelQR(key: key) } }
+            if !completed { Task { await adapter.cancelLogin() } }
+        }
+        .sheet(item: Binding(get: { pluginOverlay }, set: { value in
+            guard value == nil else { return }
+            pluginInterface.webSession?.cancel()
+            pluginInterface.page?.dismiss()
+        })) { overlay in
+            switch overlay {
+            case .web(let session):
+                PluginWebSessionView(session: session)
+                    .interactiveDismissDisabled()
+            case .page(let page):
+                PluginWebPageView(page: page)
+            }
+        }
+    }
+
+    private enum PluginOverlay: Identifiable {
+        case web(PluginWebSession)
+        case page(PluginWebPage)
+
+        var id: String {
+            switch self {
+            case .web(let session): "web-\(session.id)"
+            case .page(let page): "page-\(page.id)"
+            }
+        }
+    }
+
+    private var pluginOverlay: PluginOverlay? {
+        if let page = pluginInterface.page { return .page(page) }
+        if let session = pluginInterface.webSession, session.isOverSignIn { return .web(session) }
+        return nil
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch method ?? .qr {
+        case .qr:
+            VStack(spacing: Theme.Spacing.component) {
+                if let channels = adapter?.qrChannels, channels.count > 1 {
+                    Picker("扫码渠道", selection: Binding(
+                        get: { channel ?? channels[0].id },
+                        set: { channel = $0
+                            Task { await startQR() }
+                        }
+                    )) {
+                        ForEach(channels, id: \.id) { item in
+                            Text(item.name).tag(item.id)
+                        }
+                    }
+                    .disabled(isWorking)
+                }
+                if let qrImage {
+                    LoginQRCodeFrame(image: qrImage) { EmptyView() }
+                } else {
+                    ProgressView().frame(width: 180, height: 180)
+                }
+                Text(status).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("刷新二维码") { Task { await startQR() } }
+                    .buttonStyle(.plain).font(.footnote).foregroundStyle(Theme.accent)
+                    .disabled(isWorking)
+            }
+        case .sms:
+            VStack(spacing: Theme.Spacing.component) {
+                TextField("手机号", text: $phone)
+                    .textFieldStyle(.roundedBorder)
+                    #if os(iOS)
+                    .keyboardType(.phonePad)
+                    #endif
+                HStack {
+                    TextField("验证码", text: $code)
+                        .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    Button(resendSeconds > 0 ? "\(resendSeconds)s" : "发送验证码") {
+                        Task { await sendCode() }
+                    }
+                    .disabled(resendSeconds > 0 || phone.trimmingCharacters(in: .whitespaces).isEmpty || isWorking)
+                }
+                Button("登录") { Task { await smsLogin() } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(phone.isEmpty || code.isEmpty || isWorking)
+            }
+            .padding(.horizontal)
+        case .web:
+            VStack(spacing: Theme.Spacing.component) {
+                Text("将打开 \(provider.name) 的网页登录，由插件读取登录结果。")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("打开网页登录") { Task { await webLogin() } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isWorking)
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    private func startQR() async {
+        guard let adapter, !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        error = nil
+        polling = UUID()
+        if let key = qrKey { await adapter.cancelQR(key: key) }
+        qrImage = nil
+        qrKey = nil
+        status = "正在获取二维码…"
+        do {
+            let value = try await adapter.createQR(channel: channel)
+            guard method == .qr, signingIn === adapter else { return }
+            guard let key = value["key"]?.string else { throw MusicProviderError.missingTrack }
+            qrKey = key
+            if let base64 = value["imageBase64"]?.string, let data = Data(base64Encoded: base64) {
+                qrImage = PlatformImage(data: data)
+            } else if let url = value["url"]?.string {
+                qrImage = Self.qrImage(url)
+            }
+            status = value["prompt"]?.string ?? "请使用 \(provider.name) App 扫码并确认"
+            pollQR(key: key, adapter: adapter)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func pollQR(key: String, adapter: PluginPlatformAdapter) {
+        let token = UUID()
+        polling = token
+        Task { @MainActor in
+            var failures = 0
+            while !Task.isCancelled, polling == token {
+                try? await Task.sleep(for: .seconds(3))
+                guard polling == token else { return }
+                do {
+                    let value = try await adapter.checkLogin(key: key)
+                    guard polling == token, signingIn === adapter else { return }
+                    failures = 0
+                    switch value["status"]?.string {
+                    case "waiting":
+                        status = value["prompt"]?.string ?? "等待扫码"
+                    case "scanned":
+                        status = "已扫码，请在官方 App 中确认"
+                    case "expired":
+                        status = "二维码已过期，请刷新"
+                        return
+                    case "confirmed":
+                        let credentials = value["credentials"]?.object?.compactMapValues(\.string) ?? [:]
+                        await finish(credentials: credentials, nickname: value["nickname"]?.string ?? "")
+                        return
+                    case "error":
+                        error = value["message"]?.string ?? "登录失败"
+                        return
+                    default:
+                        status = "等待扫码"
+                    }
+                } catch {
+                    failures += 1
+                    if failures >= 5 { self.error = error.localizedDescription; return }
+                }
+            }
+        }
+    }
+
+    private func sendCode() async {
+        guard let adapter, !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        error = nil
+        do {
+            resendSeconds = try await adapter.sendSmsCode(phone: phone, countryCode: "86") ?? 60
+            Task { @MainActor in
+                while resendSeconds > 0 {
+                    try? await Task.sleep(for: .seconds(1))
+                    resendSeconds -= 1
+                }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func smsLogin() async {
+        guard let adapter, !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        error = nil
+        do {
+            let result = try await adapter.smsLogin(phone: phone, countryCode: "86", code: code)
+            await finish(credentials: result.credentials, nickname: result.nickname ?? "")
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func webLogin() async {
+        guard let adapter, !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        error = nil
+        do {
+            let result = try await adapter.webLogin()
+            await finish(credentials: result.credentials, nickname: result.nickname ?? "")
+        } catch is CancellationError {
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func finish(credentials: [String: String], nickname: String) async {
+        guard let signingIn, signingIn === adapter, pluginInterface.loginAdapter === signingIn else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let name = nickname.isEmpty ? "\(provider.name)用户" : nickname
+            if addsAccount {
+                let item = try await MusicAccountManager.shared.addAccount(provider: provider, credentials: credentials, nickname: name)
+                ToastCenter.shared.show(MusicAccountManager.shared.addedMessage(for: item))
+            } else {
+                try await MusicAccountManager.shared.saveAndActivate(provider: provider, credentials: credentials, nickname: name)
+            }
+            completed = true
+            if let onDone { onDone() } else { dismiss() }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private static func qrImage(_ value: String) -> PlatformImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(value.utf8)
+        guard let output = filter.outputImage?.transformed(by: .init(scaleX: 8, y: 8)),
+              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        #if os(macOS)
+        return NSImage(cgImage: cg, size: NSSize(width: 200, height: 200))
+        #else
+        return UIImage(cgImage: cg)
+        #endif
+    }
+}

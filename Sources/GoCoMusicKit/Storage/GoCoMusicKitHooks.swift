@@ -53,7 +53,7 @@ import Foundation
     public static var platformOrderProvider: @MainActor () -> [MusicProvider] = {
         let saved = UserDefaults.standard.stringArray(forKey: "music.aggregate.providerOrder") ?? []
         var result: [MusicProvider] = []
-        for provider in saved.compactMap(MusicProvider.init(rawValue:)) where !result.contains(provider) {
+        for provider in saved.compactMap(MusicProvider.init(rawValue:)) where MusicProvider.allCases.contains(provider) && !result.contains(provider) {
             result.append(provider)
         }
         return result + MusicProvider.allCases.filter { !result.contains($0) }

@@ -2,7 +2,7 @@ import Foundation
 import os.log
 
 /// Adds a single cloud history entry once the engine has played audible audio,
-/// for the platforms whose own apps show recently played songs (Qishui, Bodian).
+/// for platforms with cloud history. Plugin start and end events use the same playback session.
 @MainActor
  public final class CloudHistoryReporter {
     private enum Target: Equatable {
@@ -22,9 +22,50 @@ import os.log
     private var active: Session?
     private var submission: Task<Void, Never>?
 
+#if canImport(JavaScriptCore)
+    private struct PluginSession {
+        let adapter: PluginPlatformAdapter
+        let revision: UUID
+        let ticket: UUID
+        let song: JSONValue
+        var listening = PlaybackListeningAccumulator()
+        var needsRecent: Bool
+
+        @MainActor func submit(_ member: String, _ event: JSONValue) {
+            guard adapter.has("reports@1", member) else { return }
+            Task { @MainActor in
+                guard adapter.revision == revision, MusicProviderContext.shared.ticket == ticket else { return }
+                do {
+                    _ = try await adapter.call("reports@1", member, [event])
+                    if member == "recentPlay" { GoCoMusicKitHooks.notifyPlaybackChanged() }
+                } catch { /* Reports never interrupt playback. */ }
+            }
+        }
+    }
+    private var plugin: PluginSession?
+
+    func beginPlugin(_ adapter: PluginPlatformAdapter, song: ProviderSong, position: Double, quality: String?) {
+        guard plugin == nil, let revision = adapter.revision, song.source.rawValue == adapter.provider.rawValue,
+              adapter.has("reports@1", "reportPlayback") || (adapter.hasSession && adapter.has("reports@1", "recentPlay"))
+        else { return }
+        let session = PluginSession(adapter: adapter, revision: revision, ticket: MusicProviderContext.shared.ticket,
+                                    song: PluginModels.json(song), needsRecent: adapter.hasSession && adapter.has("reports@1", "recentPlay"))
+        plugin = session
+        session.submit("reportPlayback", ["type": "start", "song": session.song, "position": .number(position),
+                                          "quality": quality.map(JSONValue.string) ?? .null])
+    }
+#endif
+
      public init() {}
 
-     public func begin(_ track: Track) {
+     public func begin(_ track: Track, position: TimeInterval = 0, quality: String? = nil) {
+#if canImport(JavaScriptCore)
+        if !track.provider.isBuiltIn, let adapter = PluginManager.shared.adapter(for: track.provider),
+           let song = track.platformSong {
+            beginPlugin(adapter, song: song, position: position, quality: quality)
+            return
+        }
+#endif
         let context = MusicProviderContext.shared
         guard active == nil else { return }
         switch track.provider {
@@ -42,6 +83,16 @@ import os.log
     }
 
      public func sample(position: TimeInterval, advancing: Bool) {
+#if canImport(JavaScriptCore)
+        if var session = plugin, session.needsRecent {
+            session.listening.sample(position: position, advancing: advancing, uptime: ProcessInfo.processInfo.systemUptime)
+            if session.listening.seconds >= 0.25 {
+                session.needsRecent = false
+                session.submit("recentPlay", session.song)
+            }
+            plugin = session
+        }
+#endif
         guard var current = active, !current.submitted else { return }
         current.listening.sample(position: position, advancing: advancing, uptime: ProcessInfo.processInfo.systemUptime)
         if current.listening.seconds >= 0.25 {
@@ -51,8 +102,22 @@ import os.log
         active = current
     }
 
-     public func discontinuity() { active?.listening.discontinuity() }
-     public func finish() { active = nil }
+    public func discontinuity() {
+        active?.listening.discontinuity()
+#if canImport(JavaScriptCore)
+        plugin?.listening.discontinuity()
+#endif
+    }
+
+    public func finish(position: Double = 0, progress: Double = 0, duration: Double = 0, completed: Bool = false) {
+        active = nil
+#if canImport(JavaScriptCore)
+        guard let session = plugin else { return }
+        plugin = nil
+        session.submit("reportPlayback", ["type": "end", "song": session.song, "position": .number(position),
+                                           "progress": .number(progress), "duration": .number(duration), "completed": .bool(completed)])
+#endif
+    }
 
     private func submit(_ current: Session) {
         let previous = submission

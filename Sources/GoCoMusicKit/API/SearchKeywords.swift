@@ -23,6 +23,15 @@ import Foundation
             if keyword.isEmpty { return try await NeteaseAPI.searchDefaultKeyword().map { [$0] } ?? [] }
             guard let body = try await NeteaseAPI.searchSuggest(keyword) else { return [] }
             return unique(neteaseNames(body), excluding: keyword, limit: limit)
+        default:
+#if canImport(JavaScriptCore)
+            if let plugin = await PluginManager.shared.adapter(for: provider),
+               await plugin.has("search@1", "suggestions") {
+                let result = try await plugin.call("search@1", "suggestions", [.string(keyword), .number(Double(limit))])
+                return unique(PluginModels.items(result).compactMap(\.string), excluding: keyword, limit: limit)
+            }
+#endif
+            return []
         }
     }
 

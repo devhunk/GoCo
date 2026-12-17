@@ -167,12 +167,11 @@ import Foundation
         names[artistID, default: []].formUnion(aliases.map(LyricsArtistName.key).filter { !$0.isEmpty })
     }
 
-    /// Loads aliases for a Netease catalog track; other catalogs' artist ids
-    /// are local handles with no alias endpoint. Failures are not retried
-    /// within the session.
+    /// NetEase uses positive artist ids. Plugin artists have negative catalog handles.
      public func load(for track: Track, loader: @escaping @Sendable (Int) async throws -> [String] = NeteaseAPI.artistAliases) async {
-        guard track.platformSong == nil else { return }
-        let tasks: [Task<Void, Never>] = track.artists.filter { $0.id > 0 }.map { artist in
+        let plugin = !track.provider.isBuiltIn
+        guard track.platformSong == nil || plugin else { return }
+        let tasks: [Task<Void, Never>] = track.artists.filter { plugin ? $0.id < 0 : $0.id > 0 }.map { artist in
             lock.lock(); defer { lock.unlock() }
             if let task = pending[artist.id] { return task }
             let task = Task { [weak self] in

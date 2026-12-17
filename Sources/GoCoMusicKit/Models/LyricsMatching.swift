@@ -169,9 +169,9 @@ import Foundation
         if let native = scored.first(where: { $0.candidate.matchedByID && $0.instrumental }) {
             return LyricsSelection(source: native.candidate.source, response: native.candidate.response)
         }
+        let order = LyricsSource.providers
         let ranked = scored.sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
-            let order = LyricsSource.providers
             let left = order.firstIndex(of: lhs.candidate.source) ?? order.count
             let right = order.firstIndex(of: rhs.candidate.source) ?? order.count
             if left != right { return left < right }
@@ -186,10 +186,11 @@ import Foundation
 /// selection always makes a fresh request; errors never poison later retries.
  public actor LyricsSelectionCache {
      public static let shared = LyricsSelectionCache()
-    private var entries: [Track: (date: Date, selection: LyricsSelection)] = [:]
+    private var entries: [Track: (date: Date, revision: UUID, selection: LyricsSelection)] = [:]
 
      public func value(for track: Track) -> LyricsSelection? {
-        guard let entry = entries[track], Date().timeIntervalSince(entry.date) < 900 else {
+        guard let entry = entries[track], entry.revision == LyricsSource.currentRevision,
+              Date().timeIntervalSince(entry.date) < 900 else {
             entries[track] = nil
             return nil
         }
@@ -197,9 +198,14 @@ import Foundation
     }
 
      public func store(_ selection: LyricsSelection, for track: Track) {
+        store(selection, for: track, revision: LyricsSource.currentRevision)
+    }
+
+    func store(_ selection: LyricsSelection, for track: Track, revision: UUID) {
+        guard revision == LyricsSource.currentRevision else { return }
         if entries.count >= 40, let oldest = entries.min(by: { $0.value.date < $1.value.date })?.key {
             entries[oldest] = nil
         }
-        entries[track] = (Date(), selection)
+        entries[track] = (Date(), revision, selection)
     }
 }

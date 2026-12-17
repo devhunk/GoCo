@@ -14,7 +14,7 @@ struct ExploreShelves: View {
                 ExploreCategoryShelf(category: category)
             }
         }
-        .task(id: ExploreCatalog.providers) { await catalog.load() }
+        .task(id: ExploreCatalog.refreshKey) { await catalog.load() }
     }
 }
 

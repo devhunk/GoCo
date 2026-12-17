@@ -189,7 +189,14 @@ import Foundation
     private init(copying track: Track, id: Int, key: String, watch: Bool) {
         self.id = id
         name = track.name
-        platformSong = track.platformSong
+        if watch, let song = track.platformSong, !song.source.isBuiltIn {
+            let fields = song.pluginData?.filter { $0.key == "_id" || $0.key == "_kind" }
+            platformSong = ProviderSong(id: id, name: song.name, artists: song.artists, album: song.album,
+                                        coverURL: song.coverURL, duration: song.duration, source: song.source,
+                                        fee: song.fee, pluginData: fields)
+        } else {
+            platformSong = track.platformSong
+        }
         watchIdentityKey = key
         artists = track.artists.map {
             ArtistRef(id: watch ? Int(Int32(exactly: $0.id) ?? 0) : $0.id, name: $0.name)
@@ -287,7 +294,13 @@ extension Track {
 
 extension Track {
      public func playbackURL(_ address: String) -> URL? {
-        if platformSong?.source == .qishui, let url = URL(string: address), let local = QishuiAudio.localURL(url) {
+#if canImport(JavaScriptCore)
+        if platformSong?.source.isBuiltIn == false, let url = URL(string: address), let local = QMCAudio.localURL(url) {
+            return local
+        }
+#endif
+        if let source = platformSong?.source, source == .qishui || !source.isBuiltIn,
+           let url = URL(string: address), let local = QishuiAudio.localURL(url) {
             return local
         }
         return remotePlaybackURL(address)

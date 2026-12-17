@@ -192,7 +192,7 @@ private struct CloudList: View {
     }
 
     private var isUploading: Bool { uploadingProvider != nil }
-    private var uploadTargets: [MusicProvider] { drives.map(\.provider).filter { $0.supports(.cloudChanges) } }
+    private var uploadTargets: [MusicProvider] { drives.map(\.provider).filter { $0.canUploadCloudMusic } }
     private var tracks: [Track] { drives.flatMap { $0.items.compactMap(\.simpleSong) } }
     private var isEmpty: Bool { drives.allSatisfy { $0.items.isEmpty } }
     private var isLoading: Bool { drives.contains { $0.resource.isLoading } }
@@ -261,14 +261,14 @@ private struct CloudList: View {
             TrackListView(tracks: displayed, style: trackLayout.usesPanel ? .likedMusic : .compact,
                           showsLikeButton: !trackLayout.usesPanel, showsAlbumSubtitle: trackLayout.usesPanel,
                           columns: trackLayout.columns, source: .cloud, context: .cloud,
-                          onDeleteFromCloud: uploadTargets.isEmpty ? nil : { track in
-                              guard deletingIDs.isEmpty, track.provider.supports(.cloudChanges) else { return }
+                          onDeleteFromCloud: drives.contains(where: { $0.provider.canDeleteCloudMusic }) ? { track in
+                              guard deletingIDs.isEmpty, track.provider.canDeleteCloudMusic else { return }
                               pendingDeletion = track
                               showsDeleteConfirmation = true
-                          }, layout: layout)
+                          } : nil, layout: layout)
                 .musicLibraryTrackPanel(trackLayout.usesPanel)
         } footer: {
-            ForEach(drives.filter { $0.provider == .qq }, id: \.userID) { drive in
+            ForEach(drives.filter { $0.provider == .qq || PluginManager.shared.adapter(for: $0.provider)?.listsUnmatchedFiles == true }, id: \.userID) { drive in
                 ForEach(drive.items.filter { $0.simpleSong == nil }) { item in
                     HStack {
                         Label(item.songName ?? String(localized: "云盘文件"), systemImage: "doc")
@@ -343,7 +343,7 @@ private struct CloudList: View {
 
     private func upload(_ urls: [URL], to target: MusicProvider) async {
         defer { uploadingProvider = nil }
-        guard target.supports(.cloudChanges) else { return }
+        guard target.canUploadCloudMusic else { return }
         guard let authentication = session(target) else {
             operationError = NeteaseAPIError.needLogin.localizedDescription
             return
@@ -371,7 +371,7 @@ private struct CloudList: View {
 
     private func delete(_ track: Track) async {
         let owner = track.provider
-        guard owner.supports(.cloudChanges), let drive = drives.first(where: { $0.provider == owner }) else { return }
+        guard owner.canDeleteCloudMusic, let drive = drives.first(where: { $0.provider == owner }) else { return }
         // Cloud songId may differ from the matched catalogue track ID.
         guard let item = drive.items.first(where: { $0.simpleSong?.id == track.id }), item.songId != 0,
               deletingIDs.insert(item.songId).inserted else { return }
@@ -379,7 +379,7 @@ private struct CloudList: View {
         let authentication = session(owner)
         do {
             try await MusicProviderContext.scope(owner) {
-                if owner == .kugou {
+                if owner != .netease {
                     try await PlatformMusicAPI.shared.cloudDelete(track: track)
                 } else {
                     try await NeteaseAPI.cloudDelete(id: item.songId)
@@ -408,5 +408,15 @@ private struct CloudList: View {
         await drive.resource.load(lifetime: 300, force: force) {
             try await MusicProviderContext.scope(drive.provider) { try await NeteaseAPI.cloudSongs() }
         }
+    }
+}
+
+extension MusicProvider {
+    @MainActor var canUploadCloudMusic: Bool {
+        isBuiltIn ? supports(.cloudChanges) : PluginManager.shared.adapter(for: self)?.supportsCloudUpload == true
+    }
+
+    @MainActor var canDeleteCloudMusic: Bool {
+        isBuiltIn ? supports(.cloudChanges) : PluginManager.shared.adapter(for: self)?.supportsCloudDeletion == true
     }
 }

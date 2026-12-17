@@ -592,7 +592,7 @@ struct TrackRow: View {
             #endif
         }
         }
-        if let onDeleteFromCloud {
+        if let onDeleteFromCloud, track.provider.canDeleteCloudMusic {
             Button("从云盘中删除", role: .destructive) { onDeleteFromCloud(track) }
         }
         if let pid = removableFromPlaylistID {

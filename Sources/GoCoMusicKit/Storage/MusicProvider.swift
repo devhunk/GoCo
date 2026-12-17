@@ -3,25 +3,83 @@ import CryptoKit
 import Foundation
 import Security
 
- public enum MusicProvider: String, Codable, CaseIterable, Identifiable, Sendable {
-    case netease, qq, kugou, qishui, bodian
-     public var id: String { rawValue }
+public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, Identifiable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init?(rawValue: String) {
+        guard Self.isValid(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
+
+    private init(known rawValue: String) { self.rawValue = rawValue }
+
+    public static func isValid(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64 && id.unicodeScalars.allSatisfy {
+            ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" || $0 == "."
+        }
+    }
+
+    public static let netease = MusicProvider(known: "netease")
+    public static let qq = MusicProvider(known: "qq")
+    public static let kugou = MusicProvider(known: "kugou")
+    public static let qishui = MusicProvider(known: "qishui")
+    public static let bodian = MusicProvider(known: "bodian")
+
+    public static let builtIn: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bodian]
+    public static let legacy = builtIn
+
+    /// Built-in providers first, followed by installed plugin providers.
+    public static var allCases: [MusicProvider] { builtIn + PluginSourceDirectory.shared.providers }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let value = MusicProvider(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid platform id \(raw)"))
+        }
+        self = value
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var id: String { rawValue }
+    public var description: String { rawValue }
+    public var isBuiltIn: Bool { Self.builtIn.contains(self) }
     public var supportsFavoriteChanges: Bool { supports(.favoriteChanges) }
     /// NetEase's playlistChanges covers track edits only; renaming is wired per platform.
-    public var supportsPlaylistRename: Bool { self != .netease && supports(.playlistChanges) }
+    public var supportsPlaylistRename: Bool {
+        if isBuiltIn { return self != .netease && supports(.playlistChanges) }
+        return PluginSourceDirectory.shared.descriptor(for: self)?.features.contains(.playlistChanges) == true
+    }
 
     @MainActor
     public static func hasLiveSession(_ provider: MusicProvider) -> Bool {
+#if canImport(JavaScriptCore)
+        if !provider.isBuiltIn { return PluginManager.shared.adapter(for: provider)?.hasSession == true }
+#else
+        if !provider.isBuiltIn { return false }
+#endif
         switch provider {
         case .netease: return NeteaseClient.shared.isLoggedIn
         case .qq: return QQMusicAuth.shared.isLoggedIn
         case .qishui: return QishuiMusicAPI.shared.isLoggedIn
         case .bodian: return BodianMusicAPI.shared.isLoggedIn
         case .kugou: return KugouMusicAuth.shared.isLoggedIn
+        default: return false
         }
     }
-     public var name: String {
-        switch self { case .netease: return "网易云音乐"; case .qq: return "QQ 音乐"; case .kugou: return "酷狗音乐"; case .qishui: return "汽水音乐"; case .bodian: return "波点音乐" }
+
+    public var name: String {
+        switch self {
+        case .netease: return "网易云音乐"
+        case .qq: return "QQ 音乐"
+        case .kugou: return "酷狗音乐"
+        case .qishui: return "汽水音乐"
+        case .bodian: return "波点音乐"
+        default: return PluginSourceDirectory.shared.descriptor(for: self)?.name ?? rawValue
+        }
     }
 }
 
@@ -33,7 +91,10 @@ import Security
     private var provider: MusicProvider
      public init(provider: MusicProvider? = nil, defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.provider = provider ?? MusicProvider(rawValue: defaults.string(forKey: "music.provider") ?? "") ?? .netease
+        let saved = defaults.string(forKey: "music.provider").flatMap(MusicProvider.init(rawValue:))
+        self.provider = provider ?? saved.flatMap { candidate in
+            candidate.isBuiltIn || PluginSourceDirectory.shared.descriptor(for: candidate) != nil ? candidate : nil
+        } ?? .netease
     }
     private var revision = UUID()
     /// Aggregated loading talks to several platforms at once. Work inside a scope

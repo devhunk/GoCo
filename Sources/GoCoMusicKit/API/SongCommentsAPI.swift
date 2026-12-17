@@ -8,7 +8,7 @@ extension NeteaseAPI {
             return try await MusicProviderContext.scope(owner) { try await songComments(id: id, sort: sort, offset: offset, before: before, limit: limit, using: client) }
         }
         if MusicProviderContext.shared.current != .netease {
-            return try await PlatformMusicAPI.shared.comments(id: id, sort: sort, offset: offset, limit: limit)
+            return try await PlatformMusicAPI.shared.comments(id: id, sort: sort, offset: offset, limit: limit, before: before)
         }
         try MusicProviderContext.shared.requireNetease()
         let resource = "R_SO_4_\(id)"

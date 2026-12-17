@@ -101,7 +101,7 @@ final class AggregateCollections: ObservableObject {
 
     /// Loads the platforms side by side; a slow one never holds back the rest.
     func refresh(force: Bool = false) async {
-        MusicAccountManager.shared.restoreInactiveSessions()
+        await MusicAccountManager.shared.restoreInactiveSessions()
         let active = mode.providers
         let stale = libraries.filter { !active.contains($0.key) || mode.userID(of: $0.key) != $0.value.userID }
         if !stale.isEmpty {

@@ -285,10 +285,16 @@ final class DownloadSourceSearch: ObservableObject {
 enum PlaybackSourceChoice: Equatable, Sendable {
     case official(AudioQuality)
     case custom(CustomSourcePin)
+    case plugin(AudioSourceID, AudioQuality)
+
+    var pluginSelection: (id: AudioSourceID, quality: AudioQuality)? {
+        if case .plugin(let id, let quality) = self { return (id, quality) }
+        return nil
+    }
 
     static func switchedMessage(external: ResolvedAudioSource?, served: AudioQuality?) -> String {
         let quality = served.map { AudioQualityOption.unifiedTitle(quality: $0) } ?? String(localized: "未知音质")
-        if external != nil { return String(localized: "已切换到自定义音源（\(quality)）") }
+        if let external { return String(localized: "已切换到\(external.displayName)（\(external.title ?? quality)）") }
         return String(localized: "已切换到官方音源（\(quality)）")
     }
 }

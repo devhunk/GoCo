@@ -2,7 +2,7 @@ import Foundation
 
 /// Semantic operations used by the shared music UI. An unavailable operation
 /// is hidden or rejected, never silently sent to a different platform.
- public enum MusicServiceFeature: String, CaseIterable {
+ public enum MusicServiceFeature: String, CaseIterable, Sendable {
     case login, profile, profileStatistics, playRanking, accountSync
     case recommendedPlaylists, recommendedSongs, personalizedSuggestions, regionalSongs, radarPlaylists
     case dailySongs, recommendationFeedback, personalFM, fmFeedback, intelligenceList, newAlbums, topArtists
@@ -26,7 +26,14 @@ import Foundation
      public var kugouNote = ""
 
      public func endpoint(for provider: MusicProvider) -> String? {
-        switch provider { case .netease: return netease; case .qq: return qq; case .kugou: return kugou; case .qishui: return qishui; case .bodian: return bodian }
+        switch provider {
+        case .netease: return netease
+        case .qq: return qq
+        case .kugou: return kugou
+        case .qishui: return qishui
+        case .bodian: return bodian
+        default: return nil
+        }
     }
 }
 
@@ -86,7 +93,7 @@ import Foundation
 }
 
 /// A module one platform puts on the home page.
- public enum HomeModule: Hashable {
+ public enum HomeModule: Hashable, Sendable {
     /// Songs similar to the liked ones.
     case similar
     case discovery(HomeDiscoverySlot)
@@ -105,11 +112,17 @@ import Foundation
 
 extension MusicProvider {
      public func supports(_ feature: MusicServiceFeature) -> Bool {
-        MusicServiceCatalog.mappings[feature]?.endpoint(for: self) != nil
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self) {
+            return descriptor.features.contains(feature)
+        }
+        return MusicServiceCatalog.mappings[feature]?.endpoint(for: self) != nil
     }
     /// What each platform puts on the home page. A module without content is
     /// left out, and so are all modules of a disabled platform.
      public var homeModules: [HomeModule] {
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn {
+            return descriptor.homeModules
+        }
         switch self {
         case .netease: return [.similar, .discovery(.trending), .discovery(.regional), .discovery(.playlists), .albums, .artists]
         case .qq: return [.similar, .discovery(.newSongs), .discovery(.playlists), .discovery(.radios), .albums, .artists]
@@ -118,15 +131,29 @@ extension MusicProvider {
         case .qishui: return [.scenes, .discovery(.radios)]
         case .bodian: return [.discovery(.encounterSongs), .discovery(.similarSongs), .discovery(.personalPlaylists),
                               .discovery(.treasurePlaylists), .discovery(.themePlaylists)]
+        default: return []
         }
     }
      public var homeDiscoverySlots: [HomeDiscoverySlot] {
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn {
+            return descriptor.homeModules.compactMap {
+                if case .discovery(let slot) = $0 { return slot }
+                return nil
+            }
+        }
         if self == .qishui { return [.radios] }
         if self == .bodian { return [.personalPlaylists, .encounterSongs, .treasurePlaylists, .similarSongs, .themePlaylists] }
         if self == .qq { return [.playlists, .trending, .newSongs, .radios] }
         if self == .kugou { return [.playlists, .trending, .forYou, .newSongs, .hiddenGems] }
+        if !isBuiltIn { return [] }
         return supports(.regionalSongs) ? [.playlists, .trending, .regional] : [.playlists, .trending]
     }
-     public var dailySongsTitle: String { self == .qq ? String(localized: "每日 30 首") : String(localized: "每日推荐") }
-     public var playlistSectionTitle: String { self == .netease ? String(localized: "创建的歌单") : String(localized: "我的歌单") }
+     public var dailySongsTitle: String {
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn { return descriptor.dailySongsTitle }
+        return self == .qq ? String(localized: "每日 30 首") : String(localized: "每日推荐")
+    }
+     public var playlistSectionTitle: String {
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn { return descriptor.playlistSectionTitle }
+        return self == .netease ? String(localized: "创建的歌单") : String(localized: "我的歌单")
+    }
 }

@@ -31,7 +31,11 @@ struct NowPlayingQualityControl: View {
     }
 
     private func qualityTitle(_ quality: AudioQuality) -> String {
-        account.provider(for: player.currentTrack?.id) == .qishui ? quality.displayName : AudioQualityOption.unifiedTitle(quality: quality)
+        let tiers = playsExternalSource ? externalQualities : qualities
+        if let named = tiers.first(where: { $0.namesOwnTiers && $0.quality == quality }) {
+            return named.title
+        }
+        return account.provider(for: player.currentTrack?.id) == .qishui ? quality.displayName : AudioQualityOption.unifiedTitle(quality: quality)
     }
 
     private var badgeQuality: AudioQuality? {
@@ -53,7 +57,7 @@ struct NowPlayingQualityControl: View {
             let served = AudioQualityOption(quality: currentQuality, title: player.externalQualityTitle
                 ?? AudioQualityOption.unifiedTitle(quality: currentQuality))
             if let index = options.firstIndex(where: { $0.quality == currentQuality }) {
-                if player.externalQualityTitle != nil { options[index] = served }
+                if player.externalQualityTitle != nil, !options[index].namesOwnTiers { options[index].title = served.title }
             } else {
                 options.append(served)
             }
@@ -129,7 +133,7 @@ struct NowPlayingQualityControl: View {
     @ViewBuilder
     private var qualityOptions: some View {
         ForEach(options) { option in
-            Toggle(option.title, isOn: Binding(
+            Toggle(option.detail.isEmpty ? option.title : "\(option.title) · \(option.detail)", isOn: Binding(
                 get: {
                     !settings.prefersHighestQuality
                         && settings.preferredPlaybackQuality == option.quality
@@ -139,6 +143,7 @@ struct NowPlayingQualityControl: View {
                     Task { await player.switchAudioQuality(to: option.quality, alwaysHighest: false) }
                 }
             ))
+            .disabled(!option.isPlayable)
         }
         if loading { Text("正在获取音质…") }
         if failed && !playsExternalSource {

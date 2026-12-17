@@ -26,6 +26,7 @@ final class AggregateMode: ObservableObject {
     /// platforms for playback, home shelves, the library and search results.
     @Published private(set) var order: [MusicProvider]
     private var gates: [MusicProvider: PanelRefreshGate] = [:]
+    private var sourceObserver: AnyCancellable?
     private var pendingLikes: Set<Int> = []
     private var account: AccountStore { .shared }
     private var manager: MusicAccountManager { .shared }
@@ -39,12 +40,30 @@ final class AggregateMode: ObservableObject {
         disabledProviders = Set((defaults.stringArray(forKey: Self.disabledKey) ?? []).compactMap(MusicProvider.init(rawValue:)))
         guestProviders = Set((defaults.stringArray(forKey: Self.guestKey) ?? []).compactMap(MusicProvider.init(rawValue:)))
         order = Self.normalized(defaults.stringArray(forKey: Self.orderKey) ?? [])
+        sourceObserver = NotificationCenter.default.publisher(for: PluginSourceDirectory.didChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshSources() }
+    }
+
+    private func refreshSources() {
+        let next = Self.normalized(defaults.stringArray(forKey: Self.orderKey) ?? [])
+        guard next != order else { return }
+        for provider in order where !next.contains(provider) {
+            gates[provider]?.invalidate()
+            libraries[provider] = nil
+            loadingProviders.remove(provider)
+        }
+        order = next
+        account.objectWillChange.send()
+        Task { await account.refreshPluginSessions() }
     }
 
     /// Saved order first; platforms added later go to the end.
     nonisolated static func normalized(_ saved: [String]) -> [MusicProvider] {
         var result: [MusicProvider] = []
-        for provider in saved.compactMap(MusicProvider.init(rawValue:)) where !result.contains(provider) {
+        for provider in saved.compactMap(MusicProvider.init(rawValue:))
+        where (provider.isBuiltIn || PluginSourceDirectory.shared.descriptor(for: provider) != nil)
+            && !result.contains(provider) {
             result.append(provider)
         }
         return result + MusicProvider.allCases.filter { !result.contains($0) }
@@ -131,7 +150,7 @@ final class AggregateMode: ObservableObject {
             if item.provider == account.provider {
                 try await manager.makeBase(item)
             } else {
-                try manager.useSession(of: item)
+                try await manager.useSession(of: item)
             }
             setEnabled(true, provider: item.provider)
             await adoptBase()
@@ -194,7 +213,7 @@ final class AggregateMode: ObservableObject {
 
     /// Loads the other platforms side by side; a slow one never holds back the rest.
     func refresh(force: Bool = false) async {
-        manager.restoreInactiveSessions()
+        await manager.restoreInactiveSessions()
         let active = providers.filter { $0 != account.provider }
         for provider in libraries.keys where !active.contains(provider) { libraries[provider] = nil }
         await withTaskGroup(of: Void.self) { group in

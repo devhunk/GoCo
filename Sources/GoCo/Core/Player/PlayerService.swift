@@ -851,11 +851,9 @@ final class PlayerService: ObservableObject {
                 url = resolved.url
                 level = resolved.quality?.rawValue
                 external = resolved
-            } else if choice == nil, let sourceID = currentUnblockSourceID {
-                // A gray track switches tiers on the source that is serving it.
+            } else if let sourceID = choice?.pluginSelection?.id ?? (choice == nil ? currentUnblockSourceID : nil) {
                 let resolution = await UnblockResolver.resolve(
-                    track, quality: settings.preferredPlaybackQuality,
-                    excluding: Set(AudioSourceID.allCases).subtracting([sourceID]))
+                    track, source: sourceID, quality: choice?.pluginSelection?.quality ?? settings.preferredPlaybackQuality)
                 guard !Task.isCancelled, generation == resolveGeneration,
                       currentTrack?.id == track.id, scope == offlineAccountScope else { return }
                 guard let resolved = resolution.source else {
@@ -3744,7 +3742,7 @@ final class PlayerService: ObservableObject {
     /// path both reach it, and `startPlaying` clears the flag.
     private func scrobbleStartIfNeeded(_ track: Track) {
         localHistory.begin(track)
-        if !isTrial { cloudHistoryReporter.begin(track) }
+        if !isTrial { cloudHistoryReporter.begin(track, position: engine.position(of: activeDeck), quality: servedQuality) }
         kugouReporter.begin(track: track, position: engine.position(of: activeDeck))
         guard historySession == nil else { return }
         let sourceID = source.sourceID > 0 ? source.sourceID : track.album.id
@@ -3753,7 +3751,7 @@ final class PlayerService: ObservableObject {
     }
 
     private func scrobbleIfNeeded(completed: Bool) {
-        cloudHistoryReporter.finish()
+        cloudHistoryReporter.finish(position: engine.position(of: activeDeck), progress: progress, duration: duration, completed: completed)
         localHistory.finish()
         if source.qishuiFeed != nil { qishuiContinuation.record(currentTrack, position: progress) }
         kugouReporter.finish(position: engine.position(of: activeDeck), completed: completed)

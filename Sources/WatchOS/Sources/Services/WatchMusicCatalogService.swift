@@ -234,6 +234,8 @@ final class WatchMusicCatalogService: ObservableObject {
             return try await MusicProviderContext.scope(provider) {
                 try await PlatformMusicAPI.shared.recommendations(fm: true)
             }
+        default:
+            return []
         }
     }
 
@@ -322,6 +324,8 @@ final class WatchMusicCatalogService: ObservableObject {
             let state = api.feedState(.scene(.defaultRecommendation))
             let page = try await api.feedPage(state)
             return try PlatformMusicAPI.shared.tracks(page.songs)
+        default:
+            return []
         }
     }
 

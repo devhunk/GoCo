@@ -170,6 +170,7 @@ import Foundation
         case .kugou: "kg"
         case .bodian: "kw"
         case .qishui: nil
+        default: nil
         }
         let order = (own.map { [$0] } ?? []) + searchablePlatforms.filter { $0 != own }
         return order.filter { declared[$0] != nil }

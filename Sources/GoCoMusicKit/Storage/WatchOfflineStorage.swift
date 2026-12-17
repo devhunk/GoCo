@@ -289,6 +289,9 @@ public actor WatchOfflineStore {
 
         let resolvedProvider = provider ?? track.provider
         let resolvedSource = sourceName ?? resolvedProvider.rawValue
+        guard OfflineAudioIdentity.watchSources.contains(resolvedSource)
+            || (resolvedSource == resolvedProvider.rawValue && resolvedProvider == track.provider)
+        else { throw OfflineAudioError.invalidResource }
         let resolvedDuration = duration > 0 ? duration : max(track.duration, 1)
         let identity = OfflineAudioIdentity(
             accountScope: "watch:\(resolvedSource)",

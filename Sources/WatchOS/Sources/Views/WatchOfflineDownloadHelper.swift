@@ -230,6 +230,8 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
 
         case .qishui:
             return nil
+        default:
+            return nil
         }
     }
 

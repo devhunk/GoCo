@@ -202,6 +202,8 @@ public final class WatchAccountStore: ObservableObject {
             try? BodianMusicAPI.shared.restore(account.credentials)
         case .kugou:
             KugouMusicAuth.shared.restore(account.credentials)
+        default:
+            break
         }
     }
 
@@ -217,6 +219,8 @@ public final class WatchAccountStore: ObservableObject {
             try? BodianMusicAPI.shared.logout()
         case .kugou:
             KugouMusicAuth.shared.logout()
+        default:
+            break
         }
     }
 

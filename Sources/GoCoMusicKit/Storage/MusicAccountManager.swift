@@ -9,6 +9,8 @@ import Foundation
      public var credentials: [String: String]
      public var membership: MusicMembershipSnapshot? = nil
      public var avatarURL: String? = nil
+     var pluginID: String?
+     var pluginIdentity: String?
 
      public init(id: String, provider: MusicProvider, userID: String, nickname: String, credentials: [String: String], membership: MusicMembershipSnapshot? = nil, avatarURL: String? = nil) {
         self.id = id
@@ -20,6 +22,27 @@ import Foundation
         self.avatarURL = avatarURL
     }
 }
+
+#if canImport(JavaScriptCore)
+extension MusicAccount {
+    mutating func bind(to plugin: InstalledPlugin) {
+        pluginID = plugin.id
+        pluginIdentity = plugin.pinnedKey.map { "key:" + $0 } ?? "digest:" + plugin.digest
+    }
+
+    func belongs(to plugin: InstalledPlugin) -> Bool {
+        guard !provider.isBuiltIn, plugin.isApproved, pluginID == plugin.id,
+              plugin.manifest.sources.contains(where: { $0.id == provider.rawValue }) else { return false }
+        return pluginIdentity == (plugin.pinnedKey.map { "key:" + $0 } ?? "digest:" + plugin.digest)
+    }
+
+    @MainActor var pluginAdapter: PluginPlatformAdapter? {
+        guard let plugin = PluginManager.shared.owner(ofSource: provider.rawValue), belongs(to: plugin),
+              let adapter = PluginManager.shared.adapter(for: provider), adapter.pluginID == plugin.id else { return nil }
+        return adapter
+    }
+}
+#endif
 
 @MainActor
  public final class MusicAccountManager: ObservableObject {
@@ -66,6 +89,17 @@ import Foundation
             case .bodian:
                 status = item.credentials["userid"] == item.userID
                     ? try await BodianMusicAPI.shared.validity(credentials: item.credentials) : .invalid
+            default:
+#if canImport(JavaScriptCore)
+                if let adapter = item.pluginAdapter {
+                    status = await adapter.validate(item.credentials)
+                    guard item.pluginAdapter === adapter else { return }
+                } else {
+                    status = .unknown
+                }
+#else
+                status = .unknown
+#endif
             }
         } catch QishuiError.expiredLogin { status = .invalid }
         catch NeteaseAPIError.needLogin { status = .invalid }
@@ -91,6 +125,13 @@ import Foundation
         case .qishui: uid = QishuiMusicAPI.shared.userID
         case .bodian: uid = BodianMusicAPI.shared.userID
         case .kugou: uid = KugouMusicAuth.shared.userId
+        default:
+#if canImport(JavaScriptCore)
+            guard let userID = liveUserID(of: account.provider) else { return nil }
+            uid = userID
+#else
+            return nil
+#endif
         }
         return "\(account.provider.rawValue):\(uid)"
     }
@@ -103,6 +144,7 @@ import Foundation
         case .qishui: credentials = QishuiMusicAPI.shared.credentials
         case .bodian: credentials = BodianMusicAPI.shared.credentials
         case .kugou: credentials = KugouMusicAuth.shared.exportedCredentials
+        default: return
         }
         var item = MusicAccount(id: id, provider: account.provider, userID: String(id.dropFirst(account.provider.rawValue.count + 1)), nickname: profile.nickname, credentials: credentials)
         let existing = accounts.first { $0.id == id }
@@ -169,6 +211,12 @@ import Foundation
             case .kugou:
                 let uid = (item.credentials["userid"] ?? item.credentials["user_id"] ?? "").filter(\.isNumber)
                 guard uid == item.userID, item.credentials["token"]?.isEmpty == false else { throw TransferError.invalid }
+            default:
+#if canImport(JavaScriptCore)
+                guard !item.credentials.isEmpty, item.pluginAdapter != nil else { throw TransferError.invalid }
+#else
+                throw TransferError.invalid
+#endif
             }
         }
         // Capture current credentials in the same write so a storage failure is atomic.
@@ -183,6 +231,19 @@ import Foundation
         let data = try JSONEncoder().encode(next)
         guard ProviderCredentialDefaults.shared.set(data, forKey: key) else { throw MusicProviderError.storage(ProviderCredentialDefaults.shared.lastError ?? -1) }
         accounts = next
+    }
+
+    func removePluginAccounts(pluginID: String, keepingSources: Set<String> = []) throws {
+        let removed = Set(accounts.filter {
+            !$0.provider.isBuiltIn && $0.pluginID == pluginID && !keepingSources.contains($0.provider.rawValue)
+        }.map(\.id))
+        guard !removed.isEmpty else { return }
+        try persist(accounts.filter { !removed.contains($0.id) })
+        for id in removed {
+            validityResults[id] = nil
+            validityChecks[id] = nil
+            failedMembershipIDs.remove(id)
+        }
     }
 
      public func refreshMemberships() async {
@@ -221,6 +282,8 @@ import Foundation
                 membership = try await KugouMusicAPI.shared.membershipStatus(credentials: item.credentials)
             case .bodian:
                 membership = try await BodianMusicAPI.shared.membership(credentials: item.credentials)
+            default:
+                membership = .unknown
             }
             guard !Task.isCancelled,
                   let index = accounts.firstIndex(where: { $0.id == item.id && $0.credentials == item.credentials }) else { return }
@@ -269,30 +332,51 @@ import Foundation
         isSwitching = true
         defer { isSwitching = false }
         // Persist before replacing a session; keychain failure leaves the current login intact.
-        try useSession(of: item)
+        try await useSession(of: item)
         await activate(item.provider)
     }
 
     /// Puts an account's session in use on its platform, keeping the replaced one switchable.
-     public func useSession(of item: MusicAccount) throws {
+     public func useSession(of item: MusicAccount) async throws {
+#if canImport(JavaScriptCore)
+        if !item.provider.isBuiltIn, item.pluginAdapter == nil { throw MusicProviderError.unsupported }
+#endif
         // A session in use may be newer than the saved copy.
         guard liveUserID(of: item.provider) != item.userID else { return }
         syncLiveSession(of: item.provider)
-        try restoreSession(of: item)
+        try await restoreSession(of: item)
     }
 
-    private func restoreSession(of item: MusicAccount) throws {
+    private func restoreSession(of item: MusicAccount) async throws {
         switch item.provider {
         case .netease: try NeteaseClient.shared.replaceAuthentication(with: item.credentials)
         case .qq: QQMusicAuth.shared.importCookies(item.credentials, nickname: item.nickname)
         case .qishui: try QishuiMusicAPI.shared.restore(item.credentials)
         case .bodian: try BodianMusicAPI.shared.restore(item.credentials)
         case .kugou: KugouMusicAuth.shared.restore(item.credentials)
+        default:
+#if canImport(JavaScriptCore)
+            guard let adapter = item.pluginAdapter else {
+                throw MusicProviderError.unsupported
+            }
+            try await adapter.activateSession(item.credentials, nickname: item.nickname, userID: item.userID)
+            guard item.pluginAdapter === adapter else { throw CancellationError() }
+#else
+            throw MusicProviderError.unsupported
+#endif
         }
     }
 
     /// The account each platform's own session belongs to, whether or not it is active.
      public func liveUserID(of provider: MusicProvider) -> String? {
+        if !provider.isBuiltIn {
+#if canImport(JavaScriptCore)
+            guard let adapter = PluginManager.shared.adapter(for: provider), adapter.hasSession else { return nil }
+            return adapter.sessionUserID
+#else
+            return nil
+#endif
+        }
         guard MusicProvider.hasLiveSession(provider) else { return nil }
         let userID: String
         switch provider {
@@ -304,18 +388,19 @@ import Foundation
         case .qishui: userID = QishuiMusicAPI.shared.userID
         case .bodian: userID = BodianMusicAPI.shared.userID
         case .kugou: userID = KugouMusicAuth.shared.userId
+        default: return nil
         }
         return userID.isEmpty ? nil : userID
     }
 
     /// Aggregation uses every saved platform, so each needs a live session.
-     public func restoreInactiveSessions() {
+     public func restoreInactiveSessions() async {
         let activeProvider = GoCoMusicKitHooks.accountBridge?.provider ?? MusicProviderContext.shared.current
-        for provider in MusicProvider.allCases where provider != activeProvider {
+        for provider in MusicProvider.allCases where provider != activeProvider || !provider.isBuiltIn {
             let saved = accounts.filter { $0.provider == provider }
             guard let last = saved.last else { continue }
             if let live = liveUserID(of: provider), saved.contains(where: { $0.userID == live }) { continue }
-            try? restoreSession(of: last)
+            try? await restoreSession(of: last)
         }
     }
 
@@ -330,6 +415,7 @@ import Foundation
         case .qishui: credentials = QishuiMusicAPI.shared.credentials
         case .bodian: credentials = BodianMusicAPI.shared.credentials
         case .kugou: credentials = KugouMusicAuth.shared.exportedCredentials
+        default: return
         }
         guard accounts[index].credentials != credentials else { return }
         var next = accounts
@@ -338,6 +424,11 @@ import Foundation
     }
      public func saveAndActivate(provider: MusicProvider, credentials: [String: String], nickname: String) async throws {
         guard provider != .netease, !isSwitching else { throw MusicProviderError.unsupported }
+        if !provider.isBuiltIn {
+            let item = try await addAccount(provider: provider, credentials: credentials, nickname: nickname)
+            try await makeBase(item)
+            return
+        }
         isSwitching = true
         defer { isSwitching = false }
         if provider == .qishui {
@@ -402,12 +493,38 @@ import Foundation
             guard try await BodianMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BodianError.authRequired }
             userID = credentials["userid"] ?? ""
             avatar = credentials["avatar"]
+        default:
+#if canImport(JavaScriptCore)
+            guard !credentials.isEmpty, let adapter = PluginManager.shared.adapter(for: provider) else {
+                throw MusicProviderError.unsupported
+            }
+            if await adapter.validate(credentials) == .invalid {
+                throw PluginError(code: "auth-required", message: "插件登录已失效")
+            }
+            let fetched = await adapter.profile(credentials)
+            guard PluginManager.shared.adapter(for: provider) === adapter else { throw CancellationError() }
+            userID = fetched?.userID
+                ?? credentials["userid"] ?? credentials["uid"] ?? credentials["userId"] ?? credentials["id"]
+                ?? accounts.first { $0.provider == provider && $0.credentials == credentials }?.userID
+                ?? UUID().uuidString
+            if let value = fetched?.nickname, !value.isEmpty { name = value }
+            avatar = fetched?.avatar
+#else
+            throw MusicProviderError.unsupported
+#endif
         }
         try Task.checkCancellation()
         guard !userID.isEmpty, userID != "0" else { throw MusicProviderError.missingTrack }
         try rememberCurrent()
         let id = "\(provider.rawValue):\(userID)"
         var item = MusicAccount(id: id, provider: provider, userID: userID, nickname: name, credentials: credentials)
+#if canImport(JavaScriptCore)
+        if !provider.isBuiltIn {
+            guard let owner = PluginManager.shared.owner(ofSource: provider.rawValue) else { throw CancellationError() }
+            item.bind(to: owner)
+            guard item.pluginAdapter != nil else { throw CancellationError() }
+        }
+#endif
         let existing = accounts.first { $0.id == id }
         item.membership = existing?.membership
         item.avatarURL = avatar.flatMap { $0.isEmpty ? nil : $0 } ?? existing?.avatarURL
@@ -443,18 +560,24 @@ import Foundation
             let wasLive = liveUserID(of: item.provider) == item.userID
             try persist(accounts.filter { $0.id != item.id })
             // Another saved account of the platform takes over in refresh.
-            if wasLive, !accounts.contains(where: { $0.provider == item.provider }) { try clearSession(of: item.provider) }
+            if wasLive, !item.provider.isBuiltIn || !accounts.contains(where: { $0.provider == item.provider }) {
+                try await clearSession(of: item.provider)
+            }
             await GoCoMusicKitHooks.accountBridge?.refreshAggregate(force: true)
         }
     }
 
-    private func clearSession(of provider: MusicProvider) throws {
+    private func clearSession(of provider: MusicProvider) async throws {
         switch provider {
         case .netease: try NeteaseClient.shared.clearAuthCookies()
         case .qq: QQMusicAuth.shared.logout()
         case .qishui: try QishuiMusicAPI.shared.logout()
         case .bodian: try BodianMusicAPI.shared.logout()
         case .kugou: KugouMusicAuth.shared.logout()
+        default:
+#if canImport(JavaScriptCore)
+            await PluginManager.shared.adapter(for: provider)?.logout()
+#endif
         }
     }
 }

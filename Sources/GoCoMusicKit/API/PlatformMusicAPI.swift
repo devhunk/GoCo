@@ -78,6 +78,11 @@ import Foundation
     }
 
     public nonisolated static func songIdentityKey(_ song: ProviderSong) -> String {
+        if !song.source.isBuiltIn {
+            let handle = song.pluginData?["_id"]?.string ?? String(song.id)
+            let kind = song.pluginData?["_kind"]?.string == "cloud" ? "cloud" : "song"
+            return "\(song.source.rawValue):\(kind):\(handle)"
+        }
         let handles = song.source == .qq
             ? [song.qqMid]
             : [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
@@ -150,9 +155,12 @@ import Foundation
      public func register(_ song: ProviderSong) throws -> Track {
         let provider = source(song.source)
         let handles = provider == .qq ? [song.qqMid] : [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
-        let value = song.bodian?.musicID ?? song.qishui?.trackID ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
+        let value = !provider.isBuiltIn
+            ? song.pluginData?["_id"]?.string ?? String(song.id)
+            : song.bodian?.musicID ?? song.qishui?.trackID ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
         let cloud = song.kugouCloud
-        let id = Self.identifier(provider: provider, kind: cloud == nil ? "song" : "cloud", value: cloud.map { "\($0.ownerID):\($0.fileID):\(value)" } ?? value)
+        let kind = cloud != nil || (!provider.isBuiltIn && song.pluginData?["_kind"]?.string == "cloud") ? "cloud" : "song"
+        let id = Self.identifier(provider: provider, kind: kind, value: cloud.map { "\($0.ownerID):\($0.fileID):\(value)" } ?? value)
         registerKugouReferences(song)
         registerQishuiReferences(song)
         registerBodianReferences(song)
@@ -160,7 +168,30 @@ import Foundation
         persist()
         var artists = [ArtistRef(id: 0, name: song.artists)]
         var album = AlbumRef(id: 0, name: song.album, picUrl: song.coverURL?.absoluteString ?? "")
-        if provider == .kugou {
+        if !provider.isBuiltIn {
+            let data = song.pluginData ?? [:]
+            if let credited = data["_artists"]?.array, !credited.isEmpty {
+                artists = credited.compactMap { item in
+                    guard let name = item["name"]?.string else { return nil }
+                    let raw = item["id"]?.string
+                    let id = raw.flatMap { $0.isEmpty ? nil : Self.identifier(provider: provider, kind: "artist", value: $0) } ?? 0
+                    if let raw, !raw.isEmpty, catalog.artists[id] == nil {
+                        catalog.artists[id] = ProviderArtist(id: raw, name: name, coverURL: nil,
+                                                             source: ProviderSongSource(provider: provider))
+                    }
+                    return ArtistRef(id: id, name: name)
+                }
+            }
+            if let albumData = data["_album"], let albumID = albumData["id"]?.string, !albumID.isEmpty {
+                let id = Self.identifier(provider: provider, kind: "album", value: albumID)
+                if catalog.albums[id] == nil {
+                    catalog.albums[id] = ProviderAlbum(id: albumID, name: albumData["name"]?.string ?? song.album,
+                                                       artistName: song.artists, coverURL: song.coverURL,
+                                                       source: ProviderSongSource(provider: provider))
+                }
+                album = AlbumRef(id: id, name: song.album, picUrl: album.picUrl)
+            }
+        } else if provider == .kugou {
             (artists, album) = Self.kugouReferences(song)
         } else if provider == .qq {
             if let credits = song.qqArtistReferences, !credits.isEmpty {
@@ -261,6 +292,12 @@ import Foundation
     }
 
      public static func preferredPlaybackMetadata(cached: ProviderSong?, incoming: ProviderSong) -> ProviderSong {
+        if let cached, !incoming.source.isBuiltIn, cached.source == incoming.source,
+           songIdentityKey(cached) == songIdentityKey(incoming),
+           incoming.pluginData?.keys.allSatisfy({ $0 == "_id" || $0 == "_kind" }) == true,
+           cached.pluginData?.keys.contains(where: { $0 != "_id" && $0 != "_kind" }) == true {
+            return cached
+        }
         guard let cached, incoming.source == .kugou, cached.source == incoming.source,
               cached.kugouCloud == incoming.kugouCloud,
               cached.kugouHash?.lowercased() == incoming.kugouHash?.lowercased(),
@@ -278,8 +315,10 @@ import Foundation
     }
      public func tracks(_ songs: [ProviderSong]) throws -> [Track] { try songs.map(register) }
      public func playlist(_ item: ProviderPlaylist, owned: Bool = false, liked: Bool = false, chart: Bool = false) throws -> PlaylistSummary {
-        let kind = item.qishui?.radio != nil || item.isQQRadio == true ? "radio" : (chart ? "chart" : "playlist")
-        let id = Self.identifier(provider: source(item.source), kind: kind, value: item.bodian?.playlistID ?? item.qishui?.playlistID ?? String(item.id))
+        let kind = item.pluginData?["_kind"]?.string ?? (item.qishui?.radio != nil || item.isQQRadio == true ? "radio" : (chart ? "chart" : "playlist"))
+        let id = item.source.isBuiltIn
+            ? Self.identifier(provider: source(item.source), kind: kind, value: item.bodian?.playlistID ?? item.qishui?.playlistID ?? String(item.id))
+            : item.id
         var metadata = item
         // The catalog is shared across accounts. Subscription state belongs to
         // the active library and must never be restored from this metadata.
@@ -287,16 +326,38 @@ import Foundation
         catalog.playlists[id] = metadata
         if chart { catalog.charts.insert(id) }
         persist()
+        let isLiked = liked || item.pluginData?["_liked"]?.bool == true
         var object: [String: Any] = ["id": id, "name": item.name,
             "coverImgUrl": likedCover(for: id) ?? item.coverURL?.absoluteString ?? "",
-            "trackCount": item.trackCount, "specialType": liked ? 5 : 0]
+            "trackCount": item.trackCount, "specialType": isLiked ? 5 : 0]
         object["subscribed"] = item.isSubscribed ?? false
         if (item.isOwned ?? owned), let profile = GoCoMusicKitHooks.accountBridge?.profile {
             object["creator"] = ["userId": profile.userId, "nickname": profile.nickname]
         }
         return try Self.decode(PlaylistSummary.self, object)
     }
+
+    func catalogPlaylist(_ id: Int) throws -> ProviderPlaylist {
+        guard let item = catalog.playlists[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
+        return item
+    }
+
+    func catalogAlbum(_ id: Int) throws -> ProviderAlbum {
+        guard let item = catalog.albums[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
+        return item
+    }
+
+    func catalogArtist(_ id: Int) throws -> ProviderArtist {
+        guard let item = catalog.artists[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
+        return item
+    }
      public func recommendedPlaylists(limit: Int = 30) async throws -> [PlaylistSummary] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.recommendedPlaylists(limit: limit)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let items: [ProviderPlaylist]
         if provider == .qishui { items = try await QishuiMusicAPI.shared.recommendedPlaylists(limit: limit) }
@@ -323,6 +384,12 @@ import Foundation
         return (try page.items.map { try playlist($0) }, page.exposureIDs, page.hasMore)
     }
      public func topLists() async throws -> [ToplistItem] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.topLists()
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         guard provider.supports(.toplists) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let items: [ProviderPlaylist]
@@ -345,6 +412,12 @@ import Foundation
         }
     }
      public func userPlaylists() async throws -> [PlaylistSummary] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.userPlaylists()
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         var items: [ProviderPlaylist]
         if provider == .qishui {
@@ -421,6 +494,12 @@ import Foundation
         return ["我喜欢", "我的喜欢", "我喜欢的音乐", "喜欢的音乐"].contains(item.name)
     }
      public func playlistDetail(id: Int) async throws -> NeteaseAPI.PlaylistDetailResponse {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.playlistDetail(id: id)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         await prepareCatalog()
         try MusicProviderContext.shared.check(ticket)
@@ -530,6 +609,12 @@ import Foundation
     }
 
      public func toplistPreviewTracks(id: Int) async throws -> (tracks: [Track], previousRanks: [Int: Int], growthRatios: [Int: Double]) {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.toplistPreviewTracks(id: id)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         if provider == .qishui {
             guard isQishuiChart(id), let item = catalog.playlists[id] else { throw MusicProviderError.missingTrack }
             let ticket = MusicProviderContext.shared.ticket
@@ -574,6 +659,12 @@ import Foundation
     }
 
      public func recommendations(fm: Bool = false) async throws -> [Track] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.recommendations(fm: fm)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         guard provider.supports(fm ? .personalFM : .recommendedSongs) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let songs: [ProviderSong]
@@ -672,7 +763,7 @@ import Foundation
         return try registerProviderAlbums(items)
     }
 
-    private func registerProviderAlbums(_ items: [ProviderAlbum], provider: MusicProvider = .qq) throws -> [AlbumSummary] {
+    func registerProviderAlbums(_ items: [ProviderAlbum], provider: MusicProvider = .qq) throws -> [AlbumSummary] {
         let result = try items.map { item in
             let id = Self.identifier(provider: provider, kind: "album", value: item.id)
             catalog.albums[id] = item
@@ -690,7 +781,7 @@ import Foundation
         return try registerProviderArtists(items)
     }
 
-    private func registerProviderArtists(_ items: [ProviderArtist], provider: MusicProvider = .qq) throws -> [ArtistSummary] {
+    func registerProviderArtists(_ items: [ProviderArtist], provider: MusicProvider = .qq) throws -> [ArtistSummary] {
         let result = try items.map { item in
             let id = Self.identifier(provider: provider, kind: "artist", value: item.id)
             catalog.artists[id] = item
@@ -732,6 +823,12 @@ import Foundation
     }
 
      public func favorites() async throws -> [Track] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.likedSongs()
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         guard provider.supports(.likedSongs) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let songs: [ProviderSong]
@@ -748,6 +845,13 @@ import Foundation
         return mapped
     }
      public func like(id: Int, liked: Bool) async throws {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            try await plugin.like(id: id, liked: liked)
+            return
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         guard provider.supportsFavoriteChanges else { throw MusicProviderError.unsupported }
         let item = try song(id)
         let ticket = MusicProviderContext.shared.ticket
@@ -770,6 +874,12 @@ import Foundation
         try MusicProviderContext.shared.check(ticket)
     }
      public func search(_ keyword: String, type: NeteaseAPI.SearchType, limit: Int, offset: Int) async throws -> NeteaseAPI.SearchResult {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.search(keyword, type: type, limit: limit, offset: offset)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
             let page = try await QishuiMusicAPI.shared.search(keyword: keyword, type: type, limit: limit, offset: offset)
@@ -949,6 +1059,12 @@ import Foundation
         return (items, rows.count < requested ? start + items.count : nil)
     }
      public func artist(id: Int) async throws -> NeteaseAPI.ArtistResponse {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.artistPage(id: id)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         guard provider.supports(.artistDetail) else { throw MusicProviderError.unsupported }
         for song in Array(catalog.songs.values) { registerKugouReferences(song) }
         guard var item = catalog.artists[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
@@ -1006,6 +1122,12 @@ import Foundation
         return .init(artist: summary, hotSongs: try tracks(songs))
     }
      public func songAudioQualityOptions(id: Int) async throws -> [AudioQualityOption] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.qualityOptions(id: id)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let item = try song(id)
         if item.kugouCloud != nil { return [] }
         let ticket = MusicProviderContext.shared.ticket
@@ -1038,6 +1160,12 @@ import Foundation
     }
 
      public func songAudioQualities(id: Int) async throws -> [AudioQuality] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.audioQualities(id: id)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let item = try song(id)
         guard item.source == .kugou, item.kugouCloud == nil else { return [] }
         let ticket = MusicProviderContext.shared.ticket
@@ -1049,6 +1177,12 @@ import Foundation
     }
 
      public func songURLs(ids: [Int], level: String) async throws -> [SongURLData] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.songURLs(ids: ids, level: level)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         var result: [SongURLData] = []
         let quality = ProviderAudioQuality(rawValue: level) ?? .hires
@@ -1136,6 +1270,12 @@ import Foundation
         return result
     }
      public func recentSongs(limit: Int = 500) async throws -> [RecentSongPlayRecord] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.recentSongs(limit: limit)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         switch provider {
         case .kugou:
@@ -1166,6 +1306,12 @@ import Foundation
     }
 
      public func cloudSongs() async throws -> NeteaseAPI.CloudResponse {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.cloudSongs()
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         if provider == .qq {
             let ticket = MusicProviderContext.shared.ticket
             let entries = try await QQMusicAPI.shared.cloudEntries()
@@ -1186,6 +1332,11 @@ import Foundation
     }
 
      public func cloudUpload(fileAt url: URL) async throws {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.uploadCloudFile(url)
+        }
+#endif
         guard provider == .kugou else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let access = url.startAccessingSecurityScopedResource()
@@ -1199,6 +1350,11 @@ import Foundation
     }
 
      public func cloudDelete(track: Track) async throws {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.deleteCloudTrack(track)
+        }
+#endif
         guard provider == .kugou else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         restore(track)
@@ -1209,6 +1365,12 @@ import Foundation
     }
 
      public func lyric(id: Int) async throws -> LyricResponse {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.lyric(id: id)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let item = try song(id)
         if provider == .qishui {
@@ -1250,6 +1412,12 @@ extension PlatformMusicAPI {
     }
 
      public func artistAlbums(id: Int, limit: Int, offset: Int) async throws -> NeteaseAPI.ArtistAlbumsResponse {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.artistAlbums(id: id, limit: limit, offset: offset)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         guard provider.supports(.artistAlbums) else { throw MusicProviderError.unsupported }
         guard let artist = catalog.artists[id], source(artist.source) == provider else { throw MusicProviderError.missingTrack }
         let ticket = MusicProviderContext.shared.ticket
@@ -1287,6 +1455,12 @@ extension PlatformMusicAPI {
     }
     /// Album contents are scoped to the service album ID, never its title alone.
      public func album(id: Int) async throws -> AlbumDetailResponse {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.album(id: id)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         guard provider.supports(.albumDetail) else { throw MusicProviderError.unsupported }
         for song in Array(catalog.songs.values) { registerKugouReferences(song) }
         guard let item = catalog.albums[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
@@ -1332,7 +1506,13 @@ extension PlatformMusicAPI {
             "artist": ["id": Self.identifier(provider: .kugou, kind: "artist", value: item.artistName), "name": item.artistName]])
         return .init(album: detail, songs: try tracks(songs))
     }
-     public func comments(id: Int, sort: SongCommentSort, offset: Int, limit: Int) async throws -> SongCommentsPage {
+     public func comments(id: Int, sort: SongCommentSort, offset: Int, limit: Int, before: Double = 0) async throws -> SongCommentsPage {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.comments(id: id, sort: sort, offset: offset, limit: limit, before: before)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let item = try song(id)
         if provider == .qishui {
@@ -1399,6 +1579,12 @@ extension PlatformMusicAPI {
     /// Supplies the existing home shelves without inventing another page or
     /// passing external accounts into NetEase's homepage transport.
      public func homeDiscovery() async throws -> [HomeDiscoverySlot: HomeDiscoveryContent] {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.homeDiscovery()
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
             let radios = try await QishuiMusicAPI.shared.discoveryRadios()
@@ -1668,12 +1854,19 @@ extension PlatformMusicAPI {
     }
 
      public func renamePlaylist(id: Int, name: String) async throws -> String {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            return try await plugin.renamePlaylist(id: id, name: name)
+        }
+#endif
+        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
         switch provider {
         case .qq: return try await renameQQPlaylist(id: id, name: name)
         case .qishui: return try await renameQishuiPlaylist(id: id, name: name)
         case .kugou: return try await renameKugouPlaylist(id: id, name: name)
         case .bodian: return try await renameBodianPlaylist(id: id, name: name)
         case .netease: throw MusicProviderError.unsupported
+        default: throw MusicProviderError.unsupported
         }
     }
 

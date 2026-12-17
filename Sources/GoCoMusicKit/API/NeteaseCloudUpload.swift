@@ -7,7 +7,7 @@ import Foundation
 extension NeteaseAPI {
     /// Keep every stage bound to the login that selected the file.
      public static func cloudUpload(fileAt url: URL, using client: NeteaseClient = .shared) async throws {
-        if MusicProviderContext.shared.current == .kugou { return try await PlatformMusicAPI.shared.cloudUpload(fileAt: url) }
+        if MusicProviderContext.shared.current != .netease { return try await PlatformMusicAPI.shared.cloudUpload(fileAt: url) }
         try MusicProviderContext.shared.requireNetease()
         guard let authentication = client.authenticationFingerprint else { throw NeteaseAPIError.needLogin }
         func checkSession() throws {

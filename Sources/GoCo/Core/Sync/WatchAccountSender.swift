@@ -25,8 +25,8 @@ extension MusicAccountManager {
     func watchAccountTransfer(allowEmpty: Bool = false) throws -> WatchAccountTransfer {
         guard !isSwitching else { throw MusicProviderError.unsupported }
         try rememberCurrent()
-        for provider in MusicProvider.allCases { syncLiveSession(of: provider) }
-        let selected = MusicProvider.allCases.compactMap { provider -> WatchAccount? in
+        for provider in MusicProvider.allCases where provider.isBuiltIn { syncLiveSession(of: provider) }
+        let selected = MusicProvider.allCases.filter(\.isBuiltIn).compactMap { provider -> WatchAccount? in
             let candidates = accounts.filter { $0.provider == provider }
             let liveUser = liveUserID(of: provider)
             guard let account = candidates.first(where: { $0.userID == liveUser }) ?? candidates.last else {

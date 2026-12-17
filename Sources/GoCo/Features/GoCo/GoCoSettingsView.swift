@@ -24,6 +24,11 @@ struct GoCoSettingsView: View {
                     Label("存储空间", systemImage: "internaldrive")
                 }
                 NavigationLink {
+                    PluginsView()
+                } label: {
+                    PluginSettingsLabel()
+                }
+                NavigationLink {
                     GoCoAboutView()
                 } label: {
                     Label("关于 GoCo", systemImage: "info.circle")

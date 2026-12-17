@@ -150,6 +150,7 @@ public final class GoCoPickerModel: ObservableObject {
     public func bootstrapIfNeeded() async {
         guard !hasBootstrapped else { return }
         hasBootstrapped = true
+        await PluginManager.shared.bootstrap()
         await AccountStore.shared.bootstrap()
         await AggregateMode.shared.refresh()
     }

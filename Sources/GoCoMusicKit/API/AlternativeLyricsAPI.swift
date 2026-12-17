@@ -3,11 +3,52 @@
 import Foundation
 import zlib
 
- public enum LyricsSource: String, CaseIterable, Identifiable {
-    case automatic, amll, netease, qqMusic, kugou, qishui, bodian, lrclib
+public struct LyricsSource: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendable {
+    public let rawValue: String
+    private init(_ value: String) { rawValue = value }
+    public static let automatic = Self("automatic")
+    public static let amll = Self("amll")
+    public static let netease = Self("netease")
+    public static let qqMusic = Self("qqMusic")
+    public static let kugou = Self("kugou")
+    public static let qishui = Self("qishui")
+    public static let bodian = Self("bodian")
+    public static let lrclib = Self("lrclib")
+
+    public init?(rawValue: String) {
+        guard let source = Self.allCases.first(where: { $0.rawValue == rawValue }) else { return nil }
+        self = source
+    }
+
+    private static let pluginPrefix = "plugin:"
+    private static let lock = NSLock()
+    private static var names: [MusicProvider: String] = [:]
+    private static var revision = UUID()
+    static var currentRevision: UUID { lock.withLock { revision } }
+    static func updatePlugin(_ provider: MusicProvider, name: String?) {
+        guard !provider.isBuiltIn else { return }
+        let changed = lock.withLock {
+            guard names[provider] != name else { return false }
+            names[provider] = name
+            revision = UUID()
+            return true
+        }
+        if changed { NotificationCenter.default.post(name: PluginSourceDirectory.didChange, object: nil) }
+    }
+
+    var plugin: MusicProvider? {
+        guard rawValue.hasPrefix(Self.pluginPrefix) else { return nil }
+        return MusicProvider(rawValue: String(rawValue.dropFirst(Self.pluginPrefix.count)))
+    }
+
     /// Curated TTML wins equal-quality ties; the rest keep the user's
     /// existing platform order.
-     public static let providers: [Self] = [.amll, .netease, .qqMusic, .kugou, .qishui, .bodian, .lrclib]
+    public static var providers: [Self] {
+        let plugins = lock.withLock { names.keys.map { $0.rawValue }.sorted() }
+        return [.amll, .netease, .qqMusic, .kugou, .qishui, .bodian]
+            + plugins.map { Self(pluginPrefix + $0) } + [.lrclib]
+    }
+    public static var allCases: [Self] { [.automatic] + providers }
      public var id: String { rawValue }
      public var title: String {
         switch self {
@@ -19,6 +60,9 @@ import zlib
         case .qishui: return "汽水音乐"
         case .bodian: return "波点音乐"
         case .lrclib: return "LRCLIB"
+        default:
+            guard let plugin else { return rawValue }
+            return Self.lock.withLock { Self.names[plugin] ?? plugin.rawValue }
         }
     }
      public static func saved(for trackID: Int, defaults: UserDefaults = .standard) -> Self {
@@ -63,12 +107,15 @@ extension LyricsSource {
                         onUpdate: (@Sendable (LyricsSelection) async -> Void)? = nil) async throws -> LyricsSelection {
         try Task.checkCancellation()
         if source == .automatic {
+            let revision = LyricsSource.currentRevision
             if let cached = await LyricsSelectionCache.shared.value(for: track) { return cached }
             let selection = try await automatic(track: track, onUpdate: onUpdate) { source in
                 try await candidates(track: track, source: source)
             }
             try Task.checkCancellation()
-            await LyricsSelectionCache.shared.store(selection, for: track)
+            if revision == LyricsSource.currentRevision {
+                await LyricsSelectionCache.shared.store(selection, for: track, revision: revision)
+            }
             return selection
         }
         let results = try await candidates(track: track, source: source)
@@ -130,8 +177,80 @@ extension LyricsSource {
         case .qishui: return try await qishui(track)
         case .bodian: return try await bodian(track)
         case .lrclib: return try await lrclib(track)
+        default:
+#if canImport(JavaScriptCore)
+            guard let provider = source.plugin,
+                  let adapter = await PluginManager.shared.lyricAdapter(for: provider) else { throw Failure.noMatch }
+            return try await pluginCandidates(track: track, source: source, adapter: adapter)
+#else
+            throw Failure.noMatch
+#endif
         }
     }
+
+#if canImport(JavaScriptCore)
+    static func pluginCandidates(track: Track, source: LyricsSource,
+                                 adapter: PluginPlatformAdapter) async throws -> [LyricsCandidate] {
+        let provider = await adapter.provider
+        guard source.plugin == provider else { throw Failure.noMatch }
+        let canSearch = await adapter.has("search@1", "searchSongs")
+        func fetch(_ song: JSONValue) async throws -> LyricResponse {
+            try Task.checkCancellation()
+            let result = try await adapter.call("lyrics@1", "getLyrics", [song])
+            try Task.checkCancellation()
+            return try PluginModels.lyrics(result)
+        }
+        if track.provider == provider, let own = track.platformSong {
+            do {
+                let response = try await fetch(PluginModels.json(own))
+                if response.nolyric != true, let hit = makeCandidate(
+                    source: source, id: PluginModels.platformHandle(own), title: track.name,
+                    artists: track.artists.map(\.name), album: track.album.name, duration: track.duration,
+                    response: response, track: track, matchedByID: true
+                ) { return [hit] }
+            } catch {
+                try Task.checkCancellation()
+                if !canSearch { throw error }
+            }
+            if !canSearch { return [] }
+        }
+        let artists = track.artists.map(\.name)
+        guard canSearch else {
+            let handle = track.platformSong.map(PluginModels.platformHandle) ?? String(track.id)
+            let song: JSONValue = [
+                "id": .string(handle), "title": .string(track.name),
+                "artists": .array(artists.map { ["name": .string($0)] }),
+                "album": .string(track.album.name), "durationMs": .number(Double(track.durationMS))
+            ]
+            let response = try await fetch(song)
+            guard response.nolyric != true, let hit = makeCandidate(
+                source: source, id: handle, title: track.name, artists: artists, album: track.album.name,
+                duration: track.duration, response: response, track: track
+            ) else { return [] }
+            return [hit]
+        }
+        let keyword = ([track.name] + artists.prefix(1)).joined(separator: " ")
+        let page = try await adapter.call("search@1", "searchSongs", [.string(keyword), .number(15), .number(0)])
+        let songs = PluginModels.songs(page, provider: provider)
+        let hits = await rankedHits(songs, track: track) { song in
+            (song.name, song.artists.components(separatedBy: " / "), song.album.isEmpty ? nil : song.album,
+             song.duration > 0 ? song.duration : nil)
+        }
+        var results: [LyricsCandidate] = []
+        for song in hits.prefix(3) {
+            try Task.checkCancellation()
+            guard let response = try? await fetch(PluginModels.json(song)), response.nolyric != true,
+                  let hit = makeCandidate(
+                    source: source, id: PluginModels.platformHandle(song), title: song.name,
+                    artists: song.artists.components(separatedBy: " / "), album: song.album.isEmpty ? nil : song.album,
+                    duration: song.duration > 0 ? song.duration : nil, response: response, track: track
+                  ) else { continue }
+            results.append(hit)
+        }
+        try Task.checkCancellation()
+        return results
+    }
+#endif
 
     private static func qishui(_ track: Track) async throws -> [LyricsCandidate] {
         let api = await QishuiMusicAPI.shared
