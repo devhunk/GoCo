@@ -29,3 +29,6 @@ GoCo-Package*/
 *.dSYM.zip
 xcuserdata/
 *.xcuserstate
+
+# Local promotional assets
+Promo/
