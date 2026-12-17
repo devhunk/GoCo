@@ -50,6 +50,7 @@ final class AudioPlayerRenderProcessor: NSObject {
     /// - parameter inNumberFrames: An `AVAudioFrameCount` provided by the `AudioEngine` instance
     /// - returns An optional `UnsafePointer` of `AudioBufferList`
     func inRender(inNumberFrames: AVAudioFrameCount) -> UnsafePointer<AudioBufferList>? {
+        guard inNumberFrames <= rendererContext.inputFrameCapacity else { return nil }
         playerContext.entriesLock.lock()
         let playingEntry = playerContext.audioPlayingEntry
         let readingEntry = playerContext.audioReadingEntry
@@ -60,7 +61,7 @@ final class AudioPlayerRenderProcessor: NSObject {
         rendererContext.lock.lock()
         var waitForBuffer = false
         let audioBuffer = rendererContext.audioBuffer
-        var bufferList = rendererContext.inOutAudioBufferList[0]
+        var bufferList = rendererContext.inputAudioBufferList[0]
         let bufferContext = rendererContext.bufferContext
         let frameSizeInBytes = bufferContext.sizeInBytes
         let used = bufferContext.frameUsedCount
@@ -177,6 +178,7 @@ final class AudioPlayerRenderProcessor: NSObject {
             if let mData = bufferList.mBuffers.mData {
                 memset(mData + Int(totalFramesCopied * frameSizeInBytes), 0, Int(delta * frameSizeInBytes))
             }
+            bufferList.mBuffers.mDataByteSize = inNumberFrames * frameSizeInBytes
 
             if !(playingEntry == nil || state == .waitingForDataAfterSeek || state == .waitingForData || state == .rebuffering) {
                 if playerContext.internalState != .rebuffering {
@@ -247,11 +249,10 @@ final class AudioPlayerRenderProcessor: NSObject {
             }
         }
 
-        rendererContext.inOutAudioBufferList[0].mBuffers.mData = bufferList.mBuffers.mData
-        rendererContext.inOutAudioBufferList[0].mBuffers.mDataByteSize = bufferList.mBuffers.mDataByteSize
-        rendererContext.inOutAudioBufferList[0].mBuffers.mNumberChannels = outputAudioFormat.mChannelsPerFrame
+        rendererContext.inputAudioBufferList[0].mBuffers.mDataByteSize = bufferList.mBuffers.mDataByteSize
+        rendererContext.inputAudioBufferList[0].mBuffers.mNumberChannels = outputAudioFormat.mChannelsPerFrame
 
-        return UnsafePointer(rendererContext.inOutAudioBufferList)
+        return UnsafePointer(rendererContext.inputAudioBufferList)
     }
 
     func render(
@@ -266,6 +267,9 @@ final class AudioPlayerRenderProcessor: NSObject {
         rendererContext.inOutAudioBufferList[0].mBuffers.mNumberChannels = outputAudioFormat.mChannelsPerFrame
 
         let renderStatus = renderBlock?(inNumberFrames, rendererContext.inOutAudioBufferList, &status)
+        if renderStatus != .success, let data = ioData.pointee.mBuffers.mData {
+            memset(data, 0, Int(ioData.pointee.mBuffers.mDataByteSize))
+        }
 
         // Regardless of the returned status code, the output buffer's
         // `mDataByteSize` field will indicate the amount of PCM data bytes

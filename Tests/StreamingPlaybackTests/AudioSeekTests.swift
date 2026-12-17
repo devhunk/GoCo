@@ -34,6 +34,35 @@ final class AudioSeekTests: XCTestCase {
         XCTAssertEqual(decoder.entry.framesPlayed, 0)
     }
 
+    func testEngineInputNeverOverrunsTheHardwareBuffer() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "vbr", withExtension: "mp3", subdirectory: "Fixtures"))
+        let data = try Data(contentsOf: url)
+        let decoder = try Decoder(data: data, hint: kAudioFileMP3Type)
+        try decoder.feed(data)
+        decoder.context.setInternalState(to: .playing)
+        let render = AudioPlayerRenderProcessor(playerContext: decoder.context,
+            rendererContext: decoder.renderer,
+            outputAudioFormat: AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                sampleRate: 44_100, channels: 2, interleaved: true)!.basicStreamDescription)
+        XCTAssertNil(render.inRender(inNumberFrames: decoder.renderer.inputFrameCapacity + 1))
+        render.renderBlock = { [unowned render] frames, output, _ in
+            let input = render.inRender(inNumberFrames: 512)!
+            XCTAssertEqual(input.pointee.mBuffers.mDataByteSize, 512 * 8)
+            memcpy(output.pointee.mBuffers.mData, input.pointee.mBuffers.mData, Int(frames) * 8)
+            return .success
+        }
+        let bytes = 471 * 8
+        let hardware = UnsafeMutablePointer<UInt8>.allocate(capacity: 512 * 8)
+        defer { hardware.deallocate() }
+        memset(hardware, 0xAB, 512 * 8)
+        var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+            mNumberChannels: 2, mDataByteSize: UInt32(bytes), mData: hardware))
+        var flags = AudioUnitRenderActionFlags()
+        XCTAssertEqual(render.render(inNumberFrames: 471, ioData: &list, flags: &flags), noErr)
+        XCTAssertTrue((bytes..<512 * 8).allSatisfy { hardware[$0] == 0xAB })
+        XCTAssertEqual(decoder.entry.framesPlayed, 512)
+    }
+
     func testSeekMatchesDecodedAudioForCBRAndVBRAndLossless() throws {
         for (name, ext, hint) in [
             ("cbr", "mp3", kAudioFileMP3Type),

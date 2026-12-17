@@ -19,6 +19,9 @@ final class AudioRendererContext {
     let audioBuffer: AudioBuffer
     let inOutAudioBufferList: UnsafeMutablePointer<AudioBufferList>
 
+    let inputAudioBufferList: UnsafeMutablePointer<AudioBufferList>
+    let inputFrameCapacity: AVAudioFrameCount = maxFramesPerSlice * 4
+
     let packetsSemaphore = DispatchSemaphore(value: 0)
 
     let framesRequiredToStartPlaying: Double
@@ -44,6 +47,10 @@ final class AudioRendererContext {
         inOutAudioBufferList[0].mBuffers.mNumberChannels = canonicalStream.mChannelsPerFrame
         audioBuffer = inOutAudioBufferList[0].mBuffers
 
+        inputAudioBufferList = allocateBufferList(
+            dataByteSize: Int(inputFrameCapacity) * Int(canonicalStream.mBytesPerFrame))
+        inputAudioBufferList[0].mBuffers.mNumberChannels = canonicalStream.mChannelsPerFrame
+
         let bufferTotalFrameCount = UInt32(dataByteSize) / canonicalStream.mBytesPerFrame
 
         bufferContext = BufferContext(sizeInBytes: canonicalStream.mBytesPerFrame,
@@ -59,6 +66,8 @@ final class AudioRendererContext {
     func clean() {
         inOutAudioBufferList.deallocate()
         audioBuffer.mData?.deallocate()
+        inputAudioBufferList[0].mBuffers.mData?.deallocate()
+        inputAudioBufferList.deallocate()
     }
 
     /// Resets the `BufferContext`

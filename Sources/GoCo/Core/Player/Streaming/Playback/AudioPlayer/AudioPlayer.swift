@@ -213,6 +213,7 @@ open class AudioPlayer {
         audioEngine.stop()
         if let unit = outputUnit {
             unit.stopHardware()
+            unit.deallocateRenderResources()
             unit.outputProvider = nil
         }
         playerContext.audioReadingEntry?.delegate = nil
