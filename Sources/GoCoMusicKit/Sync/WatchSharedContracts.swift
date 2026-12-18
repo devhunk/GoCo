@@ -199,7 +199,7 @@ public struct WatchNetworkQualityPolicy: Codable, Equatable, Sendable {
     }
 
     public init(
-        wifiQuality: AudioQuality = .exhigh,
+        wifiQuality: AudioQuality = .standard,
         cellularQuality: AudioQuality = .standard,
         offlineDownloadQuality: AudioQuality = .standard,
         allowCellularStreaming: Bool = true,
@@ -216,7 +216,7 @@ public struct WatchNetworkQualityPolicy: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        wifiQuality = (try? c.decode(AudioQuality.self, forKey: .wifiQuality)) ?? .exhigh
+        wifiQuality = (try? c.decode(AudioQuality.self, forKey: .wifiQuality)) ?? .standard
         cellularQuality = (try? c.decode(AudioQuality.self, forKey: .cellularQuality)) ?? .standard
         offlineDownloadQuality = (try? c.decode(AudioQuality.self, forKey: .offlineDownloadQuality)) ?? .standard
         allowCellularStreaming = (try? c.decode(Bool.self, forKey: .allowCellularStreaming)) ?? true
@@ -931,7 +931,8 @@ public struct WatchAccountCloudPayload: Codable, Equatable, Sendable {
 
     public static func normalizedOrder(_ order: [MusicProvider]) -> [MusicProvider] {
         var result: [MusicProvider] = []
-        for provider in order where !result.contains(provider) {
+        for provider in order where !result.contains(provider)
+            && (MusicProvider.activeBuiltIn.contains(provider) || PluginSourceDirectory.shared.descriptor(for: provider) != nil) {
             result.append(provider)
         }
         for provider in MusicProvider.allCases where !result.contains(provider) {

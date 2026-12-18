@@ -86,7 +86,7 @@ import Foundation
         let handles = song.source == .qq
             ? [song.qqMid]
             : [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
-        let value = song.bodian?.musicID ?? song.qishui?.trackID
+        let value = song.bilibili?.stableID ?? song.bodian?.musicID ?? song.qishui?.trackID
             ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
         if let cloud = song.kugouCloud {
             return "\(song.source.rawValue):cloud:\(cloud.ownerID):\(cloud.fileID):\(value)"
@@ -157,7 +157,7 @@ import Foundation
         let handles = provider == .qq ? [song.qqMid] : [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
         let value = !provider.isBuiltIn
             ? song.pluginData?["_id"]?.string ?? String(song.id)
-            : song.bodian?.musicID ?? song.qishui?.trackID ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
+            : song.bilibili?.stableID ?? song.bodian?.musicID ?? song.qishui?.trackID ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
         let cloud = song.kugouCloud
         let kind = cloud != nil || (!provider.isBuiltIn && song.pluginData?["_kind"]?.string == "cloud") ? "cloud" : "song"
         let id = Self.identifier(provider: provider, kind: kind, value: cloud.map { "\($0.ownerID):\($0.fileID):\(value)" } ?? value)
@@ -190,6 +190,14 @@ import Foundation
                                                        source: ProviderSongSource(provider: provider))
                 }
                 album = AlbumRef(id: id, name: song.album, picUrl: album.picUrl)
+            }
+        } else if provider == .bilibili {
+            if let mid = song.bilibili?.authorMid, !mid.isEmpty, !song.artists.isEmpty {
+                let artistID = Self.identifier(provider: .bilibili, kind: "artist", value: mid)
+                if catalog.artists[artistID] == nil {
+                    catalog.artists[artistID] = ProviderArtist(id: mid, name: song.artists, coverURL: nil, source: .bilibili)
+                }
+                artists = [ArtistRef(id: artistID, name: song.artists)]
             }
         } else if provider == .kugou {
             (artists, album) = Self.kugouReferences(song)
@@ -317,7 +325,7 @@ import Foundation
      public func playlist(_ item: ProviderPlaylist, owned: Bool = false, liked: Bool = false, chart: Bool = false) throws -> PlaylistSummary {
         let kind = item.pluginData?["_kind"]?.string ?? (item.qishui?.radio != nil || item.isQQRadio == true ? "radio" : (chart ? "chart" : "playlist"))
         let id = item.source.isBuiltIn
-            ? Self.identifier(provider: source(item.source), kind: kind, value: item.bodian?.playlistID ?? item.qishui?.playlistID ?? String(item.id))
+            ? Self.identifier(provider: source(item.source), kind: kind, value: item.bilibili?.stableID ?? item.bodian?.playlistID ?? item.qishui?.playlistID ?? String(item.id))
             : item.id
         var metadata = item
         // The catalog is shared across accounts. Subscription state belongs to
@@ -366,6 +374,7 @@ import Foundation
         }
 #endif
         guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.supports(.recommendedPlaylists) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let items: [ProviderPlaylist]
         if provider == .qishui { items = try await QishuiMusicAPI.shared.recommendedPlaylists(limit: limit) }
@@ -444,6 +453,8 @@ import Foundation
             }
         } else if provider == .bodian {
             items = try await BodianMusicAPI.shared.userPlaylists()
+        } else if provider == .bilibili {
+            items = try await BilibiliMusicAPI.shared.userPlaylists()
         } else {
             items = try await (provider == .qq ? QQMusicAPI.shared.userPlaylists(uin: QQMusicAuth.shared.playlistUin) : KugouMusicAPI.shared.userPlaylists())
         }
@@ -460,7 +471,7 @@ import Foundation
             var deleted = catalog.pendingDeleted ?? [:]; deleted[key] = reconciled.remaining; catalog.pendingDeleted = deleted
         }
         return try items.map {
-            try playlist($0, owned: (provider != .qishui && provider != .bodian) || $0.isSubscribed != true, liked: isFavoritesPlaylist($0))
+            try playlist($0, owned: (provider != .qishui && provider != .bodian && provider != .bilibili) || $0.isSubscribed != true, liked: isFavoritesPlaylist($0))
         }
     }
     private func reconcileCreatedPlaylists(remote: [ProviderPlaylist], ownerID: String) -> [ProviderPlaylist] {
@@ -567,6 +578,18 @@ import Foundation
             }
             item.isSubscribed = GoCoMusicKitHooks.accountBridge?.isSubscribed(playlistID: id) ?? false
             }
+        } else if provider == .bilibili {
+            guard let reference = item.bilibili else { throw MusicProviderError.missingTrack }
+            let response = try await BilibiliMusicAPI.shared.playlistDetail(reference)
+            songs = response.songs
+            if var metadata = response.playlist, !metadata.name.isEmpty {
+                metadata.bilibili = reference
+                metadata.coverURL = metadata.coverURL ?? item.coverURL
+                metadata.ownerID = metadata.ownerID ?? item.ownerID
+                metadata.isOwned = item.isOwned
+                metadata.isSubscribed = item.isSubscribed
+                item = metadata
+            }
         } else if catalog.charts.contains(id) {
             songs = try await (provider == .qq ? QQMusicAPI.shared.topListSongs(topid: item.id, limit: 100) : KugouMusicAPI.shared.rankSongs(rankID: item.id))
         } else {
@@ -585,6 +608,7 @@ import Foundation
         switch provider {
         case .qishui: owned = QishuiMusicAPI.shared.isLoggedIn && (liked || item.ownerID == QishuiMusicAPI.shared.userID)
         case .bodian: owned = BodianMusicAPI.shared.isLoggedIn && (liked || item.ownerID == BodianMusicAPI.shared.userID)
+        case .bilibili: owned = BilibiliMusicAPI.shared.isLoggedIn && (item.isOwned == true || item.ownerID == BilibiliMusicAPI.shared.userID)
         default: owned = item.id == QQMusicAPI.qqLikedPlaylistID
         }
         var detail = PlaylistDetail(summary: try playlist(item, owned: owned, liked: liked, chart: isQishuiChart(id)))
@@ -922,6 +946,25 @@ import Foundation
                 artistCount: type == .artists ? page.total : nil, playlistCount: type == .playlists ? page.total : nil)
         }
         if provider == .bodian { return try await bodianSearch(keyword, type: type, limit: limit, offset: offset, ticket: ticket) }
+        if provider == .bilibili {
+            switch type {
+            case .songs:
+                let page = try await BilibiliMusicAPI.shared.searchSongs(keyword: keyword, limit: limit, offset: offset)
+                try MusicProviderContext.shared.check(ticket)
+                let mapped = try tracks(page.songs)
+                return .init(songs: mapped, albums: nil, artists: nil, playlists: nil,
+                             songCount: page.total, albumCount: nil, artistCount: nil, playlistCount: nil)
+            case .artists:
+                let page = try await BilibiliMusicAPI.shared.searchArtists(keyword: keyword, limit: limit, offset: offset)
+                try MusicProviderContext.shared.check(ticket)
+                let mapped = try registerProviderArtists(page.artists, provider: .bilibili)
+                return .init(songs: nil, albums: nil, artists: mapped, playlists: nil,
+                             songCount: nil, albumCount: nil, artistCount: page.total, playlistCount: nil)
+            case .albums, .playlists:
+                return .init(songs: nil, albums: type == .albums ? [] : nil, artists: nil, playlists: type == .playlists ? [] : nil,
+                             songCount: nil, albumCount: type == .albums ? 0 : nil, artistCount: nil, playlistCount: type == .playlists ? 0 : nil)
+            }
+        }
         if provider == .qq {
             let response: QQMusicAPI.CatalogSearchPage?
             do {
@@ -1103,6 +1146,14 @@ import Foundation
                 "picUrl": (metadata?.coverURL ?? item.coverURL)?.absoluteString ?? "", "briefDesc": description])
             return .init(artist: summary, hotSongs: try tracks(songs))
         }
+        if provider == .bilibili {
+            let (metadata, songs) = try await BilibiliMusicAPI.shared.artistDetail(mid: item.id)
+            try MusicProviderContext.shared.check(ticket)
+            if let metadata { catalog.artists[id] = metadata; persist() }
+            let summary = try Self.decode(ArtistSummary.self, ["id": id, "name": metadata?.name ?? item.name,
+                "picUrl": (metadata?.coverURL ?? item.coverURL)?.absoluteString ?? ""])
+            return .init(artist: summary, hotSongs: try tracks(songs))
+        }
         if provider == .kugou, Int(item.id) == nil || item.coverURL == nil {
             let candidates = try await KugouMusicAPI.shared.searchArtists(keyword: item.name)
             try MusicProviderContext.shared.check(ticket)
@@ -1152,6 +1203,11 @@ import Foundation
         let ticket = MusicProviderContext.shared.ticket
         if item.source == .qishui, let trackID = item.qishui?.trackID {
             let options = try await QishuiMusicAPI.shared.playbackQualityOptions(trackID: trackID)
+            try MusicProviderContext.shared.check(ticket)
+            return options
+        }
+        if item.source == .bilibili, let reference = item.bilibili {
+            let options = try await BilibiliMusicAPI.shared.qualityOptions(reference)
             try MusicProviderContext.shared.check(ticket)
             return options
         }
@@ -1251,6 +1307,22 @@ import Foundation
                 catch let error as BodianError {
                     // Playback looks elsewhere and tells the listener why; a
                     // batch keeps the other songs.
+                    if ids.count == 1 || error == .authRequired { throw error }
+                    resource = nil
+                }
+                try MusicProviderContext.shared.check(ticket)
+                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? Int(item.duration * 1000),
+                                             "code": resource == nil ? 404 : 200, "br": resource?.bitrate ?? 0]
+                object["url"] = resource?.url
+                object["type"] = resource?.format
+                object["level"] = resource?.quality.rawValue
+                result.append(try Self.decode(SongURLData.self, object))
+                continue
+            } else if provider == .bilibili {
+                guard let reference = item.bilibili else { throw MusicProviderError.missingTrack }
+                let resource: BilibiliMusicAPI.PlaybackResource?
+                do { resource = try await BilibiliMusicAPI.shared.playback(reference, quality: AudioQuality(rawValue: level)) }
+                catch let error as BilibiliError {
                     if ids.count == 1 || error == .authRequired { throw error }
                     resource = nil
                 }
@@ -1390,6 +1462,7 @@ import Foundation
         }
 #endif
         guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.supports(.lyrics) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let item = try song(id)
         if provider == .qishui {
@@ -1634,6 +1707,7 @@ extension PlatformMusicAPI {
         }
 #endif
         guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard !provider.homeDiscoverySlots.isEmpty else { return [:] }
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
             let radios = try await QishuiMusicAPI.shared.discoveryRadios()

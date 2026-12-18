@@ -32,7 +32,7 @@ struct PlatformLoginSheet: View {
                 .disabled(isSaving)
                 .onChange(of: qqChannel) { _ in requestNewQR() }
             }
-            Text(provider == .qishui ? "请使用已登录的汽水音乐 App 扫码并确认登录" : provider == .bodian ? "请使用波点音乐 App 扫码并确认登录" : provider == .qq ? "请使用\(qqChannel.name)扫描二维码并确认登录" : "请使用酷狗音乐扫描二维码并确认登录")
+            Text(provider == .qishui ? "请使用已登录的汽水音乐 App 扫码并确认登录" : provider == .bodian ? "请使用波点音乐 App 扫码并确认登录" : provider == .bilibili ? "请使用哔哩哔哩 App 扫码并确认登录" : provider == .qq ? "请使用\(qqChannel.name)扫描二维码并确认登录" : "请使用酷狗音乐扫描二维码并确认登录")
                 .font(Theme.Typography.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             LoginQRCodeFrame(image: image) { EmptyView() }
             Text(status).font(Theme.Typography.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -66,6 +66,7 @@ struct PlatformLoginSheet: View {
         case qq
         case kugou(String)
         case bodian(String)
+        case bilibili(String)
         case qqMusic(QQMusicAdditionalLogin.MusicAppQR)
     }
 
@@ -140,6 +141,13 @@ struct PlatformLoginSheet: View {
             status = "等待使用波点音乐扫码"
             return .bodian(qr.key)
         }
+        if provider == .bilibili {
+            let qr = try await BilibiliMusicAPI.shared.qrCode()
+            try Task.checkCancellation()
+            image = Self.qrImage(qr.scanURL.absoluteString)
+            status = "等待使用哔哩哔哩扫码"
+            return .bilibili(qr.key)
+        }
         let qr = try await KugouMusicAPI.shared.qrKey()
         try Task.checkCancellation()
         image = Self.qrImage(qr.url)
@@ -166,7 +174,7 @@ struct PlatformLoginSheet: View {
             try Task.checkCancellation()
             switch result {
             case .waiting: status = "等待扫码"
-            case .scanned: status = "已扫码，请在\(provider == .qq ? "QQ" : provider == .bodian ? "波点音乐" : "酷狗音乐")中确认"
+            case .scanned: status = "已扫码，请在\(provider == .qq ? "QQ" : provider == .bodian ? "波点音乐" : provider == .bilibili ? "哔哩哔哩" : "酷狗音乐")中确认"
             case .expired: pending = nil; status = "二维码已过期，请刷新"; return
             case .error(let message): pending = nil; status = message; return
             case .success(let credentials, let nickname):
@@ -201,6 +209,13 @@ struct PlatformLoginSheet: View {
             case .scanned: return .scanned
             case .expired: return .expired
             case .confirmed(let credentials): return .success(credentials, credentials["nickname"] ?? "波点音乐用户")
+            }
+        case .bilibili(let key):
+            switch try await BilibiliMusicAPI.shared.pollQRCode(key) {
+            case .waiting: return .waiting
+            case .scanned: return .scanned
+            case .expired: return .expired
+            case .confirmed(let credentials): return .success(credentials, credentials["nickname"] ?? "哔哩哔哩用户")
             }
         case .qqMusic:
             return .error("QQ 音乐 App 二维码不支持轮询")
@@ -264,6 +279,7 @@ struct PlatformLoginSheet: View {
             }
         case .kugou: app = "酷狗音乐 App"
         case .bodian: app = "波点音乐 App"
+        case .bilibili: app = "哔哩哔哩 App"
         default: return nil
         }
         return "只有一台设备？截图二维码，到\(app)的扫一扫里从相册识别，然后回到这里。尚未确认是否支持相册识别，可能同时需要另一个设备用以登录"

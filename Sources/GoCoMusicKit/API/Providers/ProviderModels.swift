@@ -46,9 +46,10 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
     public static let qq = ProviderSongSource(known: "qq")
     public static let kugou = ProviderSongSource(known: "kugou")
     public static let qishui = ProviderSongSource(known: "qishui")
+    public static let bilibili = ProviderSongSource(known: "bilibili")
     public static let bodian = ProviderSongSource(known: "bodian")
 
-    public static let builtIn: [ProviderSongSource] = [.netease, .qq, .kugou, .qishui, .bodian]
+    public static let builtIn: [ProviderSongSource] = [.netease, .qq, .kugou, .qishui, .bilibili]
     public var isBuiltIn: Bool { Self.builtIn.contains(self) }
     public var description: String { rawValue }
 
@@ -107,6 +108,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
      public let kugouQualityHashes: [String: String]?
      public let qishui: QishuiTrackReference?
      public var bodian: BodianTrackReference? = nil
+     public var bilibili: BilibiliTrackReference? = nil
      public let kugouCloud: KugouCloudReference?
     /// Plugin-owned handles and fields, returned to the plugin unchanged.
      public var pluginData: PluginData? = nil
@@ -117,13 +119,14 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
      public var identityKey: String {
         if source == .qq { return "qq-\(qqMid ?? String(id))" }
         if source == .qishui { return "qishui-\(qishui?.trackID ?? String(id))" }
+        if source == .bilibili { return "bilibili-\(bilibili?.stableID ?? String(id))" }
         if source == .bodian { return "bodian-\(bodian?.musicID ?? String(id))" }
         if source == .kugou { return "kugou-\(id)" }
         if source == .netease { return "netease-\(id)" }
         return "\(source.rawValue)-\(pluginData?["_id"]?.string ?? String(id))"
     }
 
-     public init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: ProviderSongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, qqAlbumMID: String? = nil, qqArtistReferences: [ProviderArtist]? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouMixSongID: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, kugouCloud: KugouCloudReference? = nil, qishui: QishuiTrackReference? = nil, bodian: BodianTrackReference? = nil, fee: Int = 0, pluginData: PluginData? = nil) {
+     public init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: ProviderSongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, qqAlbumMID: String? = nil, qqArtistReferences: [ProviderArtist]? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouMixSongID: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, kugouCloud: KugouCloudReference? = nil, qishui: QishuiTrackReference? = nil, bodian: BodianTrackReference? = nil, bilibili: BilibiliTrackReference? = nil, fee: Int = 0, pluginData: PluginData? = nil) {
         self.id = id
         self.name = name
         self.artists = artists
@@ -142,6 +145,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
         self.kugouQualityHashes = kugouQualityHashes
         self.qishui = qishui
         self.bodian = bodian
+        self.bilibili = bilibili
         self.kugouCloud = kugouCloud
         self.fee = fee
         self.pluginData = pluginData
@@ -183,7 +187,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
         fee = json["fee"] as? Int ?? 0
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, qqAlbumMID, qqArtistReferences, kugouHash, kugouAlbumAudioId, kugouMixSongID, kugouAlbumId, kugouQualityHashes, kugouCloud, qishui, bodian, fee, pluginData }
+    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, qqAlbumMID, qqArtistReferences, kugouHash, kugouAlbumAudioId, kugouMixSongID, kugouAlbumId, kugouQualityHashes, kugouCloud, qishui, bodian, bilibili, fee, pluginData }
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -207,6 +211,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
         kugouQualityHashes = try c.decodeIfPresent([String: String].self, forKey: .kugouQualityHashes)
         qishui = try c.decodeIfPresent(QishuiTrackReference.self, forKey: .qishui)
         bodian = try c.decodeIfPresent(BodianTrackReference.self, forKey: .bodian)
+        bilibili = try c.decodeIfPresent(BilibiliTrackReference.self, forKey: .bilibili)
         kugouCloud = try c.decodeIfPresent(KugouCloudReference.self, forKey: .kugouCloud)
         pluginData = try c.decodeIfPresent(PluginData.self, forKey: .pluginData)
         fee = try c.decodeIfPresent(Int.self, forKey: .fee) ?? 0
@@ -215,7 +220,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
         } else {
             let resolvedSource = source
             let handles = resolvedSource == .qq ? [qqMid] : [kugouHash?.lowercased(), kugouAlbumAudioId]
-            let handle = bodian?.musicID ?? qishui?.trackID
+            let handle = bilibili?.stableID ?? bodian?.musicID ?? qishui?.trackID
                 ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(rawID)
             let key = kugouCloud.map { "\(resolvedSource.rawValue):cloud:\($0.ownerID):\($0.fileID):\(handle)" }
                 ?? "\(resolvedSource.rawValue):song:\(handle)"
@@ -243,6 +248,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
         try c.encodeIfPresent(kugouQualityHashes, forKey: .kugouQualityHashes)
         try c.encodeIfPresent(qishui, forKey: .qishui)
         try c.encodeIfPresent(bodian, forKey: .bodian)
+        try c.encodeIfPresent(bilibili, forKey: .bilibili)
         try c.encodeIfPresent(kugouCloud, forKey: .kugouCloud)
         try c.encodeIfPresent(pluginData, forKey: .pluginData)
         try c.encode(fee, forKey: .fee)
@@ -283,6 +289,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
      public var isQQRadio: Bool? = nil
      public var qishui: QishuiPlaylistReference? = nil
      public var bodian: BodianPlaylistReference? = nil
+     public var bilibili: BilibiliPlaylistReference? = nil
     // Cloud-list IDs belong to an account; public collection IDs identify the source.
      public var kugouGlobalCollectionID: String? = nil
      public var kugouCreateUserID: String? = nil

@@ -288,54 +288,89 @@ public final class GoCoPickerModel: ObservableObject {
             provider == nil && $0.name.localizedStandardContains(keyword)
         }
 
-        do {
-            async let songsResult = aggregateSearch.search(keyword, .songs, 24, 0)
-            async let playlistsResult = aggregateSearch.search(keyword, .playlists, 12, 0)
-            let (songsRes, playlistsRes) = try await (songsResult, playlistsResult)
-            guard generation == refreshGeneration else { return }
+        if filter == .local {
+            tracks = matchingLocal
+            playlists = []
+            hasMore = false
+            return
+        }
 
-            let remoteTracks = (songsRes.songs ?? []).map(GoCoPickerTrack.init(track:))
-            var combinedTracks: [GoCoPickerTrack] = filter == .playlists ? [] : matchingLocal
-            var seenTrackIDs = Set(combinedTracks.map(\.id))
-            if filter != .local && filter != .playlists {
+        let needsSongs = filter != .playlists
+        let needsPlaylists = filter != .favorites
+
+        async let songsTask: Result<NeteaseAPI.SearchResult, Error>? = needsSongs
+            ? {
+                do { return .success(try await aggregateSearch.search(keyword, .songs, 24, 0)) }
+                catch { return .failure(error) }
+            }()
+            : nil
+
+        async let playlistsTask: Result<NeteaseAPI.SearchResult, Error>? = needsPlaylists
+            ? {
+                do { return .success(try await aggregateSearch.search(keyword, .playlists, 12, 0)) }
+                catch { return .failure(error) }
+            }()
+            : nil
+
+        let (songsOutcome, playlistsOutcome) = await (songsTask, playlistsTask)
+        guard generation == refreshGeneration else { return }
+
+        var primaryError: Error?
+
+        if let songsOutcome {
+            switch songsOutcome {
+            case .success(let songsRes):
+                let remoteTracks = (songsRes.songs ?? []).map(GoCoPickerTrack.init(track:))
+                var combinedTracks = matchingLocal
+                var seenTrackIDs = Set(combinedTracks.map(\.id))
                 for item in remoteTracks where seenTrackIDs.insert(item.id).inserted {
                     combinedTracks.append(item)
                 }
-            }
-            tracks = combinedTracks
-
-            searchSongOffset = remoteTracks.count
-            if filter == .local || filter == .playlists {
+                tracks = combinedTracks
+                searchSongOffset = remoteTracks.count
+                if let total = songsRes.songCount {
+                    hasMore = searchSongOffset < total && !remoteTracks.isEmpty
+                } else {
+                    hasMore = remoteTracks.count >= 20
+                }
+            case .failure(let error):
+                tracks = matchingLocal
                 hasMore = false
-            } else if let total = songsRes.songCount {
-                hasMore = searchSongOffset < total && !remoteTracks.isEmpty
-            } else {
-                hasMore = remoteTracks.count >= 20
+                primaryError = error
             }
+        } else {
+            tracks = []
+            hasMore = false
+        }
 
-            if filter == .favorites || filter == .local {
-                playlists = []
-            } else {
+        if let playlistsOutcome {
+            switch playlistsOutcome {
+            case .success(let playlistsRes):
                 let remoteLists: [(MusicProvider, PlaylistSummary)] = (playlistsRes.playlists ?? []).map { summary in
-                    let provider = self.provider ?? PlatformMusicAPI.shared.provider(ofID: summary.id) ?? .netease
-                    return (provider, summary)
+                    let resolvedProvider = self.provider ?? PlatformMusicAPI.shared.provider(ofID: summary.id) ?? .netease
+                    return (resolvedProvider, summary)
                 }
                 playlists = buildPickerPlaylists(
                     gocoLists: matchingGoCo,
                     platformLists: remoteLists,
                     localRecords: localRecords
                 )
+            case .failure(let error):
+                playlists = buildPickerPlaylists(
+                    gocoLists: matchingGoCo,
+                    platformLists: [],
+                    localRecords: localRecords
+                )
+                if !needsSongs {
+                    primaryError = error
+                }
             }
-        } catch {
-            guard generation == refreshGeneration else { return }
-            tracks = matchingLocal
-            playlists = buildPickerPlaylists(
-                gocoLists: matchingGoCo,
-                platformLists: [],
-                localRecords: localRecords
-            )
-            hasMore = false
-            self.error = error.localizedDescription
+        } else {
+            playlists = []
+        }
+
+        if let primaryError, !(primaryError is CancellationError) {
+            self.error = primaryError.localizedDescription
         }
     }
 

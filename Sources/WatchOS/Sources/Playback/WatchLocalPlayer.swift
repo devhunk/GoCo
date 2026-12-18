@@ -631,7 +631,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
     private func resolveOfficialStream(for track: Track, quality: AudioQuality) async throws -> ResolvedPlaybackItem? {
         let provider = track.provider
-        guard MusicProvider.hasLiveSession(provider) || provider == .bodian else { return nil }
+        guard MusicProvider.hasLiveSession(provider) || provider == .bodian || provider == .bilibili else { return nil }
 
         switch provider {
         case .qishui:
@@ -657,15 +657,29 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 sourceName: provider.name
             )
 
-        case .qq, .kugou, .bodian:
+        case .qq, .kugou, .bodian, .bilibili:
             let data = try await MusicProviderContext.scope(provider) {
                 try await PlatformMusicAPI.shared.songURLs(ids: [track.id], level: quality.rawValue).first
             }
             guard let data,
                   data.freeTrialInfo == nil,
                   data.code == nil || data.code == 200,
-                  let address = data.url,
-                  let url = track.remotePlaybackURL(address) else {
+                  let address = data.url else {
+                return nil
+            }
+            if provider == .bilibili,
+               let rawURL = URL(string: address),
+               let localURL = BilibiliAudio.localURL(rawURL) {
+                return ResolvedPlaybackItem(
+                    url: localURL,
+                    lease: .none,
+                    isOffline: false,
+                    quality: data.resolvedAudioQuality ?? quality,
+                    bitrate: data.br > 0 ? data.br : nil,
+                    sourceName: provider.name
+                )
+            }
+            guard let url = track.remotePlaybackURL(address) else {
                 return nil
             }
             return ResolvedPlaybackItem(

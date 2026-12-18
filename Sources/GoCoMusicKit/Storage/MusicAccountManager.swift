@@ -92,6 +92,9 @@ extension MusicAccount {
             case .bodian:
                 status = item.credentials["userid"] == item.userID
                     ? try await BodianMusicAPI.shared.validity(credentials: item.credentials) : .invalid
+            case .bilibili:
+                status = item.credentials["userid"] == item.userID
+                    ? try await BilibiliMusicAPI.shared.validity(credentials: item.credentials) : .invalid
             default:
 #if canImport(JavaScriptCore)
                 if let adapter = item.pluginAdapter {
@@ -127,6 +130,7 @@ extension MusicAccount {
         case .qq: uid = QQMusicAuth.shared.uin
         case .qishui: uid = QishuiMusicAPI.shared.userID
         case .bodian: uid = BodianMusicAPI.shared.userID
+        case .bilibili: uid = BilibiliMusicAPI.shared.userID
         case .kugou: uid = KugouMusicAuth.shared.userId
         default:
 #if canImport(JavaScriptCore)
@@ -146,6 +150,7 @@ extension MusicAccount {
         case .qq: credentials = QQMusicAuth.shared.exportedCredentials
         case .qishui: credentials = QishuiMusicAPI.shared.credentials
         case .bodian: credentials = BodianMusicAPI.shared.credentials
+        case .bilibili: credentials = BilibiliMusicAPI.shared.credentials
         case .kugou: credentials = KugouMusicAuth.shared.exportedCredentials
         default: return
         }
@@ -211,6 +216,8 @@ extension MusicAccount {
                 guard item.credentials["userid"] == item.userID, QishuiMusicAPI.validSessionID(item.credentials["sessionid"] ?? "") else { throw TransferError.invalid }
             case .bodian:
                 guard item.credentials["userid"] == item.userID, BodianMusicAPI.validSession(item.credentials) else { throw TransferError.invalid }
+            case .bilibili:
+                guard item.credentials["userid"] == item.userID, BilibiliMusicAPI.validSession(item.credentials) else { throw TransferError.invalid }
             case .kugou:
                 let uid = (item.credentials["userid"] ?? item.credentials["user_id"] ?? "").filter(\.isNumber)
                 guard uid == item.userID, item.credentials["token"]?.isEmpty == false else { throw TransferError.invalid }
@@ -291,6 +298,8 @@ extension MusicAccount {
                 membership = try await KugouMusicAPI.shared.membershipStatus(credentials: item.credentials)
             case .bodian:
                 membership = try await BodianMusicAPI.shared.membership(credentials: item.credentials)
+            case .bilibili:
+                membership = try await BilibiliMusicAPI.shared.membership(credentials: item.credentials)
             default:
                 #if canImport(JavaScriptCore)
                 guard let adapter = item.pluginAdapter, adapter.has("auth@1", "getMembership") else { return }
@@ -372,6 +381,7 @@ extension MusicAccount {
         case .qq: QQMusicAuth.shared.importCookies(item.credentials, nickname: item.nickname)
         case .qishui: try QishuiMusicAPI.shared.restore(item.credentials)
         case .bodian: try BodianMusicAPI.shared.restore(item.credentials)
+        case .bilibili: try BilibiliMusicAPI.shared.restore(item.credentials)
         case .kugou: KugouMusicAuth.shared.restore(item.credentials)
         default:
 #if canImport(JavaScriptCore)
@@ -446,6 +456,7 @@ extension MusicAccount {
         case .qq: userID = QQMusicAuth.shared.uin
         case .qishui: userID = QishuiMusicAPI.shared.userID
         case .bodian: userID = BodianMusicAPI.shared.userID
+        case .bilibili: userID = BilibiliMusicAPI.shared.userID
         case .kugou: userID = KugouMusicAuth.shared.userId
         default: return nil
         }
@@ -473,6 +484,7 @@ extension MusicAccount {
         case .qq: credentials = QQMusicAuth.shared.exportedCredentials
         case .qishui: credentials = QishuiMusicAPI.shared.credentials
         case .bodian: credentials = BodianMusicAPI.shared.credentials
+        case .bilibili: credentials = BilibiliMusicAPI.shared.credentials
         case .kugou: credentials = KugouMusicAuth.shared.exportedCredentials
         default: return
         }
@@ -495,6 +507,8 @@ extension MusicAccount {
             guard QishuiMusicAPI.string(verified["id"]) == credentials["userid"] else { throw QishuiError.expiredLogin }
         } else if provider == .bodian {
             guard try await BodianMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BodianError.authRequired }
+        } else if provider == .bilibili {
+            guard try await BilibiliMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BilibiliError.authRequired }
         }
         try Task.checkCancellation()
         try rememberCurrent()
@@ -512,6 +526,7 @@ extension MusicAccount {
         if provider == .qq { QQMusicAuth.shared.importCookies(credentials, nickname: nickname) }
         else if provider == .qishui { try QishuiMusicAPI.shared.restore(credentials) }
         else if provider == .bodian { try BodianMusicAPI.shared.restore(credentials) }
+        else if provider == .bilibili { try BilibiliMusicAPI.shared.restore(credentials) }
         else { KugouMusicAuth.shared.restore(credentials) }
         GoCoMusicKitHooks.accountBridge?.setProviderEnabled(true, provider: provider)
         await activate(provider)
@@ -550,6 +565,10 @@ extension MusicAccount {
             userID = credentials["userid"] ?? ""
         case .bodian:
             guard try await BodianMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BodianError.authRequired }
+            userID = credentials["userid"] ?? ""
+            avatar = credentials["avatar"]
+        case .bilibili:
+            guard try await BilibiliMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BilibiliError.authRequired }
             userID = credentials["userid"] ?? ""
             avatar = credentials["avatar"]
         default:
@@ -640,6 +659,7 @@ extension MusicAccount {
         case .qq: QQMusicAuth.shared.logout()
         case .qishui: try QishuiMusicAPI.shared.logout()
         case .bodian: try BodianMusicAPI.shared.logout()
+        case .bilibili: try BilibiliMusicAPI.shared.logout()
         case .kugou: KugouMusicAuth.shared.logout()
         default:
 #if canImport(JavaScriptCore)

@@ -12,6 +12,12 @@ struct GoCoAccountsView: View {
     @State private var isSyncing = false
     @State private var syncStatus: String?
     @State private var clipboardStatus: String?
+    @State private var pendingBuiltInRemoval: MusicProvider?
+
+    private var removedBuiltInProviders: [MusicProvider] {
+        let removed = MusicProvider.removedBuiltIn
+        return MusicProvider.builtIn.filter { removed.contains($0) }
+    }
 
     var body: some View {
         List {
@@ -31,8 +37,28 @@ struct GoCoAccountsView: View {
                         }
                     }
                     .accessibilityIdentifier("goco.account.\(provider.rawValue)")
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if provider.isBuiltIn {
+                            Button("删除", role: .destructive) {
+                                pendingBuiltInRemoval = provider
+                            }
+                        }
+                    }
                 }
                 .onMove(perform: aggregate.move)
+
+                if !removedBuiltInProviders.isEmpty {
+                    Menu {
+                        ForEach(removedBuiltInProviders) { provider in
+                            Button(provider.name) {
+                                aggregate.restoreBuiltIn(provider)
+                            }
+                        }
+                    } label: {
+                        Label("添加内置音乐源", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("goco.account.restoreBuiltIn")
+                }
             }
 
             Section("Apple Watch") {
@@ -72,6 +98,22 @@ struct GoCoAccountsView: View {
         }
         .environment(\.editMode, $editMode)
         .modifier(MusicAccountsPresenter(presentation: presentation))
+        .confirmationDialog(
+            "删除内置音乐源？",
+            isPresented: Binding(
+                get: { pendingBuiltInRemoval != nil },
+                set: { if !$0 { pendingBuiltInRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingBuiltInRemoval
+        ) { provider in
+            Button("删除「\(provider.name)」", role: .destructive) {
+                Task { await aggregate.removeBuiltIn(provider) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { provider in
+            Text("将停用「\(provider.name)」并移除其已保存账号，可在账号管理中随时重新添加。")
+        }
         .task {
             bridge.activate()
             do { try manager.rememberCurrent() }
@@ -127,7 +169,9 @@ private struct GoCoProviderAccountsView: View {
     @ObservedObject var presentation: MusicAccountsPresentation
     @ObservedObject private var manager = MusicAccountManager.shared
     @ObservedObject private var aggregate = AggregateMode.shared
+    @Environment(\.dismiss) private var dismiss
     @State private var isUpdating = false
+    @State private var confirmsRemoval = false
 
     private var accounts: [MusicAccount] { manager.accounts.filter { $0.provider == provider } }
 
@@ -181,9 +225,33 @@ private struct GoCoProviderAccountsView: View {
                     ))
                 }
             }
+
+            if provider.isBuiltIn {
+                Section {
+                    Button("删除此内置音乐源", role: .destructive) {
+                        confirmsRemoval = true
+                    }
+                    .disabled(manager.isSwitching || isUpdating)
+                } footer: {
+                    Text("删除后可在账号管理页面重新添加。")
+                }
+            }
         }
         .navigationTitle(provider.name)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("删除内置音乐源？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button("删除「\(provider.name)」", role: .destructive) {
+                Task {
+                    isUpdating = true
+                    await aggregate.removeBuiltIn(provider)
+                    isUpdating = false
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将停用「\(provider.name)」并移除其已保存账号，可在账号管理中随时重新添加。")
+        }
         .task(id: accounts.map(\.id)) {
             if !accounts.isEmpty { await manager.refreshMemberships() }
         }

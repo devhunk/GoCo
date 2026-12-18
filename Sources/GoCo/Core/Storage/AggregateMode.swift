@@ -27,6 +27,7 @@ final class AggregateMode: ObservableObject {
     @Published private(set) var order: [MusicProvider]
     private var gates: [MusicProvider: PanelRefreshGate] = [:]
     private var sourceObserver: AnyCancellable?
+    private var builtInObserver: AnyCancellable?
     private var pendingLikes: Set<Int> = []
     private var account: AccountStore { .shared }
     private var manager: MusicAccountManager { .shared }
@@ -41,6 +42,9 @@ final class AggregateMode: ObservableObject {
         guestProviders = Set((defaults.stringArray(forKey: Self.guestKey) ?? []).compactMap(MusicProvider.init(rawValue:)))
         order = Self.normalized(defaults.stringArray(forKey: Self.orderKey) ?? [])
         sourceObserver = NotificationCenter.default.publisher(for: PluginSourceDirectory.didChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshSources() }
+        builtInObserver = NotificationCenter.default.publisher(for: MusicProvider.builtInSourcesDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshSources() }
     }
@@ -59,14 +63,16 @@ final class AggregateMode: ObservableObject {
     }
 
     /// Saved order first; platforms added later go to the end.
-    nonisolated static func normalized(_ saved: [String]) -> [MusicProvider] {
+    nonisolated static func normalized(_ saved: [String], activeBuiltIn: [MusicProvider] = MusicProvider.activeBuiltIn) -> [MusicProvider] {
+        let activeBuiltInSet = Set(activeBuiltIn)
         var result: [MusicProvider] = []
         for provider in saved.compactMap(MusicProvider.init(rawValue:))
-        where (provider.isBuiltIn || PluginSourceDirectory.shared.descriptor(for: provider) != nil)
+        where (activeBuiltInSet.contains(provider) || PluginSourceDirectory.shared.descriptor(for: provider) != nil)
             && !result.contains(provider) {
             result.append(provider)
         }
-        return result + MusicProvider.allCases.filter { !result.contains($0) }
+        let available = activeBuiltIn + PluginSourceDirectory.shared.providers
+        return result + available.filter { !result.contains($0) }
     }
 
     /// Moves platforms in the order, as List's onMove reports it.
@@ -180,6 +186,41 @@ final class AggregateMode: ObservableObject {
             libraries[provider] = nil
             loadingProviders.remove(provider)
         }
+        account.objectWillChange.send()
+    }
+
+    func removeBuiltIn(_ provider: MusicProvider) async {
+        guard MusicProvider.builtIn.contains(provider) else { return }
+        let saved = manager.accounts.filter { $0.provider == provider }
+        for item in saved {
+            try? await manager.remove(item)
+        }
+        if guestProviders.remove(provider) != nil {
+            defaults.set(guestProviders.map(\.rawValue).sorted(), forKey: Self.guestKey)
+        }
+        if disabledProviders.remove(provider) != nil {
+            defaults.set(disabledProviders.map(\.rawValue).sorted(), forKey: Self.disabledKey)
+        }
+        gates[provider]?.invalidate()
+        libraries[provider] = nil
+        loadingProviders.remove(provider)
+        MusicProvider.setBuiltInRemoved(provider, removed: true)
+        refreshSources()
+        if account.provider == provider {
+            let fallback = order.first(where: { $0 != provider }) ?? MusicProvider.activeBuiltIn.first ?? .netease
+            if fallback != provider {
+                MusicProviderContext.shared.activate(fallback)
+                await account.changeProvider(fallback)
+            }
+        }
+        await adoptBase()
+        account.objectWillChange.send()
+    }
+
+    func restoreBuiltIn(_ provider: MusicProvider) {
+        guard MusicProvider.builtIn.contains(provider) else { return }
+        MusicProvider.setBuiltInRemoved(provider, removed: false)
+        refreshSources()
         account.objectWillChange.send()
     }
 

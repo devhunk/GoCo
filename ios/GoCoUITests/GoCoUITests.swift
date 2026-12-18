@@ -15,7 +15,7 @@ final class GoCoUITests: XCTestCase {
         let providers = app.buttons["goco.providers"]
         XCTAssertTrue(providers.exists)
         providers.tap()
-        for provider in ["网易云音乐", "QQ 音乐", "酷狗音乐", "汽水音乐", "波点音乐"] {
+        for provider in ["网易云音乐", "QQ 音乐", "酷狗音乐", "汽水音乐", "哔哩哔哩"] {
             XCTAssertTrue(app.buttons[provider].exists, "Missing music provider: \(provider)")
         }
         app.buttons["网易云音乐"].tap()

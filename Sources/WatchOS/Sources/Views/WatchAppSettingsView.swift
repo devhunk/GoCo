@@ -73,7 +73,7 @@ struct WatchAppSettingsView: View {
                             .accessibilityHidden(true)
                     }
                     Spacer(minLength: 4)
-                    Text("\(accountStore.signedInProviders.count)/5")
+                    Text("\(accountStore.signedInProviders.count)/\(max(accountStore.providerOrder.count, 1))")
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
                         .fixedSize(horizontal: true, vertical: false)

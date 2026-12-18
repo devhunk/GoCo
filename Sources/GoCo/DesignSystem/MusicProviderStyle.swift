@@ -10,6 +10,7 @@ extension MusicProvider {
         case .qq: return "QQ音乐"
         case .kugou: return "酷狗"
         case .qishui: return "汽水"
+        case .bilibili: return "B站"
         case .bodian: return "波点"
         default: return name
         }
@@ -37,6 +38,7 @@ extension MusicProvider {
         case .qq: return [0x12B86E, 0xF5CC1B, 0x0B8F72, 0x8ED65A].map(rgb)
         case .kugou: return [0x0062FF, 0x5FB2FF, 0x0040C2, 0x8FB4FF].map(rgb)
         case .qishui: return [0x18A83A, 0x9AD03A, 0x0B2A1C, 0x22B3A0].map(rgb)
+        case .bilibili: return [0xFB7299, 0xFF9BB8, 0xE35680, 0x00AEEC].map(rgb)
         case .bodian: return [0x05C995, 0x3FD9B4, 0x067A63, 0x7FE3C6].map(rgb)
         default:
             let palette = PluginSourceDirectory.shared.descriptor(for: self)?.palette ?? []

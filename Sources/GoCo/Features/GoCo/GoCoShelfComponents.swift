@@ -126,6 +126,129 @@ struct GoCoTrackCard: View {
     }
 }
 
+struct GoCoTrackRow: View {
+    let song: GoCoPickerTrack
+    let isSelected: Bool
+    let toggle: () -> Void
+    let play: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.control) {
+            Button(action: toggle) {
+                HStack(spacing: Theme.Spacing.control) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
+                        .frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
+
+                    GoCoCover(url: song.artworkURL)
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
+                                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                        }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(song.track.name)
+                            .font(Theme.Typography.trackTitle)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(song.track.artistNames.isEmpty
+                             ? song.sourceName
+                             : "\(song.track.artistNames) · \(song.sourceName)")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(song.track.name)，\(song.track.artistNames)")
+            .accessibilityHint(isSelected ? "从待传歌曲移除" : "添加到待传歌曲")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            Button(action: play) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.accent.opacity(0.12), in: Circle())
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("播放\(song.track.name)")
+        }
+        .padding(.horizontal, Theme.Spacing.control)
+        .padding(.vertical, Theme.Spacing.small)
+        .background(isSelected ? Theme.accent.opacity(0.06) : Color.clear)
+    }
+}
+
+struct GoCoRecentTrackCard: View {
+    let song: GoCoPickerTrack
+    let isSelected: Bool
+    let toggle: () -> Void
+    let play: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.tight + 2) {
+            ZStack(alignment: .bottomTrailing) {
+                Button(action: toggle) {
+                    GoCoCover(url: song.artworkURL)
+                        .frame(width: 120, height: 120)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
+                                .strokeBorder(isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary.opacity(0.08)),
+                                              lineWidth: isSelected ? 2 : 0.5)
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(isSelected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.white.opacity(0.9)))
+                                .background(Circle().fill(isSelected ? .white : .black.opacity(0.25)).padding(2))
+                                .padding(6)
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.interactiveCard)
+                .accessibilityLabel("\(song.track.name)，\(song.track.artistNames)")
+                .accessibilityHint(isSelected ? "从待传歌曲移除" : "添加到待传歌曲")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+                Button(action: play) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(Theme.accent, in: Circle())
+                        .padding(6)
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("播放\(song.track.name)")
+            }
+
+            Text(song.track.name)
+                .font(Theme.Typography.caption.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.leading)
+
+            Text(song.track.artistNames.isEmpty ? song.sourceName : song.track.artistNames)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(width: 120, alignment: .leading)
+    }
+}
+
 struct GoCoLoadMoreButton: View {
     let load: () async -> Void
     @State private var loading = false

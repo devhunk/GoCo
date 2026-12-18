@@ -36,9 +36,27 @@ import Testing
     }
 
     @Test func savedOrderKeepsEveryPlatformOnce() {
-        #expect(AggregateMode.normalized(["qq", "bodian", "qq", "unknown"])
-                == [.qq, .bodian, .netease, .kugou, .qishui])
+        #expect(AggregateMode.normalized(["qq", "bilibili", "qq", "unknown"])
+                == [.qq, .bilibili, .netease, .kugou, .qishui])
         #expect(AggregateMode.normalized([]) == MusicProvider.allCases)
+    }
+
+    @Test func builtInSourcesCanBeRemovedAndRestoredInIsolatedDefaults() throws {
+        let suiteName = "builtin-sources-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(MusicProvider.activeBuiltIn(in: defaults) == [.netease, .qq, .kugou, .qishui, .bilibili])
+        MusicProvider.setBuiltInRemoved(.bilibili, removed: true, in: defaults)
+        #expect(MusicProvider.removedBuiltIn(in: defaults) == [.bilibili])
+        let activeAfterRemoval = MusicProvider.activeBuiltIn(in: defaults)
+        #expect(activeAfterRemoval == [.netease, .qq, .kugou, .qishui])
+        #expect(AggregateMode.normalized(["qq", "bilibili", "netease"], activeBuiltIn: activeAfterRemoval)
+                == [.qq, .netease, .kugou, .qishui])
+
+        MusicProvider.setBuiltInRemoved(.bilibili, removed: false, in: defaults)
+        #expect(MusicProvider.removedBuiltIn(in: defaults).isEmpty)
+        #expect(MusicProvider.activeBuiltIn(in: defaults) == [.netease, .qq, .kugou, .qishui, .bilibili])
     }
 
     @Test func listeningModesAreKeptPerAccount() throws {

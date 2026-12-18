@@ -65,7 +65,7 @@ import UniformTypeIdentifiers
     /// All 5 platform providers, custom source and imported local files,
     /// supported for Apple Watch offline storage.
     public static let watchSources: Set<String> = Set(MusicProvider.builtIn.map(\.rawValue))
-        .union([customSource, "local"])
+        .union(["bodian", customSource, "local"])
 
      public var scopeDirectory: String {
         SHA256.hash(data: Data(accountScope.utf8)).map { String(format: "%02x", $0) }.joined()

@@ -12,7 +12,7 @@ struct PlatformGlyph: Shape {
             CGAffineTransform(translationX: rect.midX - 12 * scale, y: rect.midY - 12 * scale).scaledBy(x: scale, y: scale))
     }
 
-    private static let drawings = Dictionary(uniqueKeysWithValues: MusicProvider.builtIn.map { ($0, drawing(of: $0)) })
+    private static let drawings = Dictionary(uniqueKeysWithValues: (MusicProvider.builtIn + [.bodian]).map { ($0, drawing(of: $0)) })
     private static let parsedGlyphs = OSAllocatedUnfairLock<[String: Path]>(initialState: [:])
 
     static func drawing(for provider: MusicProvider) -> Path {
@@ -128,6 +128,17 @@ struct PlatformGlyph: Shape {
             glyph.line(9.5, 13.25)
             glyph.curve(9.5, 12.75, 9.9, 12.5, 10.3, 12.75)
             glyph.closeSubpath()
+        case .bilibili:
+            glyph.move(7.5, 4)
+            glyph.line(10.2, 6.7)
+            glyph.move(16.5, 4)
+            glyph.line(13.8, 6.7)
+            glyph.addRoundedRect(in: CGRect(x: 3.5, y: 6.7, width: 17, height: 13.3), cornerSize: CGSize(width: 3, height: 3))
+            glyph.move(8.5, 11.6)
+            glyph.line(8.5, 14.2)
+            glyph.move(15.5, 11.6)
+            glyph.line(15.5, 14.2)
+            return glyph.strokedPath(line)
         default:
             break
         }

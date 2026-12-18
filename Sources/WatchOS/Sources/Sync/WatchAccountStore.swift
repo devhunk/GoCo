@@ -200,6 +200,8 @@ public final class WatchAccountStore: ObservableObject {
             try? QishuiMusicAPI.shared.restore(account.credentials)
         case .bodian:
             try? BodianMusicAPI.shared.restore(account.credentials)
+        case .bilibili:
+            try? BilibiliMusicAPI.shared.restore(account.credentials)
         case .kugou:
             KugouMusicAuth.shared.restore(account.credentials)
         default:
@@ -217,6 +219,8 @@ public final class WatchAccountStore: ObservableObject {
             try? QishuiMusicAPI.shared.logout()
         case .bodian:
             try? BodianMusicAPI.shared.logout()
+        case .bilibili:
+            try? BilibiliMusicAPI.shared.logout()
         case .kugou:
             KugouMusicAuth.shared.logout()
         default:

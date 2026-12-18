@@ -51,7 +51,7 @@ struct ExploreCategory: Identifiable, Equatable {
                 }
             }
         }
-        for provider in providers where provider.isBuiltIn {
+        for provider in providers where provider.isBuiltIn && provider.supports(.recommendedPlaylists) {
             add("推荐歌单", provider, provider == .kugou ? .kugou(.recommended) : .recommended)
         }
         addPluginShelves(.recommended)

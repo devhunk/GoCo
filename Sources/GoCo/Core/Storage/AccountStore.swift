@@ -28,6 +28,7 @@ final class AccountStore: ObservableObject {
         case .netease: return NeteaseClient.shared.isLoggedIn
         case .qq: return QQMusicAuth.shared.isLoggedIn
         case .qishui: return QishuiMusicAPI.shared.isLoggedIn
+        case .bilibili: return BilibiliMusicAPI.shared.isLoggedIn
         case .bodian: return BodianMusicAPI.shared.isLoggedIn
         case .kugou: return KugouMusicAuth.shared.isLoggedIn
         default: return false
@@ -43,6 +44,7 @@ final class AccountStore: ObservableObject {
         case .netease: return profile.map { String($0.userId) } ?? ""
         case .qq: return QQMusicAuth.shared.uin
         case .qishui: return QishuiMusicAPI.shared.userID
+        case .bilibili: return BilibiliMusicAPI.shared.userID
         case .bodian: return BodianMusicAPI.shared.userID
         case .kugou: return KugouMusicAuth.shared.userId
         default: return PluginManager.shared.adapter(for: provider)?.sessionUserID ?? ""
@@ -124,9 +126,9 @@ final class AccountStore: ObservableObject {
     }
 
     func refreshPluginSessions() async {
-        if !provider.isBuiltIn && !MusicProvider.allCases.contains(provider) {
-            MusicProviderContext.shared.activate(.netease)
-            await changeProvider(.netease)
+        if !MusicProvider.allCases.contains(provider), let fallback = MusicProvider.activeBuiltIn.first ?? MusicProvider.allCases.first {
+            MusicProviderContext.shared.activate(fallback)
+            await changeProvider(fallback)
         }
         await AggregateMode.shared.refresh()
     }
@@ -368,6 +370,7 @@ final class AccountStore: ObservableObject {
             }
             if provider == .qishui { try QishuiMusicAPI.shared.logout() }
             else if provider == .bodian { try BodianMusicAPI.shared.logout() }
+            else if provider == .bilibili { try BilibiliMusicAPI.shared.logout() }
             else if provider == .qq { QQMusicAuth.shared.logout() } else { KugouMusicAuth.shared.logout() }
             MusicProviderContext.shared.activate(provider)
             await changeProvider(provider)
@@ -465,6 +468,7 @@ final class AccountStore: ObservableObject {
         switch provider {
         case .qishui: (userID, nickname, avatar) = (QishuiMusicAPI.shared.userID, QishuiMusicAPI.shared.nickname, QishuiMusicAPI.shared.credentials["avatar"])
         case .bodian: (userID, nickname, avatar) = (BodianMusicAPI.shared.userID, BodianMusicAPI.shared.nickname, BodianMusicAPI.shared.avatarURL)
+        case .bilibili: (userID, nickname, avatar) = (BilibiliMusicAPI.shared.userID, BilibiliMusicAPI.shared.nickname, BilibiliMusicAPI.shared.avatarURL)
         case .qq: (userID, nickname, avatar) = (QQMusicAuth.shared.uin, QQMusicAuth.shared.nickname, QQMusicAuth.shared.exportedCredentials["logo"])
         case .kugou, .netease: (userID, nickname, avatar) = (KugouMusicAuth.shared.userId, KugouMusicAuth.shared.nickname, KugouMusicAuth.shared.avatarURL?.absoluteString)
         default: return nil

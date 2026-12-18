@@ -288,6 +288,7 @@ extension Track {
         if song.source == .kugou, let hash = song.kugouHash { return URL(string: "https://www.kugou.com/song/#hash=\(hash)") }
         // Bodian serves Kuwo's catalog under the same music ids.
         if song.source == .bodian, let id = song.bodian?.musicID { return URL(string: "https://www.kuwo.cn/play_detail/\(id)") }
+        if song.source == .bilibili, let bvid = song.bilibili?.bvid { return URL(string: "https://www.bilibili.com/video/\(bvid)") }
         return nil
     }
 }
@@ -301,6 +302,10 @@ extension Track {
 #endif
         if let source = platformSong?.source, source == .qishui || !source.isBuiltIn,
            let url = URL(string: address), let local = QishuiAudio.localURL(url) {
+            return local
+        }
+        if platformSong?.source == .bilibili,
+           let url = URL(string: address), let local = BilibiliAudio.localURL(url) {
             return local
         }
         return remotePlaybackURL(address)

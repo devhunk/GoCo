@@ -1273,8 +1273,8 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         case .standard, .higher, .exhigh:
             return syncConfig.qualityPolicy.offlineDownloadQuality
         default:
-            // Prefer cost-effective AAC/MP3 quality for Watch storage & Bluetooth transfer speed.
-            return .higher
+            // Prefer standard quality by default for Watch storage & Bluetooth transfer speed.
+            return .standard
         }
     }
 

@@ -158,7 +158,7 @@ public struct GoCoRootView: View {
     private var browseStack: some View {
         NavigationStack(path: $playerRoutes) {
             browseContent
-                .appDestinations()
+                .modifier(DestinationsModifier())
                 .toolbar { toolbarItems }
         }
         .environment(\.compactWindowLayout, true)
@@ -209,24 +209,32 @@ public struct GoCoRootView: View {
     }
 
     private var browseContent: some View {
-        ScenePreservingScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
-                searchField
-                    .padding(.horizontal, phoneLayout.contentInset)
-                    .aboveHorizontalScroller()
-                filters
+                VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+                    searchField
+                        .padding(.horizontal, phoneLayout.contentInset)
+                    if let selectedProvider = model.provider {
+                        activeProviderChip(selectedProvider)
+                            .padding(.horizontal, phoneLayout.contentInset)
+                    }
+                    filters
+                }
+                .padding(.top, Theme.Spacing.small)
+
                 results
-                    .padding(.horizontal, phoneLayout.contentInset)
                 PlayerClearanceSpacer()
             }
-            .pageHeaderTopPadding(phoneLayout.contentInset - 8)
-            .appTabRootTitleLift(pageTopPadding: phoneLayout.contentInset - 8)
+            .padding(.bottom, phoneLayout.contentInset)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .refreshable {
+            await model.refresh()
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.LikedMusic.background(colorScheme))
-        .appTabRootNavigationTitle(String(localized: "GoCo"))
+        .navigationTitle("GoCo")
+        .navigationBarTitleDisplayMode(.large)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !isSearchFocused { bottomControls }
         }
@@ -265,6 +273,10 @@ public struct GoCoRootView: View {
             if let provider = model.provider, !MusicProvider.allCases.contains(provider) { model.provider = nil }
             refreshCount += 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: MusicProvider.builtInSourcesDidChange).receive(on: DispatchQueue.main)) { _ in
+            if let provider = model.provider, !MusicProvider.allCases.contains(provider) { model.provider = nil }
+            refreshCount += 1
+        }
         .onReceive(NotificationCenter.default.publisher(for: .gocoPlaylistsDidChange)) { _ in
             Task { await model.refresh() }
         }
@@ -285,13 +297,34 @@ public struct GoCoRootView: View {
         }
     }
 
+    private func activeProviderChip(_ selectedProvider: MusicProvider) -> some View {
+        HStack(spacing: Theme.Spacing.small) {
+            PlatformMark(provider: selectedProvider, size: 14)
+                .foregroundStyle(Theme.accent)
+            Text("仅看 \(selectedProvider.name)")
+                .font(Theme.Typography.caption.weight(.medium))
+            Button {
+                model.provider = nil
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("显示全部平台")
+        }
+        .padding(.horizontal, Theme.Spacing.control)
+        .padding(.vertical, 6)
+        .background(.primary.opacity(0.06), in: Capsule())
+    }
+
     private var searchField: some View {
         HStack(spacing: Theme.Spacing.small) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 
-            TextField("搜索歌曲、歌手、歌单", text: $model.query)
+            TextField(model.provider.map { "在\($0.name)中搜索" } ?? "搜索歌曲、歌手、歌单", text: $model.query)
                 .textFieldStyle(.plain)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -320,17 +353,17 @@ public struct GoCoRootView: View {
         }
         .padding(.leading, Theme.Spacing.component)
         .padding(.trailing, model.query.isEmpty ? Theme.Spacing.component : Theme.Spacing.tight)
-        .frame(minHeight: 48)
+        .frame(minHeight: 44)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.large))
         .accessibilityElement(children: .contain)
     }
 
     private var filters: some View {
         Picker("筛选", selection: $model.filter) {
-            Label("全部", systemImage: "square.grid.2x2").tag(GoCoPickerFilter.all)
-            Label("我喜欢", systemImage: "heart").tag(GoCoPickerFilter.favorites)
-            Label("歌单", systemImage: "music.note.list").tag(GoCoPickerFilter.playlists)
-            Label("本地", systemImage: "folder").tag(GoCoPickerFilter.local)
+            Text("全部").tag(GoCoPickerFilter.all)
+            Text("我喜欢").tag(GoCoPickerFilter.favorites)
+            Text("歌单").tag(GoCoPickerFilter.playlists)
+            Text("本地").tag(GoCoPickerFilter.local)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -341,9 +374,11 @@ public struct GoCoRootView: View {
     @ViewBuilder
     private var results: some View {
         let isHome = model.filter == .all && searchRequest.query.isEmpty
-        VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-            if model.filter == .local || isHome {
+        let hasContent = !model.tracks.isEmpty || !model.playlists.isEmpty || (isHome && !recent.isEmpty)
+        VStack(alignment: .leading, spacing: Theme.Spacing.largeSection) {
+            if model.filter == .local || (isHome && !hasContent && !model.isLoading) {
                 importButton
+                    .padding(.horizontal, phoneLayout.contentInset)
             }
 
             if let error = model.error {
@@ -361,37 +396,34 @@ public struct GoCoRootView: View {
                 .padding(.horizontal, Theme.Spacing.control)
                 .padding(.vertical, Theme.Spacing.tight)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.large))
+                .padding(.horizontal, phoneLayout.contentInset)
             }
 
             if isHome, !recent.isEmpty {
-                tracksSection("最近选择", tracks: recent)
+                recentShelf(recent)
             }
 
             if !model.tracks.isEmpty {
                 tracksSection(tracksTitle, tracks: model.tracks)
+                    .padding(.horizontal, phoneLayout.contentInset)
                 if !searchRequest.query.isEmpty, model.hasMore {
                     GoCoLoadMoreButton { await model.loadMore() }
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, phoneLayout.contentInset)
                 }
             }
 
             if !model.playlists.isEmpty {
-                VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-                    SectionHeader(title: "歌单")
-                    CardGrid {
-                        ForEach(model.playlists) { playlist in
-                            playlistCard(playlist)
-                        }
-                    }
-                }
+                playlistsSection(model.playlists, horizontal: isHome)
             }
 
             if model.isLoading {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .accessibilityLabel("正在加载")
-            } else if model.tracks.isEmpty && model.playlists.isEmpty && (!isHome || recent.isEmpty) {
+            } else if !hasContent {
                 emptyState
+                    .padding(.horizontal, phoneLayout.contentInset)
             }
         }
     }
@@ -449,13 +481,42 @@ public struct GoCoRootView: View {
             .frame(maxWidth: .infinity, minHeight: 240)
     }
 
+    private func recentShelf(_ tracks: [GoCoPickerTrack]) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            SectionHeader(title: "最近选择")
+                .padding(.horizontal, phoneLayout.contentInset)
+            let selected = selectedIDs
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: Theme.Spacing.control) {
+                    ForEach(tracks) { song in
+                        GoCoRecentTrackCard(song: song, isSelected: selected.contains(song.id)) {
+                            toggle(song)
+                        } play: {
+                            play(tracks, from: song)
+                        }
+                        .contextMenu {
+                            if song.track.isGoCoLocal {
+                                Button("从本地曲库删除", systemImage: "trash", role: .destructive) {
+                                    selection.removeAll { $0.id == song.id }
+                                    recent.removeAll { $0.id == song.id }
+                                    Task { try? await model.deleteLocalTrack(song) }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, phoneLayout.contentInset)
+            }
+        }
+    }
+
     private func tracksSection(_ title: String, tracks: [GoCoPickerTrack]) -> some View {
-        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
             SectionHeader(title: LocalizedStringKey(title))
             let selected = selectedIDs
-            CardGrid {
-                ForEach(tracks) { song in
-                    GoCoTrackCard(song: song, isSelected: selected.contains(song.id)) {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, song in
+                    GoCoTrackRow(song: song, isSelected: selected.contains(song.id)) {
                         toggle(song)
                     } play: {
                         play(tracks, from: song)
@@ -469,9 +530,40 @@ public struct GoCoRootView: View {
                             }
                         }
                     }
+                    if index < tracks.count - 1 {
+                        Divider()
+                            .padding(.leading, 84)
+                    }
+                }
+            }
+            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+        }
+    }
+
+    private func playlistsSection(_ playlists: [GoCoPickerPlaylist], horizontal: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            SectionHeader(title: "歌单")
+                .padding(.horizontal, horizontal ? phoneLayout.contentInset : 0)
+            if horizontal {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: Theme.Spacing.control) {
+                        ForEach(playlists) { playlist in
+                            playlistCard(playlist)
+                                .frame(width: 148)
+                        }
+                    }
+                    .padding(.horizontal, phoneLayout.contentInset)
+                }
+            } else {
+                CardGrid {
+                    ForEach(playlists) { playlist in
+                        playlistCard(playlist)
+                    }
                 }
             }
         }
+        .padding(.horizontal, horizontal ? 0 : phoneLayout.contentInset)
     }
 
     private func playlistCard(_ playlist: GoCoPickerPlaylist) -> some View {
@@ -482,15 +574,15 @@ public struct GoCoRootView: View {
                 Color.clear
                     .aspectRatio(1, contentMode: .fit)
                     .overlay { GoCoCover(url: playlist.artworkURL, symbol: "music.note.list") }
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.cover, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: Theme.Radius.cover, style: .continuous)
+                        RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
                             .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                     }
                 Text(playlist.title)
                     .font(Theme.Typography.body.weight(.medium))
                     .multilineTextAlignment(.leading)
-                    .lineLimit(2)
+                    .lineLimit(2, reservesSpace: true)
                     .foregroundStyle(.primary)
                 Text(playlist.subtitle)
                     .font(Theme.Typography.caption)

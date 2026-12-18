@@ -536,6 +536,7 @@ struct PlatformLoginPanel: View {
         case .qq: return "QQ 音乐"
         case .kugou: return "酷狗"
         case .qishui: return "汽水"
+        case .bilibili: return "B站"
         case .bodian: return "波点"
         default: return PluginSourceDirectory.shared.descriptor(for: provider)?.shortName ?? provider.name
         }

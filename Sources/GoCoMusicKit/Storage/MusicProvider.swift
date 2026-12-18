@@ -23,13 +23,60 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
     public static let qq = MusicProvider(known: "qq")
     public static let kugou = MusicProvider(known: "kugou")
     public static let qishui = MusicProvider(known: "qishui")
+    public static let bilibili = MusicProvider(known: "bilibili")
+    /// Legacy built-in provider kept for backward decoding of persisted playlists and tracks.
     public static let bodian = MusicProvider(known: "bodian")
 
-    public static let builtIn: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bodian]
+    public static let builtIn: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bilibili]
     public static let legacy = builtIn
 
-    /// Built-in providers first, followed by installed plugin providers.
-    public static var allCases: [MusicProvider] { builtIn + PluginSourceDirectory.shared.providers }
+    public static let builtInSourcesDidChange = Notification.Name("goco.builtInSourcesDidChange")
+    private static let removedBuiltInKey = "music.removedBuiltInProviders"
+    private static let removedBuiltInLock = NSLock()
+
+    public static var removedBuiltIn: Set<MusicProvider> {
+        removedBuiltIn(in: .standard)
+    }
+
+    public static func removedBuiltIn(in defaults: UserDefaults) -> Set<MusicProvider> {
+        removedBuiltInLock.withLock {
+            let raw = defaults.stringArray(forKey: removedBuiltInKey) ?? []
+            return Set(raw.compactMap(MusicProvider.init(rawValue:))).intersection(builtIn)
+        }
+    }
+
+    public static var activeBuiltIn: [MusicProvider] {
+        activeBuiltIn(in: .standard)
+    }
+
+    public static func activeBuiltIn(in defaults: UserDefaults) -> [MusicProvider] {
+        let removed = removedBuiltIn(in: defaults)
+        return builtIn.filter { !removed.contains($0) }
+    }
+
+    public static func setBuiltInRemoved(_ provider: MusicProvider, removed: Bool, in defaults: UserDefaults = .standard) {
+        guard builtIn.contains(provider) else { return }
+        let changed = removedBuiltInLock.withLock { () -> Bool in
+            var current = Set((defaults.stringArray(forKey: removedBuiltInKey) ?? [])
+                .compactMap(MusicProvider.init(rawValue:))).intersection(builtIn)
+            let updated: Bool
+            if removed {
+                updated = current.insert(provider).inserted
+            } else {
+                updated = current.remove(provider) != nil
+            }
+            if updated {
+                defaults.set(current.map(\.rawValue).sorted(), forKey: removedBuiltInKey)
+            }
+            return updated
+        }
+        if changed && defaults === UserDefaults.standard {
+            NotificationCenter.default.post(name: builtInSourcesDidChange, object: nil)
+        }
+    }
+
+    /// Active built-in providers first, followed by installed plugin providers.
+    public static var allCases: [MusicProvider] { activeBuiltIn + PluginSourceDirectory.shared.providers }
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -65,6 +112,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
         case .netease: return NeteaseClient.shared.isLoggedIn
         case .qq: return QQMusicAuth.shared.isLoggedIn
         case .qishui: return QishuiMusicAPI.shared.isLoggedIn
+        case .bilibili: return BilibiliMusicAPI.shared.isLoggedIn
         case .bodian: return BodianMusicAPI.shared.isLoggedIn
         case .kugou: return KugouMusicAuth.shared.isLoggedIn
         default: return false
@@ -77,6 +125,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
         case .qq: return "QQ 音乐"
         case .kugou: return "酷狗音乐"
         case .qishui: return "汽水音乐"
+        case .bilibili: return "哔哩哔哩"
         case .bodian: return "波点音乐"
         default: return PluginSourceDirectory.shared.descriptor(for: self)?.name ?? rawValue
         }
@@ -93,8 +142,8 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
         self.defaults = defaults
         let saved = defaults.string(forKey: "music.provider").flatMap(MusicProvider.init(rawValue:))
         self.provider = provider ?? saved.flatMap { candidate in
-            candidate.isBuiltIn || PluginSourceDirectory.shared.descriptor(for: candidate) != nil ? candidate : nil
-        } ?? .netease
+            MusicProvider.activeBuiltIn.contains(candidate) || PluginSourceDirectory.shared.descriptor(for: candidate) != nil ? candidate : nil
+        } ?? MusicProvider.activeBuiltIn.first ?? .netease
     }
     private var revision = UUID()
     /// Aggregated loading talks to several platforms at once. Work inside a scope

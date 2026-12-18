@@ -38,8 +38,14 @@ enum PluginModels {
 
     // MARK: Plugin → GoCo
 
+    private static func identifierString(_ value: JSONValue?) -> String? {
+        if let text = value?.string, !text.isEmpty { return text }
+        if let number = value?.int { return String(number) }
+        return nil
+    }
+
     static func song(_ value: JSONValue, provider: MusicProvider) -> ProviderSong? {
-        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        guard let object = value.object, let id = identifierString(object["id"]) else { return nil }
         var data = storedData(object["data"])
         data[handleKey] = .string(id)
         let artists = credits(object["artists"] ?? object["artist"])
@@ -53,7 +59,7 @@ enum PluginModels {
         case .string(let name): albumName = name
         case .object(let album):
             albumName = album["name"]?.string ?? album["title"]?.string ?? ""
-            if let albumID = album["id"]?.string, !albumID.isEmpty {
+            if let albumID = identifierString(album["id"]) {
                 data[albumKey] = ["id": .string(albumID), "name": .string(albumName)]
             }
         default: break
@@ -80,7 +86,7 @@ enum PluginModels {
     }
 
     static func playlist(_ value: JSONValue, provider: MusicProvider) -> ProviderPlaylist? {
-        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        guard let object = value.object, let id = identifierString(object["id"]) else { return nil }
         var data = storedData(object["data"])
         data[handleKey] = .string(id)
         let type = object["type"]?.string ?? "playlist"
@@ -113,7 +119,7 @@ enum PluginModels {
     }
 
     static func album(_ value: JSONValue, provider: MusicProvider) -> ProviderAlbum? {
-        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        guard let object = value.object, let id = identifierString(object["id"]) else { return nil }
         let artist: String
         let artistID: String?
         switch object["artist"] ?? object["artists"] {
@@ -149,7 +155,7 @@ enum PluginModels {
     }
 
     static func artist(_ value: JSONValue, provider: MusicProvider) -> ProviderArtist? {
-        guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        guard let object = value.object, let id = identifierString(object["id"]) else { return nil }
         let aliases = object["aliases"]?.array?.compactMap(\.string).filter { !$0.isEmpty }
         return ProviderArtist(
             id: id,
@@ -173,7 +179,9 @@ enum PluginModels {
     }
 
     static func url(_ value: JSONValue?) -> URL? {
-        guard let text = value?.string, let url = URL(string: text) ?? LXScriptRuntime.url(text),
+        guard var text = value?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        if text.hasPrefix("//") { text = "https:" + text }
+        guard let url = URL(string: text) ?? LXScriptRuntime.url(text),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
         return url
@@ -187,11 +195,10 @@ enum PluginModels {
             return list.compactMap { item in
                 if case .string(let name) = item { return (nil, name) }
                 guard let name = item["name"]?.string else { return nil }
-                let id = item["id"]?.string
-                return (id?.isEmpty == false ? id : nil, name)
+                return (identifierString(item["id"]), name)
             }
         case .object:
-            return value?["name"]?.string.map { [(value?["id"]?.string, $0)] } ?? []
+            return value?["name"]?.string.map { [(identifierString(value?["id"]), $0)] } ?? []
         default:
             return []
         }
