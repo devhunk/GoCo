@@ -12,7 +12,6 @@
     {
       "layers" : [
         {
-          "blend-mode" : "normal",
           "fill-specializations" : [
             {
               "value" : "system-dark"
@@ -20,12 +19,16 @@
             {
               "appearance" : "dark",
               "value" : "system-light"
+            },
+            {
+              "appearance" : "tinted",
+              "value" : "system-dark"
             }
           ],
-          "image-name" : "Image.svg",
-          "name" : "Image",
+          "image-name" : "路径.png",
+          "name" : "路径",
           "position" : {
-            "scale" : 7.63,
+            "scale" : 0.72,
             "translation-in-points" : [
               0,
               0
