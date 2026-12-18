@@ -99,6 +99,11 @@ enum PluginModels {
         playlist.ownerID = object["ownerId"]?.string
         playlist.isOwned = object["isOwned"]?.bool
         playlist.isSubscribed = object["isSubscribed"]?.bool
+        playlist.creatorName = object["creatorName"]?.string ?? ""
+        playlist.creatorAvatarURL = url(object["creatorAvatarUrl"])
+        playlist.description = object["description"]?.string
+        playlist.copywriter = object["copywriter"]?.string
+        playlist.playCount = object["playCount"]?.int
         playlist.pluginData = data
         return playlist
     }
@@ -110,20 +115,31 @@ enum PluginModels {
     static func album(_ value: JSONValue, provider: MusicProvider) -> ProviderAlbum? {
         guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
         let artist: String
+        let artistID: String?
         switch object["artist"] ?? object["artists"] {
-        case .string(let name): artist = name
-        case let other?: artist = credits(other).map(\.name).joined(separator: " / ")
-        case nil: artist = ""
+        case .string(let name):
+            artist = name
+            artistID = nil
+        case let other?:
+            let list = credits(other)
+            artist = list.map(\.name).joined(separator: " / ")
+            artistID = list.first?.id
+        case nil:
+            artist = ""
+            artistID = nil
         }
         return ProviderAlbum(
             id: id,
             name: object["title"]?.string ?? object["name"]?.string ?? "",
             artistName: artist,
+            artistID: artistID,
             coverURL: url(object["coverUrl"]),
             source: ProviderSongSource(provider: provider),
             trackCount: object["trackCount"]?.int,
             releaseType: object["releaseType"]?.string,
             releaseDateMS: object["releaseDate"]?.int,
+            description: object["description"]?.string,
+            company: object["company"]?.string,
             pluginData: object["data"]?.object
         )
     }
@@ -134,11 +150,16 @@ enum PluginModels {
 
     static func artist(_ value: JSONValue, provider: MusicProvider) -> ProviderArtist? {
         guard let object = value.object, let id = object["id"]?.string, !id.isEmpty else { return nil }
+        let aliases = object["aliases"]?.array?.compactMap(\.string).filter { !$0.isEmpty }
         return ProviderArtist(
             id: id,
             name: object["name"]?.string ?? "",
             coverURL: url(object["coverUrl"]),
             source: ProviderSongSource(provider: provider),
+            description: object["description"]?.string,
+            aliases: aliases?.isEmpty == true ? nil : aliases,
+            songCount: object["songCount"]?.int,
+            albumCount: object["albumCount"]?.int,
             pluginData: object["data"]?.object
         )
     }

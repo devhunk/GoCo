@@ -49,15 +49,20 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
     /// A module's playlists, without the one the daily card already plays.
     func playlists(in slot: HomeDiscoverySlot) -> [PlaylistSummary] {
         guard case .playlists(let items) = discovery.contents[slot] else { return [] }
-        guard provider == .bodian else { return items }
-        return items.filter { !PlatformMusicAPI.shared.isBodianDaily($0.id) }
+        if provider == .bodian {
+            return items.filter { !PlatformMusicAPI.shared.isBodianDaily($0.id) }
+        }
+        if !provider.isBuiltIn {
+            return items.filter { !PlatformMusicAPI.shared.isPluginDailyPlaylist($0.id) }
+        }
+        return items
     }
 
     /// The platform's playlist shelves, personal ones first.
     var featuredPlaylists: [PlaylistSummary] { featuredSlots.flatMap(playlists) }
 
     private var featuredSlots: [HomeDiscoverySlot] {
-        provider.homeDiscoverySlots.filter { !$0.showsSongRows && $0 != .radios }
+        provider.homeDiscoverySlots.filter { !$0.showsSongRows(on: provider) && $0 != .radios }
     }
 
     /// Not cancelled by the page that asked for it: a page that restarts its load
@@ -136,10 +141,18 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
             if scenesGate.isCurrent(ticket) { isLoadingScenes = false }
             scenesGate.finish(ticket, success: success)
         }
-        guard let fresh = try? await QishuiMusicAPI.shared.listeningScenes(), scenesGate.accepts(ticket) else { return }
+        let fresh: [QishuiListeningScene]?
+        if provider == .qishui {
+            fresh = try? await QishuiMusicAPI.shared.listeningScenes()
+        } else if !provider.isBuiltIn {
+            fresh = try? await PluginManager.shared.adapter(for: provider)?.listeningScenes()
+        } else {
+            fresh = nil
+        }
+        guard let fresh, scenesGate.accepts(ticket) else { return }
         if fresh != scenes {
             scenes = fresh
-            QishuiSceneCache.save(fresh, userID: userID)
+            if provider == .qishui { QishuiSceneCache.save(fresh, userID: userID) }
         }
         success = true
     }
@@ -152,7 +165,7 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
     var songSlots: [HomeDiscoverySlot] {
         var shown = [Set(daily.map(\.id))]
         return provider.homeDiscoverySlots.filter { slot in
-            guard slot.showsSongRows else { return false }
+            guard slot.showsSongRows(on: provider) else { return false }
             // QQ fills this module from the same feed as its 「猜你喜欢」 card.
             if provider == .qq, slot == .trending { return false }
             guard case .songs(let tracks) = discovery.contents[slot] else { return true }
@@ -172,7 +185,7 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
     func playlistShelves(excluding featured: Set<Int>) -> [(slot: HomeDiscoverySlot, playlists: [PlaylistSummary])] {
         var seen = featured
         return provider.homeDiscoverySlots.compactMap { slot in
-            guard !slot.showsSongRows else { return nil }
+            guard !slot.showsSongRows(on: provider) else { return nil }
             let fresh = playlists(in: slot).filter { seen.insert($0.id).inserted }
             return fresh.isEmpty ? nil : (slot, fresh)
         }
@@ -210,6 +223,7 @@ enum AggregateFeatureAction: Hashable {
     case fm(MusicProvider)
     case qqScene
     case qishuiScene
+    case pluginScene(MusicProvider)
 }
 
 struct AggregateFeature: Identifiable {
@@ -310,6 +324,21 @@ final class AggregateHomeModel: ObservableObject {
             mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
                                headline: String(localized: "猜你喜欢"), caption: String(localized: "连续推荐"),
                                detail: String(localized: "根据你的口味，一首接一首"), action: .qqScene))
+        } else if let signedInProvider, !signedInProvider.isBuiltIn {
+            let mix = PluginSourceDirectory.shared.descriptor(for: signedInProvider)?.continuousMix
+            if mix == .scenes {
+                mixes.append(.init(id: "scene:\(home.id)", provider: provider, artwork: .mix(variant: 1),
+                                   headline: "\(provider.name)推荐", caption: String(localized: "连续推荐"),
+                                   detail: String(localized: "根据你的口味，一首接一首"), action: .pluginScene(signedInProvider)))
+            } else if mix == .guessYouLike {
+                mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
+                                   headline: String(localized: "猜你喜欢"), caption: String(localized: "连续推荐"),
+                                   detail: String(localized: "根据你的口味，一首接一首"), action: .fm(signedInProvider)))
+            } else if signedInProvider.supports(.personalFM) {
+                mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
+                                   headline: String(localized: "私人漫游"), caption: String(localized: "连续推荐"),
+                                   detail: String(localized: "根据你的口味，一首接一首"), action: .fm(signedInProvider)))
+            }
         } else if signedInProvider != nil, provider.supports(.personalFM) {
                 mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
                                    headline: String(localized: "私人漫游"), caption: String(localized: "连续推荐"),

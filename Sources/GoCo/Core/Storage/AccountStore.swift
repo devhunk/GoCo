@@ -349,11 +349,19 @@ final class AccountStore: ObservableObject {
     }
 
     private func signOut() async throws {
+        let currentPluginCredentials: [String: String]? = {
+            guard !provider.isBuiltIn, let currentID = MusicAccountManager.shared.currentID else { return nil }
+            return MusicAccountManager.shared.accounts.first { $0.id == currentID }?.credentials
+        }()
         try MusicAccountManager.shared.forgetCurrent()
         PlayerService.shared.resetForMusicAccountChange()
         if provider != .netease {
             if !provider.isBuiltIn {
-                await PluginManager.shared.adapter(for: provider)?.logout()
+                let adapter = PluginManager.shared.adapter(for: provider)
+                await adapter?.logout()
+                if let currentPluginCredentials {
+                    try? await adapter?.revokeSession(currentPluginCredentials)
+                }
                 MusicProviderContext.shared.activate(provider)
                 await changeProvider(provider)
                 return
@@ -480,7 +488,7 @@ final class AccountStore: ObservableObject {
             try MusicProviderContext.shared.check(ticket)
             guard libraryRefresh.accepts(refresh) else { return }
             userPlaylists = playlists
-            if provider == .qq {
+            if provider == .qq || (!provider.isBuiltIn && PluginManager.shared.adapter(for: provider)?.supportsDirectLikedSongs == true) {
                 let favorites = try await PlatformMusicAPI.shared.favorites()
                 try MusicProviderContext.shared.check(ticket)
                 guard libraryRefresh.accepts(refresh), mutation == mutationRevision, pendingPlatformLikes.isEmpty else { return }
@@ -495,7 +503,7 @@ final class AccountStore: ObservableObject {
                 guard mutation == mutationRevision, pendingPlatformLikes.isEmpty else { return }
                 likedTrackIDs = []
             }
-            if provider == .qishui || provider == .qq || provider == .bodian { NowPlayingManager.shared.refreshLikeState() }
+            if !provider.isBuiltIn || provider == .qishui || provider == .qq || provider == .bodian { NowPlayingManager.shared.refreshLikeState() }
             let covered = userPlaylists.map(PlatformMusicAPI.shared.applyingLikedCover)
             if covered != userPlaylists { userPlaylists = covered }
             success = true

@@ -411,6 +411,7 @@ struct PlaylistDetailView: View {
 
     private func canSubscribe(_ detail: PlaylistDetail) -> Bool {
         provider.supports(.playlistSubscriptions) && account.isLoggedIn(on: provider) && !isOwnPlaylist && !PlatformMusicAPI.shared.isQQRadio(detail.id) &&
+            (provider.isBuiltIn || PlatformMusicAPI.shared.isPluginPlaylistSubscribable(detail.id)) &&
             (provider != .qishui || (detail.qishuiFeed == nil && detail.specialType != 5 &&
                 !PlatformMusicAPI.shared.isQishuiChart(detail.id))) &&
             (provider != .bodian || PlatformMusicAPI.shared.isBodianCollectible(detail.id))

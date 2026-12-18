@@ -127,9 +127,11 @@ private struct RecentsList: View {
 
     private func load(force: Bool = true) async {
         guard let provider else { return await local.load() }
+        let limit = PluginSourceDirectory.shared.descriptor(for: provider)?.recentPlaysLimit
+            ?? (provider == .kugou ? 500 : 100)
         await resource.load(lifetime: 60, force: force) {
             try await MusicProviderContext.scope(provider) {
-                try await NeteaseAPI.recentSongs(limit: provider == .kugou ? 500 : 100)
+                try await NeteaseAPI.recentSongs(limit: limit)
             }
         }
     }

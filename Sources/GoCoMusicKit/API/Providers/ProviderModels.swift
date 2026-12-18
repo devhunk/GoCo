@@ -255,6 +255,10 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
      public let name: String
      public let coverURL: URL?
      public let source: ProviderSongSource
+     public var description: String? = nil
+     public var aliases: [String]? = nil
+     public var songCount: Int? = nil
+     public var albumCount: Int? = nil
      public var pluginData: PluginData? = nil
 }
 
@@ -263,11 +267,14 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
      public let id: String
      public let name: String
      public let artistName: String
+     public var artistID: String? = nil
      public let coverURL: URL?
      public let source: ProviderSongSource
      public var trackCount: Int?
      public var releaseType: String? = nil
      public var releaseDateMS: Int? = nil
+     public var description: String? = nil
+     public var company: String? = nil
      public var pluginData: PluginData? = nil
 }
 
@@ -288,6 +295,10 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
      public var ownerID: String? = nil
      public var isOwned: Bool? = nil
      public var isSubscribed: Bool? = nil
+     public var description: String? = nil
+     public var copywriter: String? = nil
+     public var playCount: Int? = nil
+     public var creatorAvatarURL: URL? = nil
      public let id: Int
     // Some provider IDs outgrow Int on arm64_32. The desktop representation
     // and the decoding of existing stored playlists keep their original IDs.
@@ -296,7 +307,7 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
      public var name: String
      public var coverURL: URL?
      public let trackCount: Int
-     public let creatorName: String
+     public var creatorName: String
      public let specialType: Int
      public var pluginData: PluginData? = nil
     /// 歌单来源（网易云 / QQ音乐），非网易云歌单用对应接口加载

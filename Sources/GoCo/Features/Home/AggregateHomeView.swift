@@ -180,6 +180,9 @@ private struct AggregateFeatureCard: View {
         case .fm(let provider): player.startFM(provider: provider)
         case .qqScene: player.startFM(provider: .qq, qqScene: .guessYouLike)
         case .qishuiScene: player.playQishuiScene(.defaultRecommendation)
+        case .pluginScene(let provider):
+            let first = AggregateHomeModel.shared.home(of: provider)?.scenes.first ?? .defaultRecommendation
+            player.playQishuiScene(first, provider: provider)
         case .open:
             if !feature.tracks.isEmpty {
                 player.play(tracks: feature.tracks, source: .none)
@@ -249,13 +252,13 @@ private struct AggregateSection: Identifiable {
                 content = home.albums.isEmpty ? nil : .albums(home.albums)
             case .artists:
                 content = home.artists.isEmpty ? nil : .artists(home.artists)
-            case .discovery(let slot) where slot.showsSongRows:
+            case .discovery(let slot) where slot.showsSongRows(on: home.provider):
                 if !songSlots.contains(slot) {
                     content = nil
                 } else if case .songs(let tracks) = discovery.contents[slot], !tracks.isEmpty {
-                    content = .songs(tracks, title: slot.title, page: .discovery(home.provider, slot))
+                    content = .songs(tracks, title: slot.title(on: home.provider), page: .discovery(home.provider, slot))
                 } else {
-                    content = discovery.loadingSlots.contains(slot) && discovery.isLoading ? .loading(title: slot.title) : nil
+                    content = discovery.loadingSlots.contains(slot) && discovery.isLoading ? .loading(title: slot.title(on: home.provider)) : nil
                 }
             case .discovery(let slot):
                 content = shelves[slot].map { .playlists($0, slot: slot) }
@@ -297,13 +300,13 @@ private struct AggregateSectionView: View {
     private func sceneShelf(_ scenes: [QishuiListeningScene]) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
             AggregateSectionHeader(provider: provider, title: String(localized: "听歌模式"))
-            QishuiScenesModule(scenes: scenes, isLoading: home.isLoadingScenes)
+            QishuiScenesModule(provider: provider, scenes: scenes, isLoading: home.isLoadingScenes)
         }
     }
 
     private func playlistShelf(_ playlists: [PlaylistSummary], slot: HomeDiscoverySlot) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            AggregateSectionHeader(provider: provider, title: slot.title) {
+            AggregateSectionHeader(provider: provider, title: slot.title(on: provider)) {
                 openDestination(.aggregate(.discovery(provider, slot)))
             }
             HomeCoverShelf(items: playlists, cardWidth: HomeLayout.coverSize) { playlist in
@@ -416,7 +419,7 @@ enum AggregatePage: Hashable {
         switch self {
         case .daily(let provider): return AggregateProviderHome.dailyTitle(of: provider)
         case .liked: return String(localized: "根据你喜爱的歌曲推荐")
-        case .discovery(_, let slot): return slot.title
+        case .discovery(let provider, let slot): return slot.title(on: provider)
         case .albums: return String(localized: "新碟上架")
         case .artists: return String(localized: "推荐歌手")
         }
@@ -435,8 +438,8 @@ struct AggregatePageView: View {
         switch page {
         case .daily: return home?.daily ?? []
         case .liked: return home?.suggestions.likedTracks ?? []
-        case .discovery(_, let slot):
-            guard slot.showsSongRows else { return nil }
+        case .discovery(let provider, let slot):
+            guard slot.showsSongRows(on: provider) else { return nil }
             if case .songs(let tracks) = home?.discovery.contents[slot] { return tracks }
             return []
         case .albums, .artists: return nil
@@ -578,13 +581,19 @@ private struct AggregateSongsPage: View {
         #endif
     }
 
+    private var dailyNote: String? {
+        guard isDaily else { return nil }
+        if page.provider == .netease { return String(localized: "每天 6:00 更新") }
+        return PluginSourceDirectory.shared.descriptor(for: page.provider)?.dailyRefreshNote
+    }
+
     private func header(_ displayed: [Track]) -> some View {
         PlaylistHeader(
             artworkURL: tracks.first?.album.picUrl,
             title: page.title,
             subtitle: page.provider.name,
             avatarURL: nil,
-            metadataText: isDaily && page.provider == .netease ? "\(tracks.count) 首歌曲 · 每天 6:00 更新" : "\(tracks.count) 首歌曲",
+            metadataText: dailyNote.map { "\(tracks.count) 首歌曲 · \($0)" } ?? "\(tracks.count) 首歌曲",
             filter: $filter, searchFocused: $searchFocused,
             searchPlaceholder: String(localized: "在推荐中搜索")
         ) {

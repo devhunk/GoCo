@@ -679,16 +679,33 @@ private struct PluginBrowseActions: View {
     let open: (Destination) -> Void
 
     var body: some View {
-        if aggregate.browsingProviders.contains(where: { !$0.isBuiltIn && !$0.homeModules.isEmpty }) {
+        let browsingPlugins = aggregate.browsingProviders.filter { !$0.isBuiltIn }
+        let signedInPlugins = aggregate.providers.filter { !$0.isBuiltIn }
+        if browsingPlugins.contains(where: {
+            !$0.homeModules.isEmpty || $0.supports(.dailySongs) || $0.supports(.recommendedPlaylists)
+                || $0.supports(.recommendedSongs) || $0.supports(.personalFM)
+                || $0.supports(.newAlbums) || $0.supports(.topArtists)
+        }) {
             Button { open(.sidebar(.home)) } label: { Label("音乐推荐", systemImage: "music.note.list") }
         }
         if ExploreCatalog.providers.contains(where: { PluginManager.shared.adapter(for: $0)?.supportsExplore == true }) {
             Button { open(.sidebar(.search)) } label: { Label("探索歌单", systemImage: "square.grid.2x2") }
         }
-        if !account.provider.isBuiltIn, account.isLoggedIn,
-           account.provider.supports(.playRanking) || account.provider.supports(.profileStatistics) {
-            Button { open(.playRanking) } label: {
-                Label("\(account.provider.name)听歌统计", systemImage: "chart.bar")
+        if browsingPlugins.contains(where: { $0.supports(.toplists) }) {
+            Button { open(.toplists) } label: { Label("排行榜", systemImage: "chart.line.uptrend.xyaxis") }
+        }
+        if signedInPlugins.contains(where: { $0.supports(.cloud) }) {
+            Button { open(.cloud) } label: { Label("音乐云盘", systemImage: "icloud") }
+        }
+        if signedInPlugins.contains(where: { $0.supports(.recentPlays) }) {
+            Button { open(.recents) } label: { Label("最近播放", systemImage: "clock") }
+        }
+        if signedInPlugins.contains(where: { $0.supports(.collectionAlbums) || $0.supports(.collectionArtists) }) {
+            Button { open(.collections) } label: { Label("收藏与关注", systemImage: "star") }
+        }
+        ForEach(signedInPlugins.filter { $0.supports(.playRanking) || $0.supports(.profileStatistics) }, id: \.self) { provider in
+            Button { open(.providerPlayRanking(provider)) } label: {
+                Label("\(provider.name)听歌统计", systemImage: "chart.bar")
             }
         }
     }

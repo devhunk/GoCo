@@ -1,5 +1,27 @@
 import Foundation
 
+public struct PluginHomeBlock: Hashable, Sendable {
+    public let slot: String
+    public let title: String
+    public let showsSongRows: Bool
+    public let requiresLogin: Bool
+    public let isOptional: Bool
+
+    public init(slot: String, title: String, showsSongRows: Bool, requiresLogin: Bool = false, isOptional: Bool = false) {
+        self.slot = slot
+        self.title = title
+        self.showsSongRows = showsSongRows
+        self.requiresLogin = requiresLogin
+        self.isOptional = isOptional
+    }
+}
+
+public enum PluginContinuousMix: String, Hashable, Sendable {
+    case personalFM
+    case guessYouLike
+    case scenes
+}
+
 /// Metadata for platforms served by installed plugins. The directory lives in
 /// GoCoMusicKit so shared networking and watch decoding can resolve provider ids
 /// without depending on the plugin UI or on JavaScriptCore.
@@ -9,8 +31,14 @@ public struct PluginProviderDescriptor: Hashable, Sendable {
     public let shortName: String
     public let features: Set<MusicServiceFeature>
     public let homeModules: [HomeModule]
+    public let homeBlocks: [PluginHomeBlock]
+    public let continuousMix: PluginContinuousMix?
     public let dailySongsTitle: String
+    public let dailyRefreshNote: String?
     public let playlistSectionTitle: String
+    public let likedSongsAlwaysAvailable: Bool
+    public let followsArtistsByName: Bool
+    public let recentPlaysLimit: Int?
     public let palette: [String]
     public let glyph: String?
     public let pluginID: String
@@ -21,8 +49,14 @@ public struct PluginProviderDescriptor: Hashable, Sendable {
         shortName: String,
         features: Set<MusicServiceFeature>,
         homeModules: [HomeModule] = [],
+        homeBlocks: [PluginHomeBlock] = [],
+        continuousMix: PluginContinuousMix? = nil,
         dailySongsTitle: String = "每日推荐",
+        dailyRefreshNote: String? = nil,
         playlistSectionTitle: String = "我的歌单",
+        likedSongsAlwaysAvailable: Bool = false,
+        followsArtistsByName: Bool = false,
+        recentPlaysLimit: Int? = nil,
         palette: [String] = [],
         glyph: String? = nil,
         pluginID: String
@@ -32,11 +66,21 @@ public struct PluginProviderDescriptor: Hashable, Sendable {
         self.shortName = shortName
         self.features = features
         self.homeModules = homeModules
+        self.homeBlocks = homeBlocks
+        self.continuousMix = continuousMix
         self.dailySongsTitle = dailySongsTitle
+        self.dailyRefreshNote = dailyRefreshNote
         self.playlistSectionTitle = playlistSectionTitle
+        self.likedSongsAlwaysAvailable = likedSongsAlwaysAvailable
+        self.followsArtistsByName = followsArtistsByName
+        self.recentPlaysLimit = recentPlaysLimit
         self.palette = palette
         self.glyph = glyph
         self.pluginID = pluginID
+    }
+
+    public func homeBlock(for slot: String) -> PluginHomeBlock? {
+        homeBlocks.first { $0.slot == slot }
     }
 }
 

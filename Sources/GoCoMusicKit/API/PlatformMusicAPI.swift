@@ -330,9 +330,17 @@ import Foundation
         var object: [String: Any] = ["id": id, "name": item.name,
             "coverImgUrl": likedCover(for: id) ?? item.coverURL?.absoluteString ?? "",
             "trackCount": item.trackCount, "specialType": isLiked ? 5 : 0]
+        if let count = item.playCount { object["playCount"] = count }
+        if let copywriter = item.copywriter, !copywriter.isEmpty { object["copywriter"] = copywriter }
         object["subscribed"] = item.isSubscribed ?? false
         if (item.isOwned ?? owned), let profile = GoCoMusicKitHooks.accountBridge?.profile {
             object["creator"] = ["userId": profile.userId, "nickname": profile.nickname]
+        } else if !item.creatorName.isEmpty || item.creatorAvatarURL != nil {
+            object["creator"] = [
+                "userId": item.ownerID.flatMap(Int.init) ?? 0,
+                "nickname": item.creatorName,
+                "avatarUrl": item.creatorAvatarURL?.absoluteString ?? "",
+            ]
         }
         return try Self.decode(PlaylistSummary.self, object)
     }
@@ -598,6 +606,10 @@ import Foundation
     /// 「潮趣日推」, the same songs as Bodian's daily recommendations.
      public func isBodianDaily(_ id: Int) -> Bool { catalog.playlists[id]?.bodian?.aiIndex == 0 }
 
+     public func isPluginDailyPlaylist(_ id: Int) -> Bool { catalog.playlists[id]?.pluginData?["_daily"]?.bool == true }
+
+     public func isPluginPlaylistSubscribable(_ id: Int) -> Bool { catalog.playlists[id]?.pluginData?["_fixed"]?.bool != true }
+
     /// Charts, AI playlists and 「我喜欢」 cannot be saved to the library.
      public func isBodianCollectible(_ id: Int) -> Bool {
         guard let item = catalog.playlists[id], let reference = item.bodian else { return false }
@@ -767,8 +779,10 @@ import Foundation
         let result = try items.map { item in
             let id = Self.identifier(provider: provider, kind: "album", value: item.id)
             catalog.albums[id] = item
-            return try Self.decode(AlbumSummary.self, ["id": id, "name": item.name, "artist": ["name": item.artistName],
-                "picUrl": item.coverURL?.absoluteString ?? "", "size": item.trackCount ?? 0, "publishTime": item.releaseDateMS ?? 0])
+            var object: [String: Any] = ["id": id, "name": item.name, "artist": ["name": item.artistName],
+                "picUrl": item.coverURL?.absoluteString ?? "", "size": item.trackCount ?? 0, "publishTime": item.releaseDateMS ?? 0]
+            if let subType = item.releaseType, !subType.isEmpty { object["subType"] = subType }
+            return try Self.decode(AlbumSummary.self, object)
         }
         persist()
         return result
@@ -785,7 +799,12 @@ import Foundation
         let result = try items.map { item in
             let id = Self.identifier(provider: provider, kind: "artist", value: item.id)
             catalog.artists[id] = item
-            return try Self.decode(ArtistSummary.self, ["id": id, "name": item.name, "picUrl": item.coverURL?.absoluteString ?? ""])
+            var object: [String: Any] = ["id": id, "name": item.name, "picUrl": item.coverURL?.absoluteString ?? ""]
+            if let desc = item.description, !desc.isEmpty { object["briefDesc"] = desc }
+            if let aliases = item.aliases, !aliases.isEmpty { object["alias"] = aliases }
+            if let songCount = item.songCount { object["musicSize"] = songCount }
+            if let albumCount = item.albumCount { object["albumSize"] = albumCount }
+            return try Self.decode(ArtistSummary.self, object)
         }
         persist()
         return result
@@ -1573,6 +1592,36 @@ extension PlatformMusicAPI {
         }
         return try Self.decode(SongCommentsPage.self, ["comments": mapped, "hotComments": mapped, "total": total, "more": !mapped.isEmpty && offset + mapped.count < total])
     }
+
+     public func likeSongComment(trackID: Int, commentID: Int, like: Bool) async throws {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            try await plugin.likeComment(trackID: trackID, commentID: commentID, liked: like)
+            return
+        }
+#endif
+        throw MusicProviderError.unsupported
+    }
+
+     public func sendSongComment(trackID: Int, content: String, replyingTo commentID: Int? = nil) async throws {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            try await plugin.postComment(trackID: trackID, content: content, replyTo: commentID)
+            return
+        }
+#endif
+        throw MusicProviderError.unsupported
+    }
+
+     public func deleteSongComment(trackID: Int, commentID: Int) async throws {
+#if canImport(JavaScriptCore)
+        if let plugin = PluginManager.shared.adapter(for: provider) {
+            try await plugin.deleteComment(trackID: trackID, commentID: commentID)
+            return
+        }
+#endif
+        throw MusicProviderError.unsupported
+    }
 }
 
 extension PlatformMusicAPI {
@@ -1933,6 +1982,15 @@ extension PlatformMusicAPI {
         let ticket = MusicProviderContext.shared.ticket
         try await QQMusicAPI.shared.followArtist(mid: artist.id, follow: follow, name: artist.name)
         try MusicProviderContext.shared.check(ticket)
+    }
+
+     public func pluginArtistFollowed(id: Int) async throws -> Bool? {
+#if canImport(JavaScriptCore)
+        guard let plugin = PluginManager.shared.adapter(for: provider) else { return nil }
+        return try await plugin.artistFollowed(id: id)
+#else
+        return nil
+#endif
     }
 
      public func createQishuiPlaylist(name: String, isPrivate: Bool) async throws -> Int {

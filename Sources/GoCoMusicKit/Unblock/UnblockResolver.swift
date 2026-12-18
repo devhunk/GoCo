@@ -121,7 +121,7 @@ import os.log
               await source.isAvailable(), !Task.isCancelled else {
             return Resolution(source: nil, attemptedSources: [])
         }
-        let timeout = id == .qishui ? qishuiTimeout : (id.isImported ? importedTimeout : sourceTimeout)
+        let timeout = await Self.timeout(for: source)
         switch await attempt(source, query: query, quality: quality, timeout: timeout) {
         case .found(let stream):
             return Resolution(source: ResolvedAudioSource(id: id, stream: stream), attemptedSources: [id])
@@ -186,7 +186,7 @@ import os.log
     ) async -> (ResolvedAudioSource?, [Failure]) {
         let entries: [@Sendable () async -> QualityRace.Answer<UnblockStream>] = sources.map { source in
             {
-                let timeout = source.id.isImported ? importedTimeout : sourceTimeout
+                let timeout = await Self.timeout(for: source)
                 switch await attempt(source, query: query, quality: quality, timeout: timeout) {
                 case .found(let stream):
                     return .found(stream, quality: stream.quality)
@@ -205,6 +205,17 @@ import os.log
             return (nil, failures)
         }
         return (ResolvedAudioSource(id: sources[index].id, stream: stream), failures)
+    }
+
+    static func timeout(for source: any UnblockSource) async -> TimeInterval {
+        if source.id == .qishui { return qishuiTimeout }
+        #if canImport(JavaScriptCore)
+        if let plugin = source as? PluginAudioSource {
+            return await plugin.adapter.fetchesWholeFile ? qishuiTimeout : sourceTimeout
+        }
+        #endif
+        if source.id.isImported { return importedTimeout }
+        return sourceTimeout
     }
 
     /// One source's answer, with the reason when it has no stream.

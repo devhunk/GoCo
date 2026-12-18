@@ -164,6 +164,28 @@ struct ArtistDetailView: View {
                 let followed = try? await MusicProviderContext.scope(.qq) { try await PlatformMusicAPI.shared.qqArtistFollowed(id: artistID) }
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 if let followed { isFollowed = followed }
+            } else if !provider.isBuiltIn, account.isLoggedIn(on: provider) {
+                let followed = try? await MusicProviderContext.scope(provider) { try await PlatformMusicAPI.shared.pluginArtistFollowed(id: artistID) }
+                guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+                if let followed {
+                    isFollowed = followed
+                } else {
+                    let byName = PluginSourceDirectory.shared.descriptor(for: provider)?.followsArtistsByName == true
+                    if provider == account.provider {
+                        await account.refreshSublists(force: force)
+                        guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+                        isFollowed = account.likedArtists.contains {
+                            $0.id == artistID || (byName && $0.name == response.artist.name)
+                        } || response.artist.followed
+                    } else {
+                        await AggregateCollections.shared.load(provider, force: force)
+                        guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+                        let artists = AggregateCollections.shared.libraries[provider]?.artists ?? []
+                        isFollowed = artists.contains {
+                            $0.id == artistID || (byName && $0.name == response.artist.name)
+                        } || response.artist.followed
+                    }
+                }
             } else if provider == account.provider, account.isLoggedIn {
                 await account.refreshSublists(force: force)
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
@@ -207,7 +229,9 @@ struct ArtistDetailView: View {
             title: artist.name,
             subtitle: aliases.isEmpty ? String(localized: "歌手") : aliases.joined(separator: " / "),
             avatarURL: nil,
-            metadataText: provider == .netease ? "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑" : "\(hotSongs.count) 首热门歌曲",
+            metadataText: (provider == .netease || artist.musicSize > 0 || artist.albumSize > 0)
+                ? "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑"
+                : "\(hotSongs.count) 首热门歌曲",
             circularArtwork: true, showsAvatar: false
         ) {
             detailActions(artist)

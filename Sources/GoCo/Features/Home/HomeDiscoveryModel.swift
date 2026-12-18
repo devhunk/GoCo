@@ -56,6 +56,7 @@ final class HomeDiscoveryModel: ObservableObject {
             if request == token { request = nil; isLoading = false; loadingSlots = [] }
         }
         let slots = availableSlots()
+        let provider = MusicProviderContext.shared.current
         let server = (try? await fetchHome(force)) ?? [:]
         guard !Task.isCancelled, request == token, binding == MusicProviderContext.shared.authenticationKey else { return }
         // Make server modules visible before any slower fallback completes.
@@ -68,6 +69,9 @@ final class HomeDiscoveryModel: ObservableObject {
         await withTaskGroup(of: (Slot, Content?).self) { group in
             for slot in slots where server[slot] == nil {
                 group.addTask {
+                    if !provider.isBuiltIn && ((slot.requiresLogin(on: provider) && !loggedIn) || slot.isOptional(on: provider)) {
+                        return (slot, slot.showsSongRows(on: provider) ? .songs([]) : .playlists([]))
+                    }
                     let content: Content?
                     switch slot {
                     case .playlists: content = await self.fallbackPlaylists(needed: true, loggedIn: loggedIn)
@@ -77,6 +81,7 @@ final class HomeDiscoveryModel: ObservableObject {
                     // Bodian lists its modules per account; a module it left out is simply absent.
                     case .personalPlaylists, .treasurePlaylists, .themePlaylists: content = .playlists([])
                     case .encounterSongs, .similarSongs: content = .songs([])
+                    case .plugin: content = nil
                     }
                     return (slot, content)
                 }

@@ -576,12 +576,13 @@ final class PlayerService: ObservableObject {
         qishuiContinuation.reset()
     }
 
-    func playQishuiScene(_ scene: QishuiListeningScene) {
+    func playQishuiScene(_ scene: QishuiListeningScene, provider: MusicProvider = .qishui) {
         guard pendingQishuiScene != scene else { return }
         pause()
         let outgoing = currentTrack
         let played = QishuiPlayedMedia(track: outgoing, position: progress)
-        let state = QishuiMusicAPI.shared.feedState(.scene(scene))
+        var state = QishuiMusicAPI.shared.feedState(.scene(scene))
+        state.provider = provider
         pendingQishuiScene = scene
         isLoadingQishuiFeed = true
         qishuiContinuation.load(state, excluding: [outgoing].compactMap { $0 },
@@ -1281,7 +1282,7 @@ final class PlayerService: ObservableObject {
                     self.advanceToNext(userInitiated: userInitiated)
                     return
                 }
-                message = String(localized: "汽水暂时没有新的推荐歌曲")
+                message = String(localized: "\(state.provider.shortName)暂时没有新的推荐歌曲")
             case .failure(let error):
                 message = error.localizedDescription
             }

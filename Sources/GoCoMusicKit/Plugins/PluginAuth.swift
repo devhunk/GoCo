@@ -37,7 +37,7 @@ extension PluginPlatformAdapter {
         return (updated.isEmpty || updated == credentials ? nil : updated, delay)
     }
 
-    func revokeSession(_ credentials: [String: String]) async throws {
+    public func revokeSession(_ credentials: [String: String]) async throws {
         guard has("auth@1", "revoke") else { return }
         _ = try await call("auth@1", "revoke", [.object(credentials.mapValues(JSONValue.string))])
     }

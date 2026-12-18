@@ -23,6 +23,10 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: trackID) {
             return try await MusicProviderContext.scope(owner) { try await likeSongComment(trackID: trackID, commentID: commentID, like: like, using: client) }
         }
+        if MusicProviderContext.shared.current != .netease {
+            try await PlatformMusicAPI.shared.likeSongComment(trackID: trackID, commentID: commentID, like: like)
+            return
+        }
         try MusicProviderContext.shared.requireNetease()
         guard client.isLoggedIn else { throw NeteaseAPIError.needLogin }
         let data = try await client.weapi("/v1/comment/\(like ? "like" : "unlike")",
@@ -35,12 +39,16 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: trackID) {
             return try await MusicProviderContext.scope(owner) { try await sendSongComment(trackID: trackID, content: content, replyingTo: commentID, using: client) }
         }
-        try MusicProviderContext.shared.requireNetease()
-        guard client.isLoggedIn else { throw NeteaseAPIError.needLogin }
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             throw NeteaseAPIError.business(code: -1, message: String(localized: "请输入评论内容"))
         }
+        if MusicProviderContext.shared.current != .netease {
+            try await PlatformMusicAPI.shared.sendSongComment(trackID: trackID, content: text, replyingTo: commentID)
+            return
+        }
+        try MusicProviderContext.shared.requireNetease()
+        guard client.isLoggedIn else { throw NeteaseAPIError.needLogin }
         var payload: [String: Any] = ["threadId": "R_SO_4_\(trackID)", "content": text]
         if let commentID { payload["commentId"] = commentID }
         let data = try await client.eapi("/resource/comments/\(commentID == nil ? "add" : "reply")", payload)
@@ -51,6 +59,10 @@ extension NeteaseAPI {
                                   using client: NeteaseClient = .shared) async throws {
         if let owner = await MusicProviderContext.shared.route(for: trackID) {
             return try await MusicProviderContext.scope(owner) { try await deleteSongComment(trackID: trackID, commentID: commentID, using: client) }
+        }
+        if MusicProviderContext.shared.current != .netease {
+            try await PlatformMusicAPI.shared.deleteSongComment(trackID: trackID, commentID: commentID)
+            return
         }
         try MusicProviderContext.shared.requireNetease()
         guard client.isLoggedIn else { throw NeteaseAPIError.needLogin }

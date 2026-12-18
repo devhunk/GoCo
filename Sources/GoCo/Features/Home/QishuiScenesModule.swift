@@ -6,6 +6,7 @@ import CoreGraphics
 
 /// Qishui's listening modes: four rows of cards that scroll sideways.
 struct QishuiScenesModule: View {
+    var provider: MusicProvider = .qishui
     let scenes: [QishuiListeningScene]
     let isLoading: Bool
     #if os(macOS)
@@ -13,15 +14,15 @@ struct QishuiScenesModule: View {
     #endif
 
     var body: some View {
-        let shown = scenes.isEmpty ? QishuiListeningScene.preferences : scenes
+        let shown = (provider == .qishui && scenes.isEmpty) ? QishuiListeningScene.preferences : scenes
         #if os(macOS)
-        QishuiSceneShelf(scenes: shown, isLoading: isLoading, modeIcons: modeIcons)
+        QishuiSceneShelf(provider: provider, scenes: shown, isLoading: isLoading, modeIcons: modeIcons)
             .task {
                 let icons = await ListeningModeIcons.thumbnails.value
                 if !Task.isCancelled { modeIcons = icons }
             }
         #else
-        QishuiSceneShelf(scenes: shown, isLoading: isLoading)
+        QishuiSceneShelf(provider: provider, scenes: shown, isLoading: isLoading)
         #endif
     }
 }
@@ -33,6 +34,7 @@ private struct QishuiSceneShelf: View {
     private static let rows = 4
     private static let spacing: CGFloat = 10
 
+    let provider: MusicProvider
     let scenes: [QishuiListeningScene]
     let isLoading: Bool
     #if os(macOS)
@@ -43,6 +45,7 @@ private struct QishuiSceneShelf: View {
     private let player = PlayerService.shared
 
     private struct Playback: Equatable {
+        var provider: MusicProvider?
         var mode: String?
         var isPending = false
         var isPlaying = false
@@ -107,7 +110,7 @@ private struct QishuiSceneShelf: View {
     private func card(_ scene: QishuiListeningScene) -> some View {
         ListeningModeCard(title: scene.title, mode: scene.mode, icon: modeIcon(for: scene.mode),
                           status: status(of: scene)) {
-            player.playQishuiScene(scene)
+            player.playQishuiScene(scene, provider: provider)
         }
     }
 
@@ -118,14 +121,15 @@ private struct QishuiSceneShelf: View {
     }
 
     private func status(of scene: QishuiListeningScene) -> ListeningModeCard.Status {
-        guard scene.mode == playback.mode else { return .idle }
+        guard (playback.provider == provider || (playback.isPending && playback.provider == nil)),
+              scene.mode == playback.mode else { return .idle }
         return playback.isPending ? .loading : .current(isPlaying: playback.isPlaying)
     }
 
     private static func playback(pending: QishuiListeningScene?, source: PlaySource, isPlaying: Bool) -> Playback {
-        if let pending { return .init(mode: pending.mode, isPending: true) }
+        if let pending { return .init(provider: source.qishuiFeed?.provider, mode: pending.mode, isPending: true) }
         guard let feed = source.qishuiFeed, case .scene(let scene) = feed.kind else { return .init() }
-        return .init(mode: scene.mode, isPlaying: isPlaying)
+        return .init(provider: feed.provider, mode: scene.mode, isPlaying: isPlaying)
     }
 
     private func modeIcon(for mode: String) -> Image {

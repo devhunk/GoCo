@@ -91,5 +91,45 @@ struct PluginAudioParityTests {
         adapter.invalidate()
         #expect(await adapter.isAudioAvailable() == false)
     }
+
+    @Test @MainActor func wholeFilePluginsUseExtendedUnblockTimeout() async throws {
+        func makeAdapter(id: String, wholeFile: Bool) async throws -> (PluginRuntime, PluginPlatformAdapter, URL) {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let manifest = try JSONDecoder().decode(PluginManifest.self, from: Data("""
+            {
+              "coda":1, "id":"\(id)", "version":"1.0.0", "name":"Timeout", "main":"index.js",
+              "sources":[{"id":"\(id)","name":"Timeout","requires":["playback.audio@1"]}]
+            }
+            """.utf8))
+            try """
+            module.exports.activate = function(coda) {
+              coda.sources.register({
+                id: '\(id)',
+                capabilities: {
+                  'playback.audio@1': {
+                    wholeFile: \(wholeFile ? "true" : "false"),
+                    async getAudioSource() { return {url:'https://example.invalid/a.mp3'}; }
+                  }
+                }
+              });
+            };
+            """.write(to: root.appendingPathComponent(manifest.main), atomically: true, encoding: .utf8)
+            let runtime = PluginRuntime(manifest: manifest, directory: root, dataDirectory: root, legacyKeys: [])
+            try await runtime.start()
+            let source = try #require(manifest.sources.first)
+            let adapter = PluginPlatformAdapter(pluginID: id, runtime: runtime, source: source)
+            adapter.update(try #require(runtime.sourceRegistrations[source.id]), source: source)
+            return (runtime, adapter, root)
+        }
+
+        let (rt1, wholeAdapter, dir1) = try await makeAdapter(id: "whole-\(UUID().uuidString.lowercased())", wholeFile: true)
+        defer { rt1.stop(); try? FileManager.default.removeItem(at: dir1) }
+        let (rt2, streamAdapter, dir2) = try await makeAdapter(id: "stream-\(UUID().uuidString.lowercased())", wholeFile: false)
+        defer { rt2.stop(); try? FileManager.default.removeItem(at: dir2) }
+
+        #expect(await UnblockResolver.timeout(for: PluginAudioSource(adapter: wholeAdapter)) == UnblockResolver.qishuiTimeout)
+        #expect(await UnblockResolver.timeout(for: PluginAudioSource(adapter: streamAdapter)) == UnblockResolver.sourceTimeout)
+    }
 }
 #endif

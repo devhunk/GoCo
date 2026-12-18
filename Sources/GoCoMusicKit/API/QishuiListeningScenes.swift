@@ -38,11 +38,35 @@ import Foundation
         case radio(id: String, QishuiRadioReference)
     }
 
+     public var provider: MusicProvider = .qishui
      public let kind: Kind
      public let startedAt: Int64
      public var requestCount = 0
      public var cursor = ""
      public var hasMore = true
+
+     private enum CodingKeys: String, CodingKey {
+         case provider, kind, startedAt, requestCount, cursor, hasMore
+     }
+
+     public init(provider: MusicProvider = .qishui, kind: Kind, startedAt: Int64, requestCount: Int = 0, cursor: String = "", hasMore: Bool = true) {
+         self.provider = provider
+         self.kind = kind
+         self.startedAt = startedAt
+         self.requestCount = requestCount
+         self.cursor = cursor
+         self.hasMore = hasMore
+     }
+
+     public init(from decoder: Decoder) throws {
+         let c = try decoder.container(keyedBy: CodingKeys.self)
+         provider = try c.decodeIfPresent(MusicProvider.self, forKey: .provider) ?? .qishui
+         kind = try c.decode(Kind.self, forKey: .kind)
+         startedAt = try c.decode(Int64.self, forKey: .startedAt)
+         requestCount = try c.decodeIfPresent(Int.self, forKey: .requestCount) ?? 0
+         cursor = try c.decodeIfPresent(String.self, forKey: .cursor) ?? ""
+         hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore) ?? true
+     }
 }
 
  public struct QishuiFeedPage {
@@ -56,8 +80,22 @@ import Foundation
      public let milliseconds: Int
 
      public init?(track: Track?, position: TimeInterval) {
-        guard let track, let id = track.platformSong?.qishui?.trackID,
-              !id.isEmpty, track.duration.isFinite, position.isFinite, position > 0 else { return nil }
+        guard let track, track.duration.isFinite, position.isFinite, position > 0 else { return nil }
+        let trackID: String?
+        if let qishuiID = track.platformSong?.qishui?.trackID, !qishuiID.isEmpty {
+            trackID = qishuiID
+        } else {
+            #if canImport(JavaScriptCore)
+            if !track.provider.isBuiltIn, let song = track.platformSong {
+                trackID = PluginModels.platformHandle(song)
+            } else {
+                trackID = nil
+            }
+            #else
+            trackID = nil
+            #endif
+        }
+        guard let id = trackID, !id.isEmpty else { return nil }
         self.id = id
         duration = Int(max(0, track.duration))
         milliseconds = Int(min(position, max(0, track.duration)) * 1000)
@@ -97,14 +135,40 @@ import Foundation
         let context = MusicProviderContext.shared
         guard task == nil else { return }
         let ticket = context.ticket
-        let ids = Set(tracks.compactMap { $0.platformSong?.qishui?.trackID })
+        let ids: Set<String>
+        if state.provider == .qishui {
+            ids = Set(tracks.compactMap { $0.platformSong?.qishui?.trackID })
+        } else {
+            #if canImport(JavaScriptCore)
+            ids = Set(tracks.compactMap { $0.platformSong.map(PluginModels.platformHandle) })
+            #else
+            ids = []
+            #endif
+        }
         let played = played ?? history
         task = Task {
             defer { if !Task.isCancelled { task = nil } }
             do {
-                let page = try await QishuiMusicAPI.shared.continueFeed(state, excluding: ids, played: played)
+                let page: QishuiFeedPage
+                if state.provider == .qishui {
+                    page = try await QishuiMusicAPI.shared.continueFeed(state, excluding: ids, played: played)
+                } else {
+                    #if canImport(JavaScriptCore)
+                    page = try await MusicProviderContext.scope(state.provider) {
+                        guard let adapter = PluginManager.shared.adapter(for: state.provider) else {
+                            throw MusicProviderError.unsupported
+                        }
+                        return try await adapter.sceneFeed(state: state, excluding: ids, played: played)
+                    }
+                    #else
+                    throw MusicProviderError.unsupported
+                    #endif
+                }
                 try context.check(ticket)
-                completion(.success((try PlatformMusicAPI.shared.tracks(page.songs), page.state)))
+                let resolvedTracks = try await MusicProviderContext.scope(state.provider) {
+                    try PlatformMusicAPI.shared.tracks(page.songs)
+                }
+                completion(.success((resolvedTracks, page.state)))
             } catch {
                 guard !Task.isCancelled, context.ticket == ticket else { return }
                 completion(.failure(error))

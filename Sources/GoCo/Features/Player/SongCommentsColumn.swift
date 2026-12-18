@@ -14,11 +14,39 @@ struct SongCommentsColumn: View {
         self.model = model
     }
 
+    private var trackProvider: MusicProvider { account.provider(for: track) }
+
+    private var isSignedInOnTrackProvider: Bool {
+        account.isLoggedIn(on: trackProvider)
+    }
+
+    private var signedInUserID: Int? {
+        if trackProvider == .netease { return account.authenticatedAccountID }
+        guard let userID = AggregateMode.shared.userID(of: trackProvider) else { return nil }
+        return PlatformMusicAPI.identifier(provider: trackProvider, kind: "account", value: userID)
+    }
+
+    private var accountKey: String? {
+        signedInUserID.map { "\(trackProvider.rawValue):\($0)" }
+    }
+
+    private var canPost: Bool {
+        trackProvider == .netease || (PluginManager.shared.adapter(for: trackProvider)?.supportsPostingComments == true)
+    }
+
+    private var canLike: Bool {
+        trackProvider == .netease || (PluginManager.shared.adapter(for: trackProvider)?.supportsLikingComments == true)
+    }
+
+    private var canDelete: Bool {
+        trackProvider == .netease || (PluginManager.shared.adapter(for: trackProvider)?.supportsDeletingComments == true)
+    }
+
     var body: some View {
         column
         .modifier(PlayerPanelKeyboardInset())
-        .task(id: account.authenticatedAccountID) {
-            await model.open(accountID: account.authenticatedAccountID)
+        .task(id: accountKey) {
+            await model.open(accountKey: accountKey)
         }
         .alert("评论操作失败", isPresented: Binding(
             get: { model.actionError != nil },
@@ -63,7 +91,7 @@ struct SongCommentsColumn: View {
 
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if account.provider(for: track) == .netease { composer }
+            if canPost { composer }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, flushPanelEdges ? 0 : Theme.Layout.contentInset)
@@ -85,8 +113,8 @@ struct SongCommentsColumn: View {
                             Text(error).foregroundStyle(.white.opacity(0.65))
                             Button("重新加载") { Task { await model.reload() } }
                                 .buttonStyle(.bordered)
-                            if account.authenticatedAccountID == nil {
-                                Button("登录网易云音乐", action: openLogin)
+                            if !isSignedInOnTrackProvider {
+                                Button("登录\(trackProvider.name)", action: openLogin)
                             }
                         }
                         .multilineTextAlignment(.center)
@@ -162,9 +190,8 @@ struct SongCommentsColumn: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(model.busyCommentIDs.contains(comment.id))
+                    .disabled(model.busyCommentIDs.contains(comment.id) || !canLike)
                     .accessibilityLabel(comment.liked ? "取消点赞" : "点赞评论")
-                    .disabled(account.provider(for: track) != .netease)
                 }
                 Text(comment.content)
                     .font(Theme.Typography.body)
@@ -185,7 +212,7 @@ struct SongCommentsColumn: View {
                     model.replyingTo = comment
                     isComposing = true
                 }
-                .disabled(account.provider(for: track) != .netease)
+                .disabled(!canPost)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.5))
                 .buttonStyle(.plain)
@@ -197,8 +224,8 @@ struct SongCommentsColumn: View {
                 model.replyingTo = comment
                 isComposing = true
             }
-            .disabled(account.provider(for: track) != .netease)
-            if account.authenticatedAccountID == comment.user.userId {
+            .disabled(!canPost)
+            if canDelete, let signedInUserID, signedInUserID == comment.user.userId {
                 Button("删除评论", role: .destructive) { deleting = comment }
             }
         }
@@ -206,7 +233,7 @@ struct SongCommentsColumn: View {
 
     @ViewBuilder
     private var composer: some View {
-        if account.authenticatedAccountID == nil {
+        if !isSignedInOnTrackProvider {
             Button(action: openLogin) {
                 Text("登录后参与评论")
                     .font(Theme.Typography.body.weight(.medium))
@@ -263,7 +290,7 @@ struct SongCommentsColumn: View {
     }
 
     private func requiresLogin() -> Bool {
-        guard account.authenticatedAccountID != nil else {
+        guard isSignedInOnTrackProvider else {
             openLogin()
             return true
         }

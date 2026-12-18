@@ -25,13 +25,19 @@ final class SongCommentsStore: ObservableObject {
     private var offset = 0
     private var before: Double = 0
     private var hasAccountContext = false
-    private var accountContext: Int?
+    private var accountContext: String?
 
     init(trackID: Int, loader: @escaping Loader = {
         try await NeteaseAPI.songComments(id: $0, sort: $1, offset: $2, before: $3)
     }) {
         self.trackID = trackID
         self.loader = loader
+    }
+
+    private var currentSessionKey: String? {
+        let owner = PlatformMusicAPI.shared.provider(ofID: trackID) ?? AccountStore.shared.provider
+        if owner == .netease { return NeteaseClient.shared.authenticationFingerprint }
+        return AggregateMode.shared.userID(of: owner).map { "\(owner.rawValue):\($0)" }
     }
 
     func select(_ sort: SongCommentSort) async {
@@ -48,10 +54,14 @@ final class SongCommentsStore: ObservableObject {
     }
 
     func open(accountID: Int?) async {
-        if !hasAccountContext || accountContext != accountID {
+        await open(accountKey: accountID.map(String.init))
+    }
+
+    func open(accountKey: String?) async {
+        if !hasAccountContext || accountContext != accountKey {
             resetComposer()
             resetList()
-            accountContext = accountID
+            accountContext = accountKey
             hasAccountContext = true
         }
         await reload()
@@ -116,18 +126,18 @@ final class SongCommentsStore: ObservableObject {
 
     func toggleLike(_ comment: SongComment) async {
         guard !busyCommentIDs.contains(comment.id) else { return }
-        let authentication = NeteaseClient.shared.authenticationFingerprint
+        let authentication = currentSessionKey
         busyCommentIDs.insert(comment.id)
         defer { busyCommentIDs.remove(comment.id) }
         do {
             try await NeteaseAPI.likeSongComment(trackID: trackID, commentID: comment.id, like: !comment.liked)
-            guard authentication == NeteaseClient.shared.authenticationFingerprint else { return }
+            guard authentication == currentSessionKey else { return }
             if let index = comments.firstIndex(where: { $0.id == comment.id }) {
                 comments[index].liked = !comment.liked
                 comments[index].likedCount = max(0, comment.likedCount + (comment.liked ? -1 : 1))
             }
         } catch {
-            if authentication == NeteaseClient.shared.authenticationFingerprint {
+            if authentication == currentSessionKey {
                 actionError = error.localizedDescription
             }
         }
@@ -137,13 +147,13 @@ final class SongCommentsStore: ObservableObject {
     func send() async -> Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSubmitting else { return false }
-        let authentication = NeteaseClient.shared.authenticationFingerprint
+        let authentication = currentSessionKey
         let replyID = replyingTo?.id
         isSubmitting = true
         defer { isSubmitting = false }
         do {
             try await NeteaseAPI.sendSongComment(trackID: trackID, content: text, replyingTo: replyID)
-            guard authentication == NeteaseClient.shared.authenticationFingerprint else { return false }
+            guard authentication == currentSessionKey else { return false }
             draft = ""
             replyingTo = nil
             if sort != .latest {
@@ -153,7 +163,7 @@ final class SongCommentsStore: ObservableObject {
             await reload()
             return true
         } catch {
-            if authentication == NeteaseClient.shared.authenticationFingerprint {
+            if authentication == currentSessionKey {
                 actionError = error.localizedDescription
             }
             return false
@@ -162,18 +172,18 @@ final class SongCommentsStore: ObservableObject {
 
     func delete(_ comment: SongComment) async {
         guard !busyCommentIDs.contains(comment.id) else { return }
-        let authentication = NeteaseClient.shared.authenticationFingerprint
+        let authentication = currentSessionKey
         busyCommentIDs.insert(comment.id)
         defer { busyCommentIDs.remove(comment.id) }
         do {
             try await NeteaseAPI.deleteSongComment(trackID: trackID, commentID: comment.id)
-            guard authentication == NeteaseClient.shared.authenticationFingerprint else { return }
+            guard authentication == currentSessionKey else { return }
             comments.removeAll { $0.id == comment.id }
             offset = max(0, offset - 1)
             // Removing a visible row changes the next server offset.
             await reload()
         } catch {
-            if authentication == NeteaseClient.shared.authenticationFingerprint {
+            if authentication == currentSessionKey {
                 actionError = error.localizedDescription
             }
         }

@@ -56,6 +56,9 @@ extension MusicAccount {
     /// one runs: a stored `.checking` marker left by a cancelled check kept the
     /// sidebar badge's 30 Hz pulse (and a window layout per frame) running forever.
     @Published private var validityChecks: [String: UUID] = [:]
+    #if canImport(JavaScriptCore)
+    private var pluginRenewalTasks: [MusicProvider: Task<Void, Never>] = [:]
+    #endif
 
      public func validity(for item: MusicAccount) -> MusicAccountValidity {
         if let result = validityResults[item.id], result.credentials == item.credentials { return result.status }
@@ -234,10 +237,16 @@ extension MusicAccount {
     }
 
     func removePluginAccounts(pluginID: String, keepingSources: Set<String> = []) throws {
-        let removed = Set(accounts.filter {
+        let removedAccounts = accounts.filter {
             !$0.provider.isBuiltIn && $0.pluginID == pluginID && !keepingSources.contains($0.provider.rawValue)
-        }.map(\.id))
+        }
+        let removed = Set(removedAccounts.map(\.id))
         guard !removed.isEmpty else { return }
+        #if canImport(JavaScriptCore)
+        for account in removedAccounts {
+            pluginRenewalTasks.removeValue(forKey: account.provider)?.cancel()
+        }
+        #endif
         try persist(accounts.filter { !removed.contains($0.id) })
         for id in removed {
             validityResults[id] = nil
@@ -283,7 +292,17 @@ extension MusicAccount {
             case .bodian:
                 membership = try await BodianMusicAPI.shared.membership(credentials: item.credentials)
             default:
-                membership = .unknown
+                #if canImport(JavaScriptCore)
+                guard let adapter = item.pluginAdapter, adapter.has("auth@1", "getMembership") else { return }
+                let result = try await adapter.membership(item.credentials, userID: item.userID)
+                guard item.pluginAdapter === adapter else { return }
+                membership = result.membership
+                if result.nickname != nil || result.avatar != nil {
+                    await updateProfile(of: item, from: (result.nickname, result.avatar))
+                }
+                #else
+                return
+                #endif
             }
             guard !Task.isCancelled,
                   let index = accounts.firstIndex(where: { $0.id == item.id && $0.credentials == item.credentials }) else { return }
@@ -361,11 +380,51 @@ extension MusicAccount {
             }
             try await adapter.activateSession(item.credentials, nickname: item.nickname, userID: item.userID)
             guard item.pluginAdapter === adapter else { throw CancellationError() }
+            schedulePluginSessionRenewal(for: item)
 #else
             throw MusicProviderError.unsupported
 #endif
         }
     }
+
+#if canImport(JavaScriptCore)
+    private func schedulePluginSessionRenewal(for item: MusicAccount) {
+        pluginRenewalTasks.removeValue(forKey: item.provider)?.cancel()
+        guard let adapter = item.pluginAdapter, adapter.has("auth@1", "refreshSession") else { return }
+        pluginRenewalTasks[item.provider] = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                guard let current = self.accounts.first(where: { $0.id == item.id }),
+                      current.pluginAdapter === adapter,
+                      self.liveUserID(of: item.provider) == item.userID,
+                      let delay = await self.refreshPluginSession(of: current) else { return }
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func refreshPluginSession(of item: MusicAccount) async -> Double? {
+        guard let current = accounts.first(where: { $0.id == item.id }),
+              let adapter = current.pluginAdapter,
+              adapter.has("auth@1", "refreshSession") else { return nil }
+        guard let refreshed = try? await adapter.refreshSession(current.credentials) else { return nil }
+        guard let index = accounts.firstIndex(where: { $0.id == current.id && $0.credentials == current.credentials }),
+              accounts[index].pluginAdapter === adapter else { return nil }
+        if let updated = refreshed.credentials {
+            var next = accounts
+            next[index].credentials = updated
+            try? persist(next)
+            if liveUserID(of: current.provider) == current.userID {
+                try? await adapter.restoreSession(updated)
+            }
+        }
+        return refreshed.nextCheckSeconds
+    }
+#endif
 
     /// The account each platform's own session belongs to, whether or not it is active.
      public func liveUserID(of provider: MusicProvider) -> String? {
@@ -557,12 +616,20 @@ extension MusicAccount {
         if currentID == item.id {
             try await GoCoMusicKitHooks.accountBridge?.logout()
         } else {
+            #if canImport(JavaScriptCore)
+            let adapter = item.provider.isBuiltIn ? nil : item.pluginAdapter
+            #endif
             let wasLive = liveUserID(of: item.provider) == item.userID
             try persist(accounts.filter { $0.id != item.id })
             // Another saved account of the platform takes over in refresh.
             if wasLive, !item.provider.isBuiltIn || !accounts.contains(where: { $0.provider == item.provider }) {
                 try await clearSession(of: item.provider)
             }
+            #if canImport(JavaScriptCore)
+            if let adapter {
+                try? await adapter.revokeSession(item.credentials)
+            }
+            #endif
             await GoCoMusicKitHooks.accountBridge?.refreshAggregate(force: true)
         }
     }
@@ -576,6 +643,7 @@ extension MusicAccount {
         case .kugou: KugouMusicAuth.shared.logout()
         default:
 #if canImport(JavaScriptCore)
+            pluginRenewalTasks.removeValue(forKey: provider)?.cancel()
             await PluginManager.shared.adapter(for: provider)?.logout()
 #endif
         }

@@ -14,12 +14,60 @@ import Foundation
     }
 }
 
- public enum HomeDiscoverySlot: String, CaseIterable {
+ public enum HomeDiscoverySlot: RawRepresentable, CaseIterable, Hashable, Sendable {
     case playlists, trending, newSongs, regional, radios
     /// 酷狗推荐卡片：专属好歌、小众宝藏。
     case forYou, hiddenGems
     /// 波点发现页的模块（`service/home/index`）。
     case personalPlaylists, encounterSongs, treasurePlaylists, similarSongs, themePlaylists
+    /// 插件自定义的首页区块标识。
+    case plugin(String)
+
+    public static let allCases: [HomeDiscoverySlot] = [
+        .playlists, .trending, .newSongs, .regional, .radios,
+        .forYou, .hiddenGems,
+        .personalPlaylists, .encounterSongs, .treasurePlaylists, .similarSongs, .themePlaylists,
+    ]
+
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "playlists": self = .playlists
+        case "trending": self = .trending
+        case "newSongs": self = .newSongs
+        case "regional": self = .regional
+        case "radios": self = .radios
+        case "forYou": self = .forYou
+        case "hiddenGems": self = .hiddenGems
+        case "personalPlaylists": self = .personalPlaylists
+        case "encounterSongs": self = .encounterSongs
+        case "treasurePlaylists": self = .treasurePlaylists
+        case "similarSongs": self = .similarSongs
+        case "themePlaylists": self = .themePlaylists
+        default: return nil
+        }
+    }
+
+    public static func slot(named name: String) -> Self {
+        Self(rawValue: name) ?? .plugin(name)
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .playlists: return "playlists"
+        case .trending: return "trending"
+        case .newSongs: return "newSongs"
+        case .regional: return "regional"
+        case .radios: return "radios"
+        case .forYou: return "forYou"
+        case .hiddenGems: return "hiddenGems"
+        case .personalPlaylists: return "personalPlaylists"
+        case .encounterSongs: return "encounterSongs"
+        case .treasurePlaylists: return "treasurePlaylists"
+        case .similarSongs: return "similarSongs"
+        case .themePlaylists: return "themePlaylists"
+        case .plugin(let name): return name
+        }
+    }
 
      public var title: String {
         switch self {
@@ -35,10 +83,26 @@ import Foundation
         case .treasurePlaylists: return String(localized: "宝藏歌单库")
         case .similarSongs: return String(localized: "心动收藏相似推荐")
         case .themePlaylists: return String(localized: "你的主题歌单")
+        case .plugin(let name): return name
         }
     }
 
+     public func title(on provider: MusicProvider) -> String {
+        if let custom = PluginSourceDirectory.shared.descriptor(for: provider)?.homeBlock(for: rawValue)?.title,
+           !custom.isEmpty {
+            return custom
+        }
+        return title
+    }
+
      public var showsSongRows: Bool { ![.playlists, .radios, .personalPlaylists, .treasurePlaylists, .themePlaylists].contains(self) }
+
+     public func showsSongRows(on provider: MusicProvider) -> Bool {
+        if let custom = PluginSourceDirectory.shared.descriptor(for: provider)?.homeBlock(for: rawValue)?.showsSongRows {
+            return custom
+        }
+        return showsSongRows
+    }
 
     /// The slot a Bodian home module fills, by module type.
      public static func bodian(moduleType: Int) -> Self? {
@@ -55,7 +119,14 @@ import Foundation
     /// Slots the platform only fills for signed-in accounts.
     /// QQ radios are personal stations; Qishui radios and the rest are public.
      public func requiresLogin(on provider: MusicProvider) -> Bool {
-        (provider == .qq && self == .radios) || (provider == .bodian && self == .similarSongs)
+        if let block = PluginSourceDirectory.shared.descriptor(for: provider)?.homeBlock(for: rawValue) {
+            return block.requiresLogin
+        }
+        return (provider == .qq && self == .radios) || (provider == .bodian && self == .similarSongs)
+    }
+
+     public func isOptional(on provider: MusicProvider) -> Bool {
+        PluginSourceDirectory.shared.descriptor(for: provider)?.homeBlock(for: rawValue)?.isOptional == true
     }
 }
 

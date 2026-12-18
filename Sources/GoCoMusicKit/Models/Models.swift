@@ -121,9 +121,9 @@ import Foundation
      public var name: String
      public let coverImgUrl: String?
      public let creator: PlaylistCreator?
-     public let description: String?
+     public var description: String?
      public var trackCount: Int
-     public let playCount: Int
+     public var playCount: Int
      public let subscribedCount: Int
      public var subscribed: Bool
      public var trackIds: [TrackIDRef]

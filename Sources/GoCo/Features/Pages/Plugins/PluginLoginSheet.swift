@@ -37,8 +37,15 @@ struct PluginLoginSheet: View {
     @State private var completed = false
     @State private var signingIn: PluginPlatformAdapter?
 
+    private static let maxTransientFailures = 15
+
     private var adapter: PluginPlatformAdapter? {
         PluginManager.shared.adapter(for: provider)
+    }
+
+    private var activeChannel: (id: String, name: String, prompt: String?, singleDeviceHint: String?)? {
+        guard let channels = adapter?.qrChannels, !channels.isEmpty else { return nil }
+        return channels.first { $0.id == channel } ?? channels.first
     }
 
     private var methods: [Method] {
@@ -104,6 +111,10 @@ struct PluginLoginSheet: View {
             if let key = qrKey { Task { await adapter.cancelQR(key: key) } }
             if !completed { Task { await adapter.cancelLogin() } }
         }
+        .qrLoginLifecycle(isPending: method == .qr && qrKey != nil) {
+            guard method == .qr, let key = qrKey, let adapter = signingIn, !isWorking else { return }
+            pollQR(key: key, adapter: adapter)
+        }
         .sheet(item: Binding(get: { pluginOverlay }, set: { value in
             guard value == nil else { return }
             pluginInterface.webSession?.cancel()
@@ -161,6 +172,15 @@ struct PluginLoginSheet: View {
                     ProgressView().frame(width: 180, height: 180)
                 }
                 Text(status).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                #if os(iOS)
+                if let hint = activeChannel?.singleDeviceHint, !hint.isEmpty {
+                    Text(hint)
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                }
+                #endif
                 Button("刷新二维码") { Task { await startQR() } }
                     .buttonStyle(.plain).font(.footnote).foregroundStyle(Theme.accent)
                     .disabled(isWorking)
@@ -220,7 +240,7 @@ struct PluginLoginSheet: View {
             } else if let url = value["url"]?.string {
                 qrImage = Self.qrImage(url)
             }
-            status = value["prompt"]?.string ?? "请使用 \(provider.name) App 扫码并确认"
+            status = value["prompt"]?.string ?? activeChannel?.prompt ?? "请使用 \(provider.name) App 扫码并确认"
             pollQR(key: key, adapter: adapter)
         } catch {
             self.error = error.localizedDescription
@@ -233,62 +253,77 @@ struct PluginLoginSheet: View {
         Task { @MainActor in
             var failures = 0
             while !Task.isCancelled, polling == token {
-                try? await Task.sleep(for: .seconds(3))
+                do {
+                    try await QRLoginForeground.pause(seconds: 3)
+                } catch {
+                    return
+                }
                 guard polling == token else { return }
                 do {
-                    let value = try await adapter.checkLogin(key: key)
+                    let value = try await QRLoginForeground.request { try await adapter.checkLogin(key: key) }
                     guard polling == token, signingIn === adapter else { return }
                     failures = 0
                     switch value["status"]?.string {
                     case "waiting":
-                        status = value["prompt"]?.string ?? "等待扫码"
+                        status = value["prompt"]?.string ?? activeChannel?.prompt ?? "等待扫码"
                     case "scanned":
                         status = "已扫码，请在官方 App 中确认"
                     case "expired":
                         status = "二维码已过期，请刷新"
+                        qrKey = nil
                         return
                     case "confirmed":
+                        qrKey = nil
                         let credentials = value["credentials"]?.object?.compactMapValues(\.string) ?? [:]
                         await finish(credentials: credentials, nickname: value["nickname"]?.string ?? "")
                         return
                     case "error":
+                        qrKey = nil
                         error = value["message"]?.string ?? "登录失败"
                         return
                     default:
-                        status = "等待扫码"
+                        status = activeChannel?.prompt ?? "等待扫码"
                     }
+                } catch is CancellationError {
+                    return
                 } catch {
                     failures += 1
-                    if failures >= 5 { self.error = error.localizedDescription; return }
+                    if failures >= Self.maxTransientFailures { self.error = error.localizedDescription; return }
                 }
             }
         }
     }
 
     private func sendCode() async {
-        guard let adapter, !isWorking else { return }
+        let digits = phone.filter(\.isNumber)
+        guard let adapter, !isWorking, !digits.isEmpty else { return }
         isWorking = true
         defer { isWorking = false }
         error = nil
         do {
-            resendSeconds = try await adapter.sendSmsCode(phone: phone, countryCode: "86") ?? 60
+            resendSeconds = try await adapter.sendSmsCode(phone: digits, countryCode: "86") ?? 60
             Task { @MainActor in
                 while resendSeconds > 0 {
                     try? await Task.sleep(for: .seconds(1))
                     resendSeconds -= 1
                 }
             }
+        } catch is CancellationError {
+        } catch let err as PluginError where err.code == "cancelled" {
         } catch { self.error = error.localizedDescription }
     }
 
     private func smsLogin() async {
-        guard let adapter, !isWorking else { return }
+        let digits = phone.filter(\.isNumber)
+        guard let adapter, !isWorking, !digits.isEmpty else { return }
         isWorking = true
         defer { isWorking = false }
         error = nil
         do {
-            let result = try await adapter.smsLogin(phone: phone, countryCode: "86", code: code)
+            let result = try await adapter.smsLogin(phone: digits, countryCode: "86", code: code)
             await finish(credentials: result.credentials, nickname: result.nickname ?? "")
+        } catch is CancellationError {
+        } catch let err as PluginError where err.code == "cancelled" {
         } catch { self.error = error.localizedDescription }
     }
 
@@ -301,6 +336,7 @@ struct PluginLoginSheet: View {
             let result = try await adapter.webLogin()
             await finish(credentials: result.credentials, nickname: result.nickname ?? "")
         } catch is CancellationError {
+        } catch let err as PluginError where err.code == "cancelled" {
         } catch { self.error = error.localizedDescription }
     }
 

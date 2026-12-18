@@ -244,7 +244,7 @@ final class AggregateMode: ObservableObject {
                 libraries[provider]?.playlists = playlists
                 account.objectWillChange.send()
                 let liked: [Int]
-                if provider == .netease || provider == .qq {
+                if provider == .netease || provider == .qq || (!provider.isBuiltIn && PluginManager.shared.adapter(for: provider)?.supportsDirectLikedSongs == true) {
                     liked = try await NeteaseAPI.likedTrackIDs(uid: uid)
                 } else if let list = playlists.first(where: \.isLikedSongsList) {
                     liked = try await NeteaseAPI.playlistDetail(id: list.id).playlist.tracks.map(\.id)

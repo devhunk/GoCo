@@ -10,10 +10,12 @@ public final class PluginPlatformAdapter {
     public let pluginID: String
     let runtime: PluginRuntime
     private var cloudEntries: [Int: JSONValue] = [:]
+    private var commentIDs: [Int: String] = [:]
     private(set) var revision: UUID? = UUID() {
         didSet {
             guard revision != oldValue else { return }
             cloudEntries.removeAll()
+            commentIDs.removeAll()
             for task in pendingDecryptions.values { task.cancel() }
             pendingDecryptions.removeAll()
         }
@@ -55,15 +57,30 @@ public final class PluginPlatformAdapter {
     func publishDescriptor() {
         guard !provider.isBuiltIn else { return }
         let features = Self.features(of: registration)
+        let blocks = Self.homeBlocks(of: registration)
         let modules = Self.homeModules(of: registration)
+        let mix = registration.value("coda.home@1", "continuousMix")?.string.flatMap(PluginContinuousMix.init(rawValue:))
+        let dailyTitle = registration.value("coda.home@1", "dailyTitle")?.string
+            ?? registration.value("recommendations@1", "dailyTitle")?.string
+            ?? "每日推荐"
+        let dailyRefreshNote = registration.value("recommendations@1", "dailyRefreshNote")?.string
+        let likedAlways = registration.value("library@1", "likedSongsAlwaysAvailable")?.bool == true
+        let followsByName = registration.value("library@1", "followsArtistsByName")?.bool == true
+        let recentsLimit = registration.value("library@1", "recentPlaysLimit")?.int.flatMap { $0 > 0 ? $0 : nil }
         PluginSourceDirectory.shared.register(.init(
             provider: provider,
             name: name,
             shortName: shortName,
             features: features,
             homeModules: modules,
-            dailySongsTitle: registration.value("recommendations@1", "dailyTitle")?.string ?? "每日推荐",
+            homeBlocks: blocks,
+            continuousMix: mix,
+            dailySongsTitle: dailyTitle,
+            dailyRefreshNote: dailyRefreshNote,
             playlistSectionTitle: registration.value("library@1", "playlistSectionTitle")?.string ?? "我的歌单",
+            likedSongsAlwaysAvailable: likedAlways,
+            followsArtistsByName: followsByName,
+            recentPlaysLimit: recentsLimit,
             palette: source.mark?.palette ?? [],
             glyph: source.mark?.glyph,
             pluginID: pluginID
@@ -127,14 +144,14 @@ public final class PluginPlatformAdapter {
     }
 
     public func sendSmsCode(phone: String, countryCode: String) async throws -> Int? {
-        let value = try await call("auth@1", "sendSmsCode", [.object(["phone": .string(phone), "countryCode": .string(countryCode)])])
+        let value = try await call("auth@1", "sendSmsCode", [.object(["phone": .string(phone), "countryCode": .string(countryCode)])], timeout: 600)
         return value["resendSeconds"]?.int
     }
 
     public func smsLogin(phone: String, countryCode: String, code: String) async throws -> (credentials: [String: String], nickname: String?) {
         let value = try await call("auth@1", "smsLogin", [
             .object(["phone": .string(phone), "countryCode": .string(countryCode), "code": .string(code)]),
-        ])
+        ], timeout: 600)
         return (Self.credentials(value["credentials"]), value["nickname"]?.string)
     }
 
@@ -244,6 +261,8 @@ public final class PluginPlatformAdapter {
         return try PluginModels.playlists(value, provider: provider).map { try PlatformMusicAPI.shared.playlist($0) }
     }
 
+    public var supportsDirectLikedSongs: Bool { has("library@1", "getLikedSongs") }
+
     func likedSongs() async throws -> [Track] {
         if has("library@1", "getLikedSongs") {
             return try PlatformMusicAPI.shared.tracks(PluginModels.songs(
@@ -333,6 +352,12 @@ public final class PluginPlatformAdapter {
         return try await call("mutations@1", "isAlbumSubscribed", [PluginModels.json(item)]).bool
     }
 
+    func artistFollowed(id: Int) async throws -> Bool? {
+        guard has("mutations@1", "isArtistFollowed") else { return nil }
+        let item = try PlatformMusicAPI.shared.catalogArtist(id)
+        return try await call("mutations@1", "isArtistFollowed", [PluginModels.json(item)]).bool
+    }
+
     // MARK: Playlist / album / artist
 
     func playlistDetail(id: Int) async throws -> NeteaseAPI.PlaylistDetailResponse {
@@ -349,6 +374,12 @@ public final class PluginPlatformAdapter {
         detail.trackIds = detail.tracks.map { TrackIDRef(id: $0.id) }
         detail.trackCount = detail.tracks.count
         detail.name = returned?.name.isEmpty == false ? returned!.name : item.name
+        if let desc = returned?.description ?? item.description, !desc.isEmpty {
+            detail.description = desc
+        }
+        if let count = returned?.playCount ?? item.playCount {
+            detail.playCount = count
+        }
         return .init(playlist: detail, privileges: nil)
     }
 
@@ -375,11 +406,27 @@ public final class PluginPlatformAdapter {
         let returned = value["album"].flatMap { PluginModels.album($0, provider: provider) } ?? item
         let summary = try PlatformMusicAPI.shared.registerProviderAlbums([returned], provider: provider).first
             ?? PlatformMusicAPI.decode(AlbumSummary.self, ["id": id, "name": returned.name, "artist": ["name": returned.artistName]])
-        let detail = try PlatformMusicAPI.decode(AlbumDetail.self, [
-            "id": id, "name": returned.name, "picUrl": returned.coverURL?.absoluteString ?? "",
-            "artist": ["id": 0, "name": returned.artistName], "size": returned.trackCount ?? 0,
-        ])
         let songs = try PlatformMusicAPI.shared.tracks(PluginModels.songs(value["songs"] ?? value, provider: provider))
+        let artistName = returned.artistName.isEmpty ? item.artistName : returned.artistName
+        var artistID = 0
+        if let rawArtistID = returned.artistID ?? item.artistID, !rawArtistID.isEmpty,
+           let registeredArtist = try? PlatformMusicAPI.shared.registerProviderArtists([
+               ProviderArtist(id: rawArtistID, name: artistName, coverURL: nil, source: ProviderSongSource(provider: provider))
+           ], provider: provider).first {
+            artistID = registeredArtist.id
+        }
+        var object: [String: Any] = [
+            "id": id,
+            "name": returned.name.isEmpty ? item.name : returned.name,
+            "picUrl": (returned.coverURL ?? item.coverURL)?.absoluteString ?? "",
+            "artist": ["id": artistID, "name": artistName],
+            "size": returned.trackCount ?? item.trackCount ?? songs.count,
+            "publishTime": returned.releaseDateMS ?? item.releaseDateMS ?? 0,
+        ]
+        if let subType = returned.releaseType ?? item.releaseType, !subType.isEmpty { object["subType"] = subType }
+        if let description = returned.description ?? item.description, !description.isEmpty { object["description"] = description }
+        if let company = returned.company ?? item.company, !company.isEmpty { object["company"] = company }
+        let detail = try PlatformMusicAPI.decode(AlbumDetail.self, object)
         _ = summary
         return .init(album: detail, songs: songs)
     }
@@ -615,11 +662,12 @@ public final class PluginPlatformAdapter {
         var result: [HomeDiscoverySlot: HomeDiscoveryContent] = [:]
         if has("coda.home@1", "getHomeFeed") {
             let feed = try await call("coda.home@1", "getHomeFeed", [.bool(refresh)])
+            let blocks = Self.homeBlocks(of: registration)
             for (name, content) in feed.object ?? [:] {
-                guard let slot = HomeDiscoverySlot(rawValue: name) else { continue }
+                let slot = HomeDiscoverySlot.slot(named: name)
                 let items = content.array ?? PluginModels.items(content)
-                let block = registration.value("coda.home@1", "blocks")?.array?.first { $0["slot"]?.string == name }
-                let looksLikeSongs = block?["layout"]?.string.map { $0 == "songs" }
+                let block = blocks.first { $0.slot == name }
+                let looksLikeSongs = block?.showsSongRows
                     ?? items.contains { $0["artists"] != nil || $0["durationMs"] != nil }
                 if looksLikeSongs {
                     result[slot] = .songs(try PlatformMusicAPI.shared.tracks(PluginModels.songs(content, provider: provider)))
@@ -636,6 +684,72 @@ public final class PluginPlatformAdapter {
             result[.trending] = .songs(try await recommendations(fm: false))
         }
         return result
+    }
+
+    public func listeningScenes() async throws -> [QishuiListeningScene] {
+        let value = try await call("coda.home@1", "getListeningScenes")
+        var seen = Set<String>()
+        return PluginModels.items(value).compactMap { entry -> QishuiListeningScene? in
+            guard let title = entry["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty,
+                  let mode = entry["mode"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !mode.isEmpty,
+                  seen.insert(mode).inserted else { return nil }
+            let sceneID = entry["sceneId"]?.int ?? entry["sceneID"]?.int
+            return QishuiListeningScene(title: title, mode: mode, sceneID: sceneID)
+        }
+    }
+
+    func sceneFeed(state: QishuiFeedState, excluding ids: Set<String>, played: [QishuiPlayedMedia]) async throws -> QishuiFeedPage {
+        var payload: [String: JSONValue] = [
+            "state": [
+                "startedAt": .number(Double(state.startedAt)),
+                "requestCount": .number(Double(state.requestCount)),
+                "cursor": .string(state.cursor),
+                "hasMore": .bool(state.hasMore),
+            ],
+            "excluding": .array(ids.sorted().map(JSONValue.string)),
+            "played": .array(played.map {
+                [
+                    "media_id": .string($0.id),
+                    "type": .string("track"),
+                    "duration": .number(Double($0.duration)),
+                    "played_mills": .number(Double($0.milliseconds)),
+                ]
+            }),
+        ]
+        switch state.kind {
+        case .scene(let scene):
+            payload["kind"] = .string("scene")
+            var scenePayload: [String: JSONValue] = [
+                "title": .string(scene.title),
+                "mode": .string(scene.mode),
+            ]
+            if let sceneID = scene.sceneID { scenePayload["sceneId"] = .number(Double(sceneID)) }
+            else { scenePayload["sceneId"] = .null }
+            payload["scene"] = .object(scenePayload)
+        case .radio(let id, let radio):
+            payload["kind"] = .string("radio")
+            payload["radio"] = [
+                "id": .string(id),
+                "flowType": .number(Double(radio.flowType)),
+                "triggerInfo": .string(radio.triggerInfo),
+            ]
+        }
+        let value = try await call("coda.home@1", "getSceneFeed", [.object(payload)])
+        let songs = PluginModels.songs(value["songs"] ?? value, provider: provider)
+        var next = state
+        if let updated = value["state"]?.object {
+            if let count = updated["requestCount"]?.int { next.requestCount = count }
+            else { next.requestCount += 1 }
+            if let cursor = updated["cursor"]?.string { next.cursor = cursor }
+            if let hasMore = updated["hasMore"]?.bool { next.hasMore = hasMore }
+        } else {
+            next.requestCount += 1
+            if let cursor = value["cursor"]?.string { next.cursor = cursor }
+            if let hasMore = value["hasMore"]?.bool { next.hasMore = hasMore }
+        }
+        return QishuiFeedPage(songs: songs, state: next)
     }
 
     // MARK: Mutations
@@ -694,6 +808,10 @@ public final class PluginPlatformAdapter {
 
     // MARK: Comments
 
+    public var supportsPostingComments: Bool { has("coda.comments@1", "postComment") }
+    public var supportsLikingComments: Bool { has("coda.comments@1", "likeComment") }
+    public var supportsDeletingComments: Bool { has("coda.comments@1", "deleteComment") }
+
     func comments(id: Int, sort: SongCommentSort, offset: Int, limit: Int, before: Double = 0) async throws -> SongCommentsPage {
         let song = try PlatformMusicAPI.shared.song(id)
         if registration.value("coda.comments@1", "needsLogin")?.bool == true && !hasSession {
@@ -709,9 +827,12 @@ public final class PluginPlatformAdapter {
             rows = value["comments"]?.array ?? PluginModels.items(value)
         }
         let comments: [[String: Any]] = rows.map { row in
+            let rawID = row["id"]?.string ?? row["id"]?.int.map(String.init)
+            let commentID = row["id"]?.int ?? PlatformMusicAPI.identifier(provider: provider, kind: "comment",
+                value: rawID ?? UUID().uuidString)
+            if let rawID { commentIDs[commentID] = rawID }
             var object: [String: Any] = [
-                "commentId": row["id"]?.int ?? PlatformMusicAPI.identifier(provider: provider, kind: "comment",
-                    value: row["id"]?.string ?? UUID().uuidString),
+                "commentId": commentID,
                 "content": row["content"]?.string ?? "",
                 "time": row["time"]?.double ?? 0,
                 "likedCount": row["likedCount"]?.int ?? 0,
@@ -722,8 +843,10 @@ public final class PluginPlatformAdapter {
                                         "user": ["userId": 0, "nickname": reply["nickname"]?.string ?? ""]]]
             }
             if let user = row["user"] {
+                let rawUserID = user["id"]?.string ?? user["id"]?.int.map(String.init)
+                let userID = rawUserID.map { PlatformMusicAPI.identifier(provider: provider, kind: "account", value: $0) } ?? 0
                 object["user"] = [
-                    "userId": user["id"]?.int ?? 0,
+                    "userId": userID,
                     "nickname": user["nickname"]?.string ?? "",
                     "avatarUrl": user["avatarUrl"]?.string ?? "",
                 ]
@@ -737,6 +860,31 @@ public final class PluginPlatformAdapter {
         ]
         if let total = value["total"]?.int { object["total"] = total }
         return try PlatformMusicAPI.decode(SongCommentsPage.self, object)
+    }
+
+    func postComment(trackID: Int, content: String, replyTo: Int?) async throws {
+        let song = try PlatformMusicAPI.shared.song(trackID)
+        let replyID = replyTo.map { commentIDs[$0] ?? String($0) }
+        _ = try await call("coda.comments@1", "postComment", [
+            PluginModels.json(song), .string(content), replyID.map(JSONValue.string) ?? .null,
+        ])
+    }
+
+    func likeComment(trackID: Int, commentID: Int, liked: Bool) async throws {
+        let song = try PlatformMusicAPI.shared.song(trackID)
+        let rawID = commentIDs[commentID] ?? String(commentID)
+        _ = try await call("coda.comments@1", "likeComment", [
+            PluginModels.json(song), .string(rawID), .bool(liked),
+        ])
+    }
+
+    func deleteComment(trackID: Int, commentID: Int) async throws {
+        let song = try PlatformMusicAPI.shared.song(trackID)
+        let rawID = commentIDs[commentID] ?? String(commentID)
+        _ = try await call("coda.comments@1", "deleteComment", [
+            PluginModels.json(song), .string(rawID),
+        ])
+        commentIDs[commentID] = nil
     }
 
     // MARK: Helpers
@@ -825,6 +973,9 @@ public final class PluginPlatformAdapter {
         ("coda.home@1", "getHomeSongs", [.regionalSongs]),
         ("coda.charts@1", "getToplists", [.toplists, .toplistSongs]),
         ("coda.comments@1", "getComments", [.comments]),
+        ("coda.comments@1", "postComment", [.commentChanges]),
+        ("coda.comments@1", "likeComment", [.commentChanges]),
+        ("coda.comments@1", "deleteComment", [.commentChanges]),
         ("coda.stats@1", "getProfileStatistics", [.profileStatistics]),
         ("coda.stats@1", "getPlayRanking", [.playRanking]),
         ("reports@1", "reportPlayback", [.playbackReporting]),
@@ -849,34 +1000,64 @@ public final class PluginPlatformAdapter {
         return result
     }
 
+    private static func homeBlocks(of registration: PluginSourceRegistration) -> [PluginHomeBlock] {
+        var seen = Set<String>()
+        return (registration.value("coda.home@1", "blocks")?.array ?? []).compactMap { block in
+            guard let slot = block["slot"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !slot.isEmpty, seen.insert(slot).inserted else { return nil }
+            let defaultTitle = HomeDiscoverySlot(rawValue: slot)?.title ?? slot
+            let title = block["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle = (title?.isEmpty == false ? title : nil) ?? defaultTitle
+            let showsSongRows = block["layout"]?.string.map { $0 == "songs" }
+                ?? HomeDiscoverySlot(rawValue: slot)?.showsSongRows ?? false
+            return PluginHomeBlock(
+                slot: slot,
+                title: resolvedTitle,
+                showsSongRows: showsSongRows,
+                requiresLogin: block["requiresLogin"]?.bool ?? false,
+                isOptional: block["optional"]?.bool ?? false
+            )
+        }
+    }
+
     private static func homeModules(of registration: PluginSourceRegistration) -> [HomeModule] {
         let home = registration.capabilities["coda.home@1"]
+        func module(named name: String) -> HomeModule {
+            switch name {
+            case "similar": .similar
+            case "scenes": .scenes
+            case "albums": .albums
+            case "artists": .artists
+            default: .discovery(HomeDiscoverySlot.slot(named: name))
+            }
+        }
         if let names = home?.values["modules"]?.array {
-            return names.compactMap(\.string).map { name in
-                switch name {
-                case "similar": .similar
-                case "scenes": .scenes
-                case "albums": .albums
-                case "artists": .artists
-                default: .discovery(HomeDiscoverySlot(rawValue: name) ?? .playlists)
-                }
-            }
+            return names.compactMap(\.string).map(module(named:))
         }
-        if let blocks = home?.values["blocks"]?.array {
-            let modules = blocks.compactMap { block -> HomeModule? in
-                guard let slot = block["slot"]?.string else { return nil }
-                if slot == "similar" { return .similar }
-                if slot == "scenes" { return .scenes }
-                if slot == "albums" { return .albums }
-                if slot == "artists" { return .artists }
-                return .discovery(HomeDiscoverySlot(rawValue: slot) ?? .playlists)
-            }
-            if !modules.isEmpty { return modules }
+        var result: [HomeModule] = []
+        func appendUnique(_ item: HomeModule) {
+            if !result.contains(item) { result.append(item) }
         }
-        if registration.has("coda.home@1", "getHomeSongs") {
-            return [.discovery(.trending), .discovery(.regional)]
+        if registration.has("catalog@1", "getSimilarSongs") {
+            appendUnique(.similar)
         }
-        return []
+        let blocks = homeBlocks(of: registration)
+        if !blocks.isEmpty {
+            for block in blocks { appendUnique(module(named: block.slot)) }
+        } else if registration.has("coda.home@1", "getHomeSongs") {
+            appendUnique(.discovery(.trending))
+            appendUnique(.discovery(.regional))
+        }
+        if registration.has("coda.home@1", "getListeningScenes") {
+            appendUnique(.scenes)
+        }
+        if registration.has("coda.browse@1", "getNewAlbums") {
+            appendUnique(.albums)
+        }
+        if registration.has("coda.browse@1", "getTopArtists") {
+            appendUnique(.artists)
+        }
+        return result
     }
 }
 #endif

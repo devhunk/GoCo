@@ -543,13 +543,35 @@ struct AccountDetailsView: View {
     @State private var detailFailed = false
 
     private let rankingOnly: Bool
+    private let targetProvider: MusicProvider?
 
-    init(rankingOnly: Bool = false) { self.rankingOnly = rankingOnly }
+    init(rankingOnly: Bool = false, targetProvider: MusicProvider? = nil) {
+        self.rankingOnly = rankingOnly
+        self.targetProvider = targetProvider
+    }
+
+    private var activeProvider: MusicProvider { targetProvider ?? account.provider }
+    private var targetAccount: MusicAccount? { targetProvider.flatMap { aggregate.account(of: $0) } }
+    private var isTargetSignedIn: Bool {
+        guard let targetProvider, targetProvider != account.provider else { return account.profile != nil }
+        return targetAccount != nil
+    }
+    private var targetAvatarURL: String? {
+        guard let targetProvider, targetProvider != account.provider else { return account.profile?.avatarUrl }
+        return targetAccount?.avatarURL
+    }
+    private var targetDisplayName: String {
+        guard let targetProvider, targetProvider != account.provider else {
+            return account.profile?.nickname ?? activeProvider.name
+        }
+        guard let name = targetAccount?.nickname, !name.isEmpty else { return activeProvider.name }
+        return name
+    }
 
     var body: some View {
         Group {
-            if rankingOnly ? account.profile != nil : aggregate.hasLibrary {
-                ProfileDetailPage(artworkBackdropURL: rankingOnly ? account.profile?.avatarUrl : libraryEntries.first?.avatarURL,
+            if rankingOnly ? isTargetSignedIn : aggregate.hasLibrary {
+                ProfileDetailPage(artworkBackdropURL: rankingOnly ? targetAvatarURL : libraryEntries.first?.avatarURL,
                                   usesArtworkBackdrop: true) {
                     if !rankingOnly {
                         libraryHeader
@@ -557,10 +579,10 @@ struct AccountDetailsView: View {
                             .padding(.top, Theme.Spacing.component)
                             .accessibilityIdentifier("accountPageHeader")
                     }
-                    if rankingOnly, !account.provider.isBuiltIn, account.provider.supports(.profileStatistics) {
+                    if rankingOnly, !activeProvider.isBuiltIn, activeProvider.supports(.profileStatistics) {
                         pluginStatistics.padding(.horizontal, layout.contentInset)
                     }
-                    if rankingOnly, account.provider.supports(.playRanking) {
+                    if rankingOnly, activeProvider.supports(.playRanking) {
                         rankingHeader.padding(.horizontal, layout.contentInset)
                         rankingSongs
                     }
@@ -569,7 +591,7 @@ struct AccountDetailsView: View {
                     }
                     PlayerClearanceSpacer()
                 }
-                .id(rankingOnly ? account.profile.map { String($0.userId) } : libraryEntries.map(\.provider.rawValue).joined())
+                .id(rankingOnly ? "\(activeProvider.rawValue):\(statisticsUserID ?? 0)" : libraryEntries.map(\.provider.rawValue).joined())
                 .accessibilityIdentifier("accountProfileScroll")
             } else {
                 #if os(iOS)
@@ -605,16 +627,17 @@ struct AccountDetailsView: View {
         #if os(macOS)
         .navigationTitle("音乐库")
         #else
-        .navigationTitle(rankingOnly ? (account.provider.isBuiltIn ? "播放排行" : "听歌统计") : "")
+        .navigationTitle(rankingOnly ? (activeProvider.isBuiltIn ? "播放排行" : "\(activeProvider.name)听歌统计") : "")
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .onReceive(NotificationCenter.default.publisher(for: .panelDataChanged)) { _ in
             // Playback reports invalidate statistics even inside their normal cache lifetime.
             statisticsRevision += 1
         }
-        .panelRefresh(key: "account:\(account.sessionRevision):\(week):\(selectedPeriod):\(account.libraryRevision):\(statisticsRevision)") { force in
-            if displayedAccount != MusicProviderContext.shared.authenticationKey {
-                displayedAccount = MusicProviderContext.shared.authenticationKey
+        .panelRefresh(key: "account:\(activeProvider.rawValue):\(statisticsUserID ?? 0):\(account.sessionRevision):\(week):\(selectedPeriod):\(account.libraryRevision):\(statisticsRevision)") { force in
+            let currentKey = "\(activeProvider.rawValue):\(statisticsUserID ?? 0)"
+            if displayedAccount != currentKey {
+                displayedAccount = currentKey
                 detail = nil; records = []; detailFailed = false
                 detailRefresh.invalidate(); recordsRefresh.invalidate()
             }
@@ -629,15 +652,18 @@ struct AccountDetailsView: View {
     private var libraryEntries: [LibraryAccountEntry] { LibraryAccountEntry.enabled }
 
     private var statisticsUserID: Int? {
-        if account.provider.isBuiltIn { return account.authenticatedAccountID }
-        return account.isLoggedIn ? account.profile?.userId : nil
+        if activeProvider == .netease && (targetProvider == nil || targetProvider == account.provider) {
+            return account.authenticatedAccountID
+        }
+        guard let uid = aggregate.userID(of: activeProvider) else { return nil }
+        return Int(uid) ?? PlatformMusicAPI.identifier(provider: activeProvider, kind: "account", value: uid)
     }
 
     @ViewBuilder
     private var pluginStatistics: some View {
         if let detail {
             VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-                Text(account.profile?.nickname ?? account.provider.name).font(.headline)
+                Text(targetDisplayName).font(.headline)
                 if let count = detail.listenSongs { LabeledContent("累计听歌", value: "\(count) 首") }
                 if let level = detail.level { LabeledContent("等级", value: "\(level)") }
                 if let count = detail.profile?.playlistCount { LabeledContent("歌单", value: "\(count)") }
@@ -753,7 +779,7 @@ struct AccountDetailsView: View {
                 }
             }
             .pickerStyle(.menu)
-        } else if account.provider == .qq {
+        } else if activeProvider == .qq {
             Picker("排行时间", selection: $qqRankPeriod) {
                 Text("日").tag(1)
                 Text("周").tag(2)
@@ -773,7 +799,7 @@ struct AccountDetailsView: View {
     }
 
     private var pluginPeriods: [PluginRankingPeriod] {
-        PluginManager.shared.adapter(for: account.provider)?.rankingPeriods ?? []
+        PluginManager.shared.adapter(for: activeProvider)?.rankingPeriods ?? []
     }
 
     private var selectedPeriod: Int {
@@ -812,18 +838,21 @@ struct AccountDetailsView: View {
 
     @MainActor
     private func loadDetail(force: Bool = true) async {
-        guard account.provider.supports(.profileStatistics), let uid = statisticsUserID else { return }
-        guard let ticket = detailRefresh.begin(key: "\(uid):\(SidebarResources.playbackRevision):\(statisticsRevision)", lifetime: 60, force: force) else { return }
+        guard activeProvider.supports(.profileStatistics), let uid = statisticsUserID else { return }
+        let target = activeProvider
+        guard let ticket = detailRefresh.begin(key: "\(target.rawValue):\(uid):\(SidebarResources.playbackRevision):\(statisticsRevision)", lifetime: 60, force: force) else { return }
         var success = false
         defer { detailRefresh.finish(ticket, success: success) }
         do {
-            let fetched = try await NeteaseAPI.userDetail(uid: uid)
-            guard detailRefresh.accepts(ticket), statisticsUserID == uid else { return }
+            let fetched = try await MusicProviderContext.scope(target) {
+                try await NeteaseAPI.userDetail(uid: uid)
+            }
+            guard detailRefresh.accepts(ticket), activeProvider == target, statisticsUserID == uid else { return }
             detail = fetched
             detailFailed = false
             success = true
         } catch {
-            guard detailRefresh.accepts(ticket), statisticsUserID == uid else { return }
+            guard detailRefresh.accepts(ticket), activeProvider == target, statisticsUserID == uid else { return }
             detailFailed = true
         }
     }
@@ -835,14 +864,15 @@ struct AccountDetailsView: View {
 
     @MainActor
     private func loadRecords(force: Bool = true) async {
-        guard account.provider.supports(.playRanking), account.isLoggedIn, let uid = account.profile?.userId else {
+        guard activeProvider.supports(.playRanking), isTargetSignedIn, let uid = statisticsUserID else {
             isLoadingRecords = false
             return
         }
+        let target = activeProvider
         let requestedWeek = week
         let period = selectedPeriod
-        let binding = MusicProviderContext.shared.authenticationKey
-        let key = "\(binding ?? "guest"):\(uid):\(week):\(period)"
+        let binding = "\(target.rawValue):\(uid)"
+        let key = "\(binding):\(week):\(period)"
         guard let ticket = recordsRefresh.begin(key: "\(key):\(SidebarResources.playbackRevision):\(statisticsRevision)", lifetime: 300, force: force) else { return }
         if displayedRecordsKey != key { records = []; displayedRecordsKey = key }
         recordError = nil
@@ -853,20 +883,23 @@ struct AccountDetailsView: View {
             recordsRefresh.finish(ticket, success: success)
         }
         do {
-            let fetched: [PlayRecordItem]
-            if account.provider == .qq {
-                fetched = try await PlatformMusicAPI.shared.qqListeningRank(period: period)
-            } else if let plugin = PluginManager.shared.adapter(for: account.provider), !plugin.rankingPeriods.isEmpty {
-                fetched = try await plugin.listeningRank(period: period)
-            } else {
-                fetched = try await NeteaseAPI.playRecords(uid: uid, week: requestedWeek)
+            let fetched: [PlayRecordItem] = try await MusicProviderContext.scope(target) {
+                if target == .qq {
+                    return try await PlatformMusicAPI.shared.qqListeningRank(period: period)
+                } else if let plugin = PluginManager.shared.adapter(for: target), !plugin.rankingPeriods.isEmpty {
+                    return try await plugin.listeningRank(period: period)
+                } else {
+                    return try await NeteaseAPI.playRecords(uid: uid, week: requestedWeek)
+                }
             }
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, selectedPeriod == period else { return }
+            guard recordsRefresh.accepts(ticket), activeProvider == target, statisticsUserID == uid,
+                  week == requestedWeek, selectedPeriod == period else { return }
             records = fetched
             success = true
             isLoadingRecords = false
         } catch {
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, selectedPeriod == period else { return }
+            guard recordsRefresh.accepts(ticket), activeProvider == target, statisticsUserID == uid,
+                  week == requestedWeek, selectedPeriod == period else { return }
             recordError = "听歌排行加载失败，请重试"
             isLoadingRecords = false
         }
