@@ -820,17 +820,19 @@ struct QishuiMusicTests {
         #expect(actual.range(of: Data("fLaC".utf8)) != nil)
     }
     @Test func capabilitiesHideUnsupportedNavigationAndMutations() {
-        #expect(MusicProvider.qishui.homeDiscoverySlots == [.radios])
-        #expect(ExploreCategory.all(of: [.qishui]).map(\.title) == ["推荐歌单"])
-        #expect(SearchViewModel.supports(.playlists, provider: .qishui))
-        #expect(SearchViewModel.supports(.artists, provider: .qishui))
-        #expect(SearchViewModel.supports(.albums, provider: .qishui))
-        #expect(MusicProvider.qishui.supportsFavoriteChanges)
-        #expect(MusicProvider.qishui.supports(.likedSongs))
-        for feature: MusicServiceFeature in [.playlistCreation, .playlistDeletion, .playlistTrackAddition, .playlistChanges, .searchSuggestions, .playlistSubscriptions, .collectionAlbums, .collectionArtists, .recentPlays, .playbackReporting] {
-            #expect(MusicProvider.qishui.supports(feature))
+        #expect(MusicProvider.qishui.homeDiscoverySlots.isEmpty)
+        #expect(ExploreCategory.all(of: [.qishui]).isEmpty)
+        #expect(!SearchViewModel.supports(.playlists, provider: .qishui))
+        #expect(!SearchViewModel.supports(.artists, provider: .qishui))
+        #expect(!SearchViewModel.supports(.albums, provider: .qishui))
+        #expect(!MusicProvider.qishui.supportsFavoriteChanges)
+        #expect(!MusicProvider.qishui.supports(.likedSongs))
+        for feature: MusicServiceFeature in [.playlistCreation, .playlistDeletion, .playlistTrackAddition, .playlistChanges, .searchSuggestions, .playlistSubscriptions, .collectionAlbums, .collectionArtists, .recentPlays, .playbackReporting, .likedSongs, .favoriteChanges] {
+            #expect(MusicServiceCatalog.mappings[feature]?.endpoint(for: .qishui) != nil)
+            #expect(!MusicProvider.qishui.supports(feature))
         }
         for feature: MusicServiceFeature in [.dailySongs, .personalFM, .cloud] {
+            #expect(MusicServiceCatalog.mappings[feature]?.endpoint(for: .qishui) == nil)
             #expect(!MusicProvider.qishui.supports(feature))
         }
     }

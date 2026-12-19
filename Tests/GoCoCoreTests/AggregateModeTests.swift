@@ -121,7 +121,11 @@ struct AggregateModeTests {
     }
 
     @MainActor @Test func chartsOfEveryPlatformTakeTurnsAndSurviveAFailure() async throws {
-        let providers: [MusicProvider] = [.netease, .qq, .kugou]
+        let suffix = UUID().uuidString.lowercased()
+        let first = MusicProvider(rawValue: "agg-chart-a-\(suffix)")!
+        let second = MusicProvider(rawValue: "agg-chart-b-\(suffix)")!
+        let third = MusicProvider(rawValue: "agg-chart-c-\(suffix)")!
+        let providers: [MusicProvider] = [first, second, third]
         for provider in providers {
             PluginSourceDirectory.shared.register(PluginProviderDescriptor(
                 provider: provider,
@@ -137,21 +141,21 @@ struct AggregateModeTests {
         }
         let model = HomeViewModel()
         let lists: [MusicProvider: [ToplistItem]] = [
-            .netease: [try chart(1), try chart(3_778_678), try chart(2)],
-            .qq: [try chart(-1), try chart(-2)],
+            first: [try chart(1), try chart(3_778_678), try chart(2)],
+            second: [try chart(-1), try chart(-2)],
         ]
         struct Offline: Error {}
-        await model.loadToplists(of: [.netease, .qq, .kugou]) {
+        await model.loadToplists(of: [first, second, third]) {
             guard let charts = lists[MusicProviderContext.shared.current] else { throw Offline() }
             return charts
         }
         #expect(model.toplists.map(\.id) == [3_778_678, -1, 1, -2, 2])
-        #expect(model.toplistProviders[-2] == .qq)
-        #expect(model.toplistProviders[2] == .netease)
-        #expect(model.failedToplistProviders == [.kugou])
+        #expect(model.toplistProviders[-2] == second)
+        #expect(model.toplistProviders[2] == first)
+        #expect(model.failedToplistProviders == [third])
         #expect(!model.loadingModules.contains(.toplists))
         // Leaving a platform removes its charts; a failed refresh keeps the others.
-        await model.loadToplists(of: [.qq]) { throw Offline() }
+        await model.loadToplists(of: [second]) { throw Offline() }
         #expect(model.toplists.map(\.id) == [-1, -2])
     }
 }

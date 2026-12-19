@@ -25,8 +25,8 @@ final class GoCoUITests: XCTestCase {
         let transferTab = app.tabBars.buttons["传输"].exists ? app.tabBars.buttons["传输"] : app.buttons["传输"]
         transferTab.tap()
         XCTAssertTrue(app.navigationBars["传输"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["goco.transfer.import"].exists)
-        XCTAssertTrue(app.buttons["goco.transfer.settings"].exists)
+        XCTAssertTrue(app.buttons["goco.transfer.import"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["goco.transfer.settings"].waitForExistence(timeout: 5))
 
         // Open Library -> Settings and verify Plugins, Accounts, and Apple Watch Sync.
         let libraryTab = app.tabBars.buttons["音乐库"].exists ? app.tabBars.buttons["音乐库"] : app.buttons["音乐库"]
@@ -37,8 +37,22 @@ final class GoCoUITests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["插件"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["账号管理"].exists)
-        XCTAssertTrue(app.staticTexts["Apple Watch 同步"].exists)
+        XCTAssertTrue(app.staticTexts["账号管理"].waitForExistence(timeout: 5))
+
+        let watchSyncRow = app.staticTexts["Apple Watch 同步"]
+        let formContainer: XCUIElement = {
+            let collection = app.collectionViews["settingsForm"]
+            if collection.exists { return collection }
+            let table = app.tables["settingsForm"]
+            if table.exists { return table }
+            let scroll = app.scrollViews["settingsForm"]
+            if scroll.exists { return scroll }
+            return app
+        }()
+        for _ in 0..<6 where !watchSyncRow.exists {
+            formContainer.swipeUp()
+        }
+        XCTAssertTrue(watchSyncRow.exists)
 
         app.buttons["完成"].tap()
     }

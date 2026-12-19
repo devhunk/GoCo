@@ -9,24 +9,40 @@ struct MusicServiceCatalogTests {
     @Test func everyOperationHasAnExplicitMapping() {
         #expect(Set(MusicServiceCatalog.mappings.keys) == Set(MusicServiceFeature.allCases))
         for feature in MusicServiceFeature.allCases {
-            #expect(MusicProvider.netease.supports(feature))
+            #expect(MusicServiceCatalog.mappings[feature]?.endpoint(for: .netease) != nil)
+            #expect(!MusicProvider.netease.supports(feature))
         }
     }
 
     @Test func qqDoesNotAdvertiseNetEaseOnlyFeatures() {
-        #expect(MusicProvider.qq.supports(.recommendedPlaylists))
-        #expect(MusicProvider.qq.supports(.dailySongs))
-        #expect(MusicProvider.qq.supports(.toplists))
+        #expect(MusicServiceCatalog.mappings[.recommendedPlaylists]?.endpoint(for: .qq) != nil)
+        #expect(MusicServiceCatalog.mappings[.dailySongs]?.endpoint(for: .qq) != nil)
+        #expect(MusicServiceCatalog.mappings[.toplists]?.endpoint(for: .qq) != nil)
         for feature: MusicServiceFeature in [.personalizedSuggestions, .personalFM, .cloud, .playlistChanges] {
-            #expect(MusicProvider.qq.supports(feature))
+            #expect(MusicServiceCatalog.mappings[feature]?.endpoint(for: .qq) != nil)
+            #expect(!MusicProvider.qq.supports(feature))
         }
         for feature: MusicServiceFeature in [.radarPlaylists, .regionalSongs, .highQualityPlaylists,
                                              .intelligenceList, .profileStatistics, .cloudChanges, .accountSync] {
-            #expect(!MusicProvider.qq.supports(feature))
+            #expect(MusicServiceCatalog.mappings[feature]?.endpoint(for: .qq) == nil)
         }
-        #expect(MusicProvider.qq.dailySongsTitle == "每日 30 首")
-        #expect(ExploreCategory.all(of: [.qq]).map(\.title) == ["推荐歌单"])
-        #expect(ExploreCategory.all(of: [.kugou]).map(\.title) == ["推荐歌单", "热门歌单", "最新", "热藏", "飙升"])
+        #expect(MusicProvider.qq.dailySongsTitle == "每日推荐")
+        #expect(ExploreCategory.all(of: [.qq]).isEmpty)
+        #expect(ExploreCategory.all(of: [.kugou]).isEmpty)
+
+        let suffix = UUID().uuidString.lowercased()
+        let pluginProvider = MusicProvider(rawValue: "catalog-test-\(suffix)")!
+        PluginSourceDirectory.shared.register(PluginProviderDescriptor(
+            provider: pluginProvider,
+            name: "Catalog Fixture",
+            shortName: "Fixture",
+            features: [.recommendedPlaylists],
+            pluginID: "test.catalog.\(suffix)"
+        ))
+        defer { PluginSourceDirectory.shared.remove(pluginProvider) }
+        #expect(pluginProvider.supports(.recommendedPlaylists))
+        #expect(!pluginProvider.supports(.cloud))
+        #expect(ExploreCategory.all(of: [pluginProvider]).map(\.title) == ["推荐歌单"])
     }
 
     @Test func externalHomeShelvesDoNotRequestUnavailableRegionalAPIs() async throws {
@@ -47,9 +63,12 @@ struct MusicServiceCatalogTests {
     }
 
     @Test func kugouRetainsItsSupportedRadioAndWritableFavorites() {
-        #expect(MusicProvider.kugou.supports(.personalFM))
-        #expect(MusicProvider.kugou.supports(.likedSongs))
-        #expect(MusicProvider.kugou.supports(.favoriteChanges))
-        #expect(MusicProvider.kugou.homeDiscoverySlots == [.playlists, .trending, .forYou, .newSongs, .hiddenGems])
+        #expect(MusicServiceCatalog.mappings[.personalFM]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.likedSongs]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.favoriteChanges]?.endpoint(for: .kugou) != nil)
+        #expect(!MusicProvider.kugou.supports(.personalFM))
+        #expect(!MusicProvider.kugou.supports(.likedSongs))
+        #expect(!MusicProvider.kugou.supports(.favoriteChanges))
+        #expect(MusicProvider.kugou.homeDiscoverySlots.isEmpty)
     }
 }

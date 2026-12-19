@@ -177,7 +177,6 @@ extension NeteaseAPI {
         detachedCookies: [String: String],
         using client: NeteaseClient = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
     ) async throws {
-        try MusicProviderContext.shared.requireNetease()
         client.setCookies(detachedCookies)
         let data = try await client.eapi("/logout", absorbResponseCookies: false)
         _ = try client.decoded(CodeOnly.self, from: data)
@@ -194,7 +193,7 @@ extension NeteaseAPI {
     }
 
      public static func userAccount(using client: NeteaseClient = .shared) async throws -> UserProfile? {
-        try MusicProviderContext.shared.requireNetease()
+        if client === Self.client { try MusicProviderContext.shared.requireNetease() }
         let data = try await client.eapi("/nuser/account/get")
         return try client.decoded(AccountResponse.self, from: data).profile
     }
@@ -334,7 +333,7 @@ extension NeteaseAPI {
     }
 
      public static func recentSongs(limit: Int = 100, using client: NeteaseClient = .shared) async throws -> [RecentSongPlayRecord] {
-        if !MusicProviderContext.shared.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.recentSongs(limit: limit) }
+        if client === Self.client, !MusicProviderContext.shared.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.recentSongs(limit: limit) }
         let data = try await client.eapi("/play-record/song/list", ["limit": limit])
         let response = try client.decoded(RecentSongsResponse.self, from: data)
         return response.data.list.sorted { $0.playedAt > $1.playedAt }
@@ -420,15 +419,17 @@ extension NeteaseAPI {
     }
 
      public static func dailyRecommendSongs(afresh: Bool = false, using client: NeteaseClient = .shared) async throws -> [Track] {
+        if client === Self.client {
 #if canImport(JavaScriptCore)
-        if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current),
-           await plugin.has("recommendations@1", "getDailySongs") {
-            return try await plugin.songList("recommendations@1", "getDailySongs")
-        }
+            if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current),
+               await plugin.has("recommendations@1", "getDailySongs") {
+                return try await plugin.songList("recommendations@1", "getDailySongs")
+            }
 #endif
-        if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qq { return try await PlatformMusicAPI.shared.qqDailySongs() }
-        if !MusicProviderContext.shared.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.recommendations() }
-        try MusicProviderContext.shared.requireNetease()
+            if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qq { return try await PlatformMusicAPI.shared.qqDailySongs() }
+            if !MusicProviderContext.shared.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.recommendations() }
+            try MusicProviderContext.shared.requireNetease()
+        }
         let data = try await client.eapi("/v3/discovery/recommend/songs", afresh ? ["afresh": true] : [:])
         let resp = try client.decoded(RecommendSongsResponse.self, from: data)
         return resp.data?.dailySongs ?? []
@@ -640,13 +641,15 @@ extension NeteaseAPI {
     }
 
      public static func radarPlaylists(using client: NeteaseClient = .shared) async throws -> [RadarPlaylist] {
+        if client === Self.client {
 #if canImport(JavaScriptCore)
-        if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current) {
-            let (items, _) = try await plugin.browsePlaylists("getRadarPlaylists", [])
-            return items.map { RadarPlaylist(id: $0.id, title: $0.name, subtitle: nil, coverURL: $0.coverURL) }
-        }
+            if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current) {
+                let (items, _) = try await plugin.browsePlaylists("getRadarPlaylists", [])
+                return items.map { RadarPlaylist(id: $0.id, title: $0.name, subtitle: nil, coverURL: $0.coverURL) }
+            }
 #endif
-        try MusicProviderContext.shared.requireNetease()
+            try MusicProviderContext.shared.requireNetease()
+        }
         let data = try await client.eapi("/pc/customize/block/page", ["newStyle": true])
         let source = try client.decoded(DesktopRadarResponse.self, from: data).playlists()
         // Keep source membership, order and copy; prefer the playlist artwork.
@@ -691,7 +694,7 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: id) {
             return try await MusicProviderContext.scope(owner) { try await playlistBrief(id: id, using: client) }
         }
-        try MusicProviderContext.shared.requireNetease()
+        if client === Self.client { try MusicProviderContext.shared.requireNetease() }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         let data = try await client.eapi("/v6/playlist/detail", ["id": id, "n": 1, "s": 0])
         return try client.decoded(PlaylistBrief.self, from: data).playlist
@@ -1008,7 +1011,8 @@ extension NeteaseAPI {
         }
         let context = MusicProviderContext.shared
         let ticket = context.ticket
-        if !context.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.songURLs(ids: [id], level: quality.rawValue).first }
+        let enforcesContextTicket = client === Self.client
+        if enforcesContextTicket, !context.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.songURLs(ids: [id], level: quality.rawValue).first }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         let authentication = client.authenticationFingerprint
         let ranks = AudioQuality.allCases
@@ -1020,13 +1024,13 @@ extension NeteaseAPI {
         var bestRank = -1
         var lastError: Error?
         for candidate in candidates {
-            try context.check(ticket)
+            if enforcesContextTicket { try context.check(ticket) } else { try Task.checkCancellation() }
             guard client.authenticationFingerprint == authentication else { throw CancellationError() }
             let candidateRank = ranks.firstIndex(of: candidate) ?? 0
             if best?.freeTrialInfo == nil, bestRank >= candidateRank { break }
             do {
                 let results = try await songURL(ids: [id], level: candidate.rawValue, using: client)
-                try context.check(ticket)
+                if enforcesContextTicket { try context.check(ticket) } else { try Task.checkCancellation() }
                 guard client.authenticationFingerprint == authentication else { throw CancellationError() }
                 let result = results.first { $0.id == id }
                 let actual = result?.resolvedAudioQuality
@@ -1049,7 +1053,7 @@ extension NeteaseAPI {
             } catch is CancellationError { throw CancellationError() }
             catch { lastError = error }
         }
-        try context.check(ticket)
+        if enforcesContextTicket { try context.check(ticket) } else { try Task.checkCancellation() }
         guard client.authenticationFingerprint == authentication else { throw CancellationError() }
         if let best { return best }
         if let refused { return refused }
@@ -1067,16 +1071,17 @@ extension NeteaseAPI {
         }
         let context = MusicProviderContext.shared
         let ticket = context.ticket
-        if !context.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.songURLs(ids: ids, level: level) }
+        let enforcesContextTicket = client === Self.client
+        if enforcesContextTicket, !context.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.songURLs(ids: ids, level: level) }
         let idString = "[" + ids.map(String.init).joined(separator: ",") + "]"
         var payload: [String: Any] = ["ids": idString, "level": level, "encodeType": "flac"]
         if level == "sky" { payload["immerseType"] = "c51" }
         let authentication = client.authenticationFingerprint
         func request(overrides: [String: String]) async throws -> [SongURLData] {
-            try context.check(ticket)
+            if enforcesContextTicket { try context.check(ticket) } else { try Task.checkCancellation() }
             guard client.authenticationFingerprint == authentication else { throw CancellationError() }
             let data = try await client.eapi("/song/enhance/player/url/v1", payload, cookieOverrides: overrides)
-            try context.check(ticket)
+            if enforcesContextTicket { try context.check(ticket) } else { try Task.checkCancellation() }
             guard client.authenticationFingerprint == authentication else { throw CancellationError() }
             let streams = try client.decoded(SongURLResponse.self, from: data).data
             var checked: [SongURLData] = []
@@ -1100,7 +1105,7 @@ extension NeteaseAPI {
                     }
                 }
                 try Task.checkCancellation()
-                try context.check(ticket)
+                if enforcesContextTicket { try context.check(ticket) } else { try Task.checkCancellation() }
                 guard client.authenticationFingerprint == authentication else { throw CancellationError() }
                 checked.append(result)
             }
@@ -1126,8 +1131,10 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: id) {
             return try await MusicProviderContext.scope(owner) { try await lyric(id: id, using: client) }
         }
-        if !MusicProviderContext.shared.current.isBuiltIn { return try await PlatformMusicAPI.shared.lyric(id: id) }
-        try MusicProviderContext.shared.requireNetease()
+        if client === Self.client {
+            if !MusicProviderContext.shared.current.isBuiltIn { return try await PlatformMusicAPI.shared.lyric(id: id) }
+            try MusicProviderContext.shared.requireNetease()
+        }
         guard id > 0 else { throw MusicProviderError.missingTrack }
         do {
             let data = try await client.lyricsEAPI("/song/lyric/v1", [
@@ -1347,17 +1354,19 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: id) {
             return try await MusicProviderContext.scope(owner) { try await subscribeArtist(id: id, subscribe: subscribe, using: client) }
         }
+        if client === Self.client {
 #if canImport(JavaScriptCore)
-        if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current) {
-            try await plugin.followArtist(id: id, follow: subscribe)
-            return
-        }
+            if let plugin = await PluginManager.shared.adapter(for: MusicProviderContext.shared.current) {
+                try await plugin.followArtist(id: id, follow: subscribe)
+                return
+            }
 #endif
-        if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qq { try await PlatformMusicAPI.shared.followQQArtist(id: id, follow: subscribe); return }
-        if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qishui { try await PlatformMusicAPI.shared.setQishuiCollection(.artist, id: id, saved: subscribe); return }
-        if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .bodian { try await PlatformMusicAPI.shared.setBodianCollection(.artist, id: id, saved: subscribe); return }
-        if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .kugou { try await PlatformMusicAPI.shared.followKugouArtist(id: id, follow: subscribe); return }
-        try MusicProviderContext.shared.requireNetease()
+            if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qq { try await PlatformMusicAPI.shared.followQQArtist(id: id, follow: subscribe); return }
+            if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qishui { try await PlatformMusicAPI.shared.setQishuiCollection(.artist, id: id, saved: subscribe); return }
+            if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .bodian { try await PlatformMusicAPI.shared.setBodianCollection(.artist, id: id, saved: subscribe); return }
+            if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .kugou { try await PlatformMusicAPI.shared.followKugouArtist(id: id, follow: subscribe); return }
+            try MusicProviderContext.shared.requireNetease()
+        }
         guard client.isLoggedIn else { throw NeteaseAPIError.needLogin }
         guard id > 0 else {
             throw NeteaseAPIError.business(code: -1, message: String(localized: "歌手信息无效，请重新打开页面"))

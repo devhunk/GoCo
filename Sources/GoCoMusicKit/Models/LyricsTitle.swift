@@ -169,7 +169,7 @@ import Foundation
 
     /// NetEase uses positive artist ids. Plugin artists have negative catalog handles.
      public func load(for track: Track, loader: @escaping @Sendable (Int) async throws -> [String] = NeteaseAPI.artistAliases) async {
-        let plugin = !track.provider.isBuiltIn
+        let plugin = track.platformSong != nil && !track.provider.isBuiltIn
         guard track.platformSong == nil || plugin else { return }
         let tasks: [Task<Void, Never>] = track.artists.filter { plugin ? $0.id < 0 : $0.id > 0 }.map { artist in
             lock.lock(); defer { lock.unlock() }

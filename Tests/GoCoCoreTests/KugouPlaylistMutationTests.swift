@@ -48,12 +48,14 @@ struct KugouPlaylistMutationTests {
     }
 
     @Test @MainActor func capabilitiesExposeOnlyImplementedWrites() {
-        #expect(MusicProvider.kugou.supports(.playlistCreation))
-        #expect(MusicProvider.kugou.supports(.playlistDeletion))
-        #expect(MusicProvider.kugou.supports(.playlistTrackAddition))
-        #expect(MusicProvider.kugou.supports(.playlistSubscriptions))
-        #expect(MusicProvider.kugou.supports(.playlistChanges))
-        #expect(MusicProvider.qq.supports(.playlistTrackAddition))
+        #expect(MusicServiceCatalog.mappings[.playlistCreation]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistDeletion]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistTrackAddition]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistSubscriptions]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistChanges]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistTrackAddition]?.endpoint(for: .qq) != nil)
+        #expect(!MusicProvider.kugou.supports(.playlistCreation))
+        #expect(!MusicProvider.qq.supports(.playlistTrackAddition))
     }
 
     @Test @MainActor func pendingPlaylistDisappearsWhenCloudReturnsItsRealID() {

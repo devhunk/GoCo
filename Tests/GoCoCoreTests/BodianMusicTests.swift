@@ -248,8 +248,10 @@ private final class StaleConnectionFixture: URLProtocol, @unchecked Sendable {
     @Test func homeModulesMapToSlots() {
         #expect([3, 4, 5, 10, 11, 1, 2].map(HomeDiscoverySlot.bodian(moduleType:)) ==
                 [.encounterSongs, .personalPlaylists, .treasurePlaylists, .similarSongs, .themePlaylists, nil, nil])
-        #expect(MusicProvider.bodian.homeDiscoverySlots.filter(\.showsSongRows) == [.encounterSongs, .similarSongs])
-        #expect(HomeDiscoverySlot.similarSongs.requiresLogin(on: .bodian))
+        #expect(HomeDiscoverySlot.encounterSongs.showsSongRows)
+        #expect(HomeDiscoverySlot.similarSongs.showsSongRows)
+        #expect(!HomeDiscoverySlot.personalPlaylists.showsSongRows)
+        #expect(!HomeDiscoverySlot.similarSongs.requiresLogin(on: .bodian))
     }
 
     @Test func membershipFollowsTheOfficialTiers() {

@@ -101,14 +101,15 @@ public final class PluginPlatformAdapter {
         let isAvailability = capability.isEmpty && member == "getAvailability" && registration.hasAvailability
         guard isAvailability || has(capability, member) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
+        let enforcesContextTicket = MusicProviderContext.scoped == nil && MusicProviderContext.shared.current == provider
         do {
             let result = try await runtime.invoke(source: source.id, capability: capability, member: member,
                                                   arguments, timeout: timeout)
-            try MusicProviderContext.shared.check(ticket)
+            if enforcesContextTicket { try MusicProviderContext.shared.check(ticket) } else { try Task.checkCancellation() }
             guard self.revision == revision else { throw CancellationError() }
             return result
         } catch let error as PluginError {
-            try MusicProviderContext.shared.check(ticket)
+            if enforcesContextTicket { try MusicProviderContext.shared.check(ticket) } else { try Task.checkCancellation() }
             guard self.revision == revision else { throw CancellationError() }
             switch error.code {
             case "unsupported": throw MusicProviderError.unsupported
@@ -176,9 +177,10 @@ public final class PluginPlatformAdapter {
         let session = UUID()
         revision = session
         let ticket = MusicProviderContext.shared.ticket
+        let enforcesContextTicket = MusicProviderContext.scoped == nil && MusicProviderContext.shared.current == provider
         try await restoreSession(credentials)
         let fetched = await profile(credentials)
-        try MusicProviderContext.shared.check(ticket)
+        if enforcesContextTicket { try MusicProviderContext.shared.check(ticket) } else { try Task.checkCancellation() }
         guard revision == session else { throw CancellationError() }
         hasSession = true
         sessionUserID = userID
@@ -520,13 +522,14 @@ public final class PluginPlatformAdapter {
             return Self.foreignSong(query)
         }
         let ticket = MusicProviderContext.shared.ticket
+        let enforcesContextTicket = MusicProviderContext.scoped == nil && MusicProviderContext.shared.current == provider
         let provider = self.provider
         guard let id = AudioSourceID(platform: provider) else { return nil }
         let match = try await UnblockMatchCache.shared.song(id, query, revision: revision) {
             let page = try await self.call("search@1", "searchSongs", [.string(query.keyword), 10, 0])
             return PluginModels.songs(page, provider: provider)
         }
-        try MusicProviderContext.shared.check(ticket)
+        if enforcesContextTicket { try MusicProviderContext.shared.check(ticket) } else { try Task.checkCancellation() }
         guard self.revision == revision else { throw CancellationError() }
         return match.map(PluginModels.json)
     }
@@ -893,6 +896,7 @@ public final class PluginPlatformAdapter {
         guard let remote = PluginModels.url(value["url"]) else { return nil }
         guard let revision else { throw PluginError.notRunning }
         let ticket = MusicProviderContext.shared.ticket
+        let enforcesContextTicket = MusicProviderContext.scoped == nil && MusicProviderContext.shared.current == provider
         let scheme: ContentDecryption.AudioScheme
         let encryption = value["encryption"]
         if let encryption, encryption != .null {
@@ -923,7 +927,7 @@ public final class PluginPlatformAdapter {
         pendingDecryptions[identifier] = work
         defer { pendingDecryptions[identifier] = nil }
         let playable = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-        try MusicProviderContext.shared.check(ticket)
+        if enforcesContextTicket { try MusicProviderContext.shared.check(ticket) } else { try Task.checkCancellation() }
         guard self.revision == revision else { throw CancellationError() }
         return playable
     }

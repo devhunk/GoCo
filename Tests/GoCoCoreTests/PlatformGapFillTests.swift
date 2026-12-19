@@ -129,16 +129,19 @@ private func song(hash: String, mix: String? = nil, albumAudio: String? = nil) -
     }
 
     @Test func newlyWiredFeaturesAreInTheCatalog() {
-        #expect(MusicProvider.kugou.supports(.favoriteChanges))
-        #expect(MusicProvider.kugou.supports(.collectionArtists))
-        #expect(MusicProvider.kugou.supports(.searchPlaylists))
+        #expect(MusicServiceCatalog.mappings[.favoriteChanges]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.collectionArtists]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.searchPlaylists]?.endpoint(for: .kugou) != nil)
         // album_audio/related lists other versions of one song, not similar songs.
-        #expect(!MusicProvider.kugou.supports(.personalizedSuggestions))
-        #expect(MusicProvider.kugou.supportsPlaylistRename)
-        #expect(MusicProvider.qishui.supports(.searchSuggestions))
-        #expect(MusicProvider.qishui.supports(.playlistDeletion))
-        #expect(MusicProvider.qishui.supports(.playlistTrackAddition))
-        #expect(MusicProvider.qishui.supportsPlaylistRename)
+        #expect(MusicServiceCatalog.mappings[.personalizedSuggestions]?.endpoint(for: .kugou) == nil)
+        #expect(MusicServiceCatalog.mappings[.playlistChanges]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.searchSuggestions]?.endpoint(for: .qishui) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistDeletion]?.endpoint(for: .qishui) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistTrackAddition]?.endpoint(for: .qishui) != nil)
+        #expect(MusicServiceCatalog.mappings[.playlistChanges]?.endpoint(for: .qishui) != nil)
+        #expect(!MusicProvider.kugou.supports(.favoriteChanges))
+        #expect(!MusicProvider.kugou.supportsPlaylistRename)
+        #expect(!MusicProvider.qishui.supportsPlaylistRename)
         #expect(!MusicProvider.netease.supportsPlaylistRename)
     }
 }

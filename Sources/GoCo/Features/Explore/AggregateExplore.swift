@@ -58,30 +58,31 @@ struct ExploreCategory: Identifiable, Equatable {
         for provider in providers where !provider.isBuiltIn && provider.supports(.recommendedPlaylists) {
             add("推荐歌单", provider, .recommended)
         }
-        if providers.contains(.netease) {
+        let builtInProviders = Set(providers.filter(\.isBuiltIn))
+        if builtInProviders.contains(.netease) {
             add("热门歌单", .netease, .netease("全部"))
         }
-        if providers.contains(.kugou) {
+        if builtInProviders.contains(.kugou) {
             add("热门歌单", .kugou, .kugou(.hottest))
         }
         addPluginShelves(.popular)
-        if providers.contains(.netease) {
+        if builtInProviders.contains(.netease) {
             add("精品歌单", .netease, .highQuality)
             add("官方", .netease, .netease("官方"))
         }
-        if providers.contains(.kugou) {
+        if builtInProviders.contains(.kugou) {
             add("最新", .kugou, .kugou(.newest))
             add("热藏", .kugou, .kugou(.mostCollected))
             add("飙升", .kugou, .kugou(.rising))
         }
         addPluginShelves(.curated)
-        if providers.contains(.netease) {
+        if builtInProviders.contains(.netease) {
             for style in neteaseStyles { add(style, .netease, .netease(style)) }
         }
-        if providers.contains(.bodian) {
+        if builtInProviders.contains(.bodian) {
             for category in BodianMusicAPI.playlistCategories { add(category.name, .bodian, .bodian(category.id)) }
         }
-        if providers.contains(.qq) {
+        if builtInProviders.contains(.qq) {
             for category in qqCategories { add(category.name, .qq, .qq(category.id)) }
         }
         addPluginShelves(.styles)

@@ -517,7 +517,7 @@ struct WatchTransferTabView: View {
 
     private func deleteWatchPlaylist(_ playlist: GoCoPlaylist) async {
         WatchCompanionBridge.shared.cancelQueuedTransfers(playlistID: playlist.id)
-        await WatchCompanionBridge.shared.sendPlaylistDeletion(playlistID: playlist.id)
+        WatchCompanionBridge.shared.sendPlaylistDeletion(playlistID: playlist.id)
         await GoCoPlaylistStore.shared.delete(id: playlist.id)
         await reloadData()
     }

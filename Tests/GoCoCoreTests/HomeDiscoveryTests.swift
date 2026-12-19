@@ -76,7 +76,7 @@ struct HomeDiscoveryTests {
             calls.append(area)
             if fail { throw URLError(.notConnectedToInternet) }
             return [song]
-        })
+        }, availableSlots: { [.playlists, .trending, .regional] })
         let now = Date()
         await model.load(loggedIn: false, now: now)
         #expect(Set(calls) == Set([0, 7, 96, 8, 16]))
@@ -100,7 +100,8 @@ struct HomeDiscoveryTests {
         let model = HomeDiscoveryModel(
             fetchHome: { _ in [.trending: .songs([song])] },
             fetchPlaylists: { _ in try await withCheckedThrowingContinuation { pending = $0 } },
-            fetchSongs: { _ in [song] })
+            fetchSongs: { _ in [song] },
+            availableSlots: { [.playlists, .trending, .regional] })
         let loading = Task { await model.load(loggedIn: false) }
         while pending == nil { await Task.yield() }
         if case .songs(let tracks) = model.contents[.trending] {
@@ -127,7 +128,7 @@ struct HomeDiscoveryTests {
                 }
                 completed.insert(area)
                 return [song]
-            }, availableSlots: { MusicProvider.netease.homeDiscoverySlots })
+            }, availableSlots: { [.playlists, .trending, .regional] })
         let loading = Task { await model.load(loggedIn: false) }
         while pending == nil || completed.count < 3 { await Task.yield() }
         #expect(model.loadingSlots == [.regional])
@@ -150,7 +151,8 @@ struct HomeDiscoveryTests {
             count += 1
             if count == 1 { return try await withCheckedThrowingContinuation { first = $0 } }
             return Dictionary(uniqueKeysWithValues: HomeDiscoverySlot.allCases.map { ($0, .songs([newerSong])) })
-        }, fetchPlaylists: { _ in [] }, fetchSongs: { _ in [] })
+        }, fetchPlaylists: { _ in [] }, fetchSongs: { _ in [] },
+           availableSlots: { [.playlists, .trending, .regional] })
         let older = Task { await model.load(loggedIn: false) }
         while first == nil { await Task.yield() }
         await model.load(loggedIn: false, force: true)

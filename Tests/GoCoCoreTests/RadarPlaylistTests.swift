@@ -108,7 +108,7 @@ struct RadarPlaylistTests {
 
     @Test func cachedHomeStillUpdatesAfterExpiryAndManualRefresh() async {
         var calls = 0
-        let model = HomeViewModel(fetchRadarPlaylists: { calls += 1; return batch("\(calls)") })
+        let model = HomeViewModel(fetchRadarPlaylists: { calls += 1; return batch("\(calls)") }, supportsRadar: { true })
         let now = Date()
         await model.refreshRadarPlaylists(loggedIn: true, now: now)
         await model.refreshRadarPlaylists(loggedIn: true, now: now.addingTimeInterval(30))
@@ -129,7 +129,7 @@ struct RadarPlaylistTests {
 
     @Test func crossingMidnightInvalidatesEvenFreshCards() async {
         var calls = 0
-        let model = HomeViewModel(fetchRadarPlaylists: { calls += 1; return batch("\(calls)") })
+        let model = HomeViewModel(fetchRadarPlaylists: { calls += 1; return batch("\(calls)") }, supportsRadar: { true })
         let midnight = Calendar.current.startOfDay(for: Date()).addingTimeInterval(86_400)
         await model.refreshRadarPlaylists(loggedIn: true, now: midnight.addingTimeInterval(-30))
         await model.refreshRadarPlaylists(loggedIn: true, now: midnight.addingTimeInterval(30))
@@ -142,7 +142,7 @@ struct RadarPlaylistTests {
             calls += 1
             if calls == 2 { throw NeteaseAPIError.http(503) }
             return batch("\(calls)")
-        })
+        }, supportsRadar: { true })
         let now = Date()
         await model.refreshRadarPlaylists(loggedIn: true, now: now)
         await model.refreshRadarPlaylists(loggedIn: true, force: true, now: now.addingTimeInterval(301))
@@ -159,7 +159,7 @@ struct RadarPlaylistTests {
         let model = HomeViewModel(fetchRadarPlaylists: {
             calls += 1
             return calls == 1 ? batch("1") : next
-        })
+        }, supportsRadar: { true })
         await model.refreshRadarPlaylists(loggedIn: true)
         await model.refreshRadarPlaylists(loggedIn: true, force: true)
         #expect(model.radarPlaylists == next)
@@ -170,7 +170,7 @@ struct RadarPlaylistTests {
         let model = HomeViewModel(fetchRadarPlaylists: {
             calls += 1
             return calls == 1 ? batch("1") : []
-        })
+        }, supportsRadar: { true })
         await model.refreshRadarPlaylists(loggedIn: true)
         await model.refreshRadarPlaylists(loggedIn: true, force: true)
         #expect(model.radarPlaylists.isEmpty)
@@ -180,7 +180,7 @@ struct RadarPlaylistTests {
         var pending: CheckedContinuation<[NeteaseAPI.RadarPlaylist], Never>?
         let model = HomeViewModel(fetchRadarPlaylists: {
             await withCheckedContinuation { pending = $0 }
-        })
+        }, supportsRadar: { true })
         let request = Task { await model.refreshRadarPlaylists(loggedIn: true) }
         while pending == nil { await Task.yield() }
         await model.refreshRadarPlaylists(loggedIn: false)

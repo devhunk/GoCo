@@ -28,6 +28,7 @@ final class HomeViewModel: ObservableObject {
     typealias ToplistPreview = (tracks: [Track], previousRanks: [Int: Int], growthRatios: [Int: Double])
     private let fetchRadarPlaylists: () async throws -> [RadarPlaylist]
     private let fetchToplistPreview: (Int) async throws -> ToplistPreview
+    private let supportsRadar: () -> Bool
     private let refreshGate = PanelRefreshGate()
     private var authentication: String?
     private var radarFetchedAt: Date?
@@ -35,9 +36,11 @@ final class HomeViewModel: ObservableObject {
     private var radarRequest: UUID?
 
     init(fetchRadarPlaylists: @escaping () async throws -> [RadarPlaylist] = { try await NeteaseAPI.radarPlaylists() },
-         fetchToplistPreview: @escaping (Int) async throws -> ToplistPreview = { try await NeteaseAPI.toplistPreviewTracks(id: $0) }) {
+         fetchToplistPreview: @escaping (Int) async throws -> ToplistPreview = { try await NeteaseAPI.toplistPreviewTracks(id: $0) },
+         supportsRadar: @escaping () -> Bool = { MusicProviderContext.shared.current.supports(.radarPlaylists) }) {
         self.fetchRadarPlaylists = fetchRadarPlaylists
         self.fetchToplistPreview = fetchToplistPreview
+        self.supportsRadar = supportsRadar
     }
 
     enum Module: Hashable { case features, toplists, albums, artists }
@@ -247,7 +250,7 @@ final class HomeViewModel: ObservableObject {
             radarRequest = nil
             radarAuthentication = authentication
         }
-        guard loggedIn, MusicProviderContext.shared.current.supports(.radarPlaylists) else { radarPlaylists = []; return }
+        guard loggedIn, supportsRadar() else { radarPlaylists = []; return }
         if !force {
             guard radarRequest == nil else { return }
             if let fetchedAt = radarFetchedAt,

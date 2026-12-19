@@ -78,9 +78,9 @@ import Foundation
     }
 
     public nonisolated static func songIdentityKey(_ song: ProviderSong) -> String {
-        if !song.source.isBuiltIn {
-            let handle = song.pluginData?["_id"]?.string ?? String(song.id)
-            let kind = song.pluginData?["_kind"]?.string == "cloud" ? "cloud" : "song"
+        if let pluginData = song.pluginData {
+            let handle = pluginData["_id"]?.string ?? String(song.id)
+            let kind = pluginData["_kind"]?.string == "cloud" ? "cloud" : "song"
             return "\(song.source.rawValue):\(kind):\(handle)"
         }
         let handles = song.source == .qq
@@ -114,8 +114,8 @@ import Foundation
         guard fields.count == 3, let provider = MusicProvider(rawValue: String(fields[0])) else {
             return watchIdentifier(key: key)
         }
-        if provider.isBuiltInNetease {
-            return Int(fields[2]) ?? watchIdentifier(key: key)
+        if provider == .netease, let native = Int(fields[2]), native > 0 {
+            return native
         }
         return identifier(provider: provider, kind: String(fields[1]), value: String(fields[2]))
     }
@@ -155,11 +155,12 @@ import Foundation
      public func register(_ song: ProviderSong) throws -> Track {
         let provider = source(song.source)
         let handles = provider == .qq ? [song.qqMid] : [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
-        let value = !provider.isBuiltIn
+        let isPluginPayload = song.pluginData != nil
+        let value = isPluginPayload
             ? song.pluginData?["_id"]?.string ?? String(song.id)
             : song.bilibili?.stableID ?? song.bodian?.musicID ?? song.qishui?.trackID ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
         let cloud = song.kugouCloud
-        let kind = cloud != nil || (!provider.isBuiltIn && song.pluginData?["_kind"]?.string == "cloud") ? "cloud" : "song"
+        let kind = cloud != nil || (isPluginPayload && song.pluginData?["_kind"]?.string == "cloud") ? "cloud" : "song"
         let id = Self.identifier(provider: provider, kind: kind, value: cloud.map { "\($0.ownerID):\($0.fileID):\(value)" } ?? value)
         registerKugouReferences(song)
         registerQishuiReferences(song)
@@ -168,7 +169,7 @@ import Foundation
         persist()
         var artists = [ArtistRef(id: 0, name: song.artists)]
         var album = AlbumRef(id: 0, name: song.album, picUrl: song.coverURL?.absoluteString ?? "")
-        if !provider.isBuiltIn {
+        if isPluginPayload {
             let data = song.pluginData ?? [:]
             if let credited = data["_artists"]?.array, !credited.isEmpty {
                 artists = credited.compactMap { item in
