@@ -3,9 +3,9 @@ import SwiftUI
 
 /// Design tokens: color, radius, spacing, layout metrics.
 enum Theme {
-    /// NetEase red, tuned slightly warmer for macOS.
-    static let accent = Color(red: 0.925, green: 0.286, blue: 0.286) // #EC4949
-    static let accentDeep = Color(red: 0.788, green: 0.161, blue: 0.161) // #C92929
+    /// GoCo Emerald-Teal brand palette.
+    static let accent = Color(red: 0.055, green: 0.647, blue: 0.569) // #0EA591
+    static let accentDeep = Color(red: 0.039, green: 0.502, blue: 0.451) // #0A8073
 
     /// Shared translucent surface for the iPad navigation and playback bars.
     static let barMaterial: Material = .regular
@@ -25,16 +25,16 @@ enum Theme {
             scheme == .dark ? Color(red: 0.106, green: 0.106, blue: 0.118) : .white
         }
         static func selection(_ scheme: ColorScheme) -> Color {
-            scheme == .dark ? Color(red: 0.18, green: 0.12, blue: 0.12) : Color(red: 0.99, green: 0.94, blue: 0.94)
+            scheme == .dark ? Color(red: 0.09, green: 0.18, blue: 0.17) : Color(red: 0.91, green: 0.98, blue: 0.96)
         }
         static func accent(_ scheme: ColorScheme) -> Color {
-            scheme == .dark ? Color(red: 1, green: 0.43, blue: 0.38) : Color(red: 0.81, green: 0.19, blue: 0.16)
+            scheme == .dark ? Color(red: 0.20, green: 0.83, blue: 0.73) : Color(red: 0.04, green: 0.56, blue: 0.49)
         }
         static let cover = Color(red: 0.43, green: 0.43, blue: 0.45)
     }
 
     static let accentGradient = LinearGradient(
-        colors: [Color(red: 0.973, green: 0.357, blue: 0.357), accentDeep],
+        colors: [Color(red: 0.098, green: 0.749, blue: 0.651), accentDeep],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
 

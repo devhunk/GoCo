@@ -167,9 +167,9 @@ struct AlbumDetailView: View {
             guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
             album = response.album
             tracks = response.songs
-            if provider != .qq { isLoading = false }
-            if provider == .qq { isSubscribed = isCollected }
-            if provider == .qishui, account.isLoggedIn(on: provider) {
+            if !(provider.isBuiltIn && provider == .qq) { isLoading = false }
+            if provider.isBuiltIn && provider == .qq { isSubscribed = isCollected }
+            if provider.isBuiltIn && provider == .qishui, account.isLoggedIn(on: provider) {
                 await refreshCollection(force: force)
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 isSubscribed = isCollected
@@ -272,7 +272,7 @@ struct AlbumDetailView: View {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 isSubscribed = target
                 ToastCenter.shared.show(isSubscribed ? String(localized: "已收藏专辑") : String(localized: "已取消收藏"))
-                if provider == .qishui || provider == .qq { await refreshCollection(force: true) }
+                if provider.isBuiltIn && (provider == .qishui || provider == .qq) { await refreshCollection(force: true) }
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 ToastCenter.shared.show(error.localizedDescription)

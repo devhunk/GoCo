@@ -7,7 +7,7 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: id) {
             return try await MusicProviderContext.scope(owner) { try await songComments(id: id, sort: sort, offset: offset, before: before, limit: limit, using: client) }
         }
-        if MusicProviderContext.shared.current != .netease {
+        if !MusicProviderContext.shared.current.isBuiltInNetease {
             return try await PlatformMusicAPI.shared.comments(id: id, sort: sort, offset: offset, limit: limit, before: before)
         }
         try MusicProviderContext.shared.requireNetease()
@@ -23,7 +23,7 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: trackID) {
             return try await MusicProviderContext.scope(owner) { try await likeSongComment(trackID: trackID, commentID: commentID, like: like, using: client) }
         }
-        if MusicProviderContext.shared.current != .netease {
+        if !MusicProviderContext.shared.current.isBuiltInNetease {
             try await PlatformMusicAPI.shared.likeSongComment(trackID: trackID, commentID: commentID, like: like)
             return
         }
@@ -43,7 +43,7 @@ extension NeteaseAPI {
         guard !text.isEmpty else {
             throw NeteaseAPIError.business(code: -1, message: String(localized: "请输入评论内容"))
         }
-        if MusicProviderContext.shared.current != .netease {
+        if !MusicProviderContext.shared.current.isBuiltInNetease {
             try await PlatformMusicAPI.shared.sendSongComment(trackID: trackID, content: text, replyingTo: commentID)
             return
         }
@@ -60,7 +60,7 @@ extension NeteaseAPI {
         if let owner = await MusicProviderContext.shared.route(for: trackID) {
             return try await MusicProviderContext.scope(owner) { try await deleteSongComment(trackID: trackID, commentID: commentID, using: client) }
         }
-        if MusicProviderContext.shared.current != .netease {
+        if !MusicProviderContext.shared.current.isBuiltInNetease {
             try await PlatformMusicAPI.shared.deleteSongComment(trackID: trackID, commentID: commentID)
             return
         }

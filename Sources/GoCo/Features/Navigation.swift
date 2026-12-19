@@ -90,6 +90,9 @@ enum SidebarItem: Hashable {
     case home
     case fm
     case search
+    #if os(iOS)
+    case transfer
+    #endif
     case account
     case settings
     case likedSongs

@@ -372,6 +372,17 @@ struct PlaylistDetailView: View {
             } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }
             DownloadCollectionButton(tracks: model.tracks, owner: "playlist:\(playlistID)", name: detail.name,
                                      enabled: model.canDownloadAll, menuPresentation: true)
+            #if os(iOS)
+            Button("整单传到手表", systemImage: "applewatch") {
+                let tracks = model.tracks
+                let name = detail.name
+                Task {
+                    await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
+                    ToastCenter.shared.show(String(localized: "已将「\(name)」加入传表队列"))
+                }
+            }
+            .disabled(model.tracks.isEmpty)
+            #endif
         } label: {
             PlaylistMoreLabel()
         }
@@ -412,9 +423,9 @@ struct PlaylistDetailView: View {
     private func canSubscribe(_ detail: PlaylistDetail) -> Bool {
         provider.supports(.playlistSubscriptions) && account.isLoggedIn(on: provider) && !isOwnPlaylist && !PlatformMusicAPI.shared.isQQRadio(detail.id) &&
             (provider.isBuiltIn || PlatformMusicAPI.shared.isPluginPlaylistSubscribable(detail.id)) &&
-            (provider != .qishui || (detail.qishuiFeed == nil && detail.specialType != 5 &&
+            (!provider.isBuiltIn || provider != .qishui || (detail.qishuiFeed == nil && detail.specialType != 5 &&
                 !PlatformMusicAPI.shared.isQishuiChart(detail.id))) &&
-            (provider != .bodian || PlatformMusicAPI.shared.isBodianCollectible(detail.id))
+            (!provider.isBuiltIn || provider != .bodian || PlatformMusicAPI.shared.isBodianCollectible(detail.id))
     }
 
     private func toggleSubscribe(_ detail: PlaylistDetail) {

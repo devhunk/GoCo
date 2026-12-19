@@ -33,6 +33,14 @@ extension MusicProvider {
         func rgb(_ value: UInt32) -> Color {
             Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
         }
+        if let pluginPalette = PluginSourceDirectory.shared.descriptor(for: self)?.palette, !pluginPalette.isEmpty {
+            let colors = pluginPalette.compactMap { value -> Color? in
+                let hex = value.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                guard let number = UInt32(hex, radix: 16) else { return nil }
+                return rgb(number)
+            }
+            if colors.count >= 4 { return Array(colors.prefix(4)) }
+        }
         switch self {
         case .netease: return [0xFF2600, 0xFF8A7A, 0xD4142A, 0xFFB3AE].map(rgb)
         case .qq: return [0x12B86E, 0xF5CC1B, 0x0B8F72, 0x8ED65A].map(rgb)
@@ -41,13 +49,7 @@ extension MusicProvider {
         case .bilibili: return [0xFB7299, 0xFF9BB8, 0xE35680, 0x00AEEC].map(rgb)
         case .bodian: return [0x05C995, 0x3FD9B4, 0x067A63, 0x7FE3C6].map(rgb)
         default:
-            let palette = PluginSourceDirectory.shared.descriptor(for: self)?.palette ?? []
-            let colors = palette.compactMap { value -> Color? in
-                let hex = value.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-                guard let number = UInt32(hex, radix: 16) else { return nil }
-                return rgb(number)
-            }
-            return colors.count >= 4 ? Array(colors.prefix(4)) : [0x8E8E93, 0xAEAEB2, 0x636366, 0xC7C7CC].map(rgb)
+            return [0x0EA591, 0x2DD4BF, 0x0A8073, 0x5EEAD4].map(rgb)
         }
     }
 }

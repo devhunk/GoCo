@@ -101,38 +101,40 @@ struct WatchSyncSettingsView: View {
     }
 
     private var accountSyncSection: some View {
-        Section {
-            Toggle(isOn: Binding(
-                get: { bridge.syncConfig.iCloudAutoSyncEnabled },
-                set: { enabled in
-                    bridge.updateSyncConfig { $0.iCloudAutoSyncEnabled = enabled }
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("iCloud 自动同步")
-                    Text("通过 iCloud 钥匙串与私有云同步 5 平台账号、平台顺序与播放进度")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Button {
-                Task { await triggerManualAccountSync() }
-            } label: {
-                HStack {
-                    Label(isSyncingAccounts ? "正在同步账号…" : "立即同步账号到 Apple Watch", systemImage: "applewatch")
-                    Spacer()
-                    if isSyncingAccounts {
-                        ProgressView()
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { bridge.syncConfig.iCloudAutoSyncEnabled },
+                        set: { enabled in
+                            bridge.updateSyncConfig { $0.iCloudAutoSyncEnabled = enabled }
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("iCloud 自动同步")
+                            Text("通过 iCloud 同步平台顺序与播放进度")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+
+                    if manager.accounts.contains(where: { $0.provider.isBuiltIn }) {
+                        Button {
+                            Task { await triggerManualAccountSync() }
+                        } label: {
+                            HStack {
+                                Label(isSyncingAccounts ? "正在同步账号…" : "立即同步账号到 Apple Watch", systemImage: "applewatch")
+                                Spacer()
+                                if isSyncingAccounts {
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(isSyncingAccounts || manager.isSwitching)
+                    }
+                } header: {
+                    Text("账号与云端同步")
+                } footer: {
+                    Text("插件账号与凭据仅保存在本机，Apple Watch 接收由手机准备好的离线曲目。")
                 }
-            }
-            .disabled(isSyncingAccounts || manager.isSwitching)
-        } header: {
-            Text("账号与云端同步")
-        } footer: {
-            Text("同步到手表时会自动剥离 QQ 音乐刷新密钥，避免影响 iPhone 登录态。")
-        }
     }
 
     private var offlineSelectionSection: some View {

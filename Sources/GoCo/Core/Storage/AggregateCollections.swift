@@ -126,7 +126,7 @@ final class AggregateCollections: ObservableObject {
             gate.finish(ticket, success: success)
         }
         let results = await MusicProviderContext.scope(provider) { () -> (Result<[AlbumSummary], Error>?, Result<[ArtistSummary], Error>?) in
-            if provider == .qq, provider != AccountStore.shared.provider, await QQMusicAuth.shared.refreshCredentialIfNeeded() {
+            if provider.isBuiltIn && provider == .qq, provider != AccountStore.shared.provider, await QQMusicAuth.shared.refreshCredentialIfNeeded() {
                 MusicAccountManager.shared.syncLiveSession(of: .qq)
             }
             async let albums = Self.attempt(provider.supports(.collectionAlbums)) { try await NeteaseAPI.likedAlbums() }

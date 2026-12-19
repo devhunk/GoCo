@@ -63,8 +63,13 @@ struct AggregateHomeView: View {
 
     private var emptyPage: some View {
         VStack(spacing: Theme.Spacing.component) {
-            EmptyStateView(icon: "square.stack.3d.up.slash", title: "还没有启用的平台",
-                           subtitle: "在账号管理中启用平台后，这里会展示它的推荐；未登录的平台以游客身份浏览")
+            if mode.order.isEmpty {
+                EmptyStateView(icon: "puzzlepiece.extension", title: "尚未安装音乐源插件",
+                               subtitle: "在「音乐库 › 设置 › 插件」安装插件后，这里会聚合展示各平台推荐内容；无需账号也可在「传输」导入本地音频到 Apple Watch")
+            } else {
+                EmptyStateView(icon: "square.stack.3d.up.slash", title: "还没有启用的平台",
+                               subtitle: "在账号管理中启用平台后，这里会展示它的推荐；未登录的平台以游客身份浏览")
+            }
             #if os(macOS)
             Button("前往账号管理") { openDestination(.sidebar(.settings)) }
                 .buttonStyle(.borderedProminent)

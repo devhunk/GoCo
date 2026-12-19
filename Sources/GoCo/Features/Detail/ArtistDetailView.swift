@@ -160,11 +160,7 @@ struct ArtistDetailView: View {
             isFollowed = response.artist.followed || account.likedArtists.contains { $0.id == artistID }
             isLoading = false
 
-            if provider == .qq, account.isLoggedIn(on: provider) {
-                let followed = try? await MusicProviderContext.scope(.qq) { try await PlatformMusicAPI.shared.qqArtistFollowed(id: artistID) }
-                guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
-                if let followed { isFollowed = followed }
-            } else if !provider.isBuiltIn, account.isLoggedIn(on: provider) {
+            if !provider.isBuiltIn, account.isLoggedIn(on: provider) {
                 let followed = try? await MusicProviderContext.scope(provider) { try await PlatformMusicAPI.shared.pluginArtistFollowed(id: artistID) }
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 if let followed {
@@ -229,7 +225,7 @@ struct ArtistDetailView: View {
             title: artist.name,
             subtitle: aliases.isEmpty ? String(localized: "歌手") : aliases.joined(separator: " / "),
             avatarURL: nil,
-            metadataText: (provider == .netease || artist.musicSize > 0 || artist.albumSize > 0)
+            metadataText: (provider.isBuiltInNetease || artist.musicSize > 0 || artist.albumSize > 0)
                 ? "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑"
                 : "\(hotSongs.count) 首热门歌曲",
             circularArtwork: true, showsAvatar: false

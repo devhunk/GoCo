@@ -49,6 +49,14 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             Group {
+                Section("插件") {
+                    NavigationLink {
+                        PluginsView()
+                    } label: {
+                        PluginSettingsLabel()
+                    }
+                }
+
                 MusicAccountsSection(presentation: accountsPresentation)
                 #if os(macOS)
 
@@ -56,14 +64,6 @@ struct SettingsView: View {
                 #endif
 
                 CustomSourcesSection(presentation: customSourcesPresentation)
-
-                Section("扩展") {
-                    NavigationLink {
-                        PluginsView()
-                    } label: {
-                        PluginSettingsLabel()
-                    }
-                }
 
                 #if os(iOS)
                 Section("杂项") {
@@ -157,7 +157,7 @@ struct SettingsView: View {
                     .pageFormNavigationRow()
                 }
 
-                if account.provider == .netease { SyncSettingsSection() }
+                if account.provider.isBuiltInNetease { SyncSettingsSection() }
 
                 if usesMainColumn {
                     AboutSections(licensesRoute: Destination.openSourceLicenses, showsDisclaimer: $showsDisclaimer)

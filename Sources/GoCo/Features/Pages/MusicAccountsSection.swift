@@ -64,24 +64,38 @@ struct MusicAccountsSection: View {
 
     private var cardsSection: some View {
         Section {
-            // One row per card, so each card has its own menu and reorder grip.
-            ForEach(AccountCardEntry.all) { entry in
-                card(entry)
-                    .listRowInsets(Self.cardInsets)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .moveDisabled(!canMoveCards)
-                    .deleteDisabled(true)
-                    .disabled(manager.isSwitching)
+            if AccountCardEntry.all.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("尚未安装音乐平台插件，所有账号均通过插件管理。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    NavigationLink {
+                        PluginsView()
+                    } label: {
+                        Label("前往插件管理", systemImage: "puzzlepiece.extension")
+                    }
+                }
+                .padding(.vertical, 4)
+            } else {
+                // One row per card, so each card has its own menu and reorder grip.
+                ForEach(AccountCardEntry.all) { entry in
+                    card(entry)
+                        .listRowInsets(Self.cardInsets)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(!canMoveCards)
+                        .deleteDisabled(true)
+                        .disabled(manager.isSwitching)
+                }
+                #if os(iOS)
+                .onMove { offsets, destination in
+                    var entries = AccountCardEntry.all
+                    entries.move(fromOffsets: offsets, toOffset: destination)
+                    aggregate.setOrder(Self.platformOrder(of: entries))
+                    Task { await aggregate.adoptBase() }
+                }
+                #endif
             }
-            #if os(iOS)
-            .onMove { offsets, destination in
-                var entries = AccountCardEntry.all
-                entries.move(fromOffsets: offsets, toOffset: destination)
-                aggregate.setOrder(Self.platformOrder(of: entries))
-                Task { await aggregate.adoptBase() }
-            }
-            #endif
         } header: {
             HStack {
                 Text("账号管理")
@@ -106,18 +120,22 @@ struct MusicAccountsSection: View {
     private var actionsSection: some View {
         Section {
             if !isReordering {
-                Button {
-                    // Scanning adds the account to the list; the enabled ones stay as they are.
-                    // The sheet switches platforms itself; start on the first one not signed in yet.
-                    let signedIn = Set(manager.accounts.map(\.provider))
-                    presentation.addingProvider = aggregate.order.first { $0.supports(.login) && !signedIn.contains($0) } ?? .netease
-                } label: {
-                    actionLabel("登录账号", systemImage: "person.badge.plus")
+                if aggregate.order.contains(where: { $0.supports(.login) }) {
+                    Button {
+                        // Scanning adds the account to the list; the enabled ones stay as they are.
+                        // The sheet switches platforms itself; start on the first one not signed in yet.
+                        let signedIn = Set(manager.accounts.map(\.provider))
+                        let loginProviders = aggregate.order.filter { $0.supports(.login) }
+                        presentation.addingProvider = loginProviders.first { !signedIn.contains($0) } ?? loginProviders.first
+                    } label: {
+                        actionLabel("登录账号", systemImage: "person.badge.plus")
+                    }
+                    .modifier(AccountActionStyle())
+                    .disabled(manager.isSwitching)
                 }
-                .modifier(AccountActionStyle())
-                .disabled(manager.isSwitching)
                 #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .phone {
+                if UIDevice.current.userInterfaceIdiom == .phone,
+                   manager.accounts.contains(where: { $0.provider.isBuiltIn }) {
                     Button {
                         Task { await syncAccountsToWatch() }
                     } label: {
@@ -489,15 +507,29 @@ struct PlatformLoginPanel: View {
     private var provider: MusicProvider { selection ?? initialProvider }
 
     var body: some View {
+        let loginProviders = MusicProvider.allCases.filter { $0.supports(.login) }
         VStack(spacing: Theme.Spacing.section) {
-            switcher
-            Group {
-                if provider == .netease { NeteaseLoginSheet(addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
-                else if provider.isBuiltIn { PlatformLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
-                else { PluginLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone) }
+            if loginProviders.isEmpty {
+                EmptyStateView(
+                    icon: "puzzlepiece.extension",
+                    title: "暂无支持登录的插件",
+                    subtitle: "所有音乐平台账号均通过插件管理，请先在「设置 › 插件」安装插件。"
+                )
+                .padding(.horizontal)
+            } else {
+                switcher
+                Group {
+                    if !provider.isBuiltIn {
+                        PluginLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone)
+                    } else if provider == .netease {
+                        NeteaseLoginSheet(addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone)
+                    } else {
+                        PlatformLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone)
+                    }
+                }
+                // A fresh view per platform, so leaving one cancels its QR and polling.
+                .id(provider)
             }
-            // A fresh view per platform, so leaving one cancels its QR and polling.
-            .id(provider)
         }
     }
 

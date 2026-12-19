@@ -114,7 +114,7 @@ import Foundation
         guard fields.count == 3, let provider = MusicProvider(rawValue: String(fields[0])) else {
             return watchIdentifier(key: key)
         }
-        if provider == .netease {
+        if provider.isBuiltInNetease {
             return Int(fields[2]) ?? watchIdentifier(key: key)
         }
         return identifier(provider: provider, kind: String(fields[1]), value: String(fields[2]))

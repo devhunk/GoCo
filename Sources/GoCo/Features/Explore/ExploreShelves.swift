@@ -9,9 +9,18 @@ struct ExploreShelves: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
-            if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) { ExploreToplists(providers: aggregate.browsingProviders) }
-            ForEach(catalog.categories) { category in
-                ExploreCategoryShelf(category: category)
+            if aggregate.browsingProviders.isEmpty {
+                EmptyStateView(
+                    icon: "safari",
+                    title: "暂无探索内容",
+                    subtitle: "在「设置 › 插件」安装并启用音乐源插件后，这里会展示排行榜与精选歌单"
+                )
+                .frame(maxWidth: .infinity, minHeight: 320)
+            } else {
+                if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) { ExploreToplists(providers: aggregate.browsingProviders) }
+                ForEach(catalog.categories) { category in
+                    ExploreCategoryShelf(category: category)
+                }
             }
         }
         .task(id: ExploreCatalog.refreshKey) { await catalog.load() }

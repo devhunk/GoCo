@@ -276,7 +276,7 @@ final class AggregateMode: ObservableObject {
         }
         do {
             try await MusicProviderContext.scope(provider) {
-                if provider == .qq, await QQMusicAuth.shared.refreshCredentialIfNeeded() {
+                if provider.isBuiltIn && provider == .qq, await QQMusicAuth.shared.refreshCredentialIfNeeded() {
                     manager.syncLiveSession(of: .qq)
                 }
                 let uid = Int(userID) ?? 0
@@ -285,14 +285,14 @@ final class AggregateMode: ObservableObject {
                 libraries[provider]?.playlists = playlists
                 account.objectWillChange.send()
                 let liked: [Int]
-                if provider == .netease || provider == .qq || (!provider.isBuiltIn && PluginManager.shared.adapter(for: provider)?.supportsDirectLikedSongs == true) {
+                if (provider.isBuiltIn && (provider == .netease || provider == .qq)) || (!provider.isBuiltIn && PluginManager.shared.adapter(for: provider)?.supportsDirectLikedSongs == true) {
                     liked = try await NeteaseAPI.likedTrackIDs(uid: uid)
                 } else if let list = playlists.first(where: \.isLikedSongsList) {
                     liked = try await NeteaseAPI.playlistDetail(id: list.id).playlist.tracks.map(\.id)
                 } else { liked = [] }
                 guard accepts(ticket, gate, provider, userID) else { return }
                 if pendingLikes.isEmpty { libraries[provider]?.likedIDs = Set(liked) }
-                if provider != .netease, let current = libraries[provider]?.playlists {
+                if !provider.isBuiltInNetease, let current = libraries[provider]?.playlists {
                     let covered = current.map(PlatformMusicAPI.shared.applyingLikedCover)
                     if covered != current { libraries[provider]?.playlists = covered }
                 }
@@ -327,13 +327,13 @@ final class AggregateMode: ObservableObject {
         }
         if playlist.isLikedSongsList { return true }
         if playlist.subscribed { return false }
-        return provider == .qishui || owns(creatorID: playlist.creator?.userId, on: provider)
+        return (provider.isBuiltIn && provider == .qishui) || owns(creatorID: playlist.creator?.userId, on: provider)
     }
 
     /// NetEase reports its own user IDs; the other platforms' lists carry the active profile.
     func owns(creatorID: Int?, on provider: MusicProvider) -> Bool {
         guard let creatorID else { return false }
-        if provider == .netease, provider != account.provider { return String(creatorID) == libraries[.netease]?.userID }
+        if provider.isBuiltInNetease, provider != account.provider { return String(creatorID) == libraries[.netease]?.userID }
         return creatorID == account.profile?.userId
     }
 

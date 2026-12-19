@@ -834,6 +834,7 @@ public struct IOSMainWindow: View {
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
+    @State private var transferPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
     @State private var iPadPath: [Destination] = []
 
@@ -858,7 +859,7 @@ public struct IOSMainWindow: View {
             .environmentObject(player)
             .environmentObject(account)
         .onChange(of: account.sessionRevision) { _ in
-            homePath = []; searchPath = []; libraryPath = []; iPadPath = []
+            homePath = []; searchPath = []; transferPath = []; libraryPath = []; iPadPath = []
         }
             .environmentObject(settings)
             .environmentObject(toasts)
@@ -878,10 +879,17 @@ public struct IOSMainWindow: View {
                 _ = await ArtworkFlowRenderer.prepared()
             }
             .task {
+                await PluginManager.shared.bootstrap()
                 await DownloadManager.shared.start()
                 await account.bootstrap()
+                await WatchCompanionBridge.shared.syncDirtyPlaylists()
                 if settings.autoCheckUpdates {
                     IOSUpdater.shared.check(interactive: false)
+                }
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active {
+                    Task { await WatchCompanionBridge.shared.syncDirtyPlaylists() }
                 }
             }
             .task(id: needsSharedArtwork) {
@@ -1117,6 +1125,9 @@ public struct IOSMainWindow: View {
             Tab("探索", systemImage: "safari", value: .search) {
                 tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
             }
+            Tab("传输", systemImage: "applewatch", value: .transfer) {
+                tabStack(.transfer) { WatchTransferTabView() }
+            }
             Tab(value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
@@ -1146,6 +1157,7 @@ public struct IOSMainWindow: View {
                 ZStack {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
                     page(.search, width: width) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
+                    page(.transfer, width: width) { tabStack(.transfer) { WatchTransferTabView() } }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
                 }
             }
@@ -1321,6 +1333,7 @@ public struct IOSMainWindow: View {
         switch tab {
         case .home: homePath = []
         case .search: searchPath = []
+        case .transfer: transferPath = []
         case .library: libraryPath = []
         }
     }
@@ -1377,6 +1390,7 @@ public struct IOSMainWindow: View {
         switch tab {
         case .home: return $homePath
         case .search: return $searchPath
+        case .transfer: return $transferPath
         case .library: return $libraryPath
         }
     }

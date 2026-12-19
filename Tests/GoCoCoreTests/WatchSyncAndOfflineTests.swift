@@ -161,9 +161,8 @@ struct WatchSyncAndOfflineTests {
         #expect(netease?.credentials["MUSIC_U"] == "netease-token")
         #expect(netease?.credentials["refresh_token"] == "should-stay-for-non-qq")
 
-        // Provider order is normalized to include all 5 platforms with user preferences first.
-        #expect(sanitized.providerOrder.prefix(2) == [.qq, .netease])
-        #expect(sanitized.providerOrder.count == MusicProvider.allCases.count)
+        // Provider order preserves legacy/installed providers with user preferences first.
+        #expect(sanitized.providerOrder == [.qq, .netease])
     }
 
     // MARK: - App Group Now Playing & Quick Play Codec

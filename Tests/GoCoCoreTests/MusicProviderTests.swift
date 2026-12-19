@@ -18,7 +18,7 @@ struct MusicProviderTests {
         context.activate(.netease)
         #expect(throws: CancellationError.self) { try context.check(qq) }
         #expect(throws: CancellationError.self) { try context.check(initial) }
-        try context.requireNetease()
+        #expect(throws: MusicProviderError.self) { try context.requireNetease() }
         #expect(defaults.string(forKey: "music.provider") == "netease")
     }
 
@@ -77,8 +77,8 @@ struct MusicProviderTests {
     }
 
     @Test func capabilitiesPreventUnsupportedMutations() {
-        #expect(MusicProvider.qq.supportsFavoriteChanges)
-        #expect(MusicProvider.kugou.supportsFavoriteChanges)
+        #expect(!MusicProvider.qq.supportsFavoriteChanges)
+        #expect(!MusicProvider.kugou.supportsFavoriteChanges)
     }
 
     @Test func qqCredentialValidationRequiresIdentityAndMusicSession() {

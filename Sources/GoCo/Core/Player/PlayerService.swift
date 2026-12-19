@@ -926,7 +926,7 @@ final class PlayerService: ObservableObject {
             duration = fileDuration
             progress = min(max(0, position), max(0, fileDuration - 0.1))
             servedQuality = level
-            if track.platformSong?.source == .qishui, external == nil {
+            if track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui, external == nil {
                 servedQishuiQualityOption = .qishuiLocal(url: local, level: level, duration: fileDuration) ?? qishuiOption
             }
             unblockSource = external?.displayName
@@ -1159,7 +1159,7 @@ final class PlayerService: ObservableObject {
         guard fmLoadID == nil, !isFMMode || !isPlaying || switchesScene else { return }
         context.fmProvider = provider
         if switchesProvider { fmUpcoming = [] }
-        if provider == .qq {
+        if provider.isBuiltIn && provider == .qq {
             PlatformMusicAPI.shared.resetQQFM(scene: qqScene)
             // Songs prefetched for another mode must not play in this one.
             if switchesScene { fmUpcoming = [] }
@@ -1476,7 +1476,7 @@ final class PlayerService: ObservableObject {
                                official: PlaybackSourceResolver.Official? = nil,
                                onFailure: ((PlaybackFailure) -> Void)? = nil) async -> ResolvedSource? {
         let quality = SettingsManager.shared.preferredPlaybackQuality.rawValue
-        let isNetease = track.provider == .netease
+        let isNetease = track.provider.isBuiltInNetease
         let resolution = await PlaybackSourceResolver.resolve(
             track, official: official, excluding: excludedSources, purpose: purpose)
         onFailure?(resolution.failure)
@@ -1492,7 +1492,7 @@ final class PlayerService: ObservableObject {
                                 source: unblock.map { "unblock:\($0.id.rawValue)" } ?? track.platformSong?.source.rawValue ?? "netease",
                                 fileExtension: ext),
             level: level,
-            qishuiQualityOption: track.platformSong?.source == .qishui ? data?.qishuiQualityOption : nil,
+            qishuiQualityOption: (track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui) ? data?.qishuiQualityOption : nil,
             unblockSource: unblock,
             attemptedUnblockSources: attempted,
             isTrial: data?.freeTrialInfo != nil,
@@ -1572,7 +1572,7 @@ final class PlayerService: ObservableObject {
         currentLocalURL = cached.url
         persistCurrentLyricsSidecar()
         duration = fileDuration
-        if track.platformSong?.source == .qishui {
+        if track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui {
             servedQishuiQualityOption = .qishuiLocal(url: cached.url, level: level, duration: fileDuration)
         }
         if isPlaying {
@@ -1602,7 +1602,7 @@ final class PlayerService: ObservableObject {
         }
         let settings = SettingsManager.shared
         let resolveHighestFirst = settings.prefersHighestQuality
-            && track.provider == .netease && !usesOfflineQueue
+            && track.provider.isBuiltInNetease && !usesOfflineQueue
         // "Always highest" needs to know what the highest is before choosing
         // a local copy. Only the track's own platform is asked: the other
         // sources (imported scripts included) wait until nothing local plays.
@@ -1753,7 +1753,7 @@ final class PlayerService: ObservableObject {
                 AudioSpectrum.shared.markTapped()
                 scrobbleStartIfNeeded(track)
                 duration = fileDuration
-                if track.platformSong?.source == .qishui {
+                if track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui {
                     servedQishuiQualityOption = .qishuiLocal(url: local, level: servedQuality, duration: fileDuration)
                         ?? resolved.qishuiQualityOption
                 }
@@ -1902,7 +1902,7 @@ final class PlayerService: ObservableObject {
             streamFailures.append(.init(source: failed, reason: reason))
         } else {
             officialStreamError = error
-            if track.platformSong?.source == .qq { QQMusicAPI.shared.discardPlaybackAddresses() }
+            if track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qq { QQMusicAPI.shared.discardPlaybackAddresses() }
         }
         currentUnblockSourceID = nil
         unblockSource = nil
@@ -3134,7 +3134,7 @@ final class PlayerService: ObservableObject {
         isPlaying = true
         progress = engine.position(of: deck)
         duration = engine.duration(of: deck) ?? next.duration
-        if next.platformSong?.source == .qishui, let local = prefetchedNext?.localURL {
+        if next.platformSong?.source.isBuiltIn == true && next.platformSong?.source == .qishui, let local = prefetchedNext?.localURL {
             servedQishuiQualityOption = .qishuiLocal(url: local, level: servedQuality, duration: duration)
                 ?? servedQishuiQualityOption
         }
@@ -3618,7 +3618,7 @@ final class PlayerService: ObservableObject {
         currentLocalURL = lease == nil ? url : nil
         isBuffering = false
         duration = fileDuration
-        if track.platformSong?.source == .qishui {
+        if track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui {
             servedQishuiQualityOption = .qishuiLocal(url: url, level: servedQuality, duration: fileDuration)
                 ?? resolved?.qishuiQualityOption
         }
@@ -4297,7 +4297,7 @@ final class PlayerService: ObservableObject {
             await LocalPlaybackHistory.shared.load()
             let local = LocalPlaybackHistory.shared.tracks
             if !local.isEmpty { return (local, .none) }
-            if MusicProviderContext.shared.current == .qishui {
+            if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qishui {
                 return (try await NeteaseAPI.recentSongs().map(\.song), .none)
             }
             guard let uid = AccountStore.shared.profile?.userId else { return nil }
@@ -4434,7 +4434,7 @@ final class PlayerService: ObservableObject {
             } catch { ToastCenter.shared.show(error.localizedDescription) }
             return
         }
-        guard MusicProviderContext.shared.current == .netease, let legacy = state.legacy, !legacy.queue.isEmpty else { return }
+        guard MusicProviderContext.shared.current.isBuiltInNetease, let legacy = state.legacy, !legacy.queue.isEmpty else { return }
         queue = legacy.queue
         queueOrder = PlayerService.restoredQueueOrder(legacy)
         syncQueueOrderSelector()

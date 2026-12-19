@@ -34,7 +34,7 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
         self.provider = provider
         self.userID = userID
         id = "\(provider.rawValue):\(userID)"
-        let saved = provider == .qishui ? QishuiSceneCache.load(userID: userID) : []
+        let saved = (provider.isBuiltIn && provider == .qishui) ? QishuiSceneCache.load(userID: userID) : []
         scenes = saved
         isLoadingScenes = saved.isEmpty
     }
@@ -43,17 +43,17 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
 
     /// Bodian calls its daily songs 「潮趣日推」.
     nonisolated static func dailyTitle(of provider: MusicProvider) -> String {
-        provider == .bodian ? String(localized: "潮趣日推") : provider.dailySongsTitle
+        (provider.isBuiltIn && provider == .bodian) ? String(localized: "潮趣日推") : provider.dailySongsTitle
     }
 
     /// A module's playlists, without the one the daily card already plays.
     func playlists(in slot: HomeDiscoverySlot) -> [PlaylistSummary] {
         guard case .playlists(let items) = discovery.contents[slot] else { return [] }
-        if provider == .bodian {
-            return items.filter { !PlatformMusicAPI.shared.isBodianDaily($0.id) }
-        }
         if !provider.isBuiltIn {
             return items.filter { !PlatformMusicAPI.shared.isPluginDailyPlaylist($0.id) }
+        }
+        if provider == .bodian {
+            return items.filter { !PlatformMusicAPI.shared.isBodianDaily($0.id) }
         }
         return items
     }
@@ -142,17 +142,17 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
             scenesGate.finish(ticket, success: success)
         }
         let fresh: [QishuiListeningScene]?
-        if provider == .qishui {
-            fresh = try? await QishuiMusicAPI.shared.listeningScenes()
-        } else if !provider.isBuiltIn {
+        if !provider.isBuiltIn {
             fresh = try? await PluginManager.shared.adapter(for: provider)?.listeningScenes()
+        } else if provider == .qishui {
+            fresh = try? await QishuiMusicAPI.shared.listeningScenes()
         } else {
             fresh = nil
         }
         guard let fresh, scenesGate.accepts(ticket) else { return }
         if fresh != scenes {
             scenes = fresh
-            if provider == .qishui { QishuiSceneCache.save(fresh, userID: userID) }
+            if provider.isBuiltIn && provider == .qishui { QishuiSceneCache.save(fresh, userID: userID) }
         }
         success = true
     }
@@ -167,7 +167,7 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
         return provider.homeDiscoverySlots.filter { slot in
             guard slot.showsSongRows(on: provider) else { return false }
             // QQ fills this module from the same feed as its 「猜你喜欢」 card.
-            if provider == .qq, slot == .trending { return false }
+            if provider.isBuiltIn && provider == .qq, slot == .trending { return false }
             guard case .songs(let tracks) = discovery.contents[slot] else { return true }
             let ids = Set(tracks.map(\.id))
             guard !Self.repeats(ids, of: shown) else { return false }
@@ -316,15 +316,7 @@ final class AggregateHomeModel: ObservableObject {
         }
         // Continuous recommendations follow the account's taste.
         let signedInProvider = home.isSignedIn ? provider : nil
-        if signedInProvider == .qishui {
-            mixes.append(.init(id: "scene:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                               headline: String(localized: "汽水推荐"), caption: String(localized: "连续推荐"),
-                               detail: String(localized: "根据你的口味，一首接一首"), action: .qishuiScene))
-        } else if signedInProvider == .qq {
-            mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                               headline: String(localized: "猜你喜欢"), caption: String(localized: "连续推荐"),
-                               detail: String(localized: "根据你的口味，一首接一首"), action: .qqScene))
-        } else if let signedInProvider, !signedInProvider.isBuiltIn {
+        if let signedInProvider, !signedInProvider.isBuiltIn {
             let mix = PluginSourceDirectory.shared.descriptor(for: signedInProvider)?.continuousMix
             if mix == .scenes {
                 mixes.append(.init(id: "scene:\(home.id)", provider: provider, artwork: .mix(variant: 1),
@@ -339,10 +331,20 @@ final class AggregateHomeModel: ObservableObject {
                                    headline: String(localized: "私人漫游"), caption: String(localized: "连续推荐"),
                                    detail: String(localized: "根据你的口味，一首接一首"), action: .fm(signedInProvider)))
             }
-        } else if signedInProvider != nil, provider.supports(.personalFM) {
+        } else if let signedInProvider, signedInProvider.isBuiltIn {
+            if signedInProvider == .qishui {
+                mixes.append(.init(id: "scene:\(home.id)", provider: provider, artwork: .mix(variant: 1),
+                                   headline: String(localized: "汽水推荐"), caption: String(localized: "连续推荐"),
+                                   detail: String(localized: "根据你的口味，一首接一首"), action: .qishuiScene))
+            } else if signedInProvider == .qq {
+                mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
+                                   headline: String(localized: "猜你喜欢"), caption: String(localized: "连续推荐"),
+                                   detail: String(localized: "根据你的口味，一首接一首"), action: .qqScene))
+            } else if provider.supports(.personalFM) {
                 mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
                                    headline: String(localized: "私人漫游"), caption: String(localized: "连续推荐"),
                                    detail: String(localized: "根据你的口味，一首接一首"), action: .fm(provider)))
+            }
         }
         var covers = home.radars.prefix(3).map { radar in
             AggregateFeature(id: "radar:\(radar.id)", provider: provider,

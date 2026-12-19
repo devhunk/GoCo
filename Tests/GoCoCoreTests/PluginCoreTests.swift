@@ -11,7 +11,8 @@ struct PluginCoreTests {
         #expect(!provider.isBuiltIn)
         #expect(MusicProvider(rawValue: "") == nil)
         #expect(MusicProvider(rawValue: "Fixture") == nil)
-        #expect(MusicProvider.builtIn.contains(.netease))
+        #expect(MusicProvider.builtIn.isEmpty)
+        #expect(MusicProvider.legacy.contains(.netease))
 
         let encoded = try JSONEncoder().encode(provider)
         #expect(String(decoding: encoded, as: UTF8.self) == "\"fixture.plugin\"")
@@ -177,10 +178,17 @@ struct PluginCoreTests {
         await #expect(throws: PluginManager.InstallError.self) {
             _ = try await manager.stage(signed, origin: .file("invalid.codaplugin"))
         }
+        var legacyIDPlugin = fixtureManifest()
+        legacyIDPlugin.sources[0].id = "qq"
+        let legacyPackage = storedZip([("plugin.json", try JSONEncoder().encode(legacyIDPlugin)), script])
+        let stagedLegacy = try await manager.stage(legacyPackage, origin: .file("legacy-qq.codaplugin"))
+        #expect(stagedLegacy.manifest.sources.first?.id == "qq")
+        try? FileManager.default.removeItem(at: stagedLegacy.directory)
+
         var reserved = fixtureManifest()
-        reserved.sources[0].id = "qq"
+        reserved.sources[0].id = "local"
         let package = storedZip([("plugin.json", try JSONEncoder().encode(reserved)), script])
-        await #expect(throws: PluginManager.InstallError.self) {
+        await #expect(throws: PluginManifest.Problem.self) {
             _ = try await manager.stage(package, origin: .file("reserved.codaplugin"))
         }
     }

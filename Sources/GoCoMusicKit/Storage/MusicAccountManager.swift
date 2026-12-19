@@ -71,6 +71,18 @@ extension MusicAccount {
         defer { if validityChecks[item.id] == check { validityChecks[item.id] = nil } }
         let status: MusicAccountValidity
         do {
+            if !item.provider.isBuiltIn {
+#if canImport(JavaScriptCore)
+                if let adapter = item.pluginAdapter {
+                    status = await adapter.validate(item.credentials)
+                    guard item.pluginAdapter === adapter else { return }
+                } else {
+                    status = .unknown
+                }
+#else
+                status = .unknown
+#endif
+            } else {
             switch item.provider {
             case .netease:
                 let client = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
@@ -96,16 +108,8 @@ extension MusicAccount {
                 status = item.credentials["userid"] == item.userID
                     ? try await BilibiliMusicAPI.shared.validity(credentials: item.credentials) : .invalid
             default:
-#if canImport(JavaScriptCore)
-                if let adapter = item.pluginAdapter {
-                    status = await adapter.validate(item.credentials)
-                    guard item.pluginAdapter === adapter else { return }
-                } else {
-                    status = .unknown
-                }
-#else
                 status = .unknown
-#endif
+            }
             }
         } catch QishuiError.expiredLogin { status = .invalid }
         catch NeteaseAPIError.needLogin { status = .invalid }
@@ -125,25 +129,29 @@ extension MusicAccount {
      public var currentID: String? {
         guard let account = GoCoMusicKitHooks.accountBridge, account.isLoggedIn else { return nil }
         let uid: String
-        switch account.provider {
-        case .netease: uid = String(account.profile?.userId ?? 0)
-        case .qq: uid = QQMusicAuth.shared.uin
-        case .qishui: uid = QishuiMusicAPI.shared.userID
-        case .bodian: uid = BodianMusicAPI.shared.userID
-        case .bilibili: uid = BilibiliMusicAPI.shared.userID
-        case .kugou: uid = KugouMusicAuth.shared.userId
-        default:
+        if !account.provider.isBuiltIn {
 #if canImport(JavaScriptCore)
             guard let userID = liveUserID(of: account.provider) else { return nil }
             uid = userID
 #else
             return nil
 #endif
+        } else {
+            switch account.provider {
+            case .netease: uid = String(account.profile?.userId ?? 0)
+            case .qq: uid = QQMusicAuth.shared.uin
+            case .qishui: uid = QishuiMusicAPI.shared.userID
+            case .bodian: uid = BodianMusicAPI.shared.userID
+            case .bilibili: uid = BilibiliMusicAPI.shared.userID
+            case .kugou: uid = KugouMusicAuth.shared.userId
+            default: return nil
+            }
         }
         return "\(account.provider.rawValue):\(uid)"
     }
      public func rememberCurrent() throws {
         guard let account = GoCoMusicKitHooks.accountBridge, let id = currentID, let profile = account.profile else { return }
+        guard account.provider.isBuiltIn else { return }
         let credentials: [String: String]
         switch account.provider {
         case .netease: credentials = NeteaseClient.shared.authenticationCookies()
@@ -204,29 +212,33 @@ extension MusicAccount {
             guard !item.userID.isEmpty, item.userID != "0",
                   item.id == "\(item.provider.rawValue):\(item.userID)",
                   seen.insert(item.id).inserted else { throw TransferError.invalid }
-            switch item.provider {
-            case .netease:
-                guard Int(item.userID).map({ $0 > 0 }) == true,
-                      item.credentials["MUSIC_U"]?.isEmpty == false else { throw TransferError.invalid }
-            case .qq:
-                let candidate = QQMusicAuth(persistsSession: false)
-                candidate.importCookies(item.credentials, nickname: item.nickname)
-                guard candidate.uin == item.userID, !item.credentials.isEmpty else { throw TransferError.invalid }
-            case .qishui:
-                guard item.credentials["userid"] == item.userID, QishuiMusicAPI.validSessionID(item.credentials["sessionid"] ?? "") else { throw TransferError.invalid }
-            case .bodian:
-                guard item.credentials["userid"] == item.userID, BodianMusicAPI.validSession(item.credentials) else { throw TransferError.invalid }
-            case .bilibili:
-                guard item.credentials["userid"] == item.userID, BilibiliMusicAPI.validSession(item.credentials) else { throw TransferError.invalid }
-            case .kugou:
-                let uid = (item.credentials["userid"] ?? item.credentials["user_id"] ?? "").filter(\.isNumber)
-                guard uid == item.userID, item.credentials["token"]?.isEmpty == false else { throw TransferError.invalid }
-            default:
+            if !item.provider.isBuiltIn {
 #if canImport(JavaScriptCore)
                 guard !item.credentials.isEmpty, item.pluginAdapter != nil else { throw TransferError.invalid }
 #else
                 throw TransferError.invalid
 #endif
+            } else {
+                switch item.provider {
+                case .netease:
+                    guard Int(item.userID).map({ $0 > 0 }) == true,
+                          item.credentials["MUSIC_U"]?.isEmpty == false else { throw TransferError.invalid }
+                case .qq:
+                    let candidate = QQMusicAuth(persistsSession: false)
+                    candidate.importCookies(item.credentials, nickname: item.nickname)
+                    guard candidate.uin == item.userID, !item.credentials.isEmpty else { throw TransferError.invalid }
+                case .qishui:
+                    guard item.credentials["userid"] == item.userID, QishuiMusicAPI.validSessionID(item.credentials["sessionid"] ?? "") else { throw TransferError.invalid }
+                case .bodian:
+                    guard item.credentials["userid"] == item.userID, BodianMusicAPI.validSession(item.credentials) else { throw TransferError.invalid }
+                case .bilibili:
+                    guard item.credentials["userid"] == item.userID, BilibiliMusicAPI.validSession(item.credentials) else { throw TransferError.invalid }
+                case .kugou:
+                    let uid = (item.credentials["userid"] ?? item.credentials["user_id"] ?? "").filter(\.isNumber)
+                    guard uid == item.userID, item.credentials["token"]?.isEmpty == false else { throw TransferError.invalid }
+                default:
+                    throw TransferError.invalid
+                }
             }
         }
         // Capture current credentials in the same write so a storage failure is atomic.
@@ -277,30 +289,7 @@ extension MusicAccount {
         guard !Task.isCancelled else { return }
         do {
             let membership: MusicMembership
-            switch item.provider {
-            case .netease:
-                let client = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
-                client.setCookies(item.credentials)
-                let data = try await client.eapi("/music-vip-membership/client/vip/info", ["userId": item.userID])
-                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-                membership = MusicMembership.netease(json)
-            case .qq:
-                let auth = QQMusicAuth(persistsSession: false)
-                auth.importCookies(item.credentials, nickname: item.nickname)
-                membership = try await auth.membershipStatus()
-                // Accounts added before the profile was read on login still show the placeholder name.
-                if item.avatarURL == nil || QQMusicAuth.isPlaceholderNickname(item.nickname) {
-                    await updateProfile(of: item, from: Self.qqProfile(auth))
-                }
-            case .qishui:
-                membership = try await QishuiMusicAPI.shared.membership(credentials: item.credentials)
-            case .kugou:
-                membership = try await KugouMusicAPI.shared.membershipStatus(credentials: item.credentials)
-            case .bodian:
-                membership = try await BodianMusicAPI.shared.membership(credentials: item.credentials)
-            case .bilibili:
-                membership = try await BilibiliMusicAPI.shared.membership(credentials: item.credentials)
-            default:
+            if !item.provider.isBuiltIn {
                 #if canImport(JavaScriptCore)
                 guard let adapter = item.pluginAdapter, adapter.has("auth@1", "getMembership") else { return }
                 let result = try await adapter.membership(item.credentials, userID: item.userID)
@@ -312,6 +301,33 @@ extension MusicAccount {
                 #else
                 return
                 #endif
+            } else {
+                switch item.provider {
+                case .netease:
+                    let client = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
+                    client.setCookies(item.credentials)
+                    let data = try await client.eapi("/music-vip-membership/client/vip/info", ["userId": item.userID])
+                    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+                    membership = MusicMembership.netease(json)
+                case .qq:
+                    let auth = QQMusicAuth(persistsSession: false)
+                    auth.importCookies(item.credentials, nickname: item.nickname)
+                    membership = try await auth.membershipStatus()
+                    // Accounts added before the profile was read on login still show the placeholder name.
+                    if item.avatarURL == nil || QQMusicAuth.isPlaceholderNickname(item.nickname) {
+                        await updateProfile(of: item, from: Self.qqProfile(auth))
+                    }
+                case .qishui:
+                    membership = try await QishuiMusicAPI.shared.membership(credentials: item.credentials)
+                case .kugou:
+                    membership = try await KugouMusicAPI.shared.membershipStatus(credentials: item.credentials)
+                case .bodian:
+                    membership = try await BodianMusicAPI.shared.membership(credentials: item.credentials)
+                case .bilibili:
+                    membership = try await BilibiliMusicAPI.shared.membership(credentials: item.credentials)
+                default:
+                    return
+                }
             }
             guard !Task.isCancelled,
                   let index = accounts.firstIndex(where: { $0.id == item.id && $0.credentials == item.credentials }) else { return }
@@ -376,14 +392,7 @@ extension MusicAccount {
     }
 
     private func restoreSession(of item: MusicAccount) async throws {
-        switch item.provider {
-        case .netease: try NeteaseClient.shared.replaceAuthentication(with: item.credentials)
-        case .qq: QQMusicAuth.shared.importCookies(item.credentials, nickname: item.nickname)
-        case .qishui: try QishuiMusicAPI.shared.restore(item.credentials)
-        case .bodian: try BodianMusicAPI.shared.restore(item.credentials)
-        case .bilibili: try BilibiliMusicAPI.shared.restore(item.credentials)
-        case .kugou: KugouMusicAuth.shared.restore(item.credentials)
-        default:
+        if !item.provider.isBuiltIn {
 #if canImport(JavaScriptCore)
             guard let adapter = item.pluginAdapter else {
                 throw MusicProviderError.unsupported
@@ -391,9 +400,19 @@ extension MusicAccount {
             try await adapter.activateSession(item.credentials, nickname: item.nickname, userID: item.userID)
             guard item.pluginAdapter === adapter else { throw CancellationError() }
             schedulePluginSessionRenewal(for: item)
+            return
 #else
             throw MusicProviderError.unsupported
 #endif
+        }
+        switch item.provider {
+        case .netease: try NeteaseClient.shared.replaceAuthentication(with: item.credentials)
+        case .qq: QQMusicAuth.shared.importCookies(item.credentials, nickname: item.nickname)
+        case .qishui: try QishuiMusicAPI.shared.restore(item.credentials)
+        case .bodian: try BodianMusicAPI.shared.restore(item.credentials)
+        case .bilibili: try BilibiliMusicAPI.shared.restore(item.credentials)
+        case .kugou: KugouMusicAuth.shared.restore(item.credentials)
+        default: throw MusicProviderError.unsupported
         }
     }
 
@@ -476,6 +495,7 @@ extension MusicAccount {
 
     /// Keeps a renewed session in the saved list while its platform is not active.
      public func syncLiveSession(of provider: MusicProvider) {
+        guard provider.isBuiltIn else { return }
         guard let live = liveUserID(of: provider),
               let index = accounts.firstIndex(where: { $0.provider == provider && $0.userID == live }) else { return }
         let credentials: [String: String]
@@ -494,7 +514,7 @@ extension MusicAccount {
         try? persist(next)
     }
      public func saveAndActivate(provider: MusicProvider, credentials: [String: String], nickname: String) async throws {
-        guard provider != .netease, !isSwitching else { throw MusicProviderError.unsupported }
+        guard !provider.isBuiltInNetease, !isSwitching else { throw MusicProviderError.unsupported }
         if !provider.isBuiltIn {
             let item = try await addAccount(provider: provider, credentials: credentials, nickname: nickname)
             try await makeBase(item)
@@ -540,38 +560,7 @@ extension MusicAccount {
         var name = nickname
         var avatar: String?
         let userID: String
-        switch provider {
-        case .netease:
-            let client = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
-            client.setCookies(credentials)
-            let data = try await client.eapi("/nuser/account/get")
-            guard let profile = try client.decoded(NeteaseAPI.AccountResponse.self, from: data).profile else { throw NeteaseAPIError.needLogin }
-            userID = String(profile.userId)
-            if !profile.nickname.isEmpty { name = profile.nickname }
-            avatar = profile.avatarUrl
-        case .qq:
-            let candidate = QQMusicAuth(persistsSession: false)
-            candidate.importCookies(credentials, nickname: nickname)
-            userID = candidate.uin
-            // The QR answer only carries the account ID; read the nickname and avatar like NetEase does.
-            let profile = await Self.qqProfile(candidate)
-            name = profile.nickname ?? name
-            avatar = profile.avatar
-        case .qishui:
-            let verified = try await QishuiMusicAPI.shared.profile(credentials: credentials)
-            guard QishuiMusicAPI.string(verified["id"]) == credentials["userid"] else { throw QishuiError.expiredLogin }
-            userID = credentials["userid"] ?? ""
-        case .kugou:
-            userID = credentials["userid"] ?? ""
-        case .bodian:
-            guard try await BodianMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BodianError.authRequired }
-            userID = credentials["userid"] ?? ""
-            avatar = credentials["avatar"]
-        case .bilibili:
-            guard try await BilibiliMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BilibiliError.authRequired }
-            userID = credentials["userid"] ?? ""
-            avatar = credentials["avatar"]
-        default:
+        if !provider.isBuiltIn {
 #if canImport(JavaScriptCore)
             guard !credentials.isEmpty, let adapter = PluginManager.shared.adapter(for: provider) else {
                 throw MusicProviderError.unsupported
@@ -590,6 +579,41 @@ extension MusicAccount {
 #else
             throw MusicProviderError.unsupported
 #endif
+        } else {
+            switch provider {
+            case .netease:
+                let client = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
+                client.setCookies(credentials)
+                let data = try await client.eapi("/nuser/account/get")
+                guard let profile = try client.decoded(NeteaseAPI.AccountResponse.self, from: data).profile else { throw NeteaseAPIError.needLogin }
+                userID = String(profile.userId)
+                if !profile.nickname.isEmpty { name = profile.nickname }
+                avatar = profile.avatarUrl
+            case .qq:
+                let candidate = QQMusicAuth(persistsSession: false)
+                candidate.importCookies(credentials, nickname: nickname)
+                userID = candidate.uin
+                // The QR answer only carries the account ID; read the nickname and avatar like NetEase does.
+                let profile = await Self.qqProfile(candidate)
+                name = profile.nickname ?? name
+                avatar = profile.avatar
+            case .qishui:
+                let verified = try await QishuiMusicAPI.shared.profile(credentials: credentials)
+                guard QishuiMusicAPI.string(verified["id"]) == credentials["userid"] else { throw QishuiError.expiredLogin }
+                userID = credentials["userid"] ?? ""
+            case .kugou:
+                userID = credentials["userid"] ?? ""
+            case .bodian:
+                guard try await BodianMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BodianError.authRequired }
+                userID = credentials["userid"] ?? ""
+                avatar = credentials["avatar"]
+            case .bilibili:
+                guard try await BilibiliMusicAPI.shared.validity(credentials: credentials) == .valid else { throw BilibiliError.authRequired }
+                userID = credentials["userid"] ?? ""
+                avatar = credentials["avatar"]
+            default:
+                throw MusicProviderError.unsupported
+            }
         }
         try Task.checkCancellation()
         guard !userID.isEmpty, userID != "0" else { throw MusicProviderError.missingTrack }
@@ -654,6 +678,13 @@ extension MusicAccount {
     }
 
     private func clearSession(of provider: MusicProvider) async throws {
+        if !provider.isBuiltIn {
+#if canImport(JavaScriptCore)
+            pluginRenewalTasks.removeValue(forKey: provider)?.cancel()
+            await PluginManager.shared.adapter(for: provider)?.logout()
+#endif
+            return
+        }
         switch provider {
         case .netease: try NeteaseClient.shared.clearAuthCookies()
         case .qq: QQMusicAuth.shared.logout()
@@ -661,11 +692,7 @@ extension MusicAccount {
         case .bodian: try BodianMusicAPI.shared.logout()
         case .bilibili: try BilibiliMusicAPI.shared.logout()
         case .kugou: KugouMusicAuth.shared.logout()
-        default:
-#if canImport(JavaScriptCore)
-            pluginRenewalTasks.removeValue(forKey: provider)?.cancel()
-            await PluginManager.shared.adapter(for: provider)?.logout()
-#endif
+        default: break
         }
     }
 }

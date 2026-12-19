@@ -125,6 +125,7 @@ struct TrackRow: View {
     @State private var hoveredTrackID: Int?
     #if os(iOS)
     @State private var addToPlaylistTrack: Track?
+    @State private var watchPlaylistTrack: Track?
     /// The song whose row is showing the tap highlight (cell-reuse safe).
     @State private var tapHighlightTrackID: Int?
     @State private var tapHighlightTask: Task<Void, Never>?
@@ -291,11 +292,15 @@ struct TrackRow: View {
         .sheet(item: $addToPlaylistTrack) { selectedTrack in
             AddToPlaylistSheet(track: selectedTrack)
         }
+        .sheet(item: $watchPlaylistTrack) { selectedTrack in
+            GoCoAddToPlaylistSheet(track: selectedTrack)
+        }
         #endif
         .onChange(of: track.id) { _ in
             hoveredTrackID = nil
             #if os(iOS)
             addToPlaylistTrack = nil
+            watchPlaylistTrack = nil
             tapHighlightTask?.cancel()
             tapHighlightTask = nil
             tapHighlightTrackID = nil
@@ -445,7 +450,7 @@ struct TrackRow: View {
             } else {
                 Text(String(index))
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(highlightsTopRanks && index <= 3 ? AnyShapeStyle(Color.red) : (style == .likedMusic ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary)))
+                    .foregroundStyle(highlightsTopRanks && index <= 3 ? AnyShapeStyle(Theme.accent) : (style == .likedMusic ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary)))
             }
         }
         .frame(width: 28)
@@ -494,7 +499,7 @@ struct TrackRow: View {
                         VStack(alignment: .center, spacing: 3) {
                             Text(String(chartRank))
                                 .font(.system(size: 13, weight: .medium).monospacedDigit())
-                                .foregroundStyle(chartRank <= 3 ? Color.red : Color.secondary)
+                                .foregroundStyle(chartRank <= 3 ? Theme.accent : Color.secondary)
                             chartMovement(rank: chartRank)
                         }
                     }
@@ -563,6 +568,17 @@ struct TrackRow: View {
     private var contextMenuItems: some View {
         Button("播放") { onPlay() }
         TrackDownloadActions(track: track)
+        #if os(iOS)
+        Button("传到手表", systemImage: "applewatch") {
+            Task {
+                await WatchCompanionBridge.shared.enqueueTracksForWatch([track])
+                ToastCenter.shared.show(String(localized: "已将「\(track.name)」加入传表队列"))
+            }
+        }
+        Button("加入手表歌单…", systemImage: "text.badge.plus") {
+            watchPlaylistTrack = track
+        }
+        #endif
         Button("下一首播放") {
             player.addToPlayNext(track)
         }
@@ -574,7 +590,7 @@ struct TrackRow: View {
             }
         }
         Divider()
-        if account.provider(for: track) == .qq {
+        if account.provider(for: track).isBuiltIn && account.provider(for: track) == .qq {
             Button("歌曲相关内容") { openDestination(.qqBrowse(.songRelated(track.id))) }
         }
         let liked = account.isLiked(track.id)

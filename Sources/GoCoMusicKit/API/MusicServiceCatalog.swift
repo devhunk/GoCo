@@ -117,6 +117,7 @@ extension MusicProvider {
         if let descriptor = PluginSourceDirectory.shared.descriptor(for: self) {
             return descriptor.features.contains(feature)
         }
+        guard isBuiltIn else { return false }
         return MusicServiceCatalog.mappings[feature]?.endpoint(for: self) != nil
     }
     /// What each platform puts on the home page. A module without content is
@@ -125,6 +126,7 @@ extension MusicProvider {
         if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn {
             return descriptor.homeModules
         }
+        guard isBuiltIn else { return [] }
         switch self {
         case .netease: return [.similar, .discovery(.trending), .discovery(.regional), .discovery(.playlists), .albums, .artists]
         case .qq: return [.similar, .discovery(.newSongs), .discovery(.playlists), .discovery(.radios), .albums, .artists]
@@ -144,20 +146,22 @@ extension MusicProvider {
                 return nil
             }
         }
+        guard isBuiltIn else { return [] }
         if self == .qishui { return [.radios] }
         if self == .bodian { return [.personalPlaylists, .encounterSongs, .treasurePlaylists, .similarSongs, .themePlaylists] }
         if self == .bilibili { return [] }
         if self == .qq { return [.playlists, .trending, .newSongs, .radios] }
         if self == .kugou { return [.playlists, .trending, .forYou, .newSongs, .hiddenGems] }
-        if !isBuiltIn { return [] }
         return supports(.regionalSongs) ? [.playlists, .trending, .regional] : [.playlists, .trending]
     }
      public var dailySongsTitle: String {
         if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn { return descriptor.dailySongsTitle }
+        guard isBuiltIn else { return String(localized: "每日推荐") }
         return self == .qq ? String(localized: "每日 30 首") : String(localized: "每日推荐")
     }
      public var playlistSectionTitle: String {
         if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn { return descriptor.playlistSectionTitle }
+        guard isBuiltIn else { return String(localized: "我的歌单") }
         return self == .netease ? String(localized: "创建的歌单") : String(localized: "我的歌单")
     }
 }

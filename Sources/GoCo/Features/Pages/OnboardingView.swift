@@ -92,11 +92,13 @@ struct OnboardingView: View {
                     .padding(.horizontal, 8)
 
                 // Adds the scanned account; signing in flips isLoggedIn, which finishes the guide.
-                PlatformLoginPanel(initialProvider: MusicProvider.allCases[0], addsAccount: true,
-                                   isBusy: $isSavingLogin, onDone: onFinish)
-                    .frame(maxWidth: 340)
-                    .padding(.top, 20)
-                    .disabled(manager.isSwitching)
+                if let first = MusicProvider.allCases.first(where: { $0.supports(.login) }) {
+                    PlatformLoginPanel(initialProvider: first, addsAccount: true,
+                                       isBusy: $isSavingLogin, onDone: onFinish)
+                        .frame(maxWidth: 340)
+                        .padding(.top, 20)
+                        .disabled(manager.isSwitching)
+                }
 
                 Button("稍后再说", action: onFinish)
                     .buttonStyle(.plain)
@@ -145,7 +147,9 @@ struct FirstLaunchOnboarding: ViewModifier {
                 }
                 var pending: [OnboardingView.Step] = []
                 if acceptedDisclaimer < Disclaimer.version { pending.append(.disclaimer) }
-                if !completed { pending.append(.signIn) }
+                if !completed && MusicProvider.allCases.contains(where: { $0.supports(.login) }) {
+                    pending.append(.signIn)
+                }
                 steps = pending
                 isPresented = !pending.isEmpty
             }

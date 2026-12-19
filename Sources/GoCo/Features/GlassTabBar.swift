@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum IOSTab: Hashable {
-    case home, search, library
+    case home, search, transfer, library
 }
 
 extension IOSTab {
@@ -9,6 +9,7 @@ extension IOSTab {
     static let barItems: [GlassTabBar.Item] = [
         .init(tab: .home, title: "推荐", icon: "house"),
         .init(tab: .search, title: "探索", icon: "safari"),
+        .init(tab: .transfer, title: "传输", icon: "applewatch"),
         .init(tab: .library, title: "音乐库", icon: NavigationSymbol.library),
     ]
 }
@@ -346,13 +347,14 @@ enum LandscapeShortcut: Hashable {
     case tab(IOSTab)
     case library(Destination)
 
-    static let leading: [LandscapeShortcut] = [.tab(.home), .tab(.search), .tab(.library)]
+    static let leading: [LandscapeShortcut] = [.tab(.home), .tab(.search), .tab(.transfer), .tab(.library)]
     static let trailing: [LandscapeShortcut] = [.library(.cloud), .library(.recents), .library(.downloaded), .library(.collections)]
 
     var icon: String {
         switch self {
         case .tab(.home): return "house"
         case .tab(.search): return "safari"
+        case .tab(.transfer): return "applewatch"
         case .tab(.library): return NavigationSymbol.library
         case .library(.cloud): return "icloud"
         case .library(.recents): return "clock"
@@ -365,6 +367,7 @@ enum LandscapeShortcut: Hashable {
         switch self {
         case .tab(.home): return String(localized: "推荐")
         case .tab(.search): return String(localized: "探索")
+        case .tab(.transfer): return String(localized: "传输")
         case .tab(.library): return String(localized: "音乐库")
         case .library(.cloud): return String(localized: "云盘")
         case .library(.recents): return String(localized: "最近")

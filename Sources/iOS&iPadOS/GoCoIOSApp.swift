@@ -8,7 +8,7 @@ struct GoCoIOSApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
     var body: some Scene {
         WindowGroup {
-            GoCoRootView()
+            IOSMainWindow()
         }
     }
 }

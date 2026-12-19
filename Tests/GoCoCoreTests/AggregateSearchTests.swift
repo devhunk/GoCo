@@ -3,10 +3,27 @@ import Testing
 @testable import GoCoCore
 @testable import GoCoMusicKit
 
-@Suite("Aggregated search")
+@Suite("Aggregated search", .serialized)
 @MainActor
 struct AggregateSearchTests {
     private struct Offline: Error {}
+
+    private func registerSearchPlugins(_ providers: [MusicProvider] = [.netease, .qq, .bodian]) {
+        let features: Set<MusicServiceFeature> = [.searchSongs, .searchArtists, .searchAlbums, .searchPlaylists]
+        for provider in providers {
+            PluginSourceDirectory.shared.register(PluginProviderDescriptor(
+                provider: provider,
+                name: provider.rawValue,
+                shortName: provider.rawValue,
+                features: features,
+                pluginID: "test.search.\(provider.rawValue)"
+            ))
+        }
+    }
+
+    private func removeSearchPlugins(_ providers: [MusicProvider] = [.netease, .qq, .bodian]) {
+        for provider in providers { PluginSourceDirectory.shared.remove(provider) }
+    }
 
     private func song(_ id: Int, _ name: String, _ artists: [String] = ["周杰伦"], seconds: Double = 275, fee: Int = 0,
                       album: String = "专辑") throws -> Track {
@@ -94,6 +111,8 @@ struct AggregateSearchTests {
     // MARK: Merging
 
     @Test func sharedSongsMergeAndRiseWhileEachPlatformKeepsItsOwn() async throws {
+        registerSearchPlugins([.netease, .qq])
+        defer { removeSearchPlugins([.netease, .qq]) }
         let results: [MusicProvider: [Track]] = [
             .netease: [try song(1, "枫", ["翻唱"]), try song(2, "枫")],
             .qq: [try song(-1, "枫", seconds: 276), try song(-2, "枫桥夜泊", ["乙"]), try song(-3, "枫", seconds: 275)],
@@ -110,6 +129,8 @@ struct AggregateSearchTests {
     }
 
     @Test func aPlayableVersionRepresentsTheSong() async throws {
+        registerSearchPlugins([.netease, .qq])
+        defer { removeSearchPlugins([.netease, .qq]) }
         let results: [MusicProvider: [Track]] = [.netease: [try song(1, "枫", fee: 1)], .qq: [try song(-1, "枫")]]
         let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { $0.fee == 0 }) { provider, _, _, _, _ in
             songs(results[provider] ?? [])
@@ -119,6 +140,8 @@ struct AggregateSearchTests {
     }
 
     @Test func platformOrderPicksAmongVersionsThatCannotPlay() async throws {
+        registerSearchPlugins([.qq, .bodian, .netease])
+        defer { removeSearchPlugins([.qq, .bodian, .netease]) }
         let results: [MusicProvider: [Track]] = [
             .netease: [try song(1, "夜曲", fee: 1)],
             .bodian: [try song(-2, "夜曲", fee: 1)],
@@ -133,18 +156,22 @@ struct AggregateSearchTests {
     }
 
     @Test func namesakesOnOnePlatformNeverMerge() async throws {
+        registerSearchPlugins([.netease, .qq])
+        defer { removeSearchPlugins([.netease, .qq]) }
         let results: [MusicProvider: [ArtistSummary]] = [
             .netease: [try artist(1, "张杰"), try artist(2, "张杰")], .qq: [try artist(-1, "張杰")],
         ]
-        let search = AggregateSearch(providers: { [.netease, .qq] }) { provider, _, _, _, _ in
+        let search = AggregateSearch(providers: { [.netease, .qq] }, fetch: { provider, _, _, _, _ in
             .init(songs: nil, albums: nil, artists: results[provider], playlists: nil,
                   songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
-        }
+        })
         #expect(try await search.search("张杰", .artists, 10, 0).artists?.map(\.id) == [1, 2])
         #expect(search.versions.artists[1]?.map(\.item.id) == [1, -1])
     }
 
     @Test func pagingContinuesEveryPlatformWithoutMovingShownResults() async throws {
+        registerSearchPlugins([.netease, .qq])
+        defer { removeSearchPlugins([.netease, .qq]) }
         let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, limit, offset in
             let sign = provider == .netease ? 1 : -1
             let total = provider == .netease ? 40 : 30
@@ -161,6 +188,8 @@ struct AggregateSearchTests {
     }
 
     @Test func oneFailingPlatformLeavesTheOthersAndCanBeRetried() async throws {
+        registerSearchPlugins([.netease, .qq])
+        defer { removeSearchPlugins([.netease, .qq]) }
         var qqFails = true
         let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { provider, _, _, _, _ in
             if provider == .qq, qqFails { throw Offline() }
@@ -175,6 +204,8 @@ struct AggregateSearchTests {
     }
 
     @Test func everyPlatformFailingIsAnErrorThatRetries() async throws {
+        registerSearchPlugins([.netease, .qq])
+        defer { removeSearchPlugins([.netease, .qq]) }
         var fails = true
         let search = AggregateSearch(providers: { [.netease, .qq] }, canPlay: { _ in true }) { _, _, _, _, _ in
             if fails { throw Offline() }
@@ -186,6 +217,8 @@ struct AggregateSearchTests {
     }
 
     @Test func aSlowPlatformJoinsLaterWithoutReordering() async throws {
+        registerSearchPlugins([.netease, .qq])
+        defer { removeSearchPlugins([.netease, .qq]) }
         var slow: CheckedContinuation<Void, Never>?
         let search = AggregateSearch(providers: { [.netease, .qq] }, grace: .milliseconds(30), canPlay: { _ in true }) { provider, _, _, _, _ in
             if provider == .qq {
@@ -205,6 +238,8 @@ struct AggregateSearchTests {
     }
 
     @Test func resultsAreKeptPerKeyword() async throws {
+        registerSearchPlugins([.netease])
+        defer { removeSearchPlugins([.netease]) }
         var asked: [String] = []
         let search = AggregateSearch(providers: { [.netease] }, canPlay: { _ in true }) { _, keyword, _, _, _ in
             asked.append(keyword)

@@ -32,6 +32,9 @@ struct SidebarView: View {
                 row(.home, title: "推荐", icon: "house.fill")
                 // One 探索 entry, as in the tab bar: search with the 精选 shelves under it.
                 row(.search, title: "探索", icon: "safari.fill")
+                #if os(iOS)
+                row(.transfer, title: "传输", icon: "applewatch")
+                #endif
                 row(.account, title: "音乐库", icon: NavigationSymbol.library)
             } header: {
                 sectionTitle("音乐")
@@ -51,7 +54,7 @@ struct SidebarView: View {
             if aggregateMode.hasLibrary {
                 SidebarSection {
                     // Every platform's liked songs together; each list stays in its platform below.
-                    if aggregateMode.providers.contains(where: { $0 == .netease || aggregateMode.likedPlaylist(of: $0) != nil }) {
+                    if aggregateMode.providers.contains(where: { $0.isBuiltInNetease || aggregateMode.likedPlaylist(of: $0) != nil }) {
                         row(.likedSongs, title: "我喜欢的音乐", icon: "heart.fill")
                     }
                     row(.recents, title: "最近播放", icon: "clock.fill")
@@ -682,9 +685,10 @@ struct AccountDetailsView: View {
     private var libraryHeader: some View {
         LibraryAccountHeader(
             entries: libraryEntries,
-            loginProvider: account.provider,
+            loginProvider: aggregate.order.first(where: { $0.supports(.login) }),
             hasCloud: aggregate.hasCloud,
             onLogin: openLogin,
+            onManagePlugins: { openDestination(.sidebar(.settings)) },
             onCloud: { openDestination(.cloud) },
             onRecents: { openDestination(.recents) },
             onDownloads: { openDestination(.downloaded) }

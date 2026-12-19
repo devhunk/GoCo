@@ -12,7 +12,7 @@ struct PlatformGlyph: Shape {
             CGAffineTransform(translationX: rect.midX - 12 * scale, y: rect.midY - 12 * scale).scaledBy(x: scale, y: scale))
     }
 
-    private static let drawings = Dictionary(uniqueKeysWithValues: (MusicProvider.builtIn + [.bodian]).map { ($0, drawing(of: $0)) })
+    private static let drawings = Dictionary(uniqueKeysWithValues: MusicProvider.legacy.map { ($0, drawing(of: $0)) })
     private static let parsedGlyphs = OSAllocatedUnfairLock<[String: Path]>(initialState: [:])
 
     static func drawing(for provider: MusicProvider) -> Path {

@@ -3,7 +3,8 @@ import Testing
 @testable import GoCoCore
 @testable import GoCoMusicKit
 
-@Suite struct AggregateModeTests {
+@Suite(.serialized)
+struct AggregateModeTests {
     private func context(_ provider: MusicProvider) -> MusicProviderContext {
         MusicProviderContext(provider: provider, defaults: UserDefaults(suiteName: "aggregate-\(UUID())")!)
     }
@@ -36,8 +37,10 @@ import Testing
     }
 
     @Test func savedOrderKeepsEveryPlatformOnce() {
-        #expect(AggregateMode.normalized(["qq", "bilibili", "qq", "unknown"])
+        let activeBuiltIn: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bilibili]
+        #expect(AggregateMode.normalized(["qq", "bilibili", "qq", "unknown"], activeBuiltIn: activeBuiltIn)
                 == [.qq, .bilibili, .netease, .kugou, .qishui])
+        #expect(AggregateMode.normalized([], activeBuiltIn: activeBuiltIn) == activeBuiltIn)
         #expect(AggregateMode.normalized([]) == MusicProvider.allCases)
     }
 
@@ -46,17 +49,11 @@ import Testing
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        #expect(MusicProvider.activeBuiltIn(in: defaults) == [.netease, .qq, .kugou, .qishui, .bilibili])
-        MusicProvider.setBuiltInRemoved(.bilibili, removed: true, in: defaults)
-        #expect(MusicProvider.removedBuiltIn(in: defaults) == [.bilibili])
-        let activeAfterRemoval = MusicProvider.activeBuiltIn(in: defaults)
-        #expect(activeAfterRemoval == [.netease, .qq, .kugou, .qishui])
-        #expect(AggregateMode.normalized(["qq", "bilibili", "netease"], activeBuiltIn: activeAfterRemoval)
-                == [.qq, .netease, .kugou, .qishui])
-
-        MusicProvider.setBuiltInRemoved(.bilibili, removed: false, in: defaults)
+        #expect(MusicProvider.builtIn.isEmpty)
+        #expect(MusicProvider.activeBuiltIn(in: defaults).isEmpty)
         #expect(MusicProvider.removedBuiltIn(in: defaults).isEmpty)
-        #expect(MusicProvider.activeBuiltIn(in: defaults) == [.netease, .qq, .kugou, .qishui, .bilibili])
+        let activeAfterRemoval = AggregateMode.normalized(["qq", "bilibili", "netease"], activeBuiltIn: [.netease, .qq, .kugou, .qishui])
+        #expect(activeAfterRemoval == [.qq, .netease, .kugou, .qishui])
     }
 
     @Test func listeningModesAreKeptPerAccount() throws {
@@ -71,9 +68,10 @@ import Testing
 
     @MainActor @Test func featuredCardsStillLoadingKeepTheirPlace() {
         let home = AggregateProviderHome(provider: .netease, userID: "featured-slots")
-        #expect(home.awaitsDaily)
-        #expect(home.awaitsRadars)
-        #expect(home.awaitsFeaturedPlaylists)
+        #expect(!home.provider.isBuiltIn)
+        #expect(!home.awaitsDaily)
+        #expect(!home.awaitsRadars)
+        #expect(!home.awaitsFeaturedPlaylists)
         let qishui = AggregateProviderHome(provider: .qishui, userID: "featured-slots")
         #expect(!qishui.awaitsRadars)
         #expect(!qishui.awaitsFeaturedPlaylists)
@@ -123,6 +121,17 @@ import Testing
     }
 
     @MainActor @Test func chartsOfEveryPlatformTakeTurnsAndSurviveAFailure() async throws {
+        let providers: [MusicProvider] = [.netease, .qq, .kugou]
+        for provider in providers {
+            PluginSourceDirectory.shared.register(PluginProviderDescriptor(
+                provider: provider,
+                name: provider.rawValue,
+                shortName: provider.rawValue,
+                features: [.toplists],
+                pluginID: "test.\(provider.rawValue)"
+            ))
+        }
+        defer { for provider in providers { PluginSourceDirectory.shared.remove(provider) } }
         func chart(_ id: Int) throws -> ToplistItem {
             try JSONDecoder().decode(ToplistItem.self, from: Data(#"{"id":\#(id),"name":"榜"}"#.utf8))
         }

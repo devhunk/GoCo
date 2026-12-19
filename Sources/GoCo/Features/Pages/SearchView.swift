@@ -332,6 +332,9 @@ struct SearchView: View {
     @EnvironmentObject private var account: AccountStore
     @State private var searchText: String = ""
     @State private var searchKeywords: [String] = []
+    #if os(iOS)
+    @State private var localSearchRecords: [LocalTrackRecord] = []
+    #endif
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
     #if os(iOS)
@@ -475,15 +478,47 @@ struct SearchView: View {
                         .accessibilityHidden(searchKeywords.isEmpty)
                 }
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                     let aggregating = !mode.searchProviders.isEmpty
-                    let model = session.model(aggregating: aggregating)
-                    if aggregating { scopePicker } else { SearchTabPicker(model: model) }
-                    SearchResultsView(model: model, query: searchText,
-                                      merged: aggregating && session.scope == .all ? session : nil,
-                                      providers: mode.searchProviders,
-                                      source: resultsSource(aggregating: aggregating))
-                        .id(aggregating ? session.scope.title : "")
-                        .contentCrossfade(on: session.scope)
+                    if aggregating {
+                        let model = session.model(aggregating: aggregating)
+                        scopePicker
+                        SearchResultsView(model: model, query: searchText,
+                                          merged: session.scope == .all ? session : nil,
+                                          providers: mode.searchProviders,
+                                          source: resultsSource(aggregating: aggregating))
+                            .id(session.scope.title)
+                            .contentCrossfade(on: session.scope)
+                    } else {
+                        #if os(iOS)
+                        let matched = localSearchRecords.filter {
+                            $0.track.name.localizedStandardContains(trimmed)
+                            || $0.track.artistNames.localizedStandardContains(trimmed)
+                        }
+                        if matched.isEmpty {
+                            EmptyStateView(
+                                icon: "puzzlepiece.extension",
+                                title: "暂无在线音乐源插件",
+                                subtitle: "在「设置 › 插件」安装插件后即可搜索在线曲库，本地已导入歌曲也可在这里直接搜索。"
+                            )
+                            .frame(maxWidth: .infinity, minHeight: 280)
+                        } else {
+                            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                                Text("本地音乐")
+                                    .font(Theme.Typography.sectionTitle.weight(.semibold))
+                                    .padding(.horizontal, phoneLayout.contentInset)
+                                MusicTrackPanel(tracks: matched.map(\.track), showsLikeButton: false)
+                            }
+                        }
+                        #else
+                        EmptyStateView(
+                            icon: "puzzlepiece.extension",
+                            title: "暂无在线音乐源插件",
+                            subtitle: "在「设置 › 插件」安装插件后即可搜索在线曲库。"
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                        #endif
+                    }
                 } else {
                     // 探索 has no separate 精选 page in any layout: browse here.
                     ExploreShelves()
@@ -493,6 +528,11 @@ struct SearchView: View {
             .appTabRootTitleLift()
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #if os(iOS)
+        .task {
+            localSearchRecords = await LocalTrackLibrary.shared.all()
+        }
+        #endif
     }
 
     /// Shared scrolling gives the row room for a finger's contact radius on

@@ -17,7 +17,7 @@ final class AccountStore: ObservableObject {
 
     var isLoggedIn: Bool { hasAuthCookie && profile != nil }
     private var currentAuthenticationFingerprint: String? {
-        if provider == .netease { return NeteaseClient.shared.authenticationFingerprint }
+        if provider.isBuiltInNetease { return NeteaseClient.shared.authenticationFingerprint }
         guard hasAuthCookie else { return nil }
         return "\(provider.rawValue):\(MusicProviderContext.shared.ticket)"
     }
@@ -35,11 +35,12 @@ final class AccountStore: ObservableObject {
         }
     }
     var authenticatedAccountID: Int? {
-        guard provider == .netease, isLoggedIn, profileBinding == currentAuthenticationFingerprint else { return nil }
+        guard provider.isBuiltInNetease, isLoggedIn, profileBinding == currentAuthenticationFingerprint else { return nil }
         return profile?.userId
     }
     var vipType: Int { profile?.vipType ?? 0 }
     var displayUserID: String {
+        if !provider.isBuiltIn { return PluginManager.shared.adapter(for: provider)?.sessionUserID ?? "" }
         switch provider {
         case .netease: return profile.map { String($0.userId) } ?? ""
         case .qq: return QQMusicAuth.shared.uin
@@ -47,11 +48,11 @@ final class AccountStore: ObservableObject {
         case .bilibili: return BilibiliMusicAPI.shared.userID
         case .bodian: return BodianMusicAPI.shared.userID
         case .kugou: return KugouMusicAuth.shared.userId
-        default: return PluginManager.shared.adapter(for: provider)?.sessionUserID ?? ""
+        default: return ""
         }
     }
     var offlineScope: String? {
-        guard hasAuthCookie else { return provider == .netease ? "guest" : "\(provider.rawValue):guest" }
+        guard hasAuthCookie else { return provider.isBuiltInNetease ? "guest" : "\(provider.rawValue):guest" }
         guard profileBinding == currentAuthenticationFingerprint else { return nil }
         return profile.map { "\(provider.rawValue):\($0.userId)" }
     }
@@ -70,18 +71,18 @@ final class AccountStore: ObservableObject {
     private var qqRenewalTask: Task<Void, Never>?
 
     var likedSongsPlaylist: PlaylistSummary? {
-        if provider != .netease { return userPlaylists.first(where: \.isLikedSongsList) }
+        if !provider.isBuiltInNetease { return userPlaylists.first(where: \.isLikedSongsList) }
         return userPlaylists.first(where: \.isLikedSongsList) ?? userPlaylists.first
     }
 
     var createdPlaylists: [PlaylistSummary] {
-        if provider == .qishui { return userPlaylists.filter { !$0.isLikedSongsList && !$0.subscribed } }
+        if provider.isBuiltIn && provider == .qishui { return userPlaylists.filter { !$0.isLikedSongsList && !$0.subscribed } }
         guard let uid = profile?.userId else { return [] }
         return userPlaylists.filter { $0.creator?.userId == uid && !$0.isLikedSongsList }
     }
 
     var subscribedPlaylists: [PlaylistSummary] {
-        if provider == .qishui { return userPlaylists.filter(\.subscribed) }
+        if provider.isBuiltIn && provider == .qishui { return userPlaylists.filter(\.subscribed) }
         guard let uid = profile?.userId else { return [] }
         return userPlaylists.filter { $0.creator?.userId != uid }
     }
@@ -117,7 +118,7 @@ final class AccountStore: ObservableObject {
 
     private init() {
         GoCoCoreAccountBridgeImpl.installIfNeeded()
-        if provider == .netease, let snapshot = AccountSnapshotStorage.shared.load(fingerprint: NeteaseClient.shared.authenticationFingerprint) {
+        if provider.isBuiltInNetease, let snapshot = AccountSnapshotStorage.shared.load(fingerprint: NeteaseClient.shared.authenticationFingerprint) {
             profile = snapshot.profile
             likedTrackIDs = snapshot.likedTrackIDs
             userPlaylists = snapshot.playlists
@@ -154,7 +155,7 @@ final class AccountStore: ObservableObject {
         observeLibraryNetwork()
         // Adopting another base account bootstraps that one instead.
         if await AggregateMode.shared.adoptBase() { return }
-        if provider != .netease { await bootstrapPlatform(); return }
+        if !provider.isBuiltInNetease { await bootstrapPlatform(); return }
         bootstrapGeneration += 1
         let generation = bootstrapGeneration
         defer { if generation == bootstrapGeneration { isBootstrapped = true } }
@@ -183,7 +184,7 @@ final class AccountStore: ObservableObject {
     }
 
     private func refreshActiveLibrary(force: Bool) async {
-        if provider != .netease { await refreshPlatformLibrary(force: force); return }
+        if !provider.isBuiltInNetease { await refreshPlatformLibrary(force: force); return }
         guard let uid = authenticatedAccountID else { return }
         let authentication = NeteaseClient.shared.authenticationFingerprint
         let mutation = mutationRevision
@@ -241,7 +242,7 @@ final class AccountStore: ObservableObject {
             likedAlbums = []; likedArtists = []
             return
         }
-        if provider == .netease, authenticatedAccountID == nil { return }
+        if provider.isBuiltInNetease, authenticatedAccountID == nil { return }
         let scope = offlineScope
         guard isLoggedIn, let scope,
               let ticket = sublistsRefresh.begin(key: scope, lifetime: 300, force: force) else { return }
@@ -308,7 +309,7 @@ final class AccountStore: ObservableObject {
             ToastCenter.shared.show(String(localized: "登录后即可收藏歌曲"))
             return
         }
-        let serialize = provider == .qishui || provider == .qq || provider == .bodian
+        let serialize = provider.isBuiltIn && (provider == .qishui || provider == .qq || provider == .bodian)
         let session = sessionRevision
         if serialize {
             guard pendingPlatformLikes[trackID] == nil else { return }
@@ -357,7 +358,7 @@ final class AccountStore: ObservableObject {
         }()
         try MusicAccountManager.shared.forgetCurrent()
         PlayerService.shared.resetForMusicAccountChange()
-        if provider != .netease {
+        if !provider.isBuiltInNetease {
             if !provider.isBuiltIn {
                 let adapter = PluginManager.shared.adapter(for: provider)
                 await adapter?.logout()
@@ -414,7 +415,7 @@ final class AccountStore: ObservableObject {
             await MusicAccountManager.shared.restoreInactiveSessions()
         }
         guard hasAuthCookie else { applyProfile(nil, binding: nil); return }
-        if provider == .qq {
+        if provider.isBuiltIn && provider == .qq {
             await QQMusicAuth.shared.refreshCredentialIfNeeded()
             guard generation == bootstrapGeneration, provider == .qq, hasAuthCookie else { return }
             scheduleQQCredentialRenewal()
@@ -422,7 +423,7 @@ final class AccountStore: ObservableObject {
         guard let cached = platformProfile(), generation == bootstrapGeneration else { return }
         applyProfile(cached, binding: currentAuthenticationFingerprint)
         try? MusicAccountManager.shared.rememberCurrent()
-        if provider == .qq || provider == .qishui {
+        if provider.isBuiltIn && (provider == .qq || provider == .qishui) {
             // 先用缓存资料显示，再向平台拉取真实昵称和头像
             let active = provider
             if active == .qq { await QQMusicAuth.shared.fetchProfile() } else { await QishuiMusicAPI.shared.refreshProfile() }
@@ -492,7 +493,7 @@ final class AccountStore: ObservableObject {
             try MusicProviderContext.shared.check(ticket)
             guard libraryRefresh.accepts(refresh) else { return }
             userPlaylists = playlists
-            if provider == .qq || (!provider.isBuiltIn && PluginManager.shared.adapter(for: provider)?.supportsDirectLikedSongs == true) {
+            if (provider.isBuiltIn && provider == .qq) || (!provider.isBuiltIn && PluginManager.shared.adapter(for: provider)?.supportsDirectLikedSongs == true) {
                 let favorites = try await PlatformMusicAPI.shared.favorites()
                 try MusicProviderContext.shared.check(ticket)
                 guard libraryRefresh.accepts(refresh), mutation == mutationRevision, pendingPlatformLikes.isEmpty else { return }
@@ -501,9 +502,9 @@ final class AccountStore: ObservableObject {
                 let favorites = try await PlatformMusicAPI.shared.playlistDetail(id: liked.id).playlist.tracks
                 try MusicProviderContext.shared.check(ticket)
                 guard libraryRefresh.accepts(refresh), mutation == mutationRevision,
-                      (provider != .qishui && provider != .bodian) || pendingPlatformLikes.isEmpty else { return }
+                      !provider.isBuiltIn || (provider != .qishui && provider != .bodian) || pendingPlatformLikes.isEmpty else { return }
                 likedTrackIDs = Set(favorites.map(\.id))
-            } else if provider == .qishui {
+            } else if provider.isBuiltIn && provider == .qishui {
                 guard mutation == mutationRevision, pendingPlatformLikes.isEmpty else { return }
                 likedTrackIDs = []
             }
@@ -535,7 +536,7 @@ final class AccountStore: ObservableObject {
     }
 
     private func saveSnapshot() {
-        guard provider == .netease else { return }
+        guard provider.isBuiltInNetease else { return }
         guard let profile, let binding = profileBinding, binding == NeteaseClient.shared.authenticationFingerprint else { return }
         try? AccountSnapshotStorage.shared.save(.init(authenticationFingerprint: binding, profile: profile,
                                                       likedTrackIDs: likedTrackIDs, playlists: userPlaylists, savedAt: Date()))

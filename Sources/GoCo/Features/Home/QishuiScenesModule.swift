@@ -14,7 +14,7 @@ struct QishuiScenesModule: View {
     #endif
 
     var body: some View {
-        let shown = (provider == .qishui && scenes.isEmpty) ? QishuiListeningScene.preferences : scenes
+        let shown = (provider.isBuiltIn && provider == .qishui && scenes.isEmpty) ? QishuiListeningScene.preferences : scenes
         #if os(macOS)
         QishuiSceneShelf(provider: provider, scenes: shown, isLoading: isLoading, modeIcons: modeIcons)
             .task {

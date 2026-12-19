@@ -62,10 +62,10 @@ import UniformTypeIdentifiers
     /// files downloaded before downloads moved to custom sources.
     public static let downloadSources: Set<String> = ["netease", "kugou", customSource]
 
-    /// All 5 platform providers, custom source and imported local files,
+    /// All legacy platform providers, custom source and imported local files,
     /// supported for Apple Watch offline storage.
-    public static let watchSources: Set<String> = Set(MusicProvider.builtIn.map(\.rawValue))
-        .union(["bodian", customSource, "local"])
+    public static let watchSources: Set<String> = Set(MusicProvider.legacy.map(\.rawValue))
+        .union([customSource, "local"])
 
      public var scopeDirectory: String {
         SHA256.hash(data: Data(accountScope.utf8)).map { String(format: "%02x", $0) }.joined()

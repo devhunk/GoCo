@@ -122,7 +122,7 @@ import Foundation
         if let block = PluginSourceDirectory.shared.descriptor(for: provider)?.homeBlock(for: rawValue) {
             return block.requiresLogin
         }
-        return (provider == .qq && self == .radios) || (provider == .bodian && self == .similarSongs)
+        return provider.isBuiltIn && ((provider == .qq && self == .radios) || (provider == .bodian && self == .similarSongs))
     }
 
      public func isOptional(on provider: MusicProvider) -> Bool {
@@ -219,7 +219,7 @@ extension NeteaseAPI {
             return try await plugin.homeDiscovery(refresh: refresh)
         }
 #endif
-        if MusicProviderContext.shared.current != .netease { return try await PlatformMusicAPI.shared.homeDiscovery() }
+        if !MusicProviderContext.shared.current.isBuiltInNetease { return try await PlatformMusicAPI.shared.homeDiscovery() }
         try MusicProviderContext.shared.requireNetease()
         let ticket = MusicProviderContext.shared.ticket
         let data = try await client.eapi("/homepage/block/page", ["refresh": refresh])
@@ -240,7 +240,7 @@ extension NeteaseAPI {
             return try await plugin.songList("coda.home@1", "getHomeSongs", [.number(Double(areaID))])
         }
 #endif
-        if MusicProviderContext.shared.current != .netease {
+        if !MusicProviderContext.shared.current.isBuiltInNetease {
             guard areaID == 0 else { throw MusicProviderError.unsupported }
             return try await PlatformMusicAPI.shared.recommendations()
         }

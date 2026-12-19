@@ -5,6 +5,16 @@ import Foundation
  public enum SearchKeywords {
      public static func load(provider: MusicProvider, keyword: String, limit: Int = 8) async throws -> [String] {
         let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !provider.isBuiltIn {
+#if canImport(JavaScriptCore)
+            if let plugin = await PluginManager.shared.adapter(for: provider),
+               await plugin.has("search@1", "suggestions") {
+                let result = try await plugin.call("search@1", "suggestions", [.string(keyword), .number(Double(limit))])
+                return unique(PluginModels.items(result).compactMap(\.string), excluding: keyword, limit: limit)
+            }
+#endif
+            return []
+        }
         switch provider {
         case .qq:
             let api = QQMusicAPI.shared

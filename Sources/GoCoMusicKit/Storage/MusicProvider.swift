@@ -27,8 +27,8 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
     /// Legacy built-in provider kept for backward decoding of persisted playlists and tracks.
     public static let bodian = MusicProvider(known: "bodian")
 
-    public static let builtIn: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bilibili]
-    public static let legacy = builtIn
+    public static let builtIn: [MusicProvider] = []
+    public static let legacy: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bilibili, .bodian]
 
     public static let builtInSourcesDidChange = Notification.Name("goco.builtInSourcesDidChange")
     private static let removedBuiltInKey = "music.removedBuiltInProviders"
@@ -94,6 +94,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
     public var id: String { rawValue }
     public var description: String { rawValue }
     public var isBuiltIn: Bool { Self.builtIn.contains(self) }
+    public var isBuiltInNetease: Bool { isBuiltIn && self == .netease }
     public var supportsFavoriteChanges: Bool { supports(.favoriteChanges) }
     /// NetEase's playlistChanges covers track edits only; renaming is wired per platform.
     public var supportsPlaylistRename: Bool {
@@ -169,7 +170,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
         return owner
     }
      public var authenticationKey: String? {
-        "\(current.rawValue):\(ticket):\(current == .netease ? NeteaseClient.shared.authenticationFingerprint ?? "guest" : "platform")"
+        "\(current.rawValue):\(ticket):\(current.isBuiltInNetease ? NeteaseClient.shared.authenticationFingerprint ?? "guest" : "platform")"
     }
      public var ticket: UUID { lock.withLock { revision } }
      public func activate(_ value: MusicProvider) {
@@ -177,7 +178,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
         defaults.set(value.rawValue, forKey: "music.provider")
     }
      public func requireNetease() throws {
-        guard current == .netease else { throw MusicProviderError.unsupported }
+        guard current.isBuiltInNetease else { throw MusicProviderError.unsupported }
     }
      public func check(_ ticket: UUID) throws {
         try Task.checkCancellation()

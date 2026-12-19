@@ -884,7 +884,7 @@ final class PlayerService: ObservableObject {
                 }
                 url = platformURL
                 served = data.resolvedAudioQuality?.rawValue ?? data.level
-                qishuiOption = track.platformSong?.source == .qishui ? data.qishuiQualityOption : nil
+                qishuiOption = (track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui) ? data.qishuiQualityOption : nil
                 bitrate = data.br > 0 ? data.br / 1000 : nil
                 durationMS = data.time
                 trial = data.freeTrialInfo != nil
@@ -1162,7 +1162,7 @@ final class PlayerService: ObservableObject {
         guard fmLoadID == nil, !isFMMode || !isPlaying || switchesScene else { return }
         context.fmProvider = provider
         if switchesProvider { fmUpcoming = [] }
-        if provider == .qq {
+        if provider.isBuiltIn && provider == .qq {
             PlatformMusicAPI.shared.resetQQFM(scene: qqScene)
             // Songs prefetched for another mode must not play in this one.
             if switchesScene { fmUpcoming = [] }
@@ -1446,7 +1446,7 @@ final class PlayerService: ObservableObject {
                 if let cached = try await AudioCache.shared.entry(
                     for: track.id,
                     requestedQuality: quality,
-                    requiresServedQuality: track.provider == .netease && !usesOfflineQueue
+                    requiresServedQuality: track.provider.isBuiltInNetease && !usesOfflineQueue
                 ) {
                     guard generation == resolveGeneration else { return }
                     let lease = await AudioCache.shared.retain(cached)
@@ -1519,7 +1519,7 @@ final class PlayerService: ObservableObject {
         let data = resolution.data
 
         servedQuality = data?.resolvedAudioQuality?.rawValue ?? data?.level
-        servedQishuiQualityOption = track.platformSong?.source == .qishui ? data?.qishuiQualityOption : nil
+        servedQishuiQualityOption = (track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui) ? data?.qishuiQualityOption : nil
         reportingBitrate = data.flatMap { $0.br > 0 ? $0.br / 1000 : nil }
         if data?.freeTrialInfo != nil {
             isTrial = true
@@ -1760,7 +1760,7 @@ final class PlayerService: ObservableObject {
         guard generation == resolveGeneration, installationID == engineInstallationID else { return .superseded }
         if loaded {
             itemBecameReady(generation: generation)
-            if track.platformSong?.source == .qishui, asset.url.isFileURL,
+            if track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui, asset.url.isFileURL,
                let option = AudioQualityOption.qishuiLocal(url: asset.url, level: servedQuality, duration: duration) {
                 servedQishuiQualityOption = option
             }
@@ -1859,7 +1859,7 @@ final class PlayerService: ObservableObject {
         }
         itemRetryGeneration = generation
         // The reload must not be handed the address that just failed.
-        if track.platformSong?.source == .qq { QQMusicAPI.shared.discardPlaybackAddresses() }
+        if track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qq { QQMusicAPI.shared.discardPlaybackAddresses() }
         let twin = remoteURL.flatMap { url in
             error.flatMap { NeteaseCDNHost.failover(from: url, after: $0) }
         }
@@ -2037,7 +2037,7 @@ final class PlayerService: ObservableObject {
               let current = currentTrack,
               QueuePrefetcher.permits(network: networkState, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         else { cancelQishuiPrefetch(); queuePrefetcher.update(nil); return }
-        if current.platformSong?.source == .qishui {
+        if current.platformSong?.source.isBuiltIn == true && current.platformSong?.source == .qishui {
             queuePrefetcher.update(nil)
             guard let next = nextCandidates().first?.track.platformSong?.qishui?.trackID else {
                 cancelQishuiPrefetch()
@@ -2295,7 +2295,7 @@ final class PlayerService: ObservableObject {
             await LocalPlaybackHistory.shared.load()
             let local = LocalPlaybackHistory.shared.tracks
             if !local.isEmpty { return (local, .none) }
-            if MusicProviderContext.shared.current == .qishui {
+            if MusicProviderContext.shared.current.isBuiltIn && MusicProviderContext.shared.current == .qishui {
                 return (try await NeteaseAPI.recentSongs().map(\.song), .none)
             }
             guard let uid = AccountStore.shared.profile?.userId else { return nil }
@@ -2423,7 +2423,7 @@ final class PlayerService: ObservableObject {
             } catch { ToastCenter.shared.show(error.localizedDescription) }
             return
         }
-        guard MusicProviderContext.shared.current == .netease, let legacy = state.legacy, !legacy.queue.isEmpty else { return }
+        guard MusicProviderContext.shared.current.isBuiltInNetease, let legacy = state.legacy, !legacy.queue.isEmpty else { return }
         queue = legacy.queue
         shuffleEnabled = legacy.shuffle
         if shuffleEnabled {

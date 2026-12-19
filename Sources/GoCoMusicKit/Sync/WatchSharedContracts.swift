@@ -932,7 +932,9 @@ public struct WatchAccountCloudPayload: Codable, Equatable, Sendable {
     public static func normalizedOrder(_ order: [MusicProvider]) -> [MusicProvider] {
         var result: [MusicProvider] = []
         for provider in order where !result.contains(provider)
-            && (MusicProvider.activeBuiltIn.contains(provider) || PluginSourceDirectory.shared.descriptor(for: provider) != nil) {
+            && (MusicProvider.activeBuiltIn.contains(provider)
+                || MusicProvider.legacy.contains(provider)
+                || PluginSourceDirectory.shared.descriptor(for: provider) != nil) {
             result.append(provider)
         }
         for provider in MusicProvider.allCases where !result.contains(provider) {

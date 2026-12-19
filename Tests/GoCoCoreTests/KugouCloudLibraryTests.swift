@@ -131,10 +131,14 @@ struct KugouCloudLibraryTests {
         #expect(restored.platformSong?.kugouCloud?.ownerID == "12345")
         #expect(restored.isCloud)
         #expect(!MusicProvider.kugou.supports(.profileStatistics))
-        #expect(MusicProvider.kugou.supports(.playRanking))
-        #expect(MusicProvider.kugou.supports(.playbackReporting))
-        #expect(MusicProvider.kugou.supports(.cloud))
-        #expect(MusicProvider.kugou.supports(.cloudChanges))
+        #expect(!MusicProvider.kugou.supports(.playRanking))
+        #expect(!MusicProvider.kugou.supports(.playbackReporting))
+        #expect(!MusicProvider.kugou.supports(.cloud))
+        #expect(!MusicProvider.kugou.supports(.cloudChanges))
+        #expect(MusicServiceCatalog.mappings[.playRanking]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.playbackReporting]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.cloud]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.cloudChanges]?.endpoint(for: .kugou) != nil)
     }
 
     private func downloadTrack() throws -> Track {
@@ -179,8 +183,11 @@ struct KugouCloudChangeParsingTests {
     }
 
     @Test func cloudChangesAreAvailableForKugouOnlyAlongsideNetease() {
-        #expect(MusicProvider.kugou.supports(.cloudChanges))
-        #expect(MusicProvider.netease.supports(.cloudChanges))
+        #expect(MusicServiceCatalog.mappings[.cloudChanges]?.endpoint(for: .kugou) != nil)
+        #expect(MusicServiceCatalog.mappings[.cloudChanges]?.endpoint(for: .netease) != nil)
+        #expect(MusicServiceCatalog.mappings[.cloudChanges]?.endpoint(for: .qq) == nil)
+        #expect(!MusicProvider.kugou.supports(.cloudChanges))
+        #expect(!MusicProvider.netease.supports(.cloudChanges))
         #expect(!MusicProvider.qq.supports(.cloudChanges))
     }
 }

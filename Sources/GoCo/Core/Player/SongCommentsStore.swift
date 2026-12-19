@@ -36,7 +36,7 @@ final class SongCommentsStore: ObservableObject {
 
     private var currentSessionKey: String? {
         let owner = PlatformMusicAPI.shared.provider(ofID: trackID) ?? AccountStore.shared.provider
-        if owner == .netease { return NeteaseClient.shared.authenticationFingerprint }
+        if owner.isBuiltInNetease { return NeteaseClient.shared.authenticationFingerprint }
         return AggregateMode.shared.userID(of: owner).map { "\(owner.rawValue):\($0)" }
     }
 

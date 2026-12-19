@@ -1,0 +1,534 @@
+#if os(iOS)
+import GoCoMusicKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+struct WatchTransferTabView: View {
+    @ObservedObject private var bridge = WatchCompanionBridge.shared
+    @StateObject private var fileImporter = FilePicker()
+    @State private var localRecords: [LocalTrackRecord] = []
+    @State private var watchPlaylists: [GoCoPlaylist] = []
+    @State private var isImporting = false
+    @State private var importStatus: String?
+    @State private var importError: String?
+    @State private var showSyncSettings = false
+    private let importer = LocalAudioImporter()
+
+    private var storedRows: [WatchStoredTrackSummary] {
+        if let summaries = bridge.watchInventory?.storedTracks, !summaries.isEmpty {
+            return summaries.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        }
+        let ids = bridge.watchInventory?.storedTrackIDs ?? bridge.watchStoredTrackIDs
+        let localByID = Dictionary(uniqueKeysWithValues: localRecords.map { ($0.id, $0) })
+        var playlistMembers: [Int: GoCoPlaylistMember] = [:]
+        for playlist in watchPlaylists {
+            for member in playlist.members where playlistMembers[member.trackID] == nil {
+                playlistMembers[member.trackID] = member
+            }
+        }
+        return ids.compactMap { trackID -> WatchStoredTrackSummary? in
+            if let record = localByID[trackID] {
+                return WatchStoredTrackSummary(
+                    trackID: trackID,
+                    title: record.track.name,
+                    artist: record.track.artistNames,
+                    sourceName: String(localized: "本地"),
+                    byteCount: record.byteCount
+                )
+            }
+            if let member = playlistMembers[trackID] {
+                return WatchStoredTrackSummary(
+                    trackID: trackID,
+                    title: member.title,
+                    artist: member.artistNames,
+                    sourceName: member.provider?.name ?? String(localized: "本地"),
+                    byteCount: 0
+                )
+            }
+            return nil
+        }
+        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private var activeOrQueuedTransfers: [WatchOfflineTransferStatus] {
+        bridge.transfers.filter { !$0.isStored && $0.errorMessage == nil && bridge.watchFailures[$0.trackID] == nil }
+    }
+
+    var body: some View {
+        List {
+            if bridge.hasLegacyDecodeError {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("检测到旧版同步记录格式异常，已暂停自动覆盖清理", systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Button("重置异常状态并恢复同步") {
+                            bridge.clearLegacyDecodeGuardAndResync()
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            if let importStatus {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(importStatus)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            connectionAndStorageSection
+            transfersAndQueueSection
+            failuresSection
+            localMusicSection
+            watchPlaylistsSection
+            storedTracksSection
+
+            Section {
+                PlayerClearanceSpacer()
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .navigationTitle("传输")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 12) {
+                    Button(action: presentImport) {
+                        Image(systemName: "plus")
+                    }
+                    .disabled(isImporting)
+                    .accessibilityLabel("导入本地音乐")
+                    .accessibilityIdentifier("goco.transfer.import")
+
+                    Button {
+                        showSyncSettings = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .accessibilityLabel("传表设置")
+                    .accessibilityIdentifier("goco.transfer.settings")
+                }
+            }
+        }
+        .sheet(isPresented: $showSyncSettings) {
+            NavigationStack {
+                WatchSyncSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showSyncSettings = false }
+                        }
+                    }
+            }
+        }
+        .alert("导入提示", isPresented: Binding(
+            get: { importError != nil },
+            set: { if !$0 { importError = nil } }
+        )) {
+            Button("好", role: .cancel) { importError = nil }
+        } message: {
+            Text(importError ?? "")
+        }
+        .filePickerHost(fileImporter)
+        .task {
+            bridge.activate()
+            await reloadData()
+        }
+        .refreshable {
+            await bridge.syncDirtyPlaylists()
+            await reloadData()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gocoPlaylistsDidChange).receive(on: DispatchQueue.main)) { _ in
+            Task { await reloadData() }
+        }
+    }
+
+    // MARK: - Sections
+
+    private var connectionAndStorageSection: some View {
+        Section("Apple Watch 连接与空间") {
+            statusRow("配对状态", value: bridge.isPaired ? "已配对" : "未配对", active: bridge.isPaired)
+            statusRow("手表应用", value: bridge.isWatchAppInstalled ? "已安装" : "未安装", active: bridge.isWatchAppInstalled)
+            statusRow("即时连接", value: bridge.isReachable ? "已连接" : "后台队列", active: bridge.isReachable)
+
+            if let inventory = bridge.watchInventory {
+                let storedCount = max(inventory.storedHashes.count, bridge.watchStoredTrackIDs.count)
+                LabeledContent("已存歌曲", value: "\(storedCount) 首")
+                LabeledContent("手表已用", value: formatBytes(inventory.usedBytes))
+                if let available = inventory.availableBytes {
+                    LabeledContent("手表剩余") {
+                        Text(formatBytes(available))
+                            .foregroundStyle(available <= WatchCapacityPrecheck.reserveBytes ? .orange : .secondary)
+                    }
+                }
+            } else {
+                Text("等待 Apple Watch 同步容量与曲库状态。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if bridge.isPaired && bridge.isWatchAppInstalled {
+                Button {
+                    Task { await bridge.requestWatchCleanup() }
+                } label: {
+                    Label("清理手表可回收缓存", systemImage: "trash.slash")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var transfersAndQueueSection: some View {
+        let queued = bridge.transferTasks.ordered
+        if !activeOrQueuedTransfers.isEmpty || !queued.isEmpty {
+            Section("传输进度") {
+                ForEach(activeOrQueuedTransfers) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.trackTitle)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Text(item.artist)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text(item.isFinished ? "等待入库确认" : "\(Int(item.progress * 100))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Theme.accent)
+                            Button {
+                                bridge.cancelTransfer(id: item.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("取消传输\(item.trackTitle)")
+                        }
+                        if !item.isFinished {
+                            ProgressView(value: item.progress)
+                                .tint(Theme.accent)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                let activeTrackIDs = Set(activeOrQueuedTransfers.map(\.trackID))
+                ForEach(queued.filter { !activeTrackIDs.contains($0.trackID) }) { task in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(task.track.name)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                            Text(task.playlistName ?? task.track.artistNames)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Text("排队中")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button {
+                            bridge.cancelQueuedTransfers(trackIDs: [task.trackID])
+                        } label: {
+                            Image(systemName: "xmark.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var failuresSection: some View {
+        let failures = bridge.transferTasks.failures
+        if !failures.isEmpty {
+            Section {
+                ForEach(failures) { failure in
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(failure.track.name)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Text(failure.failureDetail ?? failure.failureReason?.shortText ?? "传输失败")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Button("重试") {
+                            bridge.retryFailedTransfers(trackIDs: [failure.trackID])
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                Button {
+                    bridge.retryFailedTransfers()
+                } label: {
+                    Label("全部重试（\(failures.count) 首）", systemImage: "arrow.clockwise")
+                        .foregroundStyle(Theme.accent)
+                }
+            } header: {
+                Text("失败与重试")
+            }
+        }
+    }
+
+    private var localMusicSection: some View {
+        Section {
+            if localRecords.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("尚未导入本地音频")
+                        .font(.subheadline.weight(.medium))
+                    Text("支持 MP3、M4A、FLAC。无需账号即可播放并传到 Apple Watch 离线收听。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button(action: presentImport) {
+                        Label("导入本地音频", systemImage: "square.and.arrow.down")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+                    .padding(.top, 2)
+                }
+                .padding(.vertical, 4)
+            } else {
+                ForEach(localRecords) { record in
+                    HStack(spacing: 12) {
+                        Button {
+                            let tracks = localRecords.map(\.track)
+                            PlayerService.shared.play(tracks: tracks, source: .none, startAt: record.track)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(record.track.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text("\(record.track.artistNames) · \(formatBytes(record.byteCount))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            Task {
+                                await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
+                                ToastCenter.shared.show(String(localized: "已将「\(record.track.name)」加入传表队列"))
+                            }
+                        } label: {
+                            Image(systemName: "applewatch.and.arrow.forward")
+                                .font(.body)
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("传到手表：\(record.track.name)")
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("删除", role: .destructive) {
+                            Task { await deleteLocalTrack(record) }
+                        }
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text(localRecords.isEmpty ? "本地音乐" : "本地音乐（\(localRecords.count) 首）")
+                Spacer()
+                if !localRecords.isEmpty {
+                    Button("全部传表") {
+                        let tracks = localRecords.map(\.track)
+                        Task {
+                            await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
+                            ToastCenter.shared.show(String(localized: "已将 \(tracks.count) 首本地歌曲加入传表队列"))
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .textCase(nil)
+                    .foregroundStyle(Theme.accent)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var watchPlaylistsSection: some View {
+        if !watchPlaylists.isEmpty {
+            Section("手表歌单（\(watchPlaylists.count) 个）") {
+                ForEach(watchPlaylists) { playlist in
+                    let readyCount = bridge.playlistStatuses[playlist.id]?.readyCount
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(playlist.name)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            if let readyCount {
+                                Text("已入库 \(readyCount)/\(playlist.members.count) 首")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("\(playlist.members.count) 首歌曲 · 等待手表回执")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button {
+                            Task {
+                                await WatchCompanionBridge.shared.pushPlaylistToWatch(playlist, includeAudio: true)
+                                ToastCenter.shared.show(String(localized: "已推送歌单「\(playlist.name)」"))
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.circle")
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("推送到手表：\(playlist.name)")
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("删除", role: .destructive) {
+                            Task { await deleteWatchPlaylist(playlist) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var storedTracksSection: some View {
+        Section("手表已存歌曲（\(storedRows.count) 首）") {
+            if storedRows.isEmpty {
+                Text("手表上还没有确认入库的歌曲。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(storedRows) { row in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Text(row.artist.isEmpty ? row.sourceName : "\(row.artist) · \(row.sourceName)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if row.byteCount > 0 {
+                            Text(formatBytes(row.byteCount))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func statusRow(_ title: String, value: String, active: Bool) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Circle()
+                .fill(active ? Theme.accent : .secondary.opacity(0.4))
+                .frame(width: 8, height: 8)
+            Text(value)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func presentImport() {
+        let types = [UTType.mp3, .mpeg4Audio] + [UTType(filenameExtension: "flac")].compactMap { $0 }
+        fileImporter.present(types, asCopy: true, allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                Task { await importFiles(urls) }
+            case .failure(let error):
+                importError = error.localizedDescription
+            }
+        }
+    }
+
+    private func importFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        isImporting = true
+        importStatus = "正在导入 \(urls.count) 个文件…"
+        defer {
+            isImporting = false
+            importStatus = nil
+        }
+        var failures: [String] = []
+        var importedCount = 0
+        for url in urls {
+            guard let format = LocalAudioImporter.format(for: url) else {
+                failures.append("\(url.lastPathComponent)：不支持的格式")
+                continue
+            }
+            do {
+                let imported = try await importer.importFile(at: url)
+                await LocalTrackLibrary.shared.recordImport(imported, format: format)
+                importedCount += 1
+                GoCoRunLog.info(.importing, "stored trackID=\(imported.track.id) format=\(format.rawValue)")
+            } catch {
+                GoCoRunLog.error(.importing, "failed reason=\(GoCoRunLog.describe(error))")
+                failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
+            }
+        }
+        await reloadData()
+        if importedCount > 0 {
+            ToastCenter.shared.show(String(localized: "已导入 \(importedCount) 首本地音乐"))
+        }
+        if !failures.isEmpty {
+            importError = failures.joined(separator: "\n")
+        }
+    }
+
+    private func deleteLocalTrack(_ record: LocalTrackRecord) async {
+        do {
+            try await LocalTrackLibrary.shared.remove(trackID: record.track.id)
+            WatchCompanionBridge.shared.cancelQueuedTransfers(trackIDs: [record.track.id])
+            await reloadData()
+        } catch {
+            importError = error.localizedDescription
+        }
+    }
+
+    private func deleteWatchPlaylist(_ playlist: GoCoPlaylist) async {
+        WatchCompanionBridge.shared.cancelQueuedTransfers(playlistID: playlist.id)
+        await WatchCompanionBridge.shared.sendPlaylistDeletion(playlistID: playlist.id)
+        await GoCoPlaylistStore.shared.delete(id: playlist.id)
+        await reloadData()
+    }
+
+    private func reloadData() async {
+        localRecords = await LocalTrackLibrary.shared.all()
+        watchPlaylists = await GoCoPlaylistStore.shared.all()
+    }
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+#endif

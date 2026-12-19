@@ -30,9 +30,10 @@ struct LibraryAccountHeader<More: View>: View {
 
     let entries: [Entry]
     /// The platform offered for sign-in when no account is in use.
-    let loginProvider: MusicProvider
+    let loginProvider: MusicProvider?
     let hasCloud: Bool
     let onLogin: () -> Void
+    var onManagePlugins: (() -> Void)? = nil
     let onCloud: () -> Void
     let onRecents: () -> Void
     let onDownloads: () -> Void
@@ -64,17 +65,25 @@ struct LibraryAccountHeader<More: View>: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: current?.provider)
     }
 
+    @ViewBuilder
     private var platformLine: some View {
-        let provider = current?.provider ?? loginProvider
-        return HStack(spacing: 6) {
-            PlatformMark(provider: provider, size: 16)
-            Text(provider.name)
+        if let provider = current?.provider ?? loginProvider {
+            HStack(spacing: 6) {
+                PlatformMark(provider: provider, size: 16)
+                Text(provider.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+            }
+            .frame(height: 16)
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        } else {
+            Text("本地音乐 · 插件扩展")
                 .font(.system(size: 13, weight: .medium))
                 .lineLimit(1)
+                .frame(height: 16)
+                .foregroundStyle(.secondary)
         }
-        .frame(height: 16)
-        .foregroundStyle(.secondary)
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -87,13 +96,23 @@ struct LibraryAccountHeader<More: View>: View {
                 .truncationMode(.tail)
                 .id(current.provider)
                 .transition(.opacity)
-        } else {
+        } else if let loginProvider {
             Button(action: onLogin) {
                 Text("登录\(loginProvider.name)")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button {
+                onManagePlugins?()
+            } label: {
+                Text("管理插件")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
             }
             .buttonStyle(.plain)
         }

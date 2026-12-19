@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import GoCoMusicKit
 
-@Suite("Plugin host parity")
+@Suite("Plugin host parity", .serialized)
 struct PluginHostParityTests {
     @Test @MainActor func statisticsKeepPluginUserIDsAndPeriods() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -352,6 +352,27 @@ struct PluginHostParityTests {
         let legacyJSON = Data(#"{"kind":{"scene":{"_0":{"title":"默认推荐","mode":"default"}}},"startedAt":10}"#.utf8)
         let decodedLegacy = try JSONDecoder().decode(QishuiFeedState.self, from: legacyJSON)
         #expect(decodedLegacy.provider == .qishui)
+    }
+
+    @Test func legacyIDsRouteThroughPluginSystem() {
+        #expect(MusicProvider.builtIn.isEmpty)
+        for provider in [MusicProvider.netease, .qq, .kugou, .qishui, .bilibili, .bodian] {
+            #expect(!provider.isBuiltIn)
+            #expect(!provider.isBuiltInNetease)
+            #expect(MusicProvider.legacy.contains(provider))
+        }
+        let descriptor = PluginProviderDescriptor(
+            provider: .netease,
+            name: "NetEase Plugin",
+            shortName: "网易云",
+            features: [.searchSongs],
+            pluginID: "fixture.netease"
+        )
+        PluginSourceDirectory.shared.register(descriptor)
+        defer { PluginSourceDirectory.shared.remove(.netease) }
+        #expect(MusicProvider.netease.supports(.searchSongs))
+        #expect(!MusicProvider.netease.supports(.login))
+        #expect(PluginSourceDirectory.shared.descriptor(for: .netease)?.pluginID == "fixture.netease")
     }
 }
 #endif
