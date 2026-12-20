@@ -808,7 +808,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             let localRecord: LocalTrackRecord? = canonical.isGoCoLocal
                 ? await LocalTrackLibrary.shared.record(for: canonical.id)
                 : nil
-            let watchTrack = canonical.projectedForWatch(localContentHash: localRecord?.contentHash)
+            let watchTrack = canonical.projectedForWatch(localContentHash: localRecord?.identityHash)
             guard seen.insert(watchTrack.id).inserted else { continue }
 
             let task = WatchPendingTransfer(
@@ -828,7 +828,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // skip-if-confirmed below know it before the first drain.
             var stamped = task
             if let localRecord {
-                stamped.assetHash = watchVersionHash(forLocalAssetHash: localRecord.contentHash)
+                stamped.assetHash = watchVersionHash(forLocalAssetHash: localRecord.assetHash)
             }
             // A fresh request overrides an earlier cancellation: "传到手表"
             // tapped after a cancel must send again, not be skipped.
@@ -1107,7 +1107,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             let localRecord: LocalTrackRecord? = originatesLocally
                 ? await LocalTrackLibrary.shared.record(for: canonicalTrack.id)
                 : nil
-            let watchTrack = canonicalTrack.projectedForWatch(localContentHash: localRecord?.contentHash)
+            let watchTrack = canonicalTrack.projectedForWatch(localContentHash: localRecord?.identityHash)
             let trackID = watchTrack.id
 
             if cancelledTrackIDs.contains(trackID) {
@@ -1300,8 +1300,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     }
 
     private func fetchLyrics(for track: Track) async -> LyricResponse? {
-        // An imported file has no platform lyric to ask for.
-        guard !track.isGoCoLocal else { return nil }
+        // An imported file reads its embedded tags instead of calling a platform API.
+        if track.isGoCoLocal {
+            return await LocalEmbeddedLyricsLoader.load(for: track)
+        }
         PlatformMusicAPI.shared.restore(track)
         let provider = track.provider
         if provider == .netease {

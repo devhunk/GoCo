@@ -17,6 +17,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         GoCoRunLog.recordLaunch()
+        LocalAudioTagBootstrap.install()
         ShakeOrientationController.shared.activate()
         WatchCompanionBridge.shared.activate()
         PlaybackLiveActivityController.shared.activate()

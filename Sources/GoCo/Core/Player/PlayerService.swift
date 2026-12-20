@@ -3198,6 +3198,22 @@ final class PlayerService: ObservableObject {
         if lyrics == nil { lyricsSource = source }
         lyricsSourceLoading = true
         defer { if lyricsRequestID == requestID { lyricsSourceLoading = false } }
+        // Imported files have no platform lyric source. Read embedded tags
+        // locally and never issue network requests or failure toasts.
+        if track.isGoCoLocal {
+            let embedded = await LocalEmbeddedLyricsLoader.load(for: track)
+            guard !Task.isCancelled, lyricsRequestID == requestID,
+                  generation == resolveGeneration, currentTrack?.id == track.id else { return }
+            if let embedded {
+                displayLyrics(embedded)
+                lyricsSource = source
+                resolvedLyricsSource = nil
+                updateLyricsCursor(at: livePlaybackTime)
+            } else {
+                lyrics = ParsedLyrics()
+            }
+            return
+        }
         do {
             guard !usesOfflineQueue else { throw URLError(.notConnectedToInternet) }
             let selection = try await AlternativeLyricsAPI.resolve(track: track, source: source, onUpdate: { [weak self] interim in
