@@ -1944,12 +1944,20 @@ final class PlayerService: ObservableObject {
 
     private func fetchLyrics(for track: Track, generation: Int, source: LyricsSource, requestID: UUID, userInitiated: Bool) async {
         defer { if lyricsRequestID == requestID { lyricsSourceLoading = false } }
-        // Imported files have no platform lyric source. Finish the request
-        // with an empty result so the lyrics page displays its empty state.
+        // Imported files have no platform lyric source. Read embedded tags
+        // locally and never issue network requests or failure toasts.
         if track.isGoCoLocal {
+            let embedded = await LocalEmbeddedLyricsLoader.load(for: track)
             guard !Task.isCancelled, lyricsRequestID == requestID,
                   generation == resolveGeneration, currentTrack?.id == track.id else { return }
-            lyrics = ParsedLyrics()
+            if let embedded {
+                displayLyrics(embedded)
+                lyricsSource = source
+                resolvedLyricsSource = nil
+                updateLyricsCursor(at: livePlaybackTime)
+            } else {
+                lyrics = ParsedLyrics()
+            }
             lyricsLoadFailed = false
             return
         }
