@@ -56,6 +56,7 @@ let package = Package(
             dependencies: [
                 "GoCoMusicKit",
                 .target(name: "GoCoObjC", condition: .when(platforms: [.macOS])),
+                .target(name: "GoCoAudioTag", condition: .when(platforms: [.iOS, .macOS])),
             ],
             path: "Sources/GoCo",
             exclude: ["Resources"],
@@ -70,6 +71,105 @@ let package = Package(
             name: "GoCoObjC",
             path: "Sources/GoCoObjC"
         ),
+        // Vendored static TagLib C++ engine (commit a27dca557e85db1e23de33d2118cde87c8f32770)
+        // with utfcpp headers. Consumed internally by GoCoAudioTagC.
+        .target(
+            name: "CTagLib",
+            path: "Sources/CTagLib",
+            exclude: [
+                "config.h",
+                "taglib_config.h",
+                "taglib/ape/ape-tag-format.txt",
+                "taglib/mpeg/id3v2/id3v2.2.0.txt",
+                "taglib/mpeg/id3v2/id3v2.3.0.txt",
+                "taglib/mpeg/id3v2/id3v2.4.0-frames.txt",
+                "taglib/mpeg/id3v2/id3v2.4.0-structure.txt",
+                "taglib/toolkit/propertymapping.dox",
+                "taglib/toolkit/tlist.tcc",
+                "taglib/toolkit/tmap.tcc",
+            ],
+            sources: ["taglib"],
+            publicHeadersPath: "include",
+            cxxSettings: [
+                .define("HAVE_CONFIG_H"),
+                .define("TAGLIB_STATIC"),
+                .define("MAKE_TAGLIB_LIB"),
+                .headerSearchPath("."),
+                .headerSearchPath("utfcpp"),
+                .headerSearchPath("taglib"),
+                .headerSearchPath("taglib/toolkit"),
+                .headerSearchPath("taglib/mpeg"),
+                .headerSearchPath("taglib/mpeg/id3v1"),
+                .headerSearchPath("taglib/mpeg/id3v2"),
+                .headerSearchPath("taglib/mpeg/id3v2/frames"),
+                .headerSearchPath("taglib/ogg"),
+                .headerSearchPath("taglib/ogg/flac"),
+                .headerSearchPath("taglib/ogg/vorbis"),
+                .headerSearchPath("taglib/ogg/speex"),
+                .headerSearchPath("taglib/ogg/opus"),
+                .headerSearchPath("taglib/flac"),
+                .headerSearchPath("taglib/ape"),
+                .headerSearchPath("taglib/mpc"),
+                .headerSearchPath("taglib/wavpack"),
+                .headerSearchPath("taglib/mp4"),
+                .headerSearchPath("taglib/asf"),
+                .headerSearchPath("taglib/riff"),
+                .headerSearchPath("taglib/riff/aiff"),
+                .headerSearchPath("taglib/riff/wav"),
+                .headerSearchPath("taglib/trueaudio"),
+                .headerSearchPath("taglib/mod"),
+                .headerSearchPath("taglib/s3m"),
+                .headerSearchPath("taglib/it"),
+                .headerSearchPath("taglib/xm"),
+                .headerSearchPath("taglib/dsf"),
+                .headerSearchPath("taglib/dsdiff"),
+                .headerSearchPath("taglib/shorten"),
+                .headerSearchPath("taglib/matroska"),
+                .headerSearchPath("taglib/matroska/ebml"),
+            ],
+            linkerSettings: [
+                .linkedLibrary("z"),
+                .linkedLibrary("c++"),
+            ]
+        ),
+        // Pure-C ABI bridge over TagLib + Lyrico's frame-patching tag writer.
+        .target(
+            name: "GoCoAudioTagC",
+            dependencies: ["CTagLib"],
+            path: "Sources/GoCoAudioTagC",
+            publicHeadersPath: "include",
+            cxxSettings: [
+                .define("TAGLIB_STATIC"),
+                .headerSearchPath("../CTagLib"),
+                .headerSearchPath("../CTagLib/taglib"),
+                .headerSearchPath("../CTagLib/taglib/toolkit"),
+                .headerSearchPath("../CTagLib/taglib/asf"),
+                .headerSearchPath("../CTagLib/taglib/mpeg"),
+                .headerSearchPath("../CTagLib/taglib/mpeg/id3v1"),
+                .headerSearchPath("../CTagLib/taglib/mpeg/id3v2"),
+                .headerSearchPath("../CTagLib/taglib/mpeg/id3v2/frames"),
+                .headerSearchPath("../CTagLib/taglib/ogg"),
+                .headerSearchPath("../CTagLib/taglib/ogg/vorbis"),
+                .headerSearchPath("../CTagLib/taglib/ogg/opus"),
+                .headerSearchPath("../CTagLib/taglib/flac"),
+                .headerSearchPath("../CTagLib/taglib/mp4"),
+                .headerSearchPath("../CTagLib/taglib/ape"),
+                .headerSearchPath("../CTagLib/taglib/riff"),
+                .headerSearchPath("../CTagLib/taglib/riff/wav"),
+            ],
+            linkerSettings: [
+                .linkedLibrary("z"),
+                .linkedLibrary("c++"),
+            ]
+        ),
+        .target(
+            name: "GoCoAudioTag",
+            dependencies: ["GoCoAudioTagC"],
+            path: "Sources/GoCoAudioTag",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ]
+        ),
         // NOTE: Tests/StreamingPlaybackTests is deliberately NOT a target here.
         // Those files `@testable import DeckHarness`, a module that only exists
         // inside the throwaway package Scripts/test-streaming-playback.sh builds
@@ -83,6 +183,7 @@ let package = Package(
                 "GoCoMusicKit",
                 "GoCoCore",
                 .target(name: "GoCoObjC", condition: .when(platforms: [.macOS])),
+                .target(name: "GoCoAudioTag", condition: .when(platforms: [.iOS, .macOS])),
             ],
             path: "Tests/GoCoCoreTests",
             resources: [.copy("Fixtures")],
@@ -91,5 +192,6 @@ let package = Package(
             ] + cltTestingSwiftSettings,
             linkerSettings: cltTestingLinkerSettings
         ),
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )

@@ -30,6 +30,9 @@
 | [jixunmoe/qmweb-sign](https://github.com/jixunmoe/qmweb-sign) | `15305a3` | MIT | QQ 音乐网页请求签名与加密 | [QQMusicProtocolReferences.md](QQMusicProtocolReferences.md) |
 | [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) | `984cc02` | MIT | `NeteasePlaybackLog.swift`（NCBL 听歌记录上报） | [NeteasePlaybackLog.md](NeteasePlaybackLog.md) |
 | [lucide-icons/lucide](https://github.com/lucide-icons/lucide) | — | ISC | 播放器、歌词、收藏等按钮图标 | [Lucide.md](Lucide.md) |
+| [Replica0110/Lyrico](https://github.com/Replica0110/Lyrico) | — | Apache-2.0 | `Sources/GoCoAudioTagC`、`Sources/GoCoAudioTag`（魔数探测、帧级修补、标签键与模型） | [Lyrico.md](Lyrico.md) |
+| [taglib/taglib](https://github.com/taglib/taglib) | `a27dca5`（2.3.0） | LGPL-2.1 / MPL-1.1 | `Sources/CTagLib/taglib`（静态音频标签引擎） | [TagLib.md](TagLib.md) |
+| [nemtrif/utfcpp](https://github.com/nemtrif/utfcpp) | `63d64de` | BSL-1.0 | `Sources/CTagLib/utfcpp`（TagLib UTF-8 头文件依赖） | [TagLib.md](TagLib.md) |
 
 ## 3. 依赖包与运行时下载资源
 
