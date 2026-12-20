@@ -14,6 +14,9 @@ public struct LocalTrackRecord: Codable, Equatable, Sendable, Identifiable {
     /// File name inside `LocalLibrary/artwork/`.
     public let artworkFileName: String?
     public let addedAt: Date
+    /// Preserved original content hash after in-place tag edits so the watch
+    /// identity stays stable even as `contentHash` (`assetHash`) advances.
+    public let logicalIdentityHash: String?
 
     public init(
         track: Track,
@@ -23,7 +26,8 @@ public struct LocalTrackRecord: Codable, Equatable, Sendable, Identifiable {
         duration: TimeInterval,
         audioFileName: String,
         artworkFileName: String?,
-        addedAt: Date = Date()
+        addedAt: Date = Date(),
+        logicalIdentityHash: String? = nil
     ) {
         self.track = track
         self.contentHash = contentHash
@@ -33,6 +37,7 @@ public struct LocalTrackRecord: Codable, Equatable, Sendable, Identifiable {
         self.audioFileName = audioFileName
         self.artworkFileName = artworkFileName
         self.addedAt = addedAt
+        self.logicalIdentityHash = logicalIdentityHash
     }
 
     public func audioURL(in libraryDirectory: URL) -> URL {
@@ -44,6 +49,10 @@ public struct LocalTrackRecord: Codable, Equatable, Sendable, Identifiable {
             libraryDirectory.appendingPathComponent("artwork", isDirectory: true).appendingPathComponent($0)
         }
     }
+
+    /// Stable logical identity for watch/playlist references. For files that
+    /// have never been edited in place this matches `contentHash`.
+    public var identityHash: String { logicalIdentityHash ?? contentHash }
 
     /// The file version the watch must confirm. Identical bytes keep the same
     /// hash; re-tagging a file changes it and asks the watch to overwrite.
@@ -81,6 +90,11 @@ public actor LocalTrackLibrary {
         return records?[trackID]
     }
 
+    public func record(forContentHash hash: String) -> LocalTrackRecord? {
+        loadIfNeeded()
+        return ordering.compactMap { records?[$0] }.first { $0.contentHash == hash }
+    }
+
     /// Adds or replaces the record for a freshly imported file.
     @discardableResult
     public func recordImport(_ imported: LocalAudioImporter.Imported, format: OfflineAudioFormat) -> LocalTrackRecord {
@@ -100,6 +114,70 @@ public actor LocalTrackLibrary {
         records?[record.id] = record
         persist()
         return record
+    }
+
+    /// Updates a track's metadata, content hash and optional artwork after an
+    /// in-place tag edit while preserving `id`, `identityHash` and
+    /// `watchIdentityKey`.
+    @discardableResult
+    public func updateAfterTagEdit(
+        trackID: Int,
+        newContentHash: String,
+        byteCount: Int64,
+        duration: TimeInterval,
+        title: String,
+        artist: String,
+        albumTitle: String?,
+        artworkData: Data?,
+        replaceArtwork: Bool
+    ) -> LocalTrackRecord? {
+        loadIfNeeded()
+        guard let existing = records?[trackID] else { return nil }
+
+        let identity = existing.identityHash
+        let watchIdentityKey = "local:\(identity)"
+        let resolvedDuration = duration > 0 ? duration : existing.duration
+
+        let resolvedArtworkFileName: String?
+        let resolvedArtworkURL: URL?
+        if replaceArtwork {
+            let writtenURL = LocalAudioImporter.writeArtwork(artworkData, trackID: existing.id, directory: directory)
+            resolvedArtworkFileName = writtenURL?.lastPathComponent
+            resolvedArtworkURL = writtenURL
+            if let oldFileName = existing.artworkFileName, oldFileName != resolvedArtworkFileName {
+                let oldURL = directory
+                    .appendingPathComponent("artwork", isDirectory: true)
+                    .appendingPathComponent(oldFileName)
+                try? FileManager.default.removeItem(at: oldURL)
+            }
+        } else {
+            resolvedArtworkFileName = existing.artworkFileName
+            resolvedArtworkURL = existing.artworkURL(in: directory)
+        }
+
+        let updatedTrack = Track.local(
+            id: existing.id,
+            title: title,
+            artist: artist,
+            albumTitle: albumTitle,
+            duration: resolvedDuration,
+            artworkURL: resolvedArtworkURL,
+            watchIdentityKey: watchIdentityKey
+        )
+        let updated = LocalTrackRecord(
+            track: updatedTrack,
+            contentHash: newContentHash,
+            format: existing.format,
+            byteCount: byteCount,
+            duration: resolvedDuration,
+            audioFileName: existing.audioFileName,
+            artworkFileName: resolvedArtworkFileName,
+            addedAt: existing.addedAt,
+            logicalIdentityHash: identity
+        )
+        records?[existing.id] = updated
+        persist()
+        return updated
     }
 
     /// Removes an imported track and its audio and artwork. Never touches
