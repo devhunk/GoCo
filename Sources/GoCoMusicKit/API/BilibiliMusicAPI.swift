@@ -163,6 +163,47 @@ public final class BilibiliMusicAPI {
         }
     }
 
+    public struct VideoStream: Hashable, Sendable {
+        public let id: Int
+        public let codec: String
+        public let width: Int
+        public let height: Int
+        public let bandwidth: Int
+        public let urls: [URL]
+
+        public init(id: Int, codec: String, width: Int, height: Int, bandwidth: Int, urls: [URL]) {
+            self.id = id
+            self.codec = codec
+            self.width = width
+            self.height = height
+            self.bandwidth = bandwidth
+            self.urls = urls
+        }
+    }
+
+    /// Video streams plus session headers for AVPlayer. `audioURLs` is empty
+    /// for a muxed MP4 (`durl`) response.
+    public struct VideoPlayback: Sendable {
+        public let videoURLs: [URL]
+        public let audioURLs: [URL]
+        public let headers: [String: String]
+        public let durationMS: Int
+        public let qualityTitle: String
+        public let isMuxed: Bool
+        /// Resolved video page id, needed for the danmaku feed.
+        public let cid: Int64?
+
+        public init(videoURLs: [URL], audioURLs: [URL], headers: [String: String], durationMS: Int, qualityTitle: String, isMuxed: Bool, cid: Int64? = nil) {
+            self.videoURLs = videoURLs
+            self.audioURLs = audioURLs
+            self.headers = headers
+            self.durationMS = durationMS
+            self.qualityTitle = qualityTitle
+            self.isMuxed = isMuxed
+            self.cid = cid
+        }
+    }
+
     public enum QRStatus: Equatable {
         case waiting
         case scanned
@@ -467,26 +508,110 @@ public final class BilibiliMusicAPI {
     }
 
     private func playStreams(reference: BilibiliTrackReference) async throws -> [AudioStream] {
+        let root = try await playurlRoot(reference)
+        let streams = Self.parseAudioStreams(root)
+        guard !streams.isEmpty else { throw BilibiliError.notPlayable }
+        return streams
+    }
+
+    private func playurlRoot(
+        _ reference: BilibiliTrackReference,
+        fnval: String = "4048",
+        qn: String? = nil
+    ) async throws -> [String: Any] {
         guard let cid = reference.cid, cid > 0 else { throw BilibiliError.notPlayable }
         var params: [String: String] = [
             "bvid": reference.bvid,
             "cid": String(cid),
-            "fnval": "4048",
+            "fnval": fnval,
             "fnver": "0",
             "fourk": "1",
         ]
+        if let qn { params["qn"] = qn }
         if let aid = reference.aid, aid > 0 {
             params["avid"] = String(aid)
         }
-        let root: [String: Any]
         do {
-            root = try await wbiGET("/x/player/wbi/playurl", params: params)
+            return try await wbiGET("/x/player/wbi/playurl", params: params)
         } catch {
-            root = try await plainGET("/x/player/playurl", params: params)
+            return try await plainGET("/x/player/playurl", params: params)
         }
-        let streams = Self.parseAudioStreams(root)
-        guard !streams.isEmpty else { throw BilibiliError.notPlayable }
-        return streams
+    }
+
+    /// Headers the Bilibili CDN needs on media requests. AVPlayer can attach
+    /// them through the video resource loader; the audio path only downloads
+    /// to its own cache and does not use this.
+    public func streamRequestHeaders() async -> [String: String] {
+        var headers = [
+            "User-Agent": Self.desktopUserAgent,
+            "Referer": "https://www.bilibili.com/",
+            "Origin": "https://www.bilibili.com",
+        ]
+        let cookie = await cookieHeader()
+        if !cookie.isEmpty { headers["Cookie"] = cookie }
+        return headers
+    }
+
+    /// Resolve the video counterpart of a track: a DASH video stream paired
+    /// with its AAC audio, or a muxed MP4 when DASH video is unavailable.
+    public func videoPlayback(_ reference: BilibiliTrackReference) async throws -> VideoPlayback {
+        let detail = try await resolveTrackMetadata(reference)
+        let resolved = detail.reference
+
+        let dashRoot = try await playurlRoot(resolved)
+        let videos = Self.parseVideoStreams(dashRoot)
+        if !videos.isEmpty, let video = Self.selectVideoStream(from: videos) {
+            let audios = Self.parseAudioStreams(dashRoot)
+            let audio = Self.selectAudioForVideo(from: audios)
+            let headers = await streamRequestHeaders()
+            let dashDurationMS = Self.int(((dashRoot["data"] as? [String: Any])?["dash"] as? [String: Any])?["duration"]) ?? 0
+            return VideoPlayback(
+                videoURLs: video.urls,
+                audioURLs: audio?.urls ?? [],
+                headers: headers,
+                durationMS: detail.durationMS > 0 ? detail.durationMS : dashDurationMS * 1000,
+                qualityTitle: Self.videoQualityTitle(id: video.id),
+                isMuxed: false,
+                cid: detail.reference.cid
+            )
+        }
+
+        // No DASH video: ask for a muxed MP4 instead of failing outright.
+        let muxedRoot = try await playurlRoot(resolved, fnval: "1", qn: "80")
+        let muxed = Self.parseMuxedVideoStreams(muxedRoot)
+        guard !muxed.isEmpty else { throw BilibiliError.notPlayable }
+        let headers = await streamRequestHeaders()
+        let muxedDurationMS = Self.int((muxedRoot["data"] as? [String: Any])?["timelength"]) ?? 0
+        return VideoPlayback(
+            videoURLs: muxed,
+            audioURLs: [],
+            headers: headers,
+            durationMS: detail.durationMS > 0 ? detail.durationMS : muxedDurationMS,
+            qualityTitle: "MP4",
+            isMuxed: true,
+            cid: detail.reference.cid
+        )
+    }
+
+    /// Muxed MP4 only. watchOS has no `AVAssetResourceLoader` and no
+    /// `AVMutableComposition` combination that can attach the CDN headers, so
+    /// the watch asks for the single-file `durl` stream instead of DASH.
+    public func muxedVideoPlayback(_ reference: BilibiliTrackReference) async throws -> VideoPlayback {
+        let detail = try await resolveTrackMetadata(reference)
+        let root = try await playurlRoot(detail.reference, fnval: "1", qn: "80")
+        let muxed = Self.parseMuxedVideoStreams(root)
+        guard !muxed.isEmpty else { throw BilibiliError.notPlayable }
+        let headers = await streamRequestHeaders()
+        let muxedDurationMS = Self.int((root["data"] as? [String: Any])?["timelength"]) ?? 0
+        return VideoPlayback(
+            videoURLs: muxed,
+            audioURLs: [],
+            headers: headers,
+            durationMS: detail.durationMS > 0 ? detail.durationMS : muxedDurationMS,
+            qualityTitle: "MP4",
+            isMuxed: true,
+            cid: detail.reference.cid
+        )
     }
 
     // MARK: - User Library & UP主 Catalog
@@ -890,6 +1015,105 @@ public final class BilibiliMusicAPI {
             }
         }
         return streams.max { $0.bitrate < $1.bitrate }
+    }
+
+    // MARK: - Video Streams
+
+    public nonisolated static func parseVideoStreams(_ root: [String: Any]) -> [VideoStream] {
+        guard let data = root["data"] as? [String: Any],
+              let dash = data["dash"] as? [String: Any],
+              let videos = dash["video"] as? [[String: Any]] else { return [] }
+        return videos.compactMap { item in
+            guard let id = int(item["id"]) else { return nil }
+            var urlStrings: [String] = []
+            if let base = item["baseUrl"] as? String ?? item["base_url"] as? String {
+                urlStrings.append(base)
+            }
+            if let backups = item["backupUrl"] as? [String] ?? item["backup_url"] as? [String] {
+                urlStrings.append(contentsOf: backups)
+            }
+            let urls = urlStrings.compactMap { normalizedURL($0) }
+            guard !urls.isEmpty else { return nil }
+            let codecs = (item["codecs"] as? String ?? "").lowercased()
+            let codecid = int(item["codecid"]) ?? 7
+            let codec: String
+            if codecs.hasPrefix("avc") || codecid == 7 {
+                codec = "avc"
+            } else if codecs.hasPrefix("hev") || codecs.hasPrefix("hvc") || codecid == 12 {
+                codec = "hevc"
+            } else if codecs.hasPrefix("av01") || codecid == 13 {
+                codec = "av1"
+            } else {
+                codec = codecs.isEmpty ? "avc" : codecs
+            }
+            return VideoStream(
+                id: id,
+                codec: codec,
+                width: int(item["width"]) ?? 0,
+                height: int(item["height"]) ?? 0,
+                bandwidth: int(item["bandwidth"]) ?? 0,
+                urls: urls
+            )
+        }
+    }
+
+    /// Prefer H.264 for the widest hardware decoding, then the highest
+    /// resolution that does not exceed `maxHeight`.
+    public nonisolated static func selectVideoStream(from streams: [VideoStream], maxHeight: Int = 1080) -> VideoStream? {
+        guard !streams.isEmpty else { return nil }
+        let avc = streams.filter { $0.codec == "avc" }
+        let pool = avc.isEmpty ? streams : avc
+        let capped = pool.filter { $0.height == 0 || $0.height <= maxHeight }
+        let candidates = capped.isEmpty ? pool : capped
+        return candidates.max { lhs, rhs in
+            (lhs.height, lhs.bandwidth) < (rhs.height, rhs.bandwidth)
+        }
+    }
+
+    /// Only AAC streams are handed to AVPlayer alongside a DASH video track;
+    /// FLAC/Dolby audio stays in the music path.
+    public nonisolated static func selectAudioForVideo(from streams: [AudioStream]) -> AudioStream? {
+        guard !streams.isEmpty else { return nil }
+        for id in [30280, 30232, 30216] {
+            if let match = streams.first(where: { $0.id == id }) { return match }
+        }
+        return streams.first { $0.format.lowercased() == "m4a" }
+    }
+
+    public nonisolated static func parseMuxedVideoStreams(_ root: [String: Any]) -> [URL] {
+        guard let data = root["data"] as? [String: Any],
+              let durl = data["durl"] as? [[String: Any]] else { return [] }
+        var urls: [URL] = []
+        for item in durl {
+            if let base = item["url"] as? String, let url = normalizedURL(base) {
+                urls.append(url)
+            }
+            if let backups = item["backup_url"] as? [String] {
+                urls.append(contentsOf: backups.compactMap { normalizedURL($0) })
+            }
+        }
+        return urls
+    }
+
+    public nonisolated static func videoQualityTitle(id: Int) -> String {
+        switch id {
+        case 16: return "360P"
+        case 32: return "480P"
+        case 64: return "720P"
+        case 74: return "720P60"
+        case 80: return "1080P"
+        case 112: return "1080P+"
+        case 116: return "1080P60"
+        case 120: return "4K"
+        case 125: return "HDR"
+        case 126: return "杜比视界"
+        case 127: return "8K"
+        default:
+            if id >= 80 { return "1080P" }
+            if id >= 64 { return "720P" }
+            if id >= 32 { return "480P" }
+            return "360P"
+        }
     }
 
     private nonisolated static func qualityAndFormat(streamID: Int, mimeType: String, bandwidth: Int) -> (AudioQuality, String) {

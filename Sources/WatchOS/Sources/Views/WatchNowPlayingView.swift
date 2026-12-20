@@ -170,6 +170,11 @@ private struct WatchNowPlayingControlsPage: View {
         .sheet(isPresented: $showTrackActions) {
             trackActionsSheet(track: coordinator.currentTrack)
         }
+        .sheet(item: $bilibiliVideo) { presentation in
+            NavigationStack {
+                WatchBilibiliVideoView(reference: presentation.reference, title: presentation.title)
+            }
+        }
     }
 
     /// Heights the controls page always needs below the artwork. The system
@@ -294,6 +299,7 @@ private struct WatchNowPlayingControlsPage: View {
     // MARK: - More Options
 
     @State private var showTrackActions = false
+    @State private var bilibiliVideo: WatchBilibiliVideoPresentation?
     @State private var actionError: String?
 
     /// The `…` sheet, in Apple Music's order: the audio route, the queue, then
@@ -594,6 +600,29 @@ private struct WatchNowPlayingControlsPage: View {
                         }
                     }
                     .accessibilityHint("把这首歌加入待播清单的下一首")
+
+                    if let reference = track.platformSong?.bilibili {
+                        Button {
+                            showTrackActions = false
+                            coordinator.pause()
+                            let presentation = WatchBilibiliVideoPresentation(reference: reference, title: track.name)
+                            // Let the action sheet finish dismissing before the
+                            // video sheet comes up.
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(250))
+                                bilibiliVideo = presentation
+                            }
+                        } label: {
+                            HStack {
+                                Text("播放视频")
+                                    .font(.headline)
+                                Spacer(minLength: 6)
+                                Image(systemName: "play.rectangle")
+                                    .font(.system(size: 17, weight: .semibold))
+                            }
+                        }
+                        .accessibilityHint("在手表上播放这个视频")
+                    }
                 }
             }
         }

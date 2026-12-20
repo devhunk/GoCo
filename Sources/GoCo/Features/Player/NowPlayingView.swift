@@ -1608,6 +1608,9 @@ struct NowPlayingTrackMoreMenu: View {
     #else
     @State private var showsGoCoPlaylistSheet = false
     #endif
+    #if os(iOS)
+    @State private var bilibiliVideo: BilibiliVideoPresentation?
+    #endif
 
     var body: some View {
         menu.task(id: usesPortraitStyle && player.showNowPlaying ? track.id : nil) {
@@ -1620,6 +1623,9 @@ struct NowPlayingTrackMoreMenu: View {
         .sheet(isPresented: $showsGoCoPlaylistSheet) {
             GoCoAddToPlaylistSheet(track: track)
                 .environmentObject(ToastCenter.shared)
+        }
+        .fullScreenCover(item: $bilibiliVideo) { presentation in
+            BilibiliVideoPlayerView(reference: presentation.reference, title: presentation.title)
         }
         #endif
     }
@@ -1702,6 +1708,9 @@ struct NowPlayingTrackMoreMenu: View {
             Divider()
         }
         PlaybackPlatformMenu(track: track)
+        #if os(iOS)
+        bilibiliVideoButton
+        #endif
         playbackSourceButton
         LyricsSourceMenu()
         if showsLyricsAdjustment {
@@ -1736,6 +1745,29 @@ struct NowPlayingTrackMoreMenu: View {
         }
         TrackDownloadActions(track: track, showsIcons: true)
     }
+
+    #if os(iOS)
+    /// Bilibili tracks can be watched as video. The audio deck pauses before
+    /// the full-screen AVPlayer takes over; it stays paused on return.
+    @ViewBuilder
+    private var bilibiliVideoButton: some View {
+        if let reference = track.platformSong?.bilibili {
+            Button {
+                player.pause()
+                let presentation = BilibiliVideoPresentation(reference: reference, title: track.name)
+                // Presenting from a menu action needs the menu to finish
+                // dismissing first.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    bilibiliVideo = presentation
+                }
+            } label: {
+                Label("播放视频", systemImage: "play.rectangle")
+            }
+            .accessibilityIdentifier("playBilibiliVideo")
+        }
+    }
+    #endif
 
     private var playbackSourceButton: some View {
         Button {
@@ -1780,6 +1812,9 @@ struct NowPlayingTrackMoreMenu: View {
 
         Divider()
         PlaybackPlatformMenu(track: track)
+        #if os(iOS)
+        bilibiliVideoButton
+        #endif
         playbackSourceButton
         LyricsSourceMenu()
         if showsLyricsAdjustment {

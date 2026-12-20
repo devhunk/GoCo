@@ -155,6 +155,99 @@ import Testing
         #expect(decoded.offlineDownloadQuality == .standard)
     }
 
+    @Test func parseVideoStreamsPrefersAVCWithinHeightCap() throws {
+        let payload: [String: Any] = [
+            "data": [
+                "dash": [
+                    "duration": 213,
+                    "video": [
+                        [
+                            "id": 120, "codecid": 7, "codecs": "avc1.640032",
+                            "width": 3840, "height": 2160, "bandwidth": 6_000_000,
+                            "baseUrl": "https://cn-gdfs.bilivideo.com/4k.m4s",
+                        ],
+                        [
+                            "id": 80, "codecid": 12, "codecs": "hev1.1.6.L150.90",
+                            "width": 1920, "height": 1080, "bandwidth": 2_500_000,
+                            "baseUrl": "https://cn-gdfs.bilivideo.com/1080-hevc.m4s",
+                        ],
+                        [
+                            "id": 80, "codecid": 7, "codecs": "avc1.640028",
+                            "width": 1920, "height": 1080, "bandwidth": 2_000_000,
+                            "baseUrl": "//cn-gdfs.bilivideo.com/1080-avc.m4s",
+                            "backup_url": ["https://backup.bilivideo.com/1080-avc.m4s"],
+                        ],
+                    ],
+                    "audio": [
+                        ["id": 30280, "bandwidth": 192_000, "mimeType": "audio/mp4", "baseUrl": "https://cn-gdfs.bilivideo.com/192.m4s"],
+                        ["id": 30251, "bandwidth": 900_000, "mimeType": "audio/flac", "baseUrl": "https://cn-gdfs.bilivideo.com/flac.m4s"],
+                    ],
+                ],
+            ],
+        ]
+
+        let videos = BilibiliMusicAPI.parseVideoStreams(payload)
+        #expect(videos.count == 3)
+        let selected = try #require(BilibiliMusicAPI.selectVideoStream(from: videos))
+        #expect(selected.id == 80)
+        #expect(selected.codec == "avc")
+        #expect(selected.urls.first?.absoluteString == "https://cn-gdfs.bilivideo.com/1080-avc.m4s")
+        #expect(selected.urls.count == 2)
+
+        let hevcOnly = videos.filter { $0.codec != "avc" }
+        #expect(BilibiliMusicAPI.selectVideoStream(from: hevcOnly)?.id == 80)
+
+        let audios = BilibiliMusicAPI.parseAudioStreams(payload)
+        #expect(BilibiliMusicAPI.selectAudioForVideo(from: audios)?.id == 30280)
+        #expect(BilibiliMusicAPI.videoQualityTitle(id: 80) == "1080P")
+        #expect(BilibiliMusicAPI.videoQualityTitle(id: 64) == "720P")
+    }
+
+    @Test func parseMuxedVideoStreamsReadsDurlFallback() throws {
+        let payload: [String: Any] = [
+            "data": [
+                "timelength": 95_000,
+                "durl": [
+                    ["url": "https://upos-sz.bilivideo.com/muxed.mp4", "backup_url": ["https://backup.bilivideo.com/muxed.mp4"]],
+                ],
+            ],
+        ]
+        let urls = BilibiliMusicAPI.parseMuxedVideoStreams(payload)
+        #expect(urls.map(\.absoluteString) == [
+            "https://upos-sz.bilivideo.com/muxed.mp4",
+            "https://backup.bilivideo.com/muxed.mp4",
+        ])
+        #expect(BilibiliMusicAPI.parseMuxedVideoStreams(["data": ["durl": []]]).isEmpty)
+    }
+
+    @Test func parsesDanmakuXMLAndInflatesRawDeflate() throws {
+        let xml = #"<i><chatserver>chat.bilibili.com</chatserver><d p="1.5,1,25,16777215,1700000000,0,abc,1">测试弹幕 &amp; ok</d><d p="3.0,5,25,16711680,1700000001,0,def,2">顶部 &lt;弹幕&gt;</d><d p="4.0,1,25,16777215,1700000002,1,ghi,3">忽略</d></i>"#
+        let parsed = try #require(BilibiliDanmakuCodec.parseXML(Data(xml.utf8)))
+        #expect(parsed.count == 2)
+        #expect(parsed[0].time == 1.5)
+        #expect(parsed[0].mode == 1)
+        #expect(parsed[0].color == 16_777_215)
+        #expect(parsed[0].text == "测试弹幕 & ok")
+        #expect(parsed[1].mode == 5)
+        #expect(parsed[1].color == 16_711_680)
+        #expect(parsed[1].text == "顶部 <弹幕>")
+        #expect(BilibiliDanmakuCodec.parseXML(Data("not xml".utf8)) == nil)
+
+        // Raw-DEFLATE (RFC 1951) body, as served by `/x/v1/dm/list.so`.
+        let hex = "b3c9b4b349ce482c294e2d2a4b2db20331f59232733241582f393fd7461f49d62645a1c056c950cf54c750c7084898999b9b1b190219e60650a063a0939894ac63a864f76c6bf78bf5539feed9f974e75405b5c4dc026b85fc6c1bfd14a821c67a063aa650430c0dcd2c0c108618020d49494dd33152b27bb970dbcbe6150a6a3925d61093d4d24bac118698000dc1e11223a0447a46a68eb192ddd3fd7b9f4f5d0ad6a59f690700"
+        var deflated = Data()
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            deflated.append(UInt8(hex[index..<next], radix: 16) ?? 0)
+            index = next
+        }
+        let decoded = BilibiliDanmakuCodec.decode(deflated)
+        #expect(decoded.map(\.text) == parsed.map(\.text))
+        #expect(decoded.map(\.time) == parsed.map(\.time))
+        #expect(BilibiliDanmakuCodec.decode(Data(xml.utf8)).map(\.text) == parsed.map(\.text))
+    }
+
     #if canImport(JavaScriptCore)
     @Test func pluginModelsAcceptNumericIDsAndProtocolRelativeCovers() throws {
         let songValue: JSONValue = [
