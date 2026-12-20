@@ -26,13 +26,6 @@ enum WatchTheme {
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
-    /// Home quick-play cards. Each is one system hue pair, so the grid reads
-    /// as a set of shortcuts rather than a wall of identical rows.
-    static let dailyCard = [Color.indigo, Color.purple]
-    static let radioCard = [Color.teal, Color.cyan]
-    static let offlineCard = [Color.green, Color.mint]
-    static let searchCard = [Color.orange, Color.pink]
-    static let cardCornerRadius: CGFloat = 14
 }
 
 // MARK: - Formatting Helpers
@@ -208,6 +201,61 @@ struct WatchNowPlayingToolbarButton: View {
     }
 }
 
+// MARK: - Home List Row
+
+struct WatchHomeListRow: View {
+    let title: String
+    var subtitle: String? = nil
+    let systemImage: String
+    var tint: Color = WatchTheme.accent
+    var detail: String? = nil
+    var isLoading: Bool = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tint.opacity(0.20))
+                if isLoading {
+                    ProgressView()
+                        .tint(tint)
+                        .scaleEffect(0.75)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(WatchTheme.primaryText)
+                    .lineLimit(1)
+
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+
+            if let detail {
+                Spacer(minLength: 4)
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 // MARK: - Track Row
 
 struct WatchTrackRowView: View {
@@ -337,7 +385,7 @@ struct WatchPrimaryActionGestureModifier: ViewModifier {
 
 extension View {
     func watchLibraryBackground() -> some View {
-        listStyle(.plain)
+        listStyle(.automatic)
     }
 
     func watchPrimaryHandGesture() -> some View {

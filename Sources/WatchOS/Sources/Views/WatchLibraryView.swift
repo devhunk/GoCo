@@ -82,11 +82,6 @@ struct WatchLibraryView: View {
     @State private var refreshNonce = 0
     @State private var hapticTrigger = 0
 
-    private let twoColumnGrid = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8)
-    ]
-
     private var accountSignature: String {
         accountStore.accounts.map { "\($0.provider.rawValue):\($0.userID)" }.sorted().joined(separator: ",")
     }
@@ -183,29 +178,23 @@ struct WatchLibraryView: View {
     private var recentlyAddedSection: some View {
         if !recentlyAddedItems.isEmpty {
             Section("最近添加") {
-                LazyVGrid(columns: twoColumnGrid, spacing: 10) {
-                    ForEach(Array(recentlyAddedItems.prefix(8))) { item in
-                        Button {
-                            hapticTrigger += 1
-                            coordinator.playOfflineLibrary(
-                                startingAt: offlineManager.items.firstIndex(where: { $0.id == item.id }) ?? 0
-                            )
-                            router.openNowPlaying(subPage: .controls)
-                        } label: {
-                            WatchArtworkView(
-                                urlString: item.track.album.picUrl,
-                                size: 62,
-                                cornerRadiusRatio: 0.10
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(item.track.name)，\(item.track.artistNames)")
-                        .accessibilityHint("轻点播放")
+                ForEach(Array(recentlyAddedItems.prefix(8))) { item in
+                    Button {
+                        hapticTrigger += 1
+                        coordinator.playOfflineLibrary(
+                            startingAt: offlineManager.items.firstIndex(where: { $0.id == item.id }) ?? 0
+                        )
+                        router.openNowPlaying(subPage: .controls)
+                    } label: {
+                        WatchTrackRowView(
+                            track: item.track,
+                            isCurrent: coordinator.currentTrack?.id == item.track.id,
+                            showsProvider: accountStore.signedInProviders.count > 1,
+                            isOffline: true
+                        )
                     }
+                    .accessibilityHint("轻点播放")
                 }
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
             }
         } else if isLoading {
             Section("最近添加") {
@@ -266,11 +255,6 @@ struct WatchRadioView: View {
         case daily
     }
 
-    private let twoColumnGrid = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8)
-    ]
-
     var body: some View {
         List {
             if accountStore.accounts.isEmpty {
@@ -285,35 +269,46 @@ struct WatchRadioView: View {
             }
 
             Section {
-                LazyVGrid(columns: twoColumnGrid, spacing: 8) {
-                    feedCard(
-                        title: "私人漫游",
-                        subtitle: "电台",
-                        systemImage: "dot.radiowaves.left.and.right",
-                        colors: WatchTheme.radioCard,
-                        kind: .fm
-                    ) {
+                Button {
+                    runFeed(.fm) {
                         await coordinator.playPersonalFM()
                     }
+                } label: {
+                    WatchHomeListRow(
+                        title: "私人漫游",
+                        subtitle: "随心电台",
+                        systemImage: "dot.radiowaves.left.and.right",
+                        tint: .teal,
+                        isLoading: busyKind == .fm
+                    )
+                }
+                .disabled(busyKind != nil)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("私人漫游，随心电台")
+                .accessibilityHint("轻点开始播放")
 
-                    feedCard(
+                Button {
+                    runFeed(.daily) {
+                        await coordinator.playDailyRecommendations()
+                    }
+                } label: {
+                    WatchHomeListRow(
                         title: "每日推荐",
                         subtitle: "为你精选",
                         systemImage: "sparkles",
-                        colors: WatchTheme.dailyCard,
-                        kind: .daily
-                    ) {
-                        await coordinator.playDailyRecommendations()
-                    }
+                        tint: .indigo,
+                        isLoading: busyKind == .daily
+                    )
                 }
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
+                .disabled(busyKind != nil)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("每日推荐，为你精选")
+                .accessibilityHint("轻点开始播放")
 
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
-                        .listRowBackground(Color.clear)
                 }
             } header: {
                 Label("为你推荐", systemImage: "radio")
@@ -345,74 +340,19 @@ struct WatchRadioView: View {
         .sensoryFeedback(.selection, trigger: hapticTrigger)
     }
 
-    private func feedCard(
-        title: LocalizedStringKey,
-        subtitle: LocalizedStringKey,
-        systemImage: String,
-        colors: [Color],
-        kind: FeedKind,
-        action: @escaping () async -> Void
-    ) -> some View {
-        Button {
-            hapticTrigger += 1
-            errorMessage = nil
-            busyKind = kind
-            Task {
-                defer { busyKind = nil }
-                await action()
-                if coordinator.currentTrack != nil {
-                    router.openNowPlaying(subPage: .controls)
-                } else {
-                    errorMessage = coordinator.errorMessage
-                }
+    private func runFeed(_ kind: FeedKind, action: @escaping () async -> Void) {
+        hapticTrigger += 1
+        errorMessage = nil
+        busyKind = kind
+        Task {
+            defer { busyKind = nil }
+            await action()
+            if coordinator.currentTrack != nil {
+                router.openNowPlaying(subPage: .controls)
+            } else {
+                errorMessage = coordinator.errorMessage
             }
-        } label: {
-            ZStack(alignment: .bottomLeading) {
-                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        if busyKind == kind {
-                            ProgressView()
-                                .tint(.white)
-                        } else {
-                            Image(systemName: systemImage)
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(8)
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.38)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 7)
-            }
-            .aspectRatio(1.05, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .disabled(busyKind != nil)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title)，\(subtitle)")
-        .accessibilityHint("轻点开始播放")
     }
 }
 
