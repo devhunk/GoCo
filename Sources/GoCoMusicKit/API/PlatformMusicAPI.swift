@@ -1458,7 +1458,10 @@ import Foundation
 
      public func lyric(id: Int) async throws -> LyricResponse {
 #if canImport(JavaScriptCore)
-        if let plugin = PluginManager.shared.adapter(for: provider) {
+        // "Only for matching" sources can still provide lyrics for tracks
+        // already present in a queue even though search hides them.
+        if let plugin = PluginManager.shared.adapter(for: provider)
+            ?? PluginManager.shared.lyricAdapter(for: provider) {
             return try await plugin.lyric(id: id)
         }
 #endif

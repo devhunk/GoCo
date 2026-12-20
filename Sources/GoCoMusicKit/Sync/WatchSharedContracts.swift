@@ -27,6 +27,7 @@ extension LyricResponse: Equatable, @unchecked Sendable {
             && lhs.nolyric == rhs.nolyric
             && lhs.uncollected == rhs.uncollected
             && lhs.pureMusic == rhs.pureMusic
+            && lhs.ttml == rhs.ttml
     }
 }
 
@@ -975,6 +976,128 @@ public struct WatchOfflineCleanupRequest: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Plugin catalog
+
+/// Metadata for plugin-provided sources that is safe to mirror to watchOS.
+/// The plugin package, JavaScript and credentials stay on iPhone.
+public struct WatchPluginSource: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let pluginID: String
+    public let pluginName: String
+    public let name: String
+    public let shortName: String
+    public let state: String
+    public let features: [String]
+    public let glyph: String?
+    public let palette: [String]
+
+    public init(
+        id: String,
+        pluginID: String,
+        pluginName: String,
+        name: String,
+        shortName: String,
+        state: String,
+        features: [String] = [],
+        glyph: String? = nil,
+        palette: [String] = []
+    ) {
+        self.id = id
+        self.pluginID = pluginID
+        self.pluginName = pluginName
+        self.name = name
+        self.shortName = shortName
+        self.state = state
+        self.features = features
+        self.glyph = glyph
+        self.palette = palette
+    }
+}
+
+public struct WatchPluginCatalog: Codable, Equatable, Sendable {
+    public let sources: [WatchPluginSource]
+    public let updatedAt: Date
+
+    public init(sources: [WatchPluginSource] = [], updatedAt: Date = Date()) {
+        self.sources = sources
+        self.updatedAt = updatedAt
+    }
+
+    public func allowsSearch(sourceID: String) -> Bool {
+        sources.contains {
+            $0.id == sourceID
+                && $0.state == "enabled"
+                && $0.features.contains("searchSongs")
+        }
+    }
+}
+
+public struct WatchPluginStateChange: Codable, Equatable, Sendable {
+    public let sourceID: String
+    public let state: String
+
+    public init(sourceID: String, state: String) {
+        self.sourceID = sourceID
+        self.state = state
+    }
+}
+
+public struct WatchPluginSearchRequest: Codable, Equatable, Sendable {
+    public let requestID: UUID
+    public let sourceID: String
+    public let keyword: String
+    public let type: Int
+    public let limit: Int
+    public let offset: Int
+
+    public init(requestID: UUID = UUID(), sourceID: String, keyword: String, type: Int = 1, limit: Int = 30, offset: Int = 0) {
+        self.requestID = requestID
+        self.sourceID = sourceID
+        self.keyword = keyword
+        self.type = type
+        self.limit = limit
+        self.offset = offset
+    }
+}
+
+public struct WatchPluginSearchResponse: Codable, Equatable, Sendable {
+    public let requestID: UUID
+    public let tracks: [Track]
+    public let errorMessage: String?
+
+    public init(requestID: UUID, tracks: [Track] = [], errorMessage: String? = nil) {
+        self.requestID = requestID
+        self.tracks = tracks
+        self.errorMessage = errorMessage
+    }
+}
+
+public struct WatchPluginLyricsRequest: Codable, Equatable, Sendable {
+    public let requestID: UUID
+    public let track: Track
+
+    public init(requestID: UUID = UUID(), track: Track) {
+        self.requestID = requestID
+        self.track = track
+    }
+}
+
+public struct WatchPluginLyricsResponse: Codable, Equatable, Sendable {
+    public let requestID: UUID
+    public let lyric: LyricResponse?
+    public let errorMessage: String?
+
+    public init(
+        requestID: UUID,
+        lyric: LyricResponse? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.requestID = requestID
+        self.lyric = lyric
+        self.errorMessage = errorMessage
+    }
+}
+
 // MARK: - Wire Envelope (with v1 WatchAccountTransfer fallback)
 
 public enum WatchWireEnvelope: Equatable, Sendable {
@@ -1012,6 +1135,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
     /// GoCo → watch: the playlist was deleted on the iPhone; drop its copy
     /// of the membership. The audio stays until a sweep or quota reclaims it.
     case playlistDeletion(WatchPlaylistDeletion)
+    case pluginCatalog(WatchPluginCatalog)
+    case pluginStateChange(WatchPluginStateChange)
+    case pluginSearchRequest(WatchPluginSearchRequest)
+    case pluginSearchResponse(WatchPluginSearchResponse)
+    case pluginLyricsRequest(WatchPluginLyricsRequest)
+    case pluginLyricsResponse(WatchPluginLyricsResponse)
 
     public enum EnvelopeError: LocalizedError, Equatable {
         case payloadTooLarge(Int)
@@ -1053,6 +1182,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case offlineCleanupRequest
         /// GoCo → watch: drop a deleted playlist's membership.
         case playlistDeletion
+        case pluginCatalog
+        case pluginStateChange
+        case pluginSearchRequest
+        case pluginSearchResponse
+        case pluginLyricsRequest
+        case pluginLyricsResponse
     }
 
     private struct WireFrame: Codable {
@@ -1077,6 +1212,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         var offlineTransferState: WatchOfflineTransferState?
         var offlineCleanupRequest: WatchOfflineCleanupRequest?
         var playlistDeletion: WatchPlaylistDeletion?
+        var pluginCatalog: WatchPluginCatalog? = nil
+        var pluginStateChange: WatchPluginStateChange? = nil
+        var pluginSearchRequest: WatchPluginSearchRequest? = nil
+        var pluginSearchResponse: WatchPluginSearchResponse? = nil
+        var pluginLyricsRequest: WatchPluginLyricsRequest? = nil
+        var pluginLyricsResponse: WatchPluginLyricsResponse? = nil
     }
 
     /// The watch's whole offline story in one small payload. `storedTrackIDs`
@@ -1208,6 +1349,42 @@ public enum WatchWireEnvelope: Equatable, Sendable {
                               offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
                               customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
                               playlistDeletion: v)
+        case .pluginCatalog(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginCatalog,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginCatalog: v)
+        case .pluginStateChange(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginStateChange,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginStateChange: v)
+        case .pluginSearchRequest(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginSearchRequest,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginSearchRequest: v)
+        case .pluginSearchResponse(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginSearchResponse,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginSearchResponse: v)
+        case .pluginLyricsRequest(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginLyricsRequest,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginLyricsRequest: v)
+        case .pluginLyricsResponse(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginLyricsResponse,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginLyricsResponse: v)
         }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= Self.maxPayloadBytes else {
@@ -1276,6 +1453,24 @@ public enum WatchWireEnvelope: Equatable, Sendable {
             case .playlistDeletion:
                 guard let value = frame.playlistDeletion else { throw EnvelopeError.invalidPayload }
                 return .playlistDeletion(value)
+            case .pluginCatalog:
+                guard let value = frame.pluginCatalog else { throw EnvelopeError.invalidPayload }
+                return .pluginCatalog(value)
+            case .pluginStateChange:
+                guard let value = frame.pluginStateChange else { throw EnvelopeError.invalidPayload }
+                return .pluginStateChange(value)
+            case .pluginSearchRequest:
+                guard let value = frame.pluginSearchRequest else { throw EnvelopeError.invalidPayload }
+                return .pluginSearchRequest(value)
+            case .pluginSearchResponse:
+                guard let value = frame.pluginSearchResponse else { throw EnvelopeError.invalidPayload }
+                return .pluginSearchResponse(value)
+            case .pluginLyricsRequest:
+                guard let value = frame.pluginLyricsRequest else { throw EnvelopeError.invalidPayload }
+                return .pluginLyricsRequest(value)
+            case .pluginLyricsResponse:
+                guard let value = frame.pluginLyricsResponse else { throw EnvelopeError.invalidPayload }
+                return .pluginLyricsResponse(value)
             }
         }
         // v1 fallback: raw WatchAccountTransfer payload

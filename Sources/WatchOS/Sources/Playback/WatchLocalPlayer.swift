@@ -566,6 +566,34 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             officialError = error
         }
 
+        // Plugin code and credentials live on iPhone. The phone resolves the
+        // stream in the plugin's scoped runtime; watchOS only plays the URL.
+        var attemptedPluginProxy = false
+        if PluginSourceDirectory.shared.descriptor(for: track.provider) != nil {
+            attemptedPluginProxy = true
+            do {
+                let proxy = try await WatchCompanionClient.shared.requestPluginStream(
+                    for: track,
+                    quality: requestedQuality
+                )
+                guard let url = proxy.streamURL, isAllowedRemotePlaybackURL(url) else {
+                    throw WatchLocalPlaybackError.unplayable("插件没有返回可播放地址。")
+                }
+                return ResolvedPlaybackItem(
+                    url: url,
+                    lease: .none,
+                    isOffline: false,
+                    quality: proxy.quality ?? requestedQuality,
+                    bitrate: proxy.bitrate,
+                    sourceName: proxy.sourceName ?? track.provider.name
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                officialError = error
+            }
+        }
+
         // Tier 3: Cross-platform official unblock (5 platforms via UnblockResolver).
         let resolution = await UnblockResolver.resolve(
             track,
@@ -600,7 +628,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         }
 
         // Tier 4: Optional iPhone online proxy custom-unblock when Watch is reachable to iPhone.
-        if !isPreload, WatchCompanionClient.shared.isReachable {
+        if !isPreload, !attemptedPluginProxy, WatchCompanionClient.shared.isReachable {
             if let proxy = try? await WatchCompanionClient.shared.requestCustomUnblock(
                 for: track,
                 quality: requestedQuality

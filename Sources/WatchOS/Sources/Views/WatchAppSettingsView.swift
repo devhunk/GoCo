@@ -9,6 +9,7 @@ struct WatchAppSettingsView: View {
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var companionClient: WatchCompanionClient
     @EnvironmentObject private var offlineManager: WatchOfflineManager
+    @EnvironmentObject private var router: WatchNavigationRouter
 
     @State private var isSyncingIPhone = false
     @State private var showRemoveConfirm = false
@@ -26,6 +27,7 @@ struct WatchAppSettingsView: View {
     var body: some View {
         List {
             accountsSection
+            pluginSection
             syncSection
             storageSection
         }
@@ -51,6 +53,76 @@ struct WatchAppSettingsView: View {
                     accountError = error.localizedDescription
                 }
             }
+        }
+    }
+
+    // MARK: - Plugins
+
+    private var pluginSection: some View {
+        Section("插件") {
+            if companionClient.pluginCatalog.sources.isEmpty {
+                Text("请先在 iPhone 的 GoCo 中安装插件")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            } else {
+                ForEach(companionClient.pluginCatalog.sources) { source in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if let glyph = source.glyph, !glyph.isEmpty {
+                                Text(glyph)
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 18, height: 18)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(source.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(source.pluginName)
+                                    .font(.caption2)
+                                    .foregroundStyle(WatchTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 2)
+                            Text(pluginStateTitle(source.state))
+                                .font(.caption2)
+                                .foregroundStyle(source.state == "enabled" ? WatchTheme.connected : WatchTheme.secondaryText)
+                        }
+
+                        if companionClient.pluginCatalog.allowsSearch(sourceID: source.id) {
+                            Button {
+                                hapticTrigger += 1
+                                router.openSearch(provider: MusicProvider(rawValue: source.id))
+                            } label: {
+                                Label("搜索此插件来源", systemImage: "magnifyingglass")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+
+                        Picker("状态", selection: Binding(
+                            get: { source.state },
+                            set: { state in
+                                hapticTrigger += 1
+                                Task { _ = await companionClient.requestPluginState(sourceID: source.id, state: state) }
+                            }
+                        )) {
+                            Text("启用").tag("enabled")
+                            Text("只用于匹配").tag("matchOnly")
+                            Text("停用").tag("disabled")
+                        }
+                        .pickerStyle(.navigationLink)
+                        .accessibilityLabel("\(source.name) 状态")
+                    }
+                }
+            }
+        }
+    }
+
+    private func pluginStateTitle(_ state: String) -> String {
+        switch state {
+        case "enabled": return "启用"
+        case "matchOnly": return "只匹配"
+        default: return "停用"
         }
     }
 

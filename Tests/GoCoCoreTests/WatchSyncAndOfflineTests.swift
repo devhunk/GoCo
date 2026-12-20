@@ -118,6 +118,91 @@ struct WatchSyncAndOfflineTests {
         #expect(decodedState.currentTrack?.id == 101)
     }
 
+    @Test("Watch plugin envelopes round-trip catalog, search, state and lyrics")
+    func pluginEnvelopeRoundTrip() throws {
+        let provider = try #require(MusicProvider(rawValue: "fixture.plugin"))
+        let track = makeTrack(id: 701, name: "Plugin Song", provider: provider)
+        let catalog = WatchPluginCatalog(
+            sources: [
+                WatchPluginSource(
+                    id: provider.rawValue,
+                    pluginID: "fixture.plugin.host",
+                    pluginName: "Fixture",
+                    name: "测试源",
+                    shortName: "测试",
+                    state: "enabled",
+                    features: ["searchSongs", "playback", "lyrics"],
+                    glyph: "♫",
+                    palette: ["#112233", "#445566"]
+                ),
+                WatchPluginSource(
+                    id: "fixture.match-only",
+                    pluginID: "fixture.plugin.host",
+                    pluginName: "Fixture",
+                    name: "只匹配",
+                    shortName: "匹配",
+                    state: "matchOnly",
+                    features: ["searchSongs"]
+                ),
+                WatchPluginSource(
+                    id: "fixture.audio-only",
+                    pluginID: "fixture.plugin.host",
+                    pluginName: "Fixture",
+                    name: "仅音源",
+                    shortName: "音源",
+                    state: "enabled",
+                    features: ["playback"]
+                ),
+            ],
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        #expect(catalog.allowsSearch(sourceID: provider.rawValue))
+        #expect(!catalog.allowsSearch(sourceID: "fixture.match-only"))
+        #expect(!catalog.allowsSearch(sourceID: "fixture.audio-only"))
+
+        let lyric = try JSONDecoder().decode(
+            LyricResponse.self,
+            from: Data(#"{"lrc":{"lyric":"[00:01]Hello"},"ttml":{"lyric":"<tt>Hello</tt>"}}"#.utf8)
+        )
+        let searchRequest = WatchPluginSearchRequest(
+            sourceID: provider.rawValue,
+            keyword: "hello",
+            limit: 30
+        )
+        let envelopes: [WatchWireEnvelope] = [
+            .pluginCatalog(catalog),
+            .pluginStateChange(.init(sourceID: provider.rawValue, state: "matchOnly")),
+            .pluginSearchRequest(searchRequest),
+            .pluginSearchResponse(.init(
+                requestID: searchRequest.requestID,
+                tracks: [track.projectedForWatch()]
+            )),
+            .pluginLyricsRequest(.init(track: track.projectedForWatch())),
+            .pluginLyricsResponse(.init(requestID: UUID(), lyric: lyric)),
+        ]
+        for envelope in envelopes {
+            #expect(try WatchWireEnvelope.decode(try envelope.encoded()) == envelope)
+        }
+    }
+
+    @Test("Oversized plugin search replies stay bounded by the Watch envelope limit")
+    func oversizedPluginSearchReplyIsRejected() throws {
+        let provider = try #require(MusicProvider(rawValue: "fixture.plugin"))
+        let tracks = (0..<40).map {
+            makeTrack(
+                id: 800 + $0,
+                name: String(repeating: "x", count: 2_000),
+                provider: provider
+            )
+        }
+        let response = WatchWireEnvelope.pluginSearchResponse(
+            .init(requestID: UUID(), tracks: tracks)
+        )
+        #expect(throws: WatchWireEnvelope.EnvelopeError.self) {
+            _ = try response.encoded()
+        }
+    }
+
     // MARK: - QQ Refresh-Token Stripping
 
     @Test("WatchAccountCloudPayload always strips QQ refresh_token and refresh_key while preserving other credentials")

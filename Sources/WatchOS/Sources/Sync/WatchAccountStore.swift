@@ -115,6 +115,16 @@ public final class WatchAccountStore: ObservableObject {
         return creds
     }
 
+    /// Dynamic plugin providers become decodable after their phone catalog
+    /// arrives. Re-run the saved order so an earlier account bundle can pick
+    /// them up without waiting for another manual account sync.
+    func refreshProviderOrder() {
+        let normalized = WatchAccountCloudPayload.normalizedOrder(providerOrder)
+        if normalized != providerOrder {
+            providerOrder = normalized
+        }
+    }
+
     public func removeAllAccounts() throws {
         // Persist an empty bundle so an older queued transfer cannot restore
         // the removed accounts after the app relaunches.

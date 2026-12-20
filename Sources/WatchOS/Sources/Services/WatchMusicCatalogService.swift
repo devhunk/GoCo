@@ -163,8 +163,20 @@ final class WatchMusicCatalogService: ObservableObject {
 
     /// Signed-in platforms are preferred without dropping guest-capable providers.
     var searchableProviders: [MusicProvider] {
-        let signedIn = signedInProviders
-        return signedIn + GoCoMusicKitHooks.platformOrderProvider().filter { !signedIn.contains($0) }
+        let pluginProviders = Set(PluginSourceDirectory.shared.providers)
+        let enabledPlugins = pluginProviders.filter { provider in
+            WatchCompanionClient.shared.pluginCatalog.allowsSearch(sourceID: provider.rawValue)
+        }
+        let signedIn = signedInProviders.filter { !pluginProviders.contains($0) }
+        return signedIn + pluginProviders.filter {
+            enabledPlugins.contains($0)
+        }.sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        } + GoCoMusicKitHooks.platformOrderProvider().filter {
+            !signedIn.contains($0)
+                && !pluginProviders.contains($0)
+                && !enabledPlugins.contains($0)
+        }
     }
 
     /// Call whenever accounts change so cached NetEase UID, FM cursors, and favorite caches refresh.
@@ -527,6 +539,20 @@ final class WatchMusicCatalogService: ObservableObject {
 
     /// Searches tracks across all active platforms via `AggregateSearch` and records query history.
     func search(query: String, provider: MusicProvider? = nil, limit: Int = 30, offset: Int = 0) async throws -> [Track] {
+        if let provider, PluginSourceDirectory.shared.descriptor(for: provider) != nil {
+            guard WatchCompanionClient.shared.pluginCatalog.allowsSearch(sourceID: provider.rawValue) else {
+                throw WatchCatalogError.unavailable
+            }
+            let tracks = try await WatchCompanionClient.shared.searchPlugin(
+                sourceID: provider.rawValue,
+                keyword: query,
+                limit: limit,
+                offset: offset
+            )
+            tracks.forEach { PlatformMusicAPI.shared.restore($0) }
+            if offset == 0 { recordSearchHistory(query) }
+            return tracks
+        }
         let result: NeteaseAPI.SearchResult
         if let provider {
             if offset == 0 { recordSearchHistory(query) }
@@ -628,6 +654,23 @@ final class WatchMusicCatalogService: ObservableObject {
         if let aggregateSearch { return aggregateSearch }
         let search = AggregateSearch(providers: { [weak self] in
             self?.searchableProviders ?? GoCoMusicKitHooks.platformOrderProvider()
+        }, fetch: { provider, keyword, type, limit, offset in
+            if PluginSourceDirectory.shared.descriptor(for: provider) != nil {
+                guard WatchCompanionClient.shared.pluginCatalog.allowsSearch(sourceID: provider.rawValue) else {
+                    throw WatchCatalogError.unavailable
+                }
+                let tracks = try await WatchCompanionClient.shared.searchPlugin(
+                    sourceID: provider.rawValue,
+                    keyword: keyword,
+                    limit: limit,
+                    offset: offset
+                )
+                return NeteaseAPI.SearchResult(
+                    songs: tracks, albums: nil, artists: nil, playlists: nil,
+                    songCount: tracks.count, albumCount: nil, artistCount: nil, playlistCount: nil
+                )
+            }
+            return try await AggregateSearch.request(provider, keyword, type, limit, offset)
         })
         aggregateSearch = search
         return search
@@ -640,6 +683,9 @@ final class WatchMusicCatalogService: ObservableObject {
         let provider = track.provider
         if provider != .netease {
             PlatformMusicAPI.shared.restore(track)
+        }
+        if PluginSourceDirectory.shared.descriptor(for: provider) != nil {
+            return try await WatchCompanionClient.shared.fetchPluginLyrics(for: track)
         }
         do {
             if provider == .netease {

@@ -138,6 +138,28 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
             return
         }
 
+        // Plugin runtime, package files and credentials remain on iPhone.
+        let attemptedPluginProxy = PluginSourceDirectory.shared.descriptor(for: track.provider) != nil
+        if attemptedPluginProxy,
+           let proxy = try? await WatchCompanionClient.shared.requestPluginStream(
+                for: track,
+                quality: quality
+           ),
+           let url = proxy.streamURL,
+           isAllowedDownloadURL(url) {
+            offline.enqueueDownload(
+                track,
+                from: url,
+                quality: proxy.quality ?? quality,
+                format: inferredFormat(for: url),
+                duration: duration,
+                lyrics: lyrics,
+                playlistID: playlistID,
+                isPinned: true
+            )
+            return
+        }
+
         // 3. Cross-platform Unblock fallback.
         let resolution = await UnblockResolver.resolve(
             track,
@@ -174,7 +196,8 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
         }
 
         // 4. iPhone companion custom-unblock proxy when reachable.
-        if WatchCompanionClient.shared.isReachable,
+        if !attemptedPluginProxy,
+           WatchCompanionClient.shared.isReachable,
            let proxy = try? await WatchCompanionClient.shared.requestCustomUnblock(for: track, quality: quality),
            let url = proxy.streamURL,
            isAllowedDownloadURL(url) {

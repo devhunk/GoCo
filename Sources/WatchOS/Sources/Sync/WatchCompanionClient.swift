@@ -13,7 +13,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private static let accountsContextKey = "watch_accounts_envelope"
     nonisolated private static let configContextKey = "watch_config_envelope"
     nonisolated private static let legacyEnvelopeKey = "watch_envelope_data"
-    nonisolated private static let allEnvelopeKeys = [accountsContextKey, configContextKey, legacyEnvelopeKey, playlistContextKey]
+    nonisolated private static let pluginCatalogContextKey = "watch_plugin_catalog"
+    // Register plugin descriptors before account bundles. Account ordering keeps
+    // dynamic providers only when their descriptor is already present.
+    nonisolated private static let allEnvelopeKeys = [pluginCatalogContextKey, accountsContextKey, configContextKey, legacyEnvelopeKey, playlistContextKey]
     /// The iPhone reads this same key from queued `userInfo` deliveries.
     nonisolated private static let envelopeUserInfoKey = "watch_envelope_data"
     /// Ordered playlist manifests from GoCo (mirrored in the application context).
@@ -45,6 +48,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     @Published public private(set) var isActivated = false
     @Published public private(set) var isReachable = false
     @Published public private(set) var remotePlaybackState: WatchRemotePlaybackState?
+    @Published public private(set) var pluginCatalog = WatchPluginCatalog(updatedAt: .distantPast)
     @Published public private(set) var lastAccountSyncError: String?
 
     public var onRemoteStateUpdate: (@MainActor (WatchRemotePlaybackState) -> Void)?
@@ -189,10 +193,98 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     ) async throws -> WatchCustomUnblockResponse {
         let request = WatchCustomUnblockRequest(track: track, quality: quality)
         let reply = try await sendEnvelope(.customUnblockRequest(request))
-        guard case .customUnblockResponse(let response) = reply else {
+        guard case .customUnblockResponse(let response) = reply,
+              response.requestID == request.requestID else {
             throw CompanionError.invalidReply
         }
         return response
+    }
+
+    /// Resolves a plugin-provided track on the paired iPhone. Plugin runtime,
+    /// package files and credentials never leave the phone.
+    public func requestPluginStream(
+        for track: Track,
+        quality: AudioQuality = .standard
+    ) async throws -> WatchCustomUnblockResponse {
+        guard PluginSourceDirectory.shared.descriptor(for: track.provider) != nil else {
+            throw CompanionError.invalidReply
+        }
+        guard isReachable else { throw CompanionError.unreachable }
+        let response = try await requestCustomUnblock(for: track, quality: quality)
+        if let message = response.errorMessage, !message.isEmpty {
+            throw CompanionError.transport(message)
+        }
+        guard response.streamURL != nil else { throw CompanionError.invalidReply }
+        return response
+    }
+
+    /// Enables or disables one mirrored plugin source on the iPhone host.
+    /// The watch never receives plugin code or credentials.
+    public func requestPluginState(sourceID: String, state: String) async -> Bool {
+        do {
+            let reply = try await sendEnvelope(.pluginStateChange(.init(sourceID: sourceID, state: state)))
+            guard case .ack(let ack) = reply else { return false }
+            if ack.saved, let index = pluginCatalog.sources.firstIndex(where: { $0.id == sourceID }) {
+                var sources = pluginCatalog.sources
+                let source = sources[index]
+                sources[index] = WatchPluginSource(
+                    id: source.id, pluginID: source.pluginID, pluginName: source.pluginName,
+                    name: source.name, shortName: source.shortName, state: state,
+                    features: source.features, glyph: source.glyph, palette: source.palette
+                )
+                // The phone owns this timestamp. Keeping the old value avoids a
+                // fast watch clock rejecting the authoritative catalog that
+                // follows this acknowledgement.
+                pluginCatalog = WatchPluginCatalog(
+                    sources: sources,
+                    updatedAt: pluginCatalog.updatedAt
+                )
+                registerPluginDescriptors(pluginCatalog)
+            }
+            return ack.saved
+        } catch {
+            lastAccountSyncError = error.localizedDescription
+            return false
+        }
+    }
+
+    public func searchPlugin(
+        sourceID: String,
+        keyword: String,
+        limit: Int = 30,
+        offset: Int = 0
+    ) async throws -> [Track] {
+        let request = WatchPluginSearchRequest(
+            sourceID: sourceID,
+            keyword: keyword,
+            limit: limit,
+            offset: offset
+        )
+        let reply = try await sendEnvelope(.pluginSearchRequest(request))
+        guard case .pluginSearchResponse(let response) = reply,
+              response.requestID == request.requestID else {
+            throw CompanionError.invalidReply
+        }
+        if let errorMessage = response.errorMessage, !errorMessage.isEmpty {
+            throw CompanionError.transport(errorMessage)
+        }
+        return response.tracks
+    }
+
+    public func fetchPluginLyrics(for track: Track) async throws -> LyricResponse {
+        let request = WatchPluginLyricsRequest(track: track)
+        let reply = try await sendEnvelope(.pluginLyricsRequest(request))
+        guard case .pluginLyricsResponse(let response) = reply,
+              response.requestID == request.requestID else {
+            throw CompanionError.invalidReply
+        }
+        if let errorMessage = response.errorMessage, !errorMessage.isEmpty {
+            throw CompanionError.transport(errorMessage)
+        }
+        guard let lyric = response.lyric else {
+            throw CompanionError.invalidReply
+        }
+        return lyric
     }
 
     public func requestAccountSync() async {
@@ -354,6 +446,13 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             }
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
 
+        case .pluginCatalog(let catalog):
+            guard catalog.updatedAt >= pluginCatalog.updatedAt else { return (nil, false) }
+            pluginCatalog = catalog
+            registerPluginDescriptors(catalog)
+            WatchAccountStore.shared.refreshProviderOrder()
+            return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
+
         case .offlineCleanupRequest(let request):
             // The iPhone asked the watch to make room now; the cleanup sends
             // its own fresh inventory, so no reply is needed here.
@@ -373,8 +472,33 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
         case .remoteCommand, .offlineManifest, .customUnblockRequest, .customUnblockResponse,
              .syncRequest, .ack, .offlineReceipt, .offlineInventory, .playlistStatus,
-             .offlineTransferState:
+             .offlineTransferState, .pluginStateChange, .pluginSearchRequest, .pluginSearchResponse,
+             .pluginLyricsRequest, .pluginLyricsResponse:
             return (nil, false)
+        }
+    }
+
+    /// Makes dynamic provider identities available to the shared watch catalog.
+    /// The descriptor is metadata only. Requests still execute in the iPhone
+    /// JavaScriptCore host.
+    private func registerPluginDescriptors(_ catalog: WatchPluginCatalog) {
+        let incoming = Set(catalog.sources.compactMap { MusicProvider(rawValue: $0.id) })
+        for provider in PluginSourceDirectory.shared.providers where !incoming.contains(provider) {
+            PluginSourceDirectory.shared.remove(provider)
+        }
+        for source in catalog.sources {
+            guard let provider = MusicProvider(rawValue: source.id) else { continue }
+            let features = Set(source.features.compactMap(MusicServiceFeature.init(rawValue:)))
+                .intersection([.searchSongs, .playback, .lyrics])
+            PluginSourceDirectory.shared.register(PluginProviderDescriptor(
+                provider: provider,
+                name: source.name,
+                shortName: source.shortName,
+                features: features,
+                palette: source.palette,
+                glyph: source.glyph,
+                pluginID: source.pluginID
+            ))
         }
     }
 

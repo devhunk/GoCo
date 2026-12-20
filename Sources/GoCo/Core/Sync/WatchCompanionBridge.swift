@@ -100,6 +100,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// Ordered playlist manifests ride this key for both `transferUserInfo`
     /// and `applicationContext`.
     nonisolated static let playlistContextKey = "watch_playlist_envelope"
+    /// The current plugin source metadata is safe to mirror to Watch. Plugin
+    /// packages and credentials remain on iPhone.
+    nonisolated static let pluginCatalogContextKey = "watch_plugin_catalog"
 
     @Published public private(set) var isSupported = WCSession.isSupported()
     @Published public private(set) var activationState: WCSessionActivationState = .notActivated
@@ -184,6 +187,8 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// Prevents automatic destructive overwrites until repaired or reconciled.
     @Published public private(set) var hasLegacyDecodeError = false
     private var blockedLegacyPersistenceKeys: Set<String> = []
+    private var pluginSourceObserver: NSObjectProtocol?
+    private var pluginCatalogCancellables: Set<AnyCancellable> = []
 
     /// The watch reported movement (a receipt or a new inventory): a space
     /// verdict made against the old state may no longer hold, so the tasks it
@@ -217,6 +222,21 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         loadWatchStateSnapshot()
         loadDirtyPlaylists()
         loadPlaylistIntent()
+        pluginSourceObserver = NotificationCenter.default.addObserver(
+            forName: PluginSourceDirectory.didChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.pushPluginCatalog() }
+        }
+        PluginManager.shared.$plugins
+            .dropFirst()
+            .sink { [weak self] _ in self?.pushPluginCatalog() }
+            .store(in: &pluginCatalogCancellables)
+        PluginManager.shared.$states
+            .dropFirst()
+            .sink { [weak self] _ in self?.pushPluginCatalog() }
+            .store(in: &pluginCatalogCancellables)
     }
 
     // MARK: - Lifecycle
@@ -235,6 +255,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         } else {
             refreshSessionFlags(session)
             replayReceivedApplicationContext(session)
+            pushPluginCatalog()
         }
         reconcileOutstandingTransfers(session)
         if !hasLegacyDecodeError {
@@ -1703,6 +1724,61 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         session.sendMessageData(data, replyHandler: nil, errorHandler: nil)
     }
 
+    /// Mirrors the installed plugin sources to Watch without shipping plugin
+    /// code or account credentials. Watch uses this catalog for source-aware
+    /// UI while all plugin execution stays in the iPhone host.
+    public func pushPluginCatalog() {
+        let watchFeatures: Set<MusicServiceFeature> = [.searchSongs, .playback, .lyrics]
+        let sources = PluginManager.shared.plugins.flatMap { plugin in
+            plugin.manifest.sources.compactMap { manifestSource -> WatchPluginSource? in
+                guard plugin.isApproved,
+                      let provider = MusicProvider(rawValue: manifestSource.id) else { return nil }
+                let descriptor = PluginSourceDirectory.shared.descriptor(for: provider)
+                let features = descriptor?.features.intersection(watchFeatures) ?? []
+                return WatchPluginSource(
+                    id: provider.rawValue,
+                    pluginID: plugin.id,
+                    pluginName: plugin.manifest.name.localized,
+                    name: descriptor?.name ?? manifestSource.name.localized,
+                    shortName: descriptor?.shortName ?? manifestSource.shortName?.localized ?? manifestSource.name.localized,
+                    state: PluginManager.shared.state(of: provider.rawValue).rawValue,
+                    features: features.map(\.rawValue).sorted(),
+                    glyph: descriptor?.glyph ?? manifestSource.mark?.glyph,
+                    palette: descriptor?.palette ?? manifestSource.mark?.palette ?? []
+                )
+            }
+        }
+        guard let data = try? WatchWireEnvelope.pluginCatalog(
+            WatchPluginCatalog(sources: sources)
+        ).encoded() else { return }
+        sendReliably(data, contextKey: Self.pluginCatalogContextKey)
+    }
+
+    /// Delivers a small point-in-time envelope to the watch and retains the
+    /// latest value in application context. A queued user-info delivery covers
+    /// a reachability change while the watch app is in the background.
+    private func sendReliably(_ data: Data, contextKey: String? = nil) {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        if let contextKey {
+            var context = session.applicationContext
+            context[contextKey] = data
+            try? session.updateApplicationContext(context)
+        }
+        guard session.activationState == .activated else {
+            session.transferUserInfo([contextKey ?? Self.legacyEnvelopeKey: data])
+            activate()
+            return
+        }
+        guard session.isReachable else {
+            session.transferUserInfo([contextKey ?? Self.legacyEnvelopeKey: data])
+            return
+        }
+        session.sendMessageData(data, replyHandler: nil) { _ in
+            session.transferUserInfo([contextKey ?? Self.legacyEnvelopeKey: data])
+        }
+    }
+
     // MARK: - Incoming Watch Envelope Handling
 
     private func handleIncomingEnvelopeData(_ data: Data) async -> Data? {
@@ -1755,12 +1831,108 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             applyPlaylistStatuses(statuses)
             return nil
 
+        case .pluginStateChange(let change):
+            guard let state = PluginSourceState(rawValue: change.state),
+                  let provider = MusicProvider(rawValue: change.sourceID),
+                  let plugin = PluginManager.shared.owner(ofSource: provider.rawValue),
+                  plugin.isApproved else {
+                return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: false)).encoded()
+            }
+            PluginManager.shared.setState(state, for: provider.rawValue)
+            guard PluginManager.shared.state(of: provider.rawValue) == state else {
+                return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: false)).encoded()
+            }
+            pushPluginCatalog()
+            return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded()
+
+        case .pluginSearchRequest(let request):
+            return await pluginSearchResponse(for: request)
+
+        case .pluginLyricsRequest(let request):
+            return await pluginLyricsResponse(for: request)
+
         // The watch never sends these back; a cleanup request it echoes is
         // not ours to run.
         case .accountTransfer, .accountBundle, .remoteState, .offlineManifest,
              .customUnblockResponse, .ack, .playlistManifest, .offlineCleanupRequest,
-             .playlistDeletion:
+             .playlistDeletion, .pluginCatalog, .pluginSearchResponse, .pluginLyricsResponse:
             return nil
+        }
+    }
+
+    private func pluginSearchResponse(for request: WatchPluginSearchRequest) async -> Data? {
+        guard let provider = MusicProvider(rawValue: request.sourceID),
+              PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+              PluginManager.shared.adapter(for: provider) != nil else {
+            return try? WatchWireEnvelope.pluginSearchResponse(.init(
+                requestID: request.requestID,
+                errorMessage: "请先在 iPhone 启用此插件来源。"
+            )).encoded()
+        }
+        do {
+            let type = NeteaseAPI.SearchType(rawValue: request.type) ?? .songs
+            let limit = min(max(request.limit, 1), 50)
+            let result = try await MusicProviderContext.scope(provider) {
+                try await PlatformMusicAPI.shared.search(
+                    request.keyword,
+                    type: type,
+                    limit: limit,
+                    offset: max(request.offset, 0)
+                )
+            }
+            var tracks = Array((result.songs ?? []).prefix(limit)).map {
+                $0.projectedForWatch()
+            }
+            while !tracks.isEmpty,
+                  (try? WatchWireEnvelope.pluginSearchResponse(.init(
+                      requestID: request.requestID,
+                      tracks: tracks
+                  )).encoded()) == nil {
+                tracks.removeLast()
+            }
+            return try? WatchWireEnvelope.pluginSearchResponse(.init(
+                requestID: request.requestID,
+                tracks: tracks
+            )).encoded()
+        } catch {
+            return try? WatchWireEnvelope.pluginSearchResponse(.init(
+                requestID: request.requestID,
+                errorMessage: error.localizedDescription
+            )).encoded()
+        }
+    }
+
+    private func pluginLyricsResponse(for request: WatchPluginLyricsRequest) async -> Data? {
+        let track = request.track.resolvedForCurrentDevice()
+        let provider = track.provider
+        guard PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+              PluginManager.shared.state(of: provider.rawValue) != .disabled else {
+            return try? WatchWireEnvelope.pluginLyricsResponse(.init(
+                requestID: request.requestID,
+                errorMessage: "请先在 iPhone 启用此插件来源。"
+            )).encoded()
+        }
+        PlatformMusicAPI.shared.restore(track)
+        do {
+            let lyric = try await MusicProviderContext.scope(provider) {
+                try await PlatformMusicAPI.shared.lyric(id: track.id)
+            }
+            let response = WatchPluginLyricsResponse(
+                requestID: request.requestID,
+                lyric: lyric
+            )
+            if let data = try? WatchWireEnvelope.pluginLyricsResponse(response).encoded() {
+                return data
+            }
+            return try? WatchWireEnvelope.pluginLyricsResponse(.init(
+                requestID: request.requestID,
+                errorMessage: "歌词内容超过手表同步上限。"
+            )).encoded()
+        } catch {
+            return try? WatchWireEnvelope.pluginLyricsResponse(.init(
+                requestID: request.requestID,
+                errorMessage: error.localizedDescription
+            )).encoded()
         }
     }
 
@@ -2223,7 +2395,29 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     }
 
     private func resolveCustomUnblock(_ request: WatchCustomUnblockRequest) async -> WatchCustomUnblockResponse {
+        let track = request.track.resolvedForCurrentDevice()
+        if PluginSourceDirectory.shared.descriptor(for: track.provider) != nil {
+            return await resolvePluginStream(for: track, request: request)
+        }
         #if canImport(JavaScriptCore)
+        if !PluginSourceDirectory.shared.audioSources.isEmpty {
+            let resolution = await UnblockResolver.resolve(
+                track,
+                quality: request.quality,
+                purpose: .playback,
+                platformOrder: AggregateMode.shared.order
+            )
+            if let source = resolution.source,
+               let url = remoteHTTPURL(source.url) {
+                return WatchCustomUnblockResponse(
+                    requestID: request.requestID,
+                    streamURL: url,
+                    quality: source.quality ?? request.quality,
+                    bitrate: source.bitrate,
+                    sourceName: source.displayName
+                )
+            }
+        }
         let source = CustomUnblockSource()
         guard await source.isAvailable() else {
             return WatchCustomUnblockResponse(
@@ -2233,11 +2427,21 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             )
         }
         do {
-            let query = UnblockQuery(track: request.track)
+            let query = UnblockQuery(track: track)
             if let stream = try await source.resolve(query, quality: request.quality) {
+                guard let url = remoteHTTPURL(stream.url) else {
+                    return WatchCustomUnblockResponse(
+                        requestID: request.requestID,
+                        streamURL: nil,
+                        quality: stream.quality,
+                        bitrate: stream.bitrate,
+                        sourceName: stream.title ?? AudioSourceID.custom.displayName,
+                        errorMessage: "自定义音源返回了手表无法访问的本地地址。"
+                    )
+                }
                 return WatchCustomUnblockResponse(
                     requestID: request.requestID,
-                    streamURL: stream.url,
+                    streamURL: url,
                     quality: stream.quality,
                     bitrate: stream.bitrate,
                     sourceName: stream.title ?? AudioSourceID.custom.displayName,
@@ -2263,6 +2467,77 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             errorMessage: "当前设备不支持自定义音源解析。"
         )
         #endif
+    }
+
+    private func resolvePluginStream(
+        for track: Track,
+        request: WatchCustomUnblockRequest
+    ) async -> WatchCustomUnblockResponse {
+        let provider = track.provider
+        PlatformMusicAPI.shared.restore(track)
+        if PluginManager.shared.adapter(for: provider) != nil {
+            do {
+                let data = try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.songURLs(
+                        ids: [track.id],
+                        level: request.quality.rawValue
+                    ).first
+                }
+                if let data,
+                   data.freeTrialInfo == nil,
+                   data.code == nil || data.code == 200,
+                   let address = data.url,
+                   let url = track.remotePlaybackURL(address),
+                   let remoteURL = remoteHTTPURL(url) {
+                    return WatchCustomUnblockResponse(
+                        requestID: request.requestID,
+                        streamURL: remoteURL,
+                        quality: data.resolvedAudioQuality ?? request.quality,
+                        bitrate: data.br > 0 ? data.br : nil,
+                        sourceName: provider.name
+                    )
+                }
+            } catch is CancellationError {
+                return WatchCustomUnblockResponse(
+                    requestID: request.requestID,
+                    streamURL: nil,
+                    sourceName: provider.name,
+                    errorMessage: CancellationError().localizedDescription
+                )
+            } catch {
+                // Fall through to the other sources available on iPhone.
+            }
+        }
+
+        let resolution = await UnblockResolver.resolve(
+            track,
+            quality: request.quality,
+            purpose: .playback,
+            platformOrder: AggregateMode.shared.order
+        )
+        if let source = resolution.source,
+           let url = remoteHTTPURL(source.url) {
+            return WatchCustomUnblockResponse(
+                requestID: request.requestID,
+                streamURL: url,
+                quality: source.quality ?? request.quality,
+                bitrate: source.bitrate,
+                sourceName: source.displayName
+            )
+        }
+        return WatchCustomUnblockResponse(
+            requestID: request.requestID,
+            streamURL: nil,
+            sourceName: provider.name,
+            errorMessage: resolution.failures.first?.reason ?? "没有找到可播放音源。"
+        )
+    }
+
+    private func remoteHTTPURL(_ url: URL) -> URL? {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              url.host != nil else { return nil }
+        return url
     }
 
     private func updateContext(envelopeData: Data, forKey key: String, on session: WCSession) throws {
@@ -2300,6 +2575,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
             if activationState == .activated {
                 self.replayReceivedApplicationContext(session)
                 self.reconcileOutstandingTransfers(session)
+                self.pushPluginCatalog()
                 self.pushRemotePlaybackState(force: true)
             }
         }
@@ -2308,7 +2584,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
     private func replayReceivedApplicationContext(_ session: WCSession) {
         let context = session.receivedApplicationContext
         guard !context.isEmpty else { return }
-        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey]
+        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
             .compactMap { context[$0] as? Data }
         guard !payloads.isEmpty else { return }
         Task { @MainActor in
@@ -2319,7 +2595,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey]
+        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
             .compactMap { applicationContext[$0] as? Data }
         guard !payloads.isEmpty else { return }
         Task { @MainActor in
@@ -2368,7 +2644,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
-        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey]
+        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
             .compactMap { userInfo[$0] as? Data }
         guard !payloads.isEmpty else { return }
         Task { @MainActor in
