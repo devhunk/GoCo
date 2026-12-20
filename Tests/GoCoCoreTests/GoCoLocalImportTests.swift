@@ -320,4 +320,240 @@ struct GoCoLocalImportTests {
         #expect(await PlaybackSourceResolver.platformName(track) == "本地文件")
         #expect(await PlaybackSourceResolver.localFileURL(for: track) == nil)
     }
+
+    // MARK: - Tag edit identity decoupling & playlist refresh
+
+    @Test("编辑标签后保留曲目 ID、逻辑身份与手表标识，同时更新资产指纹与封面文件")
+    func updateAfterTagEditPreservesIdentityAndUpdatesArtwork() async throws {
+        let root = temporaryDirectory("goco-tag-edit")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let jpegBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0x03])
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+        struct StubMetadataReader: LocalAudioMetadataReader {
+            let metadata: LocalAudioImporter.FileMetadata
+            func readMetadata(from url: URL, fallbackTitle: String) async -> LocalAudioImporter.FileMetadata {
+                metadata
+            }
+        }
+
+        let importer = LocalAudioImporter(
+            libraryDirectory: root,
+            metadataReader: StubMetadataReader(metadata: .init(
+                title: "Original Title",
+                artist: "Original Artist",
+                album: "Original Album",
+                duration: 120,
+                artwork: jpegBytes
+            ))
+        )
+        let imported = try await importer.importFile(at: fixtureURL(.mp3))
+        let library = LocalTrackLibrary(directory: root)
+        let original = await library.recordImport(imported, format: .mp3)
+        let oldArtworkURL = try #require(original.artworkURL(in: root))
+        #expect(FileManager.default.fileExists(atPath: oldArtworkURL.path))
+        #expect(oldArtworkURL.pathExtension == "jpg")
+
+        let newHash = String(repeating: "b", count: 64)
+        let updated = try #require(await library.updateAfterTagEdit(
+            trackID: original.id,
+            newContentHash: newHash,
+            byteCount: original.byteCount + 512,
+            duration: 125,
+            title: "Edited Title",
+            artist: "Edited Artist",
+            albumTitle: "Edited Album",
+            artworkData: pngBytes,
+            replaceArtwork: true
+        ))
+
+        #expect(updated.id == original.id)
+        #expect(updated.identityHash == original.contentHash)
+        #expect(updated.logicalIdentityHash == original.contentHash)
+        #expect(updated.assetHash == newHash)
+        #expect(updated.track.watchIdentityKey == "local:\(original.contentHash)")
+        #expect(updated.track.name == "Edited Title")
+        #expect(updated.track.artistNames == "Edited Artist")
+        #expect(updated.track.album.name == "Edited Album")
+        #expect(updated.byteCount == original.byteCount + 512)
+        #expect(updated.duration == 125)
+
+        let newArtworkURL = try #require(updated.artworkURL(in: root))
+        #expect(newArtworkURL.pathExtension == "png")
+        #expect(FileManager.default.fileExists(atPath: newArtworkURL.path))
+        #expect(!FileManager.default.fileExists(atPath: oldArtworkURL.path))
+
+        #expect(await library.record(forContentHash: original.contentHash) == nil)
+        #expect(await library.record(forContentHash: newHash)?.id == original.id)
+
+        // Clearing artwork removes the superseded PNG file.
+        let cleared = try #require(await library.updateAfterTagEdit(
+            trackID: original.id,
+            newContentHash: newHash,
+            byteCount: updated.byteCount,
+            duration: 0,
+            title: "Edited Title 2",
+            artist: "Edited Artist",
+            albumTitle: "Edited Album",
+            artworkData: nil,
+            replaceArtwork: true
+        ))
+        #expect(cleared.duration == 125)
+        #expect(cleared.artworkFileName == nil)
+        #expect(!FileManager.default.fileExists(atPath: newArtworkURL.path))
+
+        // Reopening from disk retains the decoupled logical identity.
+        let reopened = LocalTrackLibrary(directory: root)
+        let persisted = try #require(await reopened.record(for: original.id))
+        #expect(persisted.identityHash == original.contentHash)
+        #expect(persisted.assetHash == newHash)
+        #expect(persisted.track.name == "Edited Title 2")
+    }
+
+    @Test("标签编辑后的本地曲目可覆盖手表上的旧版本而不触发歌曲标识冲突")
+    func watchStoreOverwritesTagEditedLocalTrackWithoutConflict() async throws {
+        let root = temporaryDirectory("goco-watch-tag-edit")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libraryDir = root.appendingPathComponent("library", isDirectory: true)
+        let watchDir = root.appendingPathComponent("watch", isDirectory: true)
+        let store = WatchOfflineStore(directory: watchDir, minimumFreeBytes: 0)
+
+        func makeInboxCopy() throws -> URL {
+            let inbox = root.appendingPathComponent("inbox-\(UUID().uuidString).mp3")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try Data(contentsOf: fixtureURL(.mp3)).write(to: inbox)
+            return inbox
+        }
+
+        let importer = LocalAudioImporter(libraryDirectory: libraryDir)
+        let imported = try await importer.importFile(at: fixtureURL(.mp3))
+        let library = LocalTrackLibrary(directory: libraryDir)
+        let original = await library.recordImport(imported, format: .mp3)
+
+        let first = try await store.importAudio(
+            from: try makeInboxCopy(),
+            track: original.track.projectedForWatch(localContentHash: original.identityHash),
+            sourceName: LocalTrackSource.sourceName,
+            quality: AudioQuality.standard.rawValue,
+            format: .mp3,
+            duration: original.duration,
+            assetHash: original.assetHash,
+            copySource: false,
+            storageLimit: .unlimited
+        )
+        #expect(first.assetHash == original.contentHash)
+
+        let editedHash = String(repeating: "c", count: 64)
+        let updated = try #require(await library.updateAfterTagEdit(
+            trackID: original.id,
+            newContentHash: editedHash,
+            byteCount: original.byteCount,
+            duration: original.duration,
+            title: "Renamed Local Track",
+            artist: "Updated Artist",
+            albumTitle: "Updated Album",
+            artworkData: nil,
+            replaceArtwork: false
+        ))
+
+        let overwritten = try await store.importAudio(
+            from: try makeInboxCopy(),
+            track: updated.track.projectedForWatch(localContentHash: updated.identityHash),
+            sourceName: LocalTrackSource.sourceName,
+            quality: AudioQuality.standard.rawValue,
+            format: .mp3,
+            duration: updated.duration,
+            assetHash: updated.assetHash,
+            copySource: false,
+            storageLimit: .unlimited
+        )
+
+        #expect(overwritten.track.id == original.id)
+        #expect(overwritten.assetHash == editedHash)
+        #expect(overwritten.track.name == "Renamed Local Track")
+        #expect(overwritten.track.watchIdentityKey == "local:\(original.identityHash)")
+    }
+
+    @Test("缺少 logicalIdentityHash 的旧版 library.json 仍可解码并回退到 contentHash")
+    func legacyLibrarySnapshotDecodesWithoutLogicalIdentityHash() async throws {
+        let root = temporaryDirectory("goco-legacy-library")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let hash = String(repeating: "a", count: 64)
+        let track = Track.local(id: -101, title: "Legacy", artist: "Artist", duration: 90, watchIdentityKey: "local:\(hash)")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let trackJSON = try String(decoding: encoder.encode(track), as: UTF8.self)
+        let legacyJSON = """
+        {
+          "tracks": [-101],
+          "records": [
+            {
+              "track": \(trackJSON),
+              "contentHash": "\(hash)",
+              "format": "mp3",
+              "byteCount": 4096,
+              "duration": 90,
+              "audioFileName": "-101.mp3",
+              "artworkFileName": null,
+              "addedAt": "2026-01-01T00:00:00Z"
+            }
+          ]
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: root.appendingPathComponent("library.json"))
+
+        let library = LocalTrackLibrary(directory: root)
+        let loaded = try #require(await library.record(for: -101))
+        #expect(loaded.logicalIdentityHash == nil)
+        #expect(loaded.identityHash == hash)
+        #expect(loaded.assetHash == hash)
+    }
+
+    @Test("refreshLocalMember 更新本地歌单成员信息与 assetHash，同时保留 trackID 与 stableKey")
+    func playlistStoreRefreshesLocalMemberPreservingStableKey() async throws {
+        let root = temporaryDirectory("goco-playlist-refresh")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let library = LocalTrackLibrary(directory: root.appendingPathComponent("lib", isDirectory: true))
+        let importer = LocalAudioImporter(libraryDirectory: library.directory)
+        let imported = try await importer.importFile(at: fixtureURL(.mp3))
+        let original = await library.recordImport(imported, format: .mp3)
+
+        let store = GoCoPlaylistStore(directory: root.appendingPathComponent("playlists", isDirectory: true))
+        let affected = await store.create(name: "有本地曲目", members: [GoCoPlaylistMember(record: original)])
+        let unaffected = await store.create(name: "空歌单", members: [])
+        #expect(affected.members.first?.stableKey == "local:\(original.identityHash)")
+
+        let newHash = String(repeating: "d", count: 64)
+        let updated = try #require(await library.updateAfterTagEdit(
+            trackID: original.id,
+            newContentHash: newHash,
+            byteCount: original.byteCount,
+            duration: original.duration,
+            title: "Updated Song",
+            artist: "Updated Singer",
+            albumTitle: "Updated Album",
+            artworkData: nil,
+            replaceArtwork: false
+        ))
+
+        let modifiedIDs = await store.refreshLocalMember(updated)
+        #expect(modifiedIDs == [affected.id])
+
+        let reloaded = GoCoPlaylistStore(directory: store.directory)
+        let refreshedPlaylist = try #require(await reloaded.playlist(id: affected.id))
+        let untouchedPlaylist = try #require(await reloaded.playlist(id: unaffected.id))
+        #expect(refreshedPlaylist.version == affected.version + 1)
+        #expect(untouchedPlaylist.version == unaffected.version)
+
+        let member = try #require(refreshedPlaylist.members.first)
+        #expect(member.trackID == original.id)
+        #expect(member.stableKey == "local:\(original.identityHash)")
+        #expect(member.title == "Updated Song")
+        #expect(member.artistNames == "Updated Singer")
+        #expect(member.assetHash == newHash)
+    }
 }

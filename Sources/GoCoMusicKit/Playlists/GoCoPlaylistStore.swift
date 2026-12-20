@@ -46,7 +46,7 @@ public struct GoCoPlaylistMember: Codable, Hashable, Sendable, Identifiable {
             assetHash: record.assetHash,
             title: record.track.name,
             artistNames: record.track.artistNames,
-            stableKey: "local:\(record.contentHash)"
+            stableKey: "local:\(record.identityHash)"
         )
     }
 
@@ -349,6 +349,53 @@ public actor GoCoPlaylistStore {
     public func pinnedPlaylistIDs() -> Set<Int> {
         loadIfNeeded()
         return state?.pinnedPlaylistIDs ?? []
+    }
+
+    /// Updates display fields and `assetHash` for a local track across every
+    /// playlist containing it, preserving `trackID` and `stableKey`.
+    /// Returns the IDs (`Int`) of playlists that changed.
+    @discardableResult
+    public func refreshLocalMember(_ record: LocalTrackRecord) -> [Int] {
+        loadIfNeeded()
+        guard var state else { return [] }
+        var modifiedIDs: [Int] = []
+        let now = Date()
+
+        for playlistIndex in state.playlists.indices {
+            var changed = false
+            for memberIndex in state.playlists[playlistIndex].members.indices {
+                let member = state.playlists[playlistIndex].members[memberIndex]
+                guard member.provider == nil, member.trackID == record.id else { continue }
+                let nextTitle = record.track.name
+                let nextArtists = record.track.artistNames
+                let nextAssetHash = record.assetHash
+                guard member.title != nextTitle
+                    || member.artistNames != nextArtists
+                    || member.assetHash != nextAssetHash else { continue }
+
+                state.playlists[playlistIndex].members[memberIndex] = GoCoPlaylistMember(
+                    trackID: member.trackID,
+                    provider: member.provider,
+                    assetHash: nextAssetHash,
+                    title: nextTitle,
+                    artistNames: nextArtists,
+                    stableKey: member.stableKey,
+                    platformTrack: member.platformTrack
+                )
+                changed = true
+            }
+            if changed {
+                state.playlists[playlistIndex].version += 1
+                state.playlists[playlistIndex].updatedAt = now
+                modifiedIDs.append(state.playlists[playlistIndex].id)
+            }
+        }
+
+        if !modifiedIDs.isEmpty {
+            self.state = state
+            persist()
+        }
+        return modifiedIDs
     }
 
     // MARK: - Helpers

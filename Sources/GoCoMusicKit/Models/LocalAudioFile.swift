@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import os
 
 // MARK: - Local files as tracks
 
@@ -61,6 +62,47 @@ public extension Track {
 
 // MARK: - Streaming import
 
+/// Default metadata reader backed by `AVURLAsset`.
+public struct AVAssetLocalAudioMetadataReader: LocalAudioMetadataReader {
+    public init() {}
+
+    public func readMetadata(from url: URL, fallbackTitle: String) async -> LocalAudioImporter.FileMetadata {
+        let asset = AVURLAsset(url: url)
+        var title = fallbackTitle
+        var artist = ""
+        var album: String?
+        var artworkData: Data?
+        if let items = try? await asset.load(.commonMetadata) {
+            for item in items {
+                guard let key = item.commonKey else { continue }
+                switch key {
+                case .commonKeyTitle: title = (try? await item.load(.stringValue)) ?? title
+                case .commonKeyArtist: artist = (try? await item.load(.stringValue)) ?? artist
+                case .commonKeyAlbumName: album = try? await item.load(.stringValue)
+                case .commonKeyArtwork:
+                    artworkData = (try? await item.load(.dataValue)) ?? artworkData
+                default: break
+                }
+            }
+        }
+        let seconds = (try? await asset.load(.duration)).map(\.seconds) ?? 0
+        return LocalAudioImporter.FileMetadata(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackTitle : title,
+            artist: artist,
+            album: album,
+            duration: seconds.isFinite && seconds > 0 ? seconds : 0,
+            artwork: artworkData
+        )
+    }
+}
+
+/// Pluggable metadata reader used by `LocalAudioImporter` so platform targets
+/// can register a richer tag reader without adding C++ dependencies to
+/// `GoCoMusicKit`.
+public protocol LocalAudioMetadataReader: Sendable {
+    func readMetadata(from url: URL, fallbackTitle: String) async -> LocalAudioImporter.FileMetadata
+}
+
 /// Imports a file the user picked into GoCo's own library: streaming SHA-256,
 /// metadata read from the container, and the audio copied into Application
 /// Support under a content-addressed name. Every step reads at most one chunk.
@@ -100,10 +142,27 @@ public struct LocalAudioImporter: Sendable {
     /// 256KB chunks keep peak memory flat for multi-hundred-MB FLAC files.
     public static let chunkBytes = 256 * 1024
 
-    public nonisolated let libraryDirectory: URL
+    private static let defaultMetadataReaderLock = OSAllocatedUnfairLock<any LocalAudioMetadataReader>(
+        initialState: AVAssetLocalAudioMetadataReader()
+    )
 
-    public init(libraryDirectory: URL = GoCoPaths.applicationSupport.appendingPathComponent("LocalLibrary", isDirectory: true)) {
+    public static func setDefaultMetadataReader(_ reader: any LocalAudioMetadataReader) {
+        defaultMetadataReaderLock.withLock { $0 = reader }
+    }
+
+    public static func defaultMetadataReader() -> any LocalAudioMetadataReader {
+        defaultMetadataReaderLock.withLock { $0 }
+    }
+
+    public nonisolated let libraryDirectory: URL
+    private let metadataReader: (any LocalAudioMetadataReader)?
+
+    public init(
+        libraryDirectory: URL = GoCoPaths.applicationSupport.appendingPathComponent("LocalLibrary", isDirectory: true),
+        metadataReader: (any LocalAudioMetadataReader)? = nil
+    ) {
         self.libraryDirectory = libraryDirectory
+        self.metadataReader = metadataReader
     }
 
     public static func format(for url: URL) -> OfflineAudioFormat? {
@@ -143,7 +202,8 @@ public struct LocalAudioImporter: Sendable {
         }
         let trackID = Track.identifier(forContentHash: hash)
         let fileSize = try sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) ?? 0
-        let metadata = await Self.readMetadata(from: sourceURL, fallbackTitle: sourceURL.deletingPathExtension().lastPathComponent)
+        let reader = metadataReader ?? Self.defaultMetadataReader()
+        let metadata = await reader.readMetadata(from: sourceURL, fallbackTitle: sourceURL.deletingPathExtension().lastPathComponent)
         let destination = audioURL(trackID: trackID, format: format)
         try copyIntoLibrary(sourceURL, to: destination)
 
@@ -200,41 +260,30 @@ public struct LocalAudioImporter: Sendable {
 
     // MARK: Metadata
 
-    struct FileMetadata: Sendable {
-        var title: String
-        var artist: String
-        var album: String?
-        var duration: TimeInterval
-        var artwork: Data?
+    public struct FileMetadata: Sendable {
+        public var title: String
+        public var artist: String
+        public var album: String?
+        public var duration: TimeInterval
+        public var artwork: Data?
+
+        public init(
+            title: String,
+            artist: String,
+            album: String? = nil,
+            duration: TimeInterval,
+            artwork: Data? = nil
+        ) {
+            self.title = title
+            self.artist = artist
+            self.album = album
+            self.duration = duration
+            self.artwork = artwork
+        }
     }
 
-    static func readMetadata(from url: URL, fallbackTitle: String) async -> FileMetadata {
-        let asset = AVURLAsset(url: url)
-        var title = fallbackTitle
-        var artist = ""
-        var album: String?
-        var artworkData: Data?
-        if let items = try? await asset.load(.commonMetadata) {
-            for item in items {
-                guard let key = item.commonKey else { continue }
-                switch key {
-                case .commonKeyTitle: title = (try? await item.load(.stringValue)) ?? title
-                case .commonKeyArtist: artist = (try? await item.load(.stringValue)) ?? artist
-                case .commonKeyAlbumName: album = try? await item.load(.stringValue)
-                case .commonKeyArtwork:
-                    artworkData = (try? await item.load(.dataValue)) ?? artworkData
-                default: break
-                }
-            }
-        }
-        let seconds = (try? await asset.load(.duration)).map(\.seconds) ?? 0
-        return FileMetadata(
-            title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackTitle : title,
-            artist: artist,
-            album: album,
-            duration: seconds.isFinite && seconds > 0 ? seconds : 0,
-            artwork: artworkData
-        )
+    public static func readMetadata(from url: URL, fallbackTitle: String) async -> FileMetadata {
+        await defaultMetadataReader().readMetadata(from: url, fallbackTitle: fallbackTitle)
     }
 
     /// Returns the artwork file for a track when the embedded data is a
