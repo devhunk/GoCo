@@ -2,8 +2,10 @@ name: GoCo CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
@@ -16,7 +18,7 @@ jobs:
   unit-tests:
     name: Shared Swift tests
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v5
@@ -28,7 +30,7 @@ jobs:
   ios-watch:
     name: iPhone and Apple Watch
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
