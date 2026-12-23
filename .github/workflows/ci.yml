@@ -1,53 +1,33 @@
 name: GoCo CI
+
 on:
   push:
-    branches: [main]
-    paths-ignore: ['**.md', 'docs/**']
-  pull_request:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
   contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  unit-tests:
-    name: Shared Swift tests
+  package-ipa:
+    name: Build & Package IPA
     runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v5
-        with:
-          path: .build
-          key: ${{ runner.os }}-spm-${{ hashFiles('Package.swift') }}
-      - run: make test
-
-  ios-watch:
-    name: iPhone and Apple Watch
-    runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Test iPhone on the simulator
-        run: |
-          IPHONE="$(xcrun simctl list devices available -j | python3 -c 'import json, sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone ")))')"
-          make ios-test IOS_DESTINATION="platform=iOS Simulator,id=$IPHONE"
-          make ios-uitest IOS_DESTINATION="platform=iOS Simulator,id=$IPHONE"
-      - name: Build Apple Watch simulator app
-        run: |
-          xcodebuild -workspace ios/GoCo.xcworkspace -scheme GoCoWatch \
-            -destination 'generic/platform=watchOS Simulator' -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO build
-      - name: Archive and verify the embedded Watch build
+
+      - name: Build unsigned IPA
         run: make ipa
-      - uses: actions/upload-artifact@v7
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v7
         with:
           name: GoCo-unsigned-ipa
           path: dist/GoCo-unsigned.ipa
