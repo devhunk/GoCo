@@ -17,13 +17,13 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   package:
     name: GoCo IPA with Apple Watch app
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 25
     outputs:
       version: ${{ steps.metadata.outputs.version }}
     steps:
@@ -68,7 +68,8 @@ jobs:
     name: Publish GoCo
     if: ${{ github.event_name == 'push' || inputs.create_release }}
     needs: package
-    runs-on: macos-26
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
