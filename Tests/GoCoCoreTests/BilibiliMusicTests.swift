@@ -265,5 +265,21 @@ import Testing
         #expect(song.coverURL?.absoluteString == "https://i0.hdslb.com/bfs/archive/pic.jpg")
         #expect(PluginModels.platformHandle(song) == "12345")
     }
+
+    @Test func legacyBilibiliSongPreservesStableIDAsPluginHandle() {
+        let song = ProviderSong(
+            id: -42,
+            name: "Legacy Bilibili Track",
+            artists: "UP主",
+            album: "",
+            coverURL: nil,
+            duration: 210,
+            source: .bilibili,
+            bilibili: BilibiliTrackReference(bvid: "BV1xx411c7mD", aid: 1, cid: 2, page: 2, authorMid: "99"),
+            fee: 0
+        )
+        #expect(PluginModels.platformHandle(song) == "BV1xx411c7mD:p2")
+        #expect(PluginModels.json(song)["id"] == .string("BV1xx411c7mD:p2"))
+    }
     #endif
 }

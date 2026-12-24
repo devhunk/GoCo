@@ -98,10 +98,36 @@ import Foundation
         })
     }
 
+    /// Extracts the song title inside book-title marks (`《...》`) used widely
+    /// in Bilibili music video titles.
+    public static func bilibiliExtractedTitle(_ raw: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"《([^《》]+)》"#) else { return nil }
+        let ns = raw as NSString
+        guard let match = regex.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        let inner = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return inner.isEmpty ? nil : inner
+    }
+
     /// A search query for catalogs that match keywords literally (Kugou finds
     /// "Summer 久石让" but nothing for "Summer 久石譲"): the title without
     /// brackets and the artists in Chinese script.
      public static func searchKeyword(for track: Track) -> String {
+        if track.provider == .bilibili {
+            if let extracted = bilibiliExtractedTitle(track.name) {
+                return extracted
+            }
+            var title = track.name.replacingOccurrences(of: #"[(（\[【〔][^)）\]】〕]*[)）\]】〕]"#, with: " ",
+                                                        options: .regularExpression)
+            if let dash = title.range(of: #"\s+[-–—－]\s+"#, options: .regularExpression) {
+                title = String(title[..<dash.lowerBound])
+            }
+            title = title
+                .replacingOccurrences(of: "《", with: "")
+                .replacingOccurrences(of: "》", with: "")
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? track.name : title
+        }
         var title = track.name.replacingOccurrences(of: #"[(（\[【〔][^)）\]】〕]*[)）\]】〕]"#, with: " ",
                                                     options: .regularExpression)
         if let dash = title.range(of: #"\s+[-–—－]\s+"#, options: .regularExpression) {

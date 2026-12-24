@@ -1985,7 +1985,12 @@ final class PlayerService: ObservableObject {
         } catch {
             guard !Task.isCancelled, lyricsRequestID == requestID,
                   generation == resolveGeneration, currentTrack?.id == track.id else { return }
-            lyricsLoadFailed = lyrics == nil
+            if (error as? AlternativeLyricsAPI.Failure) == .noMatch, lyrics == nil {
+                lyrics = ParsedLyrics()
+                lyricsLoadFailed = false
+            } else {
+                lyricsLoadFailed = lyrics == nil
+            }
             // Keep the displayed lyrics and their selection if a replacement fails.
             if lyrics != nil { lyricsSource.save(for: track.id) }
             if let message = source.failureToast(for: error, userInitiated: userInitiated, keptLyrics: !(lyrics?.isEmpty ?? true)) {

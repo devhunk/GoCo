@@ -229,7 +229,9 @@ extension LyricsSource {
             ) else { return [] }
             return [hit]
         }
-        let keyword = ([track.name] + artists.prefix(1)).joined(separator: " ")
+        let keyword = track.provider == .bilibili
+            ? LyricsTitle.searchKeyword(for: track)
+            : ([track.name] + artists.prefix(1)).joined(separator: " ")
         let page = try await adapter.call("search@1", "searchSongs", [.string(keyword), .number(15), .number(0)])
         let songs = PluginModels.songs(page, provider: provider)
         let hits = await rankedHits(songs, track: track) { song in
@@ -261,7 +263,9 @@ extension LyricsSource {
                 response: response, matchedByID: true)]
         }
 
-        let keyword = ([track.name] + track.artists.prefix(1).map(\.name)).joined(separator: " ")
+        let keyword = track.provider == .bilibili
+            ? LyricsTitle.searchKeyword(for: track)
+            : ([track.name] + track.artists.prefix(1).map(\.name)).joined(separator: " ")
         let page = try await api.search(keyword: keyword, playlists: false, limit: 15, offset: 0)
         let matches = await rankedHits(page.songs.filter { $0.qishui?.trackID.isEmpty == false }, track: track) {
             ($0.name, [$0.artists], $0.album, $0.duration)
@@ -288,7 +292,9 @@ extension LyricsSource {
                 artists: track.artists.map(\.name), album: track.album.name, duration: track.duration,
                 response: response, matchedByID: true)]
         }
-        let keyword = ([track.name] + track.artists.prefix(1).map(\.name)).joined(separator: " ")
+        let keyword = track.provider == .bilibili
+            ? LyricsTitle.searchKeyword(for: track)
+            : ([track.name] + track.artists.prefix(1).map(\.name)).joined(separator: " ")
         let songs = try await api.searchSongs(keyword: keyword, limit: 15, offset: 0).songs
         let matches = await rankedHits(songs.filter { $0.bodian != nil }, track: track) {
             ($0.name, $0.bodian?.artists?.map(\.name) ?? [$0.artists], $0.album, $0.duration)
@@ -377,8 +383,10 @@ extension LyricsSource {
     private static func lrclib(_ track: Track) async throws -> [LyricsCandidate] {
         // Search exposes album and duration for every recording. The exact get
         // endpoint can hide a better album match behind its single result.
-        let search = try await request("https://lrclib.net/api/search", query: ["track_name": track.name,
-            "artist_name": track.artists.first?.name ?? track.artistNames])
+        let query: [String: String] = track.provider == .bilibili
+            ? ["track_name": LyricsTitle.searchKeyword(for: track)]
+            : ["track_name": track.name, "artist_name": track.artists.first?.name ?? track.artistNames]
+        let search = try await request("https://lrclib.net/api/search", query: query)
         return (search["results"] as? [[String: Any]] ?? []).compactMap { item in
             let instrumental = item["instrumental"] as? Bool == true
             guard let response = instrumental ? instrumentalResponse()
@@ -400,8 +408,11 @@ extension LyricsSource {
                     album: track.album.name, duration: track.duration, response: response, matchedByID: true)]
             } catch { try Task.checkCancellation() }
         }
+        let keyword = track.provider == .bilibili
+            ? LyricsTitle.searchKeyword(for: track)
+            : "\(track.name) \(track.artistNames)"
         let body: [String: Any] = ["req_1": ["method": "DoSearchForQQMusicDesktop", "module": "music.search.SearchCgiService",
-            "param": ["num_per_page": 20, "page_num": 1, "query": "\(track.name) \(track.artistNames)", "search_type": 0]]]
+            "param": ["num_per_page": 20, "page_num": 1, "query": keyword, "search_type": 0]]]
         let json = try await request("https://u6.y.qq.com/cgi-bin/musicu.fcg", body: body, referer: "https://c.y.qq.com/")
         let req = json["req_1"] as? [String: Any]
         let data = req?["data"] as? [String: Any]

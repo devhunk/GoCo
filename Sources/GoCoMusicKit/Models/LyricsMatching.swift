@@ -46,10 +46,22 @@ import Foundation
      public static func titleMatch(_ title: String, track: Track) -> (exact: Bool, sameBase: Bool, needsDuration: Bool)? {
         let found = LyricsTitle(title), own = LyricsTitle(track.name)
         let untaggedLive = found.versions.isEmpty && own.versions == ["live"]
-        guard !found.base.isEmpty, found.versions == own.versions || untaggedLive else { return nil }
-        if found.base == own.base { return (normalized(title) == normalized(track.name), true, untaggedLive) }
-        let ownNames = own.names(aliases: track.alias + track.transNames)
-        return found.names().isDisjoint(with: ownNames) ? nil : (false, false, untaggedLive)
+        if !found.base.isEmpty, found.versions == own.versions || untaggedLive {
+            if found.base == own.base { return (normalized(title) == normalized(track.name), true, untaggedLive) }
+            let ownNames = own.names(aliases: track.alias + track.transNames)
+            if !found.names().isDisjoint(with: ownNames) { return (false, false, untaggedLive) }
+        }
+        if track.provider == .bilibili, let inner = LyricsTitle.bilibiliExtractedTitle(track.name) {
+            let extracted = LyricsTitle(inner)
+            let bilibiliUntaggedLive = found.versions.isEmpty && (own.versions == ["live"] || extracted.versions == ["live"])
+            if !found.base.isEmpty, !extracted.base.isEmpty,
+               found.versions == extracted.versions || found.versions == own.versions || bilibiliUntaggedLive {
+                if found.base == extracted.base { return (false, true, bilibiliUntaggedLive) }
+                let extractedNames = extracted.names(aliases: track.alias + track.transNames)
+                if !found.names().isDisjoint(with: extractedNames) { return (false, false, bilibiliUntaggedLive) }
+            }
+        }
+        return nil
     }
 
     /// Provider artist keys, split only when the whole string is not already
@@ -106,6 +118,12 @@ import Foundation
             // Extra artists can indicate a different duet or cover recording.
             let extras = found.filter { key in !expected.contains { $0.contains(key) } }.count
             return score + artistScore - min(8, Double(extras) * 4)
+        }
+        if track.provider == .bilibili {
+            guard match.sameBase || LyricsTitle.bilibiliExtractedTitle(track.name) != nil else { return nil }
+            let rawTitleNorm = normalized(track.name)
+            let artistInTitle = found.contains { !$0.isEmpty && rawTitleNorm.contains($0) }
+            return score + (artistInTitle ? 10 : -15)
         }
         guard match.sameBase, let delta, delta <= 2, instrumental != false else { return nil }
         return score - 15

@@ -454,6 +454,9 @@ public final class PluginPlatformAdapter {
                 continue
             }
             let url = playable?.absoluteString
+            if url == nil {
+                runtime.onLog?("warn", "getAudioSource returned no playable URL for \(song.name) (id=\(PluginModels.platformHandle(song)))")
+            }
             let local = playable.flatMap { $0.isFileURL ? $0 : nil }
             let fileSize = try local?.resourceValues(forKeys: [.fileSizeKey]).fileSize
             let object: [String: Any] = [

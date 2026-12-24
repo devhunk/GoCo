@@ -223,6 +223,7 @@ enum PluginModels {
 
     static func platformHandle(_ song: ProviderSong) -> String {
         if let handle = song.pluginData?[handleKey]?.string, !handle.isEmpty { return handle }
+        if song.source == .bilibili, let id = song.bilibili?.stableID, !id.isEmpty { return id }
         if song.source == .qq, let mid = song.qqMid, !mid.isEmpty { return mid }
         if song.source == .kugou, let hash = song.kugouHash, !hash.isEmpty { return hash.lowercased() }
         if song.source == .qishui, let id = song.qishui?.trackID, !id.isEmpty { return id }
@@ -241,7 +242,7 @@ enum PluginModels {
         var object: [String: JSONValue] = [
             "title": .string(playlist.name),
             "trackCount": .number(Double(playlist.trackCount)),
-            "id": .string(playlist.pluginData?[handleKey]?.string ?? String(playlist.id)),
+            "id": .string(playlist.pluginData?[handleKey]?.string ?? playlist.bilibili?.mediaID ?? String(playlist.id)),
             "type": playlist.pluginData?[kindKey] ?? .string("playlist"),
         ]
         if let cover = playlist.coverURL { object["coverUrl"] = .string(cover.absoluteString) }

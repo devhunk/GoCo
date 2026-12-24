@@ -150,6 +150,53 @@ import Testing
         #expect(LyricsMatching.score(byID, for: live) != nil)
         #expect(LyricsMatching.score(bySearch, for: live) == nil)
     }
+
+    @Test func bilibiliSearchKeywordAndTitleMatching() throws {
+        func bilibiliTrack(_ name: String, uploader: String, seconds: Double, bvid: String = "BV1xx411c7mD") throws -> Track {
+            let song = ProviderSong(
+                id: -1001,
+                name: name,
+                artists: uploader,
+                album: "",
+                coverURL: nil,
+                duration: seconds,
+                source: .bilibili,
+                bilibili: BilibiliTrackReference(bvid: bvid, aid: 1, cid: 2, page: 1, authorMid: "42"),
+                fee: 0
+            )
+            let songData = try JSONEncoder().encode(song)
+            let songJSON = try JSONSerialization.jsonObject(with: songData)
+            let object: [String: Any] = [
+                "id": -1001,
+                "name": name,
+                "ar": [["id": -2, "name": uploader]],
+                "al": ["id": 0, "name": ""],
+                "dt": Int(seconds * 1000),
+                "platformSong": songJSON,
+            ]
+            return try JSONDecoder().decode(Track.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+
+        let haiyuni = try bilibiliTrack("《海屿你》（8D环绕|完整版）", uploader: "环也_Cmbbl", seconds: 252)
+        #expect(LyricsTitle.searchKeyword(for: haiyuni) == "海屿你")
+        #expect(LyricsMatching.metadataScore(title: "海屿你", artists: ["林小珂"], album: nil,
+                                             duration: 252, track: haiyuni, instrumental: false) != nil)
+        #expect(LyricsMatching.metadataScore(title: "海屿你", artists: ["林小珂"], album: nil,
+                                             duration: 320, track: haiyuni, instrumental: false) == nil)
+
+        let stefanie = try bilibiliTrack("【4K】孙燕姿《我不难过》", uploader: "搬运君", seconds: 298)
+        #expect(LyricsTitle.searchKeyword(for: stefanie) == "我不难过")
+        let originalScore = try #require(LyricsMatching.metadataScore(
+            title: "我不难过", artists: ["孙燕姿"], album: nil, duration: 298, track: stefanie, instrumental: false))
+        let coverScore = try #require(LyricsMatching.metadataScore(
+            title: "我不难过", artists: ["某翻唱"], album: nil, duration: 298, track: stefanie, instrumental: false))
+        #expect(originalScore > coverScore)
+
+        let callYourName = try bilibiliTrack("Call your name", uploader: "某UP主", seconds: 268)
+        #expect(LyricsTitle.searchKeyword(for: callYourName) == "Call your name")
+        #expect(LyricsMatching.metadataScore(title: "Call your name", artists: ["Hiroyuki Sawano"], album: nil,
+                                             duration: 268, track: callYourName, instrumental: false) != nil)
+    }
 }
 
 private actor Counter {
