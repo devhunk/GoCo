@@ -49,17 +49,8 @@ struct MusicAccountsSection: View {
     var body: some View {
         cardsSection
         // The actions get their own grouped block, so it has rounded corners on
-        // every side instead of starting flush under the last card.
+        // every side instead of starting flush under the last row.
         if !isReordering || manager.isSwitching { actionsSection }
-    }
-
-    /// Cards fill the row's width so their edges line up with the action rows below.
-    private static var cardInsets: EdgeInsets {
-        #if os(iOS)
-        EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
-        #else
-        EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
-        #endif
     }
 
     private var cardsSection: some View {
@@ -77,12 +68,8 @@ struct MusicAccountsSection: View {
                 }
                 .padding(.vertical, 4)
             } else {
-                // One row per card, so each card has its own menu and reorder grip.
                 ForEach(AccountCardEntry.all) { entry in
                     card(entry)
-                        .listRowInsets(Self.cardInsets)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
                         .moveDisabled(!canMoveCards)
                         .deleteDisabled(true)
                         .disabled(manager.isSwitching)
@@ -179,7 +166,7 @@ struct MusicAccountsSection: View {
             }
             if manager.isSwitching { ProgressView("正在更新账号…") }
         } footer: {
-            Text("轻点卡片启用或关闭平台：已登录的平台聚合歌单与首页推荐，未登录的平台以游客身份聚合推荐与探索；搜索始终包含全部平台，无需登录。平台顺序决定首页卡片和音乐库歌单的顺序；播放歌曲时优先使用排在前面、有这首歌的平台。\(Self.reorderHint)每个平台同时启用一个账号，\(Self.menuHint)可移除账号。")
+            Text("轻点启用或关闭平台：已登录的平台聚合歌单与首页推荐，未登录的平台以游客身份聚合推荐与探索；搜索始终包含全部平台，无需登录。平台顺序决定首页和音乐库歌单的顺序；播放歌曲时优先使用排在前面、有这首歌的平台。\(Self.reorderHint)每个平台同时启用一个账号，\(Self.menuHint)可移除账号。")
         }
     }
 
@@ -201,8 +188,8 @@ struct MusicAccountsSection: View {
     #endif
 
     #if os(iOS)
-    private static let reorderHint = "按住卡片拖动可调整顺序。"
-    private static let menuHint = "长按卡片"
+    private static let reorderHint = "按住拖动可调整顺序。"
+    private static let menuHint = "长按或左滑"
     #else
     private static let reorderHint = "轻点「排序」调整。"
     private static let menuHint = "右键点按"
@@ -237,6 +224,13 @@ struct MusicAccountsSection: View {
         let isOn = aggregate.isUsing(item)
         let identity = AccountCardIdentity(item)
         return cardButton(identity, isOn: isOn, entry: entry) { toggle(item) }
+            #if os(iOS)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if !isReordering {
+                    Button("移除", role: .destructive) { presentation.pendingRemoval = item }
+                }
+            }
+            #endif
             .contextMenu(isReordering ? nil : ContextMenu {
                 Button(isOn ? "关闭账号" : "启用账号", systemImage: isOn ? "minus" : "checkmark") { toggle(item) }
                 moveButtons(item.provider)
@@ -265,15 +259,14 @@ struct MusicAccountsSection: View {
             }
     }
 
-    /// While reordering, a tap does nothing and a drag anywhere on the card moves it.
+    /// While reordering, a tap does nothing and a drag anywhere on the row moves it.
     private func cardButton(_ identity: AccountCardIdentity, isOn: Bool, entry: AccountCardEntry,
                             action: @escaping () -> Void) -> some View {
         Button { if !isReordering { action() } } label: {
-            SwitcherCard(identity: identity, isOn: isOn, isReordering: showsOwnGrip)
+            AccountSettingsRow(identity: identity, isOn: isOn, isReordering: showsOwnGrip)
         }
-        .buttonStyle(SwitcherCardButtonStyle())
-        .opacity(dragging == entry.id ? 0.8 : 1)
-        .scaleEffect(dragging == entry.id ? 1.02 : 1)
+        .buttonStyle(.plain)
+        .opacity(dragging == entry.id ? 0.7 : 1)
         .zIndex(dragging == entry.id ? 1 : 0)
         #if os(macOS)
         .highPriorityGesture(
@@ -354,6 +347,102 @@ struct MusicAccountsSection: View {
 
     private func perform(_ action: () async throws -> Void) async {
         do { try await action() } catch { presentation.errorMessage = error.localizedDescription }
+    }
+}
+
+/// Clean grouped-list row for a saved account or signed-out platform in Settings.
+private struct AccountSettingsRow: View {
+    let identity: AccountCardIdentity
+    let isOn: Bool
+    var isReordering = false
+
+    private static let avatarSize: CGFloat = 38
+
+    var body: some View {
+        HStack(spacing: 12) {
+            avatar
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(identity.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(isOn ? .primary : .secondary)
+                        .lineLimit(1)
+                    if !identity.isGuest {
+                        AccountValidityBadge(status: identity.validity)
+                    }
+                }
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if isReordering {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22))
+                    .foregroundStyle(isOn ? Theme.accent : Color.secondary.opacity(0.35))
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private var subtitle: String {
+        if identity.isGuest { return String(localized: "未登录") }
+        return [identity.nickname, identity.membership].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var avatar: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if identity.isGuest {
+                    ZStack {
+                        Circle().fill(Color.secondary.opacity(0.12))
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    CachedAsyncImage(url: identity.avatarURL.flatMap { $0.isEmpty ? nil : URL(string: $0) }) {
+                        ZStack {
+                            Circle().fill(platformTint.opacity(0.16))
+                            Text(String(identity.nickname.prefix(1)))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(platformTint)
+                        }
+                    }
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                }
+            }
+            .frame(width: Self.avatarSize, height: Self.avatarSize)
+
+            PlatformMark(provider: identity.provider, size: 10)
+                .foregroundStyle(.white)
+                .frame(width: 16, height: 16)
+                .background(platformTint, in: Circle())
+                .overlay(Circle().strokeBorder(badgeBorderColor, lineWidth: 1.5))
+                .offset(x: 2, y: 2)
+        }
+        .opacity(isOn ? 1 : 0.65)
+    }
+
+    private var platformTint: Color {
+        identity.provider.palette.first ?? Theme.accent
+    }
+
+    private var badgeBorderColor: Color {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemGroupedBackground)
+        #else
+        Color(nsColor: .controlBackgroundColor)
+        #endif
     }
 }
 
