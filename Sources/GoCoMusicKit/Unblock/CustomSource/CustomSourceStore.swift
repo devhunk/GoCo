@@ -29,7 +29,7 @@ import os.log
 /// track needs them or the settings page is open.
 @MainActor
  public final class CustomSourceStore: ObservableObject {
-     public static let shared = CustomSourceStore()
+     public static let shared = CustomSourceStore(loadsPersisted: false)
 
      public enum Status: Equatable {
         case idle
@@ -74,9 +74,13 @@ import os.log
     private var loading: [String: (token: UUID, task: Task<LXScriptRuntime.Capabilities, Error>)] = [:]
     private let fileURL: URL
 
-     public init(fileURL: URL = GoCoDirectories.applicationSupport("CustomSources").appendingPathComponent("sources.json")) {
+     public init(
+        fileURL: URL = GoCoDirectories.applicationSupport("CustomSources").appendingPathComponent("sources.json"),
+        loadsPersisted: Bool = true
+    ) {
         self.fileURL = fileURL
-        if let data = try? Data(contentsOf: fileURL),
+        if loadsPersisted,
+           let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode([CustomSource].self, from: data) {
             sources = stored
         }

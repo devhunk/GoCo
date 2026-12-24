@@ -105,7 +105,6 @@ final class SettingsManager: ObservableObject {
         #if os(iOS)
         static let keepNowPlayingAwake = "settings.keepNowPlayingAwake"
         static let mixWithOtherApps = "settings.mixWithOtherApps"
-        static let shakeToRotate = "settings.shakeToRotate"
         #endif
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
@@ -356,12 +355,6 @@ final class SettingsManager: ObservableObject {
     @Published var mixWithOtherApps: Bool {
         didSet { UserDefaults.standard.set(mixWithOtherApps, forKey: Keys.mixWithOtherApps) }
     }
-
-    /// Shake the device to flip between portrait and landscape, even with
-    /// the system orientation lock on.
-    @Published var shakeToRotate: Bool {
-        didSet { UserDefaults.standard.set(shakeToRotate, forKey: Keys.shakeToRotate) }
-    }
     #endif
 
     /// Lock the desktop-lyrics capsule to the horizontal centre of the screen
@@ -447,7 +440,7 @@ final class SettingsManager: ObservableObject {
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
         mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
-        shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
+        defaults.removeObject(forKey: "settings.shakeToRotate")
         #endif
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
         defaults.set(false, forKey: Keys.mainWindowAmbientBackground)

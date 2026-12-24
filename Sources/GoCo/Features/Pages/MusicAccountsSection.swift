@@ -14,7 +14,7 @@ final class MusicAccountsPresentation: ObservableObject {
 /// settings Form's edit mode, so each one shows its grips only while it owns it.
 @MainActor
 final class SettingsReordering: ObservableObject {
-    enum Target { case accounts, customSources }
+    enum Target { case accounts }
     static let shared = SettingsReordering()
     @Published var target: Target?
 }

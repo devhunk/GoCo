@@ -8,11 +8,9 @@ enum GoCoIOSWidgetsMain {
         #if canImport(ActivityKit)
         if #available(iOS 18.0, *) {
             GoCoIOSWidgetsBundleIOS18.main()
-        } else {
+        } else if #available(iOS 16.1, *) {
             GoCoIOSWidgetsBundleLegacy.main()
         }
-        #else
-        GoCoIOSWidgetsBundleLegacy.main()
         #endif
     }
 }
@@ -24,13 +22,12 @@ struct GoCoIOSWidgetsBundleIOS18: WidgetBundle {
         GoCoPlaybackLiveActivityWidget()
     }
 }
-#endif
 
+@available(iOS 16.1, *)
 struct GoCoIOSWidgetsBundleLegacy: WidgetBundle {
     var body: some Widget {
-        #if canImport(ActivityKit)
         GoCoPlaybackLiveActivityLegacyWidget()
-        #endif
     }
 }
+#endif
 #endif

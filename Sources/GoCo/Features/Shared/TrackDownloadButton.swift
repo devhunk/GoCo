@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// A fixed-width row action: hover reveals it without moving the duration or title.
+/// A fixed-width row action shown only for already-downloaded tracks or legacy pending jobs.
 struct TrackDownloadButton: View {
     let track: Track
     var isVisible = true
 
     @ObservedObject private var state: TrackDownloadState
-    @EnvironmentObject private var settings: SettingsManager
     @FocusState private var isFocused: Bool
     @State private var isSubmitting = false
     @State private var confirmRemoval = false
@@ -21,14 +20,12 @@ struct TrackDownloadButton: View {
     private var downloads: DownloadManager { .shared }
     private var status: DownloadStatus? { state.status }
     private var isDownloaded: Bool { state.isDownloaded }
-    private var canResume: Bool { status.map { $0.canResume && $0 != .waitingNetwork } ?? false }
     private var isActive: Bool { status?.isInProgress == true }
-    private var showsControl: Bool { track.platformSong?.kugouCloud == nil && (isVisible || isFocused || status != nil || isSubmitting || isDownloaded) }
+    private var showsControl: Bool { track.platformSong?.kugouCloud == nil && (isDownloaded || status != nil) }
     private var title: String {
         if isActive || isSubmitting { return String(localized: "停止下载") }
-        if canResume { return String(localized: "继续下载") }
         if isDownloaded { return String(localized: "移除下载") }
-        return String(localized: "下载")
+        return String(localized: "取消下载")
     }
     var body: some View {
         Button(action: activate) {
@@ -56,48 +53,26 @@ struct TrackDownloadButton: View {
             if let jobID = state.jobID, let status {
                 if [.queued, .resolving, .downloading, .waitingNetwork].contains(status) {
                     Button("暂停下载") { Task { await downloads.pause(jobID) } }
-                } else if canResume {
-                    Button("继续下载") {
-                        MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
-                            Task { await downloads.resume(jobID, allowsMetered: metered) }
-                        }
-                    }
                 }
-                Button("停止下载") { Task { await downloads.cancel(jobID) } }
-            } else if showsControl, !isDownloaded, !isSubmitting, !isRemoving {
-                DownloadQualityMenu { activate(quality: $0) }
+                Button("取消下载") { Task { await downloads.cancel(jobID) } }
+            } else if isDownloaded {
+                Button("移除下载", role: .destructive) { confirmRemoval = true }
             }
         }
     }
 
-    private func activate() { activate(quality: nil) }
-
-    private func activate(quality: AudioQuality?) {
+    private func activate() {
         guard !isSubmitting, !isRemoving else { return }
-        if !isActive, !canResume, isDownloaded {
-            confirmRemoval = true
-            return
-        }
-        let jobID = state.jobID
-        if isActive, let jobID { submit { await downloads.cancel(jobID) }; return }
-        if quality == nil, jobID == nil {
-            MeteredDownloadCenter.shared.chooseSource(for: track)
-            return
-        }
-        MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
-            submit {
-                if let jobID { await downloads.resume(jobID, allowsMetered: metered) }
-                else { await downloads.enqueue(track: track, quality: (quality ?? settings.preferredDownloadQuality).rawValue,
-                                             allowsMetered: metered) }
+        if let jobID = state.jobID {
+            isSubmitting = true
+            Task {
+                defer { isSubmitting = false }
+                await downloads.cancel(jobID)
             }
+            return
         }
-    }
-
-    private func submit(_ operation: @escaping () async -> Void) {
-        isSubmitting = true
-        Task {
-            defer { isSubmitting = false }
-            await operation()
+        if isDownloaded {
+            confirmRemoval = true
         }
     }
 
@@ -108,31 +83,6 @@ struct TrackDownloadButton: View {
             defer { isRemoving = false }
             let succeeded = await downloads.deleteLocalAudio(trackIDs: [track.id])
             if !succeeded { ToastCenter.shared.show(String(localized: "部分下载未能移除，请重试")) }
-        }
-    }
-}
-
-/// "下载" as a submenu of tiers; the tier the setting picks is marked default.
-/// A choice applies to this download only and leaves the setting alone.
-struct DownloadQualityMenu: View {
-    var title: LocalizedStringKey = "下载"
-    var systemImage = "arrow.down.circle"
-    var showsIcon = true
-    let action: (AudioQuality) -> Void
-    @ObservedObject private var settings = SettingsManager.shared
-
-    var body: some View {
-        Menu {
-            let preferred = settings.preferredDownloadQuality
-            ForEach(DownloadQuality.fixedChoices) { choice in
-                if let quality = choice.fixedQuality {
-                    Button(quality == preferred ? String(localized: "\(choice.displayName)（默认）") : choice.displayName) {
-                        action(quality)
-                    }
-                }
-            }
-        } label: {
-            if showsIcon { Label(title, systemImage: systemImage) } else { Text(title) }
         }
     }
 }

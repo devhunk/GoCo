@@ -49,7 +49,7 @@ public struct WatchOfflineTransferStatus: Identifiable, Equatable, Sendable {
 /// Responsibilities:
 /// - Pushes `WatchRemotePlaybackState` (<= 40-track capped window, < 60 KB) to Apple Watch on state changes.
 /// - Executes incoming `WatchRemoteCommand` actions on `PlayerService.shared` and `AccountStore.shared`.
-/// - Proxies `WatchCustomUnblockRequest` using iOS's JavaScriptCore `CustomUnblockSource` when Watch is reachable.
+/// - Proxies `WatchCustomUnblockRequest` using iOS's plugin and cross-platform unblock sources when Watch is reachable.
 /// - Syncs 5-platform accounts (stripping QQ `refresh_token`/`refresh_key`), `providerOrder`, and `qishuiSignerURL`.
 /// - Transfers offline audio + lyrics metadata to Watch via `WCSession.transferFile` with progress/cancel/retry.
 @MainActor
@@ -2633,55 +2633,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 )
             }
         }
-        let source = CustomUnblockSource()
-        guard await source.isAvailable() else {
-            return WatchCustomUnblockResponse(
-                requestID: request.requestID,
-                streamURL: nil,
-                errorMessage: "iPhone 未启用自定义音源。"
-            )
-        }
-        do {
-            let query = UnblockQuery(track: track)
-            if let stream = try await source.resolve(query, quality: request.quality) {
-                guard let url = remoteHTTPURL(stream.url) else {
-                    return WatchCustomUnblockResponse(
-                        requestID: request.requestID,
-                        streamURL: nil,
-                        quality: stream.quality,
-                        bitrate: stream.bitrate,
-                        sourceName: stream.title ?? AudioSourceID.custom.displayName,
-                        errorMessage: "自定义音源返回了手表无法访问的本地地址。"
-                    )
-                }
-                return WatchCustomUnblockResponse(
-                    requestID: request.requestID,
-                    streamURL: url,
-                    quality: stream.quality,
-                    bitrate: stream.bitrate,
-                    sourceName: stream.title ?? AudioSourceID.custom.displayName,
-                    errorMessage: nil
-                )
-            }
-            return WatchCustomUnblockResponse(
-                requestID: request.requestID,
-                streamURL: nil,
-                errorMessage: "自定义音源未匹配到可播放地址。"
-            )
-        } catch {
-            return WatchCustomUnblockResponse(
-                requestID: request.requestID,
-                streamURL: nil,
-                errorMessage: error.localizedDescription
-            )
-        }
-        #else
+        #endif
         return WatchCustomUnblockResponse(
             requestID: request.requestID,
             streamURL: nil,
-            errorMessage: "当前设备不支持自定义音源解析。"
+            errorMessage: "没有找到可播放音源。"
         )
-        #endif
     }
 
     private func resolvePluginStream(

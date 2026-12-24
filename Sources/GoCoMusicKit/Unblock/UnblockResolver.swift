@@ -40,16 +40,11 @@ import os.log
      public static let qishuiTimeout: TimeInterval = 20
 
     private static let log = Logger(subsystem: "com.iodevo.goco", category: "audio-source")
-    private static let parallelSources: [any UnblockSource] = {
-        var sources: [any UnblockSource] = []
-        #if canImport(JavaScriptCore)
-        sources.append(CustomUnblockSource())
-        #endif
-        sources.append(NeteaseUnblockSource())
-        sources.append(QQUnblockSource())
-        sources.append(KugouUnblockSource())
-        return sources
-    }()
+    private static let parallelSources: [any UnblockSource] = [
+        NeteaseUnblockSource(),
+        QQUnblockSource(),
+        KugouUnblockSource(),
+    ]
     private static let lastSource: any UnblockSource = QishuiUnblockSource()
 
     private static func availableSources() async -> [any UnblockSource] {

@@ -494,8 +494,6 @@
 "停留在播放页时屏幕不会自动锁定" = "The screen won't auto-lock while the player is open";
 "允许与其他应用同时播放" = "Play Alongside Other Apps";
 "锁屏、控制中心与车载将不显示播放的歌曲" = "The lock screen, Control Center and CarPlay won't show the current song";
-"摇一摇切换横竖屏" = "Shake to Rotate";
-"开启系统竖排方向锁定时也可切换" = "Works even when Portrait Orientation Lock is on";
 "无法切换播放方式，请稍后重试" = "Couldn't change the playback mode. Try again later.";
 "在设备间接续播放，同步设置。开启后请选择 iCloud Drive 中的文件夹，各设备选同一个" = "Continue playback and sync settings across devices. After turning this on, choose a folder in iCloud Drive — the same one on every device.";
 "登录同步" = "Sync Sign-in";

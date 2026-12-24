@@ -44,7 +44,7 @@ targets:
   GoCoWidgets:
     type: app-extension
     platform: iOS
-    deploymentTarget: "16.1"
+    deploymentTarget: "16.0"
     configFiles:
       Debug: ../Sources/iOSWidgets/Config/IOSWidgets.xcconfig
       Release: ../Sources/iOSWidgets/Config/IOSWidgets.xcconfig

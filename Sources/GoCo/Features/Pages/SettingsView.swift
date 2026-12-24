@@ -12,10 +12,9 @@ struct SettingsView: View {
     #endif
     @State private var showsDisclaimer = false
     @State private var showsSponsor = false
-    @StateObject private var customSourcesPresentation = CustomSourcesPresentation()
     @StateObject private var fileImporter = FilePicker()
     #if os(iOS)
-    /// Edit mode for the whole Form; only the custom-source section turns it on, to reorder.
+    /// Edit mode for the whole Form; used by the accounts section to reorder.
     @State private var editMode: EditMode = .inactive
     #endif
 
@@ -39,7 +38,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        // Login and custom-source sheets hang off this plain container, not the Form:
+        // Login sheets hang off this plain container, not the Form:
         // a sheet on the Form is rebuilt when iOS snapshots the app on the way to
         // the background, which reset a QR login the user was scanning elsewhere.
         VStack(spacing: 0) {
@@ -47,7 +46,6 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settingsForm")
         }
         .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
-        .modifier(CustomSourcesPresenter(presentation: customSourcesPresentation))
     }
 
     private var settingsForm: some View {
@@ -66,8 +64,6 @@ struct SettingsView: View {
 
                 AutoMixSettingsSection()
                 #endif
-
-                CustomSourcesSection(presentation: customSourcesPresentation)
 
                 #if os(iOS)
                 Section("杂项") {
@@ -96,18 +92,6 @@ struct SettingsView: View {
                     }
                     .accessibilityLabel("允许与其他应用同时播放")
                     .accessibilityHint("锁屏、控制中心与车载将不显示播放的歌曲")
-                    if UIDevice.current.userInterfaceIdiom == .phone {
-                        Toggle(isOn: $settings.shakeToRotate) {
-                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                                Text("摇一摇切换横竖屏")
-                                Text("开启系统竖排方向锁定时也可切换")
-                                    .font(Theme.Typography.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityLabel("摇一摇切换横竖屏")
-                        .accessibilityHint("开启系统竖排方向锁定时也可切换")
-                    }
                 }
                 #endif
 
@@ -192,7 +176,7 @@ struct SettingsView: View {
         .nativeTabBarScrolling()
         .filePickerHost(fileImporter)
         #if os(iOS)
-        // Only while reordering accounts or custom sources: native grips, as in the play queue.
+        // Only while reordering accounts: native grips, as in the play queue.
         .environment(\.editMode, $editMode)
         #endif
         // Leaving settings ends any reordering; the edit mode above resets with the page.

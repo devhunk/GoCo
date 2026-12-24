@@ -1,85 +1,9 @@
 import SwiftUI
 
-/// A song waiting for the user to pick where its download comes from.
+/// A song waiting for playback source selection.
 struct DownloadSourceRequest: Identifiable {
     let id = UUID()
     let track: Track
-}
-
-/// The sheet a single-song download opens: every enabled custom source,
-/// asked on each platform and tier it supports, with what each one serves.
-struct DownloadSourcePicker: View {
-    let track: Track
-    @StateObject private var search: DownloadSourceSearch
-    @ObservedObject private var settings = SettingsManager.shared
-    @Environment(\.dismiss) private var dismiss
-
-    init(track: Track) {
-        self.track = track
-        _search = StateObject(wrappedValue: DownloadSourceSearch(track: track))
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track.name).font(.headline).lineLimit(2)
-                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    .padding(.vertical, 2)
-                }
-                Section {
-                    Button { download(quality: settings.preferredDownloadQuality) } label: {
-                        LabeledContent("自动选择音源", value: settings.preferredDownloadQuality.displayName)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    DownloadQualityMenu(title: "按指定音质自动选择", showsIcon: false) { download(quality: $0) }
-                } header: {
-                    Text("自动")
-                } footer: {
-                    Text("按音源列表顺序查找，与直接下载相同。")
-                }
-                CustomSourceSections(search: search, bestPin: search.isSearching ? nil : search.bestPin) { pin, found in
-                    download(pin: pin, quality: found.quality)
-                }
-            }
-            .pageFormRows()
-            .pageFormStyle()
-            .navigationTitle("选择下载音源")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { search.start() } label: { Label("重新查询", systemImage: "arrow.clockwise") }
-                        .disabled(search.isSearching)
-                        .help("重新查询")
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 520, idealHeight: 640)
-        #endif
-        .task { search.start() }
-        .onDisappear { search.cancel() }
-    }
-
-    private var subtitle: String {
-        [track.artistNames, track.album.name].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private func download(pin: CustomSourcePin? = nil, quality: AudioQuality) {
-        let track = track
-        dismiss()
-        MeteredDownloadCenter.shared.confirmNetwork(bulk: false, count: 1, network: DownloadManager.shared.network) { metered in
-            Task { await DownloadManager.shared.enqueue(track: track, quality: quality.rawValue, allowsMetered: metered, pin: pin) }
-        }
-    }
 }
 
 /// One section per enabled custom source, one row per platform and tier.

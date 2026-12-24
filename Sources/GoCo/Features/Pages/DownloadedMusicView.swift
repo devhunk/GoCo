@@ -180,7 +180,7 @@ struct DownloadedMusicView: View {
 
     private func actionRow(tracks: [Track]) -> some View {
         HStack(spacing: Theme.Spacing.small) {
-            downloadQueueButton
+            if pendingCount > 0 { downloadQueueButton }
             playAllButton(tracks: tracks)
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -228,32 +228,9 @@ struct DownloadTasksView: View {
                     taskButton("全部暂停", icon: "pause.fill", enabled: downloads.pendingJobs.contains { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
                         Task { await downloads.pauseAll() }
                     }
-                    taskButton("继续全部", icon: "play.fill", enabled: downloads.pendingJobs.contains { $0.status.canResume }) {
-                        let count = downloads.pendingJobs.filter { $0.status.canResume }.count
-                        MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
-                            Task { await downloads.resumeAll(allowsMetered: metered) }
-                        }
+                    taskButton("取消未完成", icon: "xmark", enabled: !downloads.pendingJobs.isEmpty) {
+                        confirmCancelAll = true
                     }
-                    Menu {
-                        Button("重试失败任务") {
-                            let count = downloads.pendingJobs.filter { [.failed, .unavailable].contains($0.status) }.count
-                            MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
-                                Task { await downloads.resumeAll(failedOnly: true, allowsMetered: metered) }
-                            }
-                        }
-                        Button("取消未完成任务", role: .destructive) { confirmCancelAll = true }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(Theme.Typography.body.weight(.semibold))
-                            .frame(width: 30, height: 30)
-                            .background(.primary.opacity(0.06), in: Circle())
-                    }
-                    #if os(macOS)
-                    .menuStyle(.borderlessButton)
-                    #endif
-                    .fixedSize()
-                    .accessibilityLabel("更多下载操作")
-                    .disabled(downloads.pendingJobs.isEmpty)
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
                 .pageHeaderTopPadding(Theme.Spacing.control)
@@ -316,13 +293,7 @@ private struct DownloadTaskRow: View {
                         Text(job.track.artistNames).font(Theme.Typography.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if job.status.canResume {
-                        control(job.status == .paused ? "play.fill" : "arrow.clockwise", title: "继续下载") {
-                            MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: manager.network) { metered in
-                                Task { await manager.resume(job.id, allowsMetered: metered) }
-                            }
-                        }
-                    } else if [.queued, .resolving, .downloading].contains(job.status) {
+                    if [.queued, .resolving, .downloading].contains(job.status) {
                         control("pause.fill", title: "暂停下载") { Task { await manager.pause(job.id) } }
                     }
                     control("xmark", title: "取消下载") { Task { await manager.cancel(job.id) } }
@@ -342,10 +313,6 @@ private struct DownloadTaskRow: View {
                             .monospacedDigit()
                     }
                 }.font(Theme.Typography.caption).foregroundStyle(.secondary)
-                if waitsForWiFi {
-                    Button("使用当前网络下载") { Task { await manager.resume(job.id, allowsMetered: true) } }
-                        .font(Theme.Typography.caption).buttonStyle(.plain).foregroundStyle(Theme.accent)
-                }
             }
         }
         .padding(Theme.Spacing.control)
@@ -386,18 +353,16 @@ struct TrackDownloadActions: View {
             Button(role: .destructive) { Task { await downloads.deleteLocalAudio(trackID: track.id) } } label: {
                 actionLabel("移除下载", systemImage: "trash")
             }
-        } else if let job, [.queued, .resolving, .downloading, .verifying, .waitingNetwork].contains(job.status) {
-            if job.status != .verifying {
+        } else if let job {
+            if [.queued, .resolving, .downloading, .waitingNetwork].contains(job.status) {
                 Button { Task { await downloads.pause(job.id) } } label: { actionLabel("暂停下载", systemImage: "pause") }
             }
             Button(role: .destructive) { Task { await downloads.cancel(job.id) } } label: {
                 actionLabel("取消下载", systemImage: "xmark")
             }
-        } else if let job, job.status.canResume {
-            Button { resume(job) } label: { actionLabel("继续下载", systemImage: "play") }
-        } else {
-            Button { MeteredDownloadCenter.shared.chooseSource(for: track) } label: {
-                actionLabel("下载…", systemImage: "arrow.down.circle")
+        } else if downloads.downloadedTrackIDs.contains(track.id) {
+            Button(role: .destructive) { Task { await downloads.deleteLocalAudio(trackID: track.id) } } label: {
+                actionLabel("移除下载", systemImage: "trash")
             }
         }
     }
@@ -406,12 +371,6 @@ struct TrackDownloadActions: View {
     private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
         if showsIcons { Label(title, systemImage: systemImage) }
         else { Text(title) }
-    }
-
-    private func resume(_ job: DownloadJob) {
-        MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
-            Task { await downloads.resume(job.id, allowsMetered: metered) }
-        }
     }
 }
 
@@ -457,28 +416,20 @@ struct DownloadCollectionButton: View {
     }
     private var title: String {
         if isActive || isSubmitting { return String(localized: "停止下载") }
-        if canResume { return String(localized: "继续下载") }
-        if isComplete { return removalAction }
-        return String(localized: "下载全部")
+        if !collectionJobs.isEmpty { return String(localized: "取消下载") }
+        return removalAction
     }
 
     var body: some View {
-        if !tracks.contains(where: { $0.platformSong?.kugouCloud != nil }) { downloadBody }
-    }
-
-    /// A fresh download, where a tier can be chosen; stop, resume and remove stay plain actions.
-    private var offersQualityChoice: Bool {
-        !isActive && !canResume && !isComplete && enabled && !tracks.isEmpty && !isSubmitting && !isRemoving
+        if !tracks.contains(where: { $0.platformSong?.kugouCloud != nil }),
+           !downloadedIDs.isEmpty || isActive || !collectionJobs.isEmpty {
+            downloadBody
+        }
     }
 
     @ViewBuilder private var downloadBody: some View {
         Group {
-            if menuPresentation && offersQualityChoice {
-                DownloadQualityMenu(title: "下载全部") { activate(quality: $0) }
-                    .accessibilityIdentifier("collection-download-\(owner)")
-            } else {
-                actionButton
-            }
+            actionButton
             if menuPresentation { auxiliaryActions }
         }
     }
@@ -486,7 +437,7 @@ struct DownloadCollectionButton: View {
     private var actionButton: some View {
         Button(action: activate) {
             if menuPresentation {
-                Label(title, systemImage: isActive ? "stop.circle" : (isComplete ? "checkmark.circle" : "arrow.down.circle"))
+                Label(title, systemImage: isActive || !collectionJobs.isEmpty ? "stop.circle" : "checkmark.circle")
             } else {
                 DownloadButtonIcon(isActive: isActive || isSubmitting, isComplete: isComplete && !canResume && !isActive,
                                    progress: fraction, size: compact ? 21 : 19, symbolSize: compact ? 16 : 14,
@@ -501,7 +452,7 @@ struct DownloadCollectionButton: View {
         .accessibilityLabel(title)
         .accessibilityIdentifier("collection-download-\(owner)")
         .help(title)
-        .disabled(isSubmitting || isRemoving || (!isActive && !canResume && (!enabled || tracks.isEmpty)))
+        .disabled(isSubmitting || isRemoving)
         .alert(removalTitle, isPresented: $confirmRemoval) {
             Button("移除下载", role: .destructive) { removeDownloads() }
             Button("取消", role: .cancel) {}
@@ -515,39 +466,24 @@ struct DownloadCollectionButton: View {
 
     @ViewBuilder
     private var auxiliaryActions: some View {
-        if !menuPresentation, offersQualityChoice {
-            DownloadQualityMenu(title: "下载全部") { activate(quality: $0) }
-        }
         if collectionJobs.contains(where: { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
             Button("暂停下载") {
-                Task { await downloads.pauseCollection(owner)
-                }
+                Task { await downloads.pauseCollection(owner) }
             }
         }
-        if canResume && !menuPresentation {
-            Button("继续下载") {
-                let count = collectionJobs.filter { $0.status.canResume }.count
-                MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
-                    Task { await downloads.resumeCollection(owner, allowsMetered: metered) }
-                }
-            }
-        }
-        if canResume || (isActive && !menuPresentation) {
+        if !collectionJobs.isEmpty && !menuPresentation {
             Button("停止下载") {
                 Task { await downloads.cancelCollection(owner) }
             }
         }
-        if !downloadedIDs.isEmpty && (!menuPresentation || !isComplete) {
+        if !downloadedIDs.isEmpty && (!menuPresentation || !collectionJobs.isEmpty) {
             Button(removalAction, role: .destructive) { requestRemoval() }
         }
     }
 
-    private func activate() { activate(quality: nil) }
-
-    private func activate(quality: AudioQuality?) {
+    private func activate() {
         guard !isSubmitting, !isRemoving else { return }
-        if quality == nil && !isActive && !canResume && isComplete { requestRemoval(); return }
-        if isActive {
+        if !collectionJobs.isEmpty || isActive {
             isSubmitting = true
             Task {
                 defer { isSubmitting = false }
@@ -555,16 +491,7 @@ struct DownloadCollectionButton: View {
             }
             return
         }
-        let level = (quality ?? settings.preferredDownloadQuality).rawValue
-        MeteredDownloadCenter.shared.request(bulk: true, count: tracks.count, network: downloads.network) { metered in
-            isSubmitting = true
-            Task {
-                defer { isSubmitting = false }
-                await downloads.resumeCollection(owner, allowsMetered: metered)
-                await downloads.enqueue(tracks: tracks, owner: owner, name: name,
-                                        quality: level, allowsMetered: metered)
-            }
-        }
+        if !downloadedIDs.isEmpty { requestRemoval() }
     }
 
     private func requestRemoval() {

@@ -109,15 +109,6 @@ struct StorageSpaceSections: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("storageManageDownloads")
-
-        Picker(selection: $settings.downloadQuality) {
-            ForEach(DownloadQuality.allCases) { choice in
-                Text(choice.displayName).tag(choice)
-            }
-        } label: {
-            Label("下载音质", systemImage: "waveform")
-        }
-        .accessibilityIdentifier("storageDownloadQuality")
     }
 
     @ViewBuilder

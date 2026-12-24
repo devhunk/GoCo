@@ -6,9 +6,6 @@ import SwiftUI
 struct GoCoSettingsView: View {
     @ObservedObject private var bridge = WatchCompanionBridge.shared
     @ObservedObject private var cloud = CloudSyncEngine.shared
-    @StateObject private var customSourcesPresentation = CustomSourcesPresentation()
-    @StateObject private var fileImporter = FilePicker()
-    @State private var editMode: EditMode = .inactive
 
     var body: some View {
         Form {
@@ -36,14 +33,7 @@ struct GoCoSettingsView: View {
             }
 
             watchSyncAndQualitySection
-
-            CustomSourcesSection(presentation: customSourcesPresentation)
         }
-        .environmentObject(fileImporter)
-        .environment(\.editMode, $editMode)
-        .modifier(CustomSourcesPresenter(presentation: customSourcesPresentation))
-        .filePickerHost(fileImporter)
-        .onDisappear { SettingsReordering.shared.target = nil }
         .onAppear {
             bridge.activate()
             if cloud.isEnabled {

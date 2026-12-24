@@ -18,7 +18,6 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         GoCoRunLog.recordLaunch()
         LocalAudioTagBootstrap.install()
-        ShakeOrientationController.shared.activate()
         WatchCompanionBridge.shared.activate()
         PlaybackLiveActivityController.shared.activate()
         return true
@@ -41,10 +40,5 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
         OfflineDownloadEvents.handleBackgroundSession(identifier: identifier, completion: completionHandler)
-    }
-
-    func application(_ application: UIApplication,
-                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        ShakeOrientationController.supportedOrientations
     }
 }

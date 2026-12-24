@@ -1358,17 +1358,6 @@ struct DownloadManagerTests {
         #expect(h.transport.started[1].metered && !h.transport.started[1].resumed)
     }
 
-    @Test(arguments: [false, true])
-    func bulkDownloadsOnlyUseCellularWhenTheUserApprovedIt(bulk: Bool) {
-        let wifi = DownloadNetworkState(connected: true, expensive: false, constrained: false)
-        for network in [wifi, .unknown] {
-            var approval: Bool?
-            MeteredDownloadCenter.shared.confirmNetwork(bulk: bulk, count: 1, network: network) { approval = $0 }
-            #expect(approval == !bulk)
-            #expect(MeteredDownloadCenter.shared.prompt == nil)
-        }
-    }
-
     @Test func meteredConfirmationOnlyCoversBulkDownloadsAndLowDataMode() {
         let wifi = DownloadNetworkState(connected: true, expensive: false, constrained: false)
         #expect(!wifi.needsMeteredConfirmation(bulk: true) && !wifi.needsMeteredConfirmation(bulk: false))

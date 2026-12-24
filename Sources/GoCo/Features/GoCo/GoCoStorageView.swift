@@ -70,12 +70,7 @@ struct GoCoStorageView: View {
             }
 
             Section {
-                DisclosureGroup("下载与缓存选项") {
-                    Picker("下载音质", selection: $settings.downloadQuality) {
-                        ForEach(DownloadQuality.allCases) { quality in
-                            Text(quality.displayName).tag(quality)
-                        }
-                    }
+                DisclosureGroup("播放缓存选项") {
                     Toggle("播放缓存", isOn: $settings.enableAudioCache)
                     if settings.enableAudioCache {
                         Picker("缓存上限", selection: cacheLimit) {

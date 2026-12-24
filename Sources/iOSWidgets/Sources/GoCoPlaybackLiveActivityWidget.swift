@@ -16,12 +16,14 @@ struct GoCoPlaybackLiveActivityWidget: Widget {
     }
 }
 
+@available(iOS 16.1, *)
 struct GoCoPlaybackLiveActivityLegacyWidget: Widget {
     var body: some WidgetConfiguration {
         GoCoLiveActivityConfigurationFactory.makeConfiguration()
     }
 }
 
+@available(iOS 16.1, *)
 private enum GoCoLiveActivityConfigurationFactory {
     static func makeConfiguration() -> ActivityConfiguration<GoCoPlaybackActivityAttributes> {
         ActivityConfiguration(for: GoCoPlaybackActivityAttributes.self) { context in
