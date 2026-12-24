@@ -146,6 +146,7 @@ final class WatchMusicCatalogService: ObservableObject {
     private var cachedNeteaseUserID: Int?
     private var aggregateSearch: AggregateSearch?
     private var qishuiFMState: QishuiFeedState?
+    private var pluginPlaylistRawIDs: [Int: (provider: MusicProvider, rawID: Int64)] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -158,7 +159,13 @@ final class WatchMusicCatalogService: ObservableObject {
     /// Signed-in platforms ordered by user preference (`GoCoMusicKitHooks.platformOrderProvider`).
     var signedInProviders: [MusicProvider] {
         let ordered = GoCoMusicKitHooks.platformOrderProvider()
-        return ordered.filter { MusicProvider.hasLiveSession($0) }
+        let synced = Set(WatchAccountStore.shared.accounts.map(\.provider))
+        return ordered.filter { provider in
+            if MusicProvider.hasLiveSession(provider) { return true }
+            return synced.contains(provider)
+                && PluginSourceDirectory.shared.descriptor(for: provider) != nil
+                && WatchCompanionClient.shared.isReachable
+        }
     }
 
     /// Signed-in platforms are preferred without dropping guest-capable providers.
@@ -230,6 +237,29 @@ final class WatchMusicCatalogService: ObservableObject {
     }
 
     private func fetchFMTracks(from provider: MusicProvider) async throws -> [Track] {
+        if MusicProvider.hasLiveSession(provider) {
+            do {
+                let tracks = try await fetchNativeFMTracks(from: provider)
+                if !tracks.isEmpty { return tracks }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+                      WatchCompanionClient.shared.isReachable else { throw error }
+            }
+        }
+        if PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+           WatchCompanionClient.shared.isReachable {
+            let response = try await WatchCompanionClient.shared.requestPluginCatalog(
+                sourceID: provider.rawValue,
+                action: .personalFM
+            )
+            return response.tracks ?? []
+        }
+        return []
+    }
+
+    private func fetchNativeFMTracks(from provider: MusicProvider) async throws -> [Track] {
         switch provider {
         case .netease:
             return try await MusicProviderContext.scope(.netease) {
@@ -315,6 +345,29 @@ final class WatchMusicCatalogService: ObservableObject {
     }
 
     private func fetchDailyRecommendations(for provider: MusicProvider, afresh: Bool) async throws -> [Track] {
+        if MusicProvider.hasLiveSession(provider) {
+            do {
+                let tracks = try await fetchNativeDailyRecommendations(for: provider, afresh: afresh)
+                if !tracks.isEmpty { return tracks }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+                      WatchCompanionClient.shared.isReachable else { throw error }
+            }
+        }
+        if PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+           WatchCompanionClient.shared.isReachable {
+            let response = try await WatchCompanionClient.shared.requestPluginCatalog(
+                sourceID: provider.rawValue,
+                action: .dailySongs
+            )
+            return response.tracks ?? []
+        }
+        return []
+    }
+
+    private func fetchNativeDailyRecommendations(for provider: MusicProvider, afresh: Bool) async throws -> [Track] {
         switch provider {
         case .netease:
             return try await MusicProviderContext.scope(.netease) {
@@ -479,6 +532,49 @@ final class WatchMusicCatalogService: ObservableObject {
     }
 
     private func fetchPlaylists(for provider: MusicProvider) async throws -> [PlaylistSummary] {
+        if MusicProvider.hasLiveSession(provider) {
+            do {
+                let lists = try await fetchNativePlaylists(for: provider)
+                if !lists.isEmpty { return lists }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+                      WatchCompanionClient.shared.isReachable else { throw error }
+            }
+        }
+        if PluginSourceDirectory.shared.descriptor(for: provider) != nil,
+           WatchCompanionClient.shared.isReachable {
+            let response = try await WatchCompanionClient.shared.requestPluginCatalog(
+                sourceID: provider.rawValue,
+                action: .userPlaylists
+            )
+            let summaries = response.playlists ?? []
+            var mapped: [PlaylistSummary] = []
+            for item in summaries {
+                pluginPlaylistRawIDs[item.watchID] = (provider, item.rawID)
+                var object: [String: Any] = [
+                    "id": item.watchID,
+                    "name": item.name,
+                    "trackCount": item.trackCount,
+                    "playCount": 0,
+                    "subscribed": item.subscribed,
+                    "specialType": item.isLikedSongsList ? 5 : 0
+                ]
+                if let cover = item.coverURL {
+                    object["coverImgUrl"] = cover
+                }
+                if let data = try? JSONSerialization.data(withJSONObject: object),
+                   let summary = try? JSONDecoder().decode(PlaylistSummary.self, from: data) {
+                    mapped.append(summary)
+                }
+            }
+            return mapped
+        }
+        throw WatchCatalogError.signInRequired
+    }
+
+    private func fetchNativePlaylists(for provider: MusicProvider) async throws -> [PlaylistSummary] {
         if provider == .netease {
             guard let uid = try await resolveNeteaseUserID() else {
                 throw WatchCatalogError.signInRequired
@@ -502,8 +598,30 @@ final class WatchMusicCatalogService: ObservableObject {
     }
 
     func fetchPlaylistTracks(playlistID: Int, provider: MusicProvider? = nil) async throws -> [Track] {
+        if let mapped = pluginPlaylistRawIDs[playlistID],
+           WatchCompanionClient.shared.isReachable {
+            let response = try await WatchCompanionClient.shared.requestPluginCatalog(
+                sourceID: mapped.provider.rawValue,
+                action: .playlistTracks(rawPlaylistID: mapped.rawID)
+            )
+            let tracks = response.tracks ?? []
+            tracks.forEach { PlatformMusicAPI.shared.restore($0) }
+            return tracks
+        }
         let owner = provider ?? PlatformMusicAPI.shared.provider(ofID: playlistID) ?? (playlistID > 0 ? .netease : nil)
         guard let owner else { throw WatchCatalogError.invalidPlaylist }
+        if !MusicProvider.hasLiveSession(owner),
+           PluginSourceDirectory.shared.descriptor(for: owner) != nil,
+           WatchCompanionClient.shared.isReachable {
+            let rawID = pluginPlaylistRawIDs[playlistID]?.rawID ?? Int64(playlistID)
+            let response = try await WatchCompanionClient.shared.requestPluginCatalog(
+                sourceID: owner.rawValue,
+                action: .playlistTracks(rawPlaylistID: rawID)
+            )
+            let tracks = response.tracks ?? []
+            tracks.forEach { PlatformMusicAPI.shared.restore($0) }
+            return tracks
+        }
 
         let response = try await MusicProviderContext.scope(owner) {
             try await NeteaseAPI.playlistDetail(id: playlistID)
@@ -540,18 +658,21 @@ final class WatchMusicCatalogService: ObservableObject {
     /// Searches tracks across all active platforms via `AggregateSearch` and records query history.
     func search(query: String, provider: MusicProvider? = nil, limit: Int = 30, offset: Int = 0) async throws -> [Track] {
         if let provider, PluginSourceDirectory.shared.descriptor(for: provider) != nil {
-            guard WatchCompanionClient.shared.pluginCatalog.allowsSearch(sourceID: provider.rawValue) else {
+            if WatchCompanionClient.shared.isReachable,
+               WatchCompanionClient.shared.pluginCatalog.allowsSearch(sourceID: provider.rawValue) {
+                let tracks = try await WatchCompanionClient.shared.searchPlugin(
+                    sourceID: provider.rawValue,
+                    keyword: query,
+                    limit: limit,
+                    offset: offset
+                )
+                tracks.forEach { PlatformMusicAPI.shared.restore($0) }
+                if offset == 0 { recordSearchHistory(query) }
+                return tracks
+            }
+            if !provider.usesNativeClient {
                 throw WatchCatalogError.unavailable
             }
-            let tracks = try await WatchCompanionClient.shared.searchPlugin(
-                sourceID: provider.rawValue,
-                keyword: query,
-                limit: limit,
-                offset: offset
-            )
-            tracks.forEach { PlatformMusicAPI.shared.restore($0) }
-            if offset == 0 { recordSearchHistory(query) }
-            return tracks
         }
         let result: NeteaseAPI.SearchResult
         if let provider {
@@ -656,19 +777,22 @@ final class WatchMusicCatalogService: ObservableObject {
             self?.searchableProviders ?? GoCoMusicKitHooks.platformOrderProvider()
         }, fetch: { provider, keyword, type, limit, offset in
             if PluginSourceDirectory.shared.descriptor(for: provider) != nil {
-                guard WatchCompanionClient.shared.pluginCatalog.allowsSearch(sourceID: provider.rawValue) else {
+                if WatchCompanionClient.shared.isReachable,
+                   WatchCompanionClient.shared.pluginCatalog.allowsSearch(sourceID: provider.rawValue) {
+                    let tracks = try await WatchCompanionClient.shared.searchPlugin(
+                        sourceID: provider.rawValue,
+                        keyword: keyword,
+                        limit: limit,
+                        offset: offset
+                    )
+                    return NeteaseAPI.SearchResult(
+                        songs: tracks, albums: nil, artists: nil, playlists: nil,
+                        songCount: tracks.count, albumCount: nil, artistCount: nil, playlistCount: nil
+                    )
+                }
+                if !provider.usesNativeClient {
                     throw WatchCatalogError.unavailable
                 }
-                let tracks = try await WatchCompanionClient.shared.searchPlugin(
-                    sourceID: provider.rawValue,
-                    keyword: keyword,
-                    limit: limit,
-                    offset: offset
-                )
-                return NeteaseAPI.SearchResult(
-                    songs: tracks, albums: nil, artists: nil, playlists: nil,
-                    songCount: tracks.count, albumCount: nil, artistCount: nil, playlistCount: nil
-                )
             }
             return try await AggregateSearch.request(provider, keyword, type, limit, offset)
         })
@@ -685,7 +809,14 @@ final class WatchMusicCatalogService: ObservableObject {
             PlatformMusicAPI.shared.restore(track)
         }
         if PluginSourceDirectory.shared.descriptor(for: provider) != nil {
-            return try await WatchCompanionClient.shared.fetchPluginLyrics(for: track)
+            if WatchCompanionClient.shared.isReachable {
+                if let lyric = try? await WatchCompanionClient.shared.fetchPluginLyrics(for: track) {
+                    return lyric
+                }
+            }
+            if !provider.usesNativeClient {
+                return try await WatchCompanionClient.shared.fetchPluginLyrics(for: track)
+            }
         }
         do {
             if provider == .netease {
@@ -718,7 +849,10 @@ final class WatchMusicCatalogService: ObservableObject {
     /// Checks whether `track` is liked on its origin platform using a 45-second per-provider TTL cache.
     func isFavorite(_ track: Track) async throws -> Bool {
         let provider = track.provider
-        guard MusicProvider.hasLiveSession(provider), provider.supports(.likedSongs) else { return false }
+        let isPluginReachable = PluginSourceDirectory.shared.descriptor(for: provider) != nil
+            && WatchCompanionClient.shared.isReachable
+        guard (MusicProvider.hasLiveSession(provider) || isPluginReachable),
+              provider.supports(.likedSongs) else { return false }
 
         if let entry = likedCache[provider], entry.expiresAt > Date() {
             return entry.ids.contains(track.id)
@@ -726,15 +860,23 @@ final class WatchMusicCatalogService: ObservableObject {
 
         let revision = likedRevision[provider, default: 0]
         let ids: [Int]
-        if provider == .netease {
-            guard let uid = try await resolveNeteaseUserID() else { return false }
-            ids = try await MusicProviderContext.scope(.netease) {
-                try await NeteaseAPI.likedTrackIDs(uid: uid)
+        if MusicProvider.hasLiveSession(provider) {
+            if provider == .netease {
+                guard let uid = try await resolveNeteaseUserID() else { return false }
+                ids = try await MusicProviderContext.scope(.netease) {
+                    try await NeteaseAPI.likedTrackIDs(uid: uid)
+                }
+            } else {
+                ids = try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.favorites().map(\.id)
+                }
             }
         } else {
-            ids = try await MusicProviderContext.scope(provider) {
-                try await PlatformMusicAPI.shared.favorites().map(\.id)
-            }
+            let response = try await WatchCompanionClient.shared.requestPluginCatalog(
+                sourceID: provider.rawValue,
+                action: .likedTrackIDs
+            )
+            ids = response.likedTrackIDs ?? []
         }
 
         let set = Set(ids)
@@ -750,15 +892,24 @@ final class WatchMusicCatalogService: ObservableObject {
     /// Updates favorite state on the track's origin platform and updates the local TTL cache immediately.
     func setFavorite(_ track: Track, desired: Bool) async throws {
         let provider = track.provider
-        guard MusicProvider.hasLiveSession(provider) else { throw WatchCatalogError.signInRequired }
+        let isPluginReachable = PluginSourceDirectory.shared.descriptor(for: provider) != nil
+            && WatchCompanionClient.shared.isReachable
+        guard MusicProvider.hasLiveSession(provider) || isPluginReachable else { throw WatchCatalogError.signInRequired }
         guard provider.supportsFavoriteChanges else { throw MusicProviderError.unsupported }
 
         if provider != .netease {
             PlatformMusicAPI.shared.restore(track)
         }
 
-        try await MusicProviderContext.scope(provider) {
-            try await NeteaseAPI.likeTrack(id: track.id, like: desired)
+        if MusicProvider.hasLiveSession(provider) {
+            try await MusicProviderContext.scope(provider) {
+                try await NeteaseAPI.likeTrack(id: track.id, like: desired)
+            }
+        } else {
+            _ = try await WatchCompanionClient.shared.requestPluginCatalog(
+                sourceID: provider.rawValue,
+                action: .setFavorite(track: track, desired: desired)
+            )
         }
 
         likedRevision[provider, default: 0] += 1
@@ -788,6 +939,11 @@ final class WatchMusicCatalogService: ObservableObject {
 
     private func resolveNeteaseUserID() async throws -> Int? {
         if let cachedNeteaseUserID, cachedNeteaseUserID > 0 { return cachedNeteaseUserID }
+        if let watchAccount = WatchAccountStore.shared.accounts.first(where: { $0.provider == .netease }),
+           let id = Int(watchAccount.userID), id > 0 {
+            cachedNeteaseUserID = id
+            return id
+        }
         if let live = MusicAccountManager.shared.liveUserID(of: .netease), let id = Int(live), id > 0 {
             cachedNeteaseUserID = id
             return id

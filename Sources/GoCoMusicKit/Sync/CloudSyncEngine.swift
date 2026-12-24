@@ -147,12 +147,16 @@ public final class CloudSyncEngine: ObservableObject {
             let status = try await container.accountStatus()
             let available = status == .available
             isCloudAvailable = available
+            GoCoRunLog.debug(.sync, "cloudkit-availability status=\(status.rawValue) available=\(available)")
             if available {
                 await ensurePrivateDatabaseSubscription(container: container)
             }
             return available
         } catch {
             isCloudAvailable = false
+            if !(error is CancellationError) {
+                GoCoRunLog.warning(.sync, "cloudkit-availability-failed reason=\(GoCoRunLog.describe(error))")
+            }
             return false
         }
     }
@@ -208,9 +212,11 @@ public final class CloudSyncEngine: ObservableObject {
         if keychainSaved || cloudSaved {
             lastSyncDate = Date()
             lastErrorMessage = nil
+            GoCoRunLog.debug(.sync, "push-accounts-ok keychain=\(keychainSaved) cloud=\(cloudSaved) bytes=\(data.count)")
         } else {
             let resolved = firstError ?? CloudSyncError.unavailable
             lastErrorMessage = resolved.localizedDescription
+            GoCoRunLog.warning(.sync, "push-accounts-failed reason=\(GoCoRunLog.describe(resolved))")
             throw resolved
         }
     }
@@ -237,8 +243,10 @@ public final class CloudSyncEngine: ObservableObject {
         }
 
         guard let newest = candidates.max(by: { $0.updatedAt < $1.updatedAt }) else {
+            GoCoRunLog.debug(.sync, "pull-accounts empty")
             return nil
         }
+        GoCoRunLog.debug(.sync, "pull-accounts-ok candidates=\(candidates.count)")
 
         lastSyncDate = Date()
         lastErrorMessage = nil
@@ -435,9 +443,12 @@ public final class CloudSyncEngine: ObservableObject {
         record["payload"] = payload as CKRecordValue
         record["updatedAt"] = updatedAt as CKRecordValue
         record["schemaVersion"] = NSNumber(value: 1)
+        let startedAt = Date()
         do {
             _ = try await db.save(record)
+            GoCoRunLog.debug(.sync, "cloudkit-save-ok type=\(type) name=\(name) bytes=\(payload.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
         } catch {
+            GoCoRunLog.warning(.sync, "cloudkit-save-failed type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             throw CloudSyncError.cloudKitFailed(error.localizedDescription)
         }
     }
@@ -446,13 +457,18 @@ public final class CloudSyncEngine: ObservableObject {
         guard let container = resolvedContainer() else { return nil }
         let db = container.privateCloudDatabase
         let recordID = CKRecord.ID(recordName: name)
+        let startedAt = Date()
         do {
             let record = try await db.record(for: recordID)
             guard record.recordType == type else { return nil }
-            return record["payload"] as? Data
+            let data = record["payload"] as? Data
+            GoCoRunLog.debug(.sync, "cloudkit-fetch-ok type=\(type) name=\(name) bytes=\(data?.count ?? 0) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            return data
         } catch let ckError as CKError where ckError.code == .unknownItem {
+            GoCoRunLog.debug(.sync, "cloudkit-fetch-miss type=\(type) name=\(name) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             return nil
         } catch {
+            GoCoRunLog.warning(.sync, "cloudkit-fetch-failed type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             throw CloudSyncError.cloudKitFailed(error.localizedDescription)
         }
     }
@@ -460,7 +476,13 @@ public final class CloudSyncEngine: ObservableObject {
     private func deletePrivateRecord(name: String) async {
         guard let container = resolvedContainer() else { return }
         let recordID = CKRecord.ID(recordName: name)
-        _ = try? await container.privateCloudDatabase.deleteRecord(withID: recordID)
+        let startedAt = Date()
+        do {
+            _ = try await container.privateCloudDatabase.deleteRecord(withID: recordID)
+            GoCoRunLog.debug(.sync, "cloudkit-delete-ok name=\(name) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+        } catch {
+            GoCoRunLog.warning(.sync, "cloudkit-delete-failed name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+        }
     }
 
     private func ensurePrivateDatabaseSubscription(container: CKContainer) async {

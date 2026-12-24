@@ -117,7 +117,7 @@ struct WatchAppSettingsView: View {
             if CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled {
                 Button {
                     hapticTrigger += 1
-                    Task { await accountStore.syncFromCloud() }
+                    Task { await accountStore.syncFromCloud(force: true) }
                 } label: {
                     HStack {
                         Label("从 iCloud 同步", systemImage: "icloud.and.arrow.down")

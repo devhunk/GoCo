@@ -377,6 +377,7 @@ final class PlayerService: ObservableObject {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             print("Failed to activate audio session: \(error)")
+            GoCoRunLog.error(.playback, "audio-session-failed reason=\(GoCoRunLog.describe(error))")
         }
     }
 
@@ -1412,6 +1413,7 @@ final class PlayerService: ObservableObject {
             let url = record.audioURL(in: LocalTrackLibrary.shared.directory)
             if FileManager.default.fileExists(atPath: url.path) {
                 servedQuality = nil
+                GoCoRunLog.debug(.playback, "load-source trackID=\(track.id) source=local-file ext=\(url.pathExtension)")
                 _ = await installResolvedAsset(
                     AVURLAsset(url: url),
                     for: track,
@@ -1436,6 +1438,7 @@ final class PlayerService: ObservableObject {
 
         // A downloaded copy beats the network, and is all there is without one.
         if !skipsLocalCopies, let lease = await acquireOfflineLease(for: track, generation: generation, reusing: localLease, preferredQuality: quality) {
+            GoCoRunLog.debug(.playback, "load-source trackID=\(track.id) provider=\(track.provider.rawValue) source=offline-lease quality=\(quality)")
             await playOfflineFile(lease, for: track, generation: generation, resumeAt: resumeAt)
             return
         }
@@ -1459,6 +1462,10 @@ final class PlayerService: ObservableObject {
                         unblockSource = source
                         externalQualityTitle = cachedQualityTitle(cached, track: track)
                     }
+                    GoCoRunLog.debug(
+                        .playback,
+                        "load-source trackID=\(track.id) provider=\(track.provider.rawValue) source=audio-cache served=\(servedQuality ?? "-") unblock=\(unblockSource ?? "none")"
+                    )
                     _ = await installResolvedAsset(
                         AVURLAsset(url: cached.fileURL),
                         for: track,
@@ -1471,6 +1478,7 @@ final class PlayerService: ObservableObject {
                 }
             } catch {
                 print("Audio cache lookup failed: \(error)")
+                GoCoRunLog.warning(.storage, "audio-cache-lookup-failed trackID=\(track.id) reason=\(GoCoRunLog.describe(error))")
             }
         }
 
@@ -1525,6 +1533,10 @@ final class PlayerService: ObservableObject {
             isTrial = true
             ToastCenter.shared.show(String(localized: "VIP 歌曲，当前为试听片段"))
         }
+        GoCoRunLog.debug(
+            .playback,
+            "load-source trackID=\(track.id) provider=\(track.provider.rawValue) source=remote-stream served=\(servedQuality ?? "-") trial=\(isTrial) host=\(url.host ?? "-")"
+        )
         _ = await loadResolvedURL(track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt)
     }
 
@@ -1555,10 +1567,18 @@ final class PlayerService: ObservableObject {
             servedQuality = unblocked.quality?.rawValue
             isTrial = false
             openingUnblockGeneration = generation
+            GoCoRunLog.debug(
+                .unblock,
+                "open-stream trackID=\(track.id) source=\(unblocked.id.rawValue) quality=\(unblocked.quality?.rawValue ?? "-") host=\(unblocked.url.host ?? "-")"
+            )
             let result = await loadResolvedURL(track, url: unblocked.url, durationMS: nil,
                                                generation: generation, resumeAt: resumeAt)
             if openingUnblockGeneration == generation { openingUnblockGeneration = nil }
             guard case .failed = result else { return nil }
+            GoCoRunLog.debug(
+                .unblock,
+                "open-stream-failed trackID=\(track.id) source=\(unblocked.id.rawValue) tryingNext=true"
+            )
             noteFailure(source: unblocked.id, reason: engine.error.map(PlaybackFailure.describe)
                         ?? String(localized: "音频无法播放"))
             currentUnblockSourceID = nil
@@ -1597,12 +1617,13 @@ final class PlayerService: ObservableObject {
 
     private func handleUnplayable(_ track: Track) {
         consecutiveFailures += 1
-        GoCoRunLog.error(
-            .playback,
-            "playback-failed trackID=\(track.id) provider=\(track.provider.rawValue) consecutive=\(consecutiveFailures)"
-        )
         let failure = playbackFailure ?? PlaybackFailure(
             platform: PlaybackSourceResolver.platformName(track), official: String(localized: "没有返回播放地址"))
+        let sourceSummary = failure.sources.prefix(5).map { "\($0.source.rawValue):\($0.reason)" }.joined(separator: "; ")
+        GoCoRunLog.error(
+            .playback,
+            "playback-failed trackID=\(track.id) provider=\(track.provider.rawValue) consecutive=\(consecutiveFailures) official=\(failure.official ?? "none") failedSources=\(failure.sources.count)\(sourceSummary.isEmpty ? "" : " detail=\(sourceSummary)")"
+        )
         ToastCenter.shared.show(failure.message(for: track))
         guard isPlaying else {
             clearEngine()
@@ -1738,6 +1759,10 @@ final class PlayerService: ObservableObject {
                 // A quality replacement owns its rollback. It must not trigger
                 // the ordinary failure path that may advance to another song.
                 guard !self.isReplacingQualityStream, self.openingUnblockGeneration != generation else { return }
+                GoCoRunLog.error(
+                    .playback,
+                    "engine-failure trackID=\(track.id) source=\(sourceID?.rawValue ?? "official") replacing=\(self.isReplacingQualityStream) progress=\(Int(self.progress)) reason=\(GoCoRunLog.describe(error))"
+                )
                 if let sourceID {
                     self.handleUnblockItemFailure(track: track, generation: generation, sourceID: sourceID, error: error)
                 } else {
@@ -1951,11 +1976,13 @@ final class PlayerService: ObservableObject {
             guard !Task.isCancelled, lyricsRequestID == requestID,
                   generation == resolveGeneration, currentTrack?.id == track.id else { return }
             if let embedded {
+                GoCoRunLog.debug(.lyrics, "local-embedded-hit trackID=\(track.id)")
                 displayLyrics(embedded)
                 lyricsSource = source
                 resolvedLyricsSource = nil
                 updateLyricsCursor(at: livePlaybackTime)
             } else {
+                GoCoRunLog.debug(.lyrics, "local-embedded-miss trackID=\(track.id)")
                 lyrics = ParsedLyrics()
             }
             lyricsLoadFailed = false
@@ -1967,6 +1994,7 @@ final class PlayerService: ObservableObject {
                 await MainActor.run {
                     guard let self, self.lyricsRequestID == requestID,
                           self.resolveGeneration == generation, self.currentTrack?.id == track.id else { return }
+                    GoCoRunLog.debug(.lyrics, "interim-update trackID=\(track.id) requested=\(source.rawValue) resolved=\(interim.source.rawValue)")
                     self.displayLyrics(interim.response)
                     self.lyricsSource = source
                     self.resolvedLyricsSource = interim.source
@@ -1975,6 +2003,7 @@ final class PlayerService: ObservableObject {
             })
             guard !Task.isCancelled, lyricsRequestID == requestID,
                   generation == resolveGeneration, currentTrack?.id == track.id else { return }
+            GoCoRunLog.debug(.lyrics, "display trackID=\(track.id) requested=\(source.rawValue) resolved=\(selection.source.rawValue)")
             displayLyrics(selection.response)
             lyricsSource = source
             resolvedLyricsSource = selection.source
@@ -1985,6 +2014,11 @@ final class PlayerService: ObservableObject {
         } catch {
             guard !Task.isCancelled, lyricsRequestID == requestID,
                   generation == resolveGeneration, currentTrack?.id == track.id else { return }
+            if (error as? AlternativeLyricsAPI.Failure) == .noMatch && !userInitiated {
+                GoCoRunLog.debug(.lyrics, "load-nomatch trackID=\(track.id) source=\(source.rawValue) keptExisting=\(lyrics != nil)")
+            } else {
+                GoCoRunLog.warning(.lyrics, "load-failed trackID=\(track.id) source=\(source.rawValue) keptExisting=\(lyrics != nil) reason=\(GoCoRunLog.describe(error))")
+            }
             if (error as? AlternativeLyricsAPI.Failure) == .noMatch, lyrics == nil {
                 lyrics = ParsedLyrics()
                 lyricsLoadFailed = false
@@ -2465,5 +2499,8 @@ final class PlayerService: ObservableObject {
 #if os(iOS)
 import os
 private let zzLog = Logger(subsystem: "com.iodevo.goco.zz", category: "seek")
-func zzTrace(_ m: String) { zzLog.notice("ZZ \(m, privacy: .public)") }
+func zzTrace(_ m: String) {
+    zzLog.notice("ZZ \(m, privacy: .public)")
+    GoCoRunLog.debug(.playback, m)
+}
 #endif

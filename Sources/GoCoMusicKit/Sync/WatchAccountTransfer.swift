@@ -65,7 +65,7 @@ extension MusicProvider {
 
     private func validate() throws {
         guard version == Self.version,
-              !accounts.isEmpty, accounts.count <= max(WatchProvider.allCases.count, WatchProvider.legacy.count),
+              !accounts.isEmpty, accounts.count <= max(WatchProvider.allCases.count, WatchProvider.legacy.count, 32),
               Set(accounts.map(\.provider)).count == accounts.count,
               accounts.allSatisfy({ !$0.userID.isEmpty && $0.userID != "0" && !$0.credentials.isEmpty }) else {
             throw TransferError.invalid

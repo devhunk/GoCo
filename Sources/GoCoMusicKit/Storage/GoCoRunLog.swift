@@ -3,7 +3,9 @@ import Foundation
 public enum GoCoLogCategory: String, CaseIterable, Identifiable, Sendable {
     case app = "应用"
     case playback = "播放"
+    case unblock = "音源"
     case lyrics = "歌词"
+    case network = "网络"
     case importing = "导入"
     case transfer = "传表"
     case receipt = "回执"
@@ -17,10 +19,13 @@ public enum GoCoLogCategory: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-public enum GoCoLogLevel: String, Sendable {
+public enum GoCoLogLevel: String, CaseIterable, Identifiable, Sendable {
+    case debug = "调试"
     case info = "信息"
     case warning = "警告"
     case error = "错误"
+
+    public var id: String { rawValue }
 }
 
 public struct GoCoRunLogEntry: Equatable, Identifiable, Sendable {
@@ -44,7 +49,7 @@ public struct GoCoRunLogEntry: Equatable, Identifiable, Sendable {
         self.message = message
     }
 
-    public var isProblem: Bool { level != .info }
+    public var isProblem: Bool { level == .warning || level == .error }
 }
 
 /// Central redaction for diagnostics. Log call sites should still avoid
@@ -124,9 +129,13 @@ public enum GoCoLogRedactor {
 }
 
 /// A bounded, line-oriented diagnostics file. Writes are serialized and do
-/// not block the caller. When the file would exceed `maximumBytes`, the newer
+/// not block the caller. When the file would exceed `effectiveMaximumBytes`, the newer
 /// half is retained starting at a whole line.
 public final class GoCoRunLogStore: @unchecked Sendable {
+    public static let defaultMaximumBytes = 2_097_152
+    public static let defaultVerboseMaximumBytes = 8_388_608
+    public static let defaultVerboseKey = "diagnostics.verboseLogging"
+
     public static var defaultFileURL: URL {
         GoCoPaths.applicationSupport
             .appendingPathComponent("Diagnostics", isDirectory: true)
@@ -135,18 +144,67 @@ public final class GoCoRunLogStore: @unchecked Sendable {
 
     public let fileURL: URL
     public let maximumBytes: Int
+    public let verboseMaximumBytes: Int
 
     private static let maximumMessageCharacters = 4_000
     private let queue: DispatchQueue
     private let formatter: DateFormatter
+    private let verboseLock = NSLock()
+    private let verboseDefaults: UserDefaults?
+    private let verboseKey: String?
+    private var _isVerboseEnabled: Bool
 
-    public init(fileURL: URL = GoCoRunLogStore.defaultFileURL, maximumBytes: Int = 1_048_576) {
+    public var isVerboseEnabled: Bool {
+        get {
+            verboseLock.lock()
+            defer { verboseLock.unlock() }
+            return _isVerboseEnabled
+        }
+        set {
+            verboseLock.lock()
+            _isVerboseEnabled = newValue
+            verboseLock.unlock()
+            if let verboseDefaults, let verboseKey {
+                verboseDefaults.set(newValue, forKey: verboseKey)
+            }
+        }
+    }
+
+    public var effectiveMaximumBytes: Int {
+        isVerboseEnabled ? verboseMaximumBytes : maximumBytes
+    }
+
+    public init(
+        fileURL: URL = GoCoRunLogStore.defaultFileURL,
+        maximumBytes: Int = GoCoRunLogStore.defaultMaximumBytes,
+        verboseMaximumBytes: Int? = nil,
+        verboseDefaults: UserDefaults? = nil,
+        verboseKey: String? = nil
+    ) {
         self.fileURL = fileURL
-        self.maximumBytes = max(maximumBytes, 128)
+        let baseLimit = max(maximumBytes, 128)
+        self.maximumBytes = baseLimit
+        self.verboseMaximumBytes = max(verboseMaximumBytes ?? baseLimit, baseLimit)
+        self.verboseDefaults = verboseDefaults
+        self.verboseKey = verboseKey
+        if let verboseDefaults, let verboseKey {
+            _isVerboseEnabled = verboseDefaults.bool(forKey: verboseKey)
+        } else {
+            _isVerboseEnabled = false
+        }
         queue = DispatchQueue(label: "com.iodevo.goco.run-log", qos: .utility)
         formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "MM-dd HH:mm:ss.SSS"
+    }
+
+    public func writeDebug(
+        category: GoCoLogCategory,
+        _ message: @autoclosure () -> String,
+        at date: Date = Date()
+    ) {
+        guard isVerboseEnabled else { return }
+        write(.debug, category: category, message: message(), at: date)
     }
 
     public func write(
@@ -159,10 +217,11 @@ public final class GoCoRunLogStore: @unchecked Sendable {
         let bounded = redacted.count > Self.maximumMessageCharacters
             ? String(redacted.prefix(Self.maximumMessageCharacters)) + "…"
             : redacted
+        let limit = effectiveMaximumBytes
         queue.async { [self] in
             let timestamp = formatter.string(from: date)
             let line = "\(timestamp) [\(category.rawValue)][\(level.rawValue)] \(bounded)\n"
-            append(Data(line.utf8))
+            append(Data(line.utf8), maximumBytes: limit)
         }
     }
 
@@ -171,6 +230,16 @@ public final class GoCoRunLogStore: @unchecked Sendable {
             queue.async { [self] in
                 let data = (try? Data(contentsOf: fileURL)) ?? Data()
                 continuation.resume(returning: String(decoding: data, as: UTF8.self))
+            }
+        }
+    }
+
+    public func fileSizeBytes() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+                let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+                continuation.resume(returning: size)
             }
         }
     }
@@ -184,7 +253,7 @@ public final class GoCoRunLogStore: @unchecked Sendable {
         }
     }
 
-    private func append(_ data: Data) {
+    private func append(_ data: Data, maximumBytes limit: Int) {
         let manager = FileManager.default
         try? manager.createDirectory(
             at: fileURL.deletingLastPathComponent(),
@@ -193,7 +262,7 @@ public final class GoCoRunLogStore: @unchecked Sendable {
         let attributes = try? manager.attributesOfItem(atPath: fileURL.path)
         let existingSize = (attributes?[.size] as? NSNumber)?.intValue ?? 0
 
-        if existingSize + data.count <= maximumBytes {
+        if existingSize + data.count <= limit {
             if manager.fileExists(atPath: fileURL.path),
                let handle = try? FileHandle(forWritingTo: fileURL) {
                 defer { try? handle.close() }
@@ -207,7 +276,7 @@ public final class GoCoRunLogStore: @unchecked Sendable {
 
         var combined = (try? Data(contentsOf: fileURL)) ?? Data()
         combined.append(data)
-        let keepCount = max(maximumBytes / 2, 1)
+        let keepCount = max(limit / 2, 1)
         var kept = combined.suffix(keepCount)
         if let newline = kept.firstIndex(of: UInt8(ascii: "\n")) {
             kept = kept[kept.index(after: newline)...]
@@ -217,9 +286,35 @@ public final class GoCoRunLogStore: @unchecked Sendable {
 }
 
 public enum GoCoRunLog {
-    public static let shared = GoCoRunLogStore()
+    public static let shared = GoCoRunLogStore(
+        maximumBytes: GoCoRunLogStore.defaultMaximumBytes,
+        verboseMaximumBytes: GoCoRunLogStore.defaultVerboseMaximumBytes,
+        verboseDefaults: .standard,
+        verboseKey: GoCoRunLogStore.defaultVerboseKey
+    )
 
     public static var fileURL: URL { shared.fileURL }
+
+    public static var isVerboseEnabled: Bool {
+        get { shared.isVerboseEnabled }
+        set {
+            let previous = shared.isVerboseEnabled
+            shared.isVerboseEnabled = newValue
+            if previous != newValue {
+                info(.settings, newValue ? "详细日志已开启" : "详细日志已关闭")
+            }
+        }
+    }
+
+    public static var maximumBytes: Int { shared.effectiveMaximumBytes }
+
+    public static func fileSizeBytes() async -> Int {
+        await shared.fileSizeBytes()
+    }
+
+    public static func debug(_ category: GoCoLogCategory, _ message: @autoclosure () -> String) {
+        shared.writeDebug(category: category, message())
+    }
 
     public static func info(_ category: GoCoLogCategory, _ message: String) {
         shared.write(.info, category: category, message: message)
@@ -233,6 +328,10 @@ public enum GoCoRunLog {
         shared.write(.error, category: category, message: message)
     }
 
+    public static func elapsedMS(since start: Date) -> Int {
+        max(0, Int(Date().timeIntervalSince(start) * 1_000))
+    }
+
     public static func read() async -> String {
         await shared.read()
     }
@@ -244,13 +343,22 @@ public enum GoCoRunLog {
     public static func recordLaunch() {
         let app = AppAboutInfo()
         let os = ProcessInfo.processInfo.operatingSystemVersionString
-        GoCoRunLog.info(.app, "启动 \(app.name) \(app.version) (\(app.build)) · \(os)")
+        GoCoRunLog.info(.app, "启动 \(app.name) \(app.version) (\(app.build)) · \(os) · 详细日志=\(isVerboseEnabled ? "开" : "关")")
     }
 
     public static func describe(_ error: Error) -> String {
         let nsError = error as NSError
         let text = GoCoLogRedactor.redact(error.localizedDescription)
-        return "\(text.prefix(160)) (\(nsError.domain) \(nsError.code))"
+        var summary = "\(text.prefix(160)) (\(nsError.domain) \(nsError.code))"
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            let underlyingText = GoCoLogRedactor.redact(underlying.localizedDescription)
+            if underlyingText != text, !underlyingText.isEmpty {
+                summary += " <- \(underlyingText.prefix(80)) (\(underlying.domain) \(underlying.code))"
+            } else {
+                summary += " <- (\(underlying.domain) \(underlying.code))"
+            }
+        }
+        return summary
     }
 
     public static func exportText(_ body: String, at date: Date = Date()) -> String {
@@ -258,10 +366,13 @@ public enum GoCoRunLog {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let limitText = ByteCountFormatter.string(fromByteCount: Int64(maximumBytes), countStyle: .file)
         return """
         # GoCo 运行日志
         # 版本 \(app.version) (\(app.build))
         # 系统 \(ProcessInfo.processInfo.operatingSystemVersionString)
+        # 详细日志 \(isVerboseEnabled ? "已开启" : "未开启")
+        # 保留上限 \(limitText)
         # 导出 \(formatter.string(from: date))
 
         \(body)

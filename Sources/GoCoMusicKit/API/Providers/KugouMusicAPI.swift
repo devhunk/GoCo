@@ -2644,8 +2644,24 @@ import CommonCrypto
         request.httpMethod = method
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         request.httpBody = body
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw ProviderRequestError.network }
+        let startedAt = Date()
+        let host = url.host ?? "-"
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "kugou-error method=\(method) host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            GoCoRunLog.warning(.network, "kugou-http-failed method=\(method) host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            throw ProviderRequestError.network
+        }
+        GoCoRunLog.debug(.network, "kugou-ok method=\(method) host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         return RawResponse(json: json, rawData: data)
     }
@@ -2690,9 +2706,26 @@ import CommonCrypto
         var request = URLRequest(url: url)
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-        let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ProviderRequestError.network }
+        let startedAt = Date()
+        let host = url.host ?? "-"
+        let path = url.path
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "kugou-error method=GET host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            GoCoRunLog.warning(.network, "kugou-http-failed method=GET host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            throw ProviderRequestError.network
+        }
+        GoCoRunLog.debug(.network, "kugou-ok method=GET host=\(host) path=\(path) status=\(status) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return obj
     }
 
@@ -2700,9 +2733,26 @@ import CommonCrypto
         var request = URLRequest(url: url)
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.kugou.com/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let text = String(data: data, encoding: .utf8) else { throw ProviderRequestError.network }
+        let startedAt = Date()
+        let host = url.host ?? "-"
+        let path = url.path
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "kugou-error method=GET-STR host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200,
+              let text = String(data: data, encoding: .utf8) else {
+            GoCoRunLog.warning(.network, "kugou-http-failed method=GET-STR host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            throw ProviderRequestError.network
+        }
+        GoCoRunLog.debug(.network, "kugou-ok method=GET-STR host=\(host) path=\(path) status=\(status) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return text
     }
 

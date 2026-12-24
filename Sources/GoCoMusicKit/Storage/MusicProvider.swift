@@ -95,10 +95,18 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
     public var description: String { rawValue }
     public var isBuiltIn: Bool { Self.builtIn.contains(self) }
     public var isBuiltInNetease: Bool { isBuiltIn && self == .netease }
+    public var usesNativeClient: Bool {
+        #if os(watchOS)
+        return Self.legacy.contains(self)
+        #else
+        return isBuiltIn
+        #endif
+    }
+    public var usesNativeNetease: Bool { usesNativeClient && self == .netease }
     public var supportsFavoriteChanges: Bool { supports(.favoriteChanges) }
     /// NetEase's playlistChanges covers track edits only; renaming is wired per platform.
     public var supportsPlaylistRename: Bool {
-        if isBuiltIn { return self != .netease && supports(.playlistChanges) }
+        if usesNativeClient { return self != .netease && supports(.playlistChanges) }
         return PluginSourceDirectory.shared.descriptor(for: self)?.features.contains(.playlistChanges) == true
     }
 
@@ -107,7 +115,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
 #if canImport(JavaScriptCore)
         if !provider.isBuiltIn { return PluginManager.shared.adapter(for: provider)?.hasSession == true }
 #else
-        if !provider.isBuiltIn { return false }
+        if !provider.usesNativeClient { return false }
 #endif
         switch provider {
         case .netease: return NeteaseClient.shared.isLoggedIn
@@ -170,7 +178,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
         return owner
     }
      public var authenticationKey: String? {
-        "\(current.rawValue):\(ticket):\(current.isBuiltInNetease ? NeteaseClient.shared.authenticationFingerprint ?? "guest" : "platform")"
+        "\(current.rawValue):\(ticket):\(current.usesNativeNetease ? NeteaseClient.shared.authenticationFingerprint ?? "guest" : "platform")"
     }
      public var ticket: UUID { lock.withLock { revision } }
      public func activate(_ value: MusicProvider) {
@@ -178,7 +186,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
         defaults.set(value.rawValue, forKey: "music.provider")
     }
      public func requireNetease() throws {
-        guard current.isBuiltInNetease else { throw MusicProviderError.unsupported }
+        guard current.usesNativeNetease else { throw MusicProviderError.unsupported }
     }
      public func check(_ ticket: UUID) throws {
         try Task.checkCancellation()

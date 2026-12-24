@@ -106,22 +106,54 @@ extension LyricsSource {
      public static func resolve(track: Track, source: LyricsSource,
                         onUpdate: (@Sendable (LyricsSelection) async -> Void)? = nil) async throws -> LyricsSelection {
         try Task.checkCancellation()
+        let startedAt = Date()
         if source == .automatic {
             let revision = LyricsSource.currentRevision
-            if let cached = await LyricsSelectionCache.shared.value(for: track) { return cached }
-            let selection = try await automatic(track: track, onUpdate: onUpdate) { source in
-                try await candidates(track: track, source: source)
+            if let cached = await LyricsSelectionCache.shared.value(for: track) {
+                GoCoRunLog.debug(.lyrics, "resolve trackID=\(track.id) source=automatic cacheHit=true winner=\(cached.source.rawValue)")
+                return cached
             }
-            try Task.checkCancellation()
-            if revision == LyricsSource.currentRevision {
-                await LyricsSelectionCache.shared.store(selection, for: track, revision: revision)
+            GoCoRunLog.debug(.lyrics, "resolve-start trackID=\(track.id) provider=\(track.provider.rawValue) source=automatic cacheHit=false")
+            do {
+                let selection = try await automatic(track: track, onUpdate: onUpdate) { source in
+                    try await candidates(track: track, source: source)
+                }
+                try Task.checkCancellation()
+                if revision == LyricsSource.currentRevision {
+                    await LyricsSelectionCache.shared.store(selection, for: track, revision: revision)
+                }
+                GoCoRunLog.debug(
+                    .lyrics,
+                    "resolve-ok trackID=\(track.id) source=automatic winner=\(selection.source.rawValue) wordTimed=\(selection.response.yrc != nil) hasTrans=\(selection.response.tlyric?.lyric?.isEmpty == false) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                )
+                return selection
+            } catch {
+                if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                    if (error as? Failure) == .noMatch {
+                        GoCoRunLog.debug(.lyrics, "resolve-nomatch trackID=\(track.id) source=automatic elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                    } else {
+                        GoCoRunLog.warning(.lyrics, "resolve-failed trackID=\(track.id) source=automatic reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                    }
+                }
+                throw error
             }
-            return selection
         }
-        let results = try await candidates(track: track, source: source)
-        try Task.checkCancellation()
-        guard let selection = LyricsMatching.best(results, for: track) else { throw Failure.noMatch }
-        return selection
+        GoCoRunLog.debug(.lyrics, "resolve-start trackID=\(track.id) provider=\(track.provider.rawValue) source=\(source.rawValue)")
+        do {
+            let results = try await candidates(track: track, source: source)
+            try Task.checkCancellation()
+            guard let selection = LyricsMatching.best(results, for: track) else { throw Failure.noMatch }
+            GoCoRunLog.debug(
+                .lyrics,
+                "resolve-ok trackID=\(track.id) source=\(source.rawValue) winner=\(selection.source.rawValue) candidates=\(results.count) wordTimed=\(selection.response.yrc != nil) hasTrans=\(selection.response.tlyric?.lyric?.isEmpty == false) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+            )
+            return selection
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.lyrics, "resolve-failed trackID=\(track.id) source=\(source.rawValue) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
     }
 
     /// Each provider runs independently with a deadline. Arrival order does not
@@ -129,27 +161,33 @@ extension LyricsSource {
      public static func automatic(track: Track, timeout: TimeInterval = 12,
                           onUpdate: (@Sendable (LyricsSelection) async -> Void)? = nil,
                           loader: @escaping @Sendable (LyricsSource) async throws -> [LyricsCandidate]) async throws -> LyricsSelection {
-        let results = await withTaskGroup(of: [LyricsCandidate].self) { group in
+        let results = await withTaskGroup(of: (LyricsSource, [LyricsCandidate], Int, Bool).self) { group in
             for source in LyricsSource.providers {
                 group.addTask {
-                    await withTaskGroup(of: [LyricsCandidate].self) { race in
-                        race.addTask { (try? await loader(source)) ?? [] }
+                    let startedAt = Date()
+                    return await withTaskGroup(of: ([LyricsCandidate], Bool).self) { race in
+                        race.addTask { ((try? await loader(source)) ?? [], false) }
                         race.addTask {
                             try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
-                            return []
+                            return ([], true)
                         }
-                        let first = await race.next() ?? []
+                        let first = await race.next() ?? ([], false)
                         race.cancelAll()
-                        return first
+                        return (source, first.0, GoCoRunLog.elapsedMS(since: startedAt), first.1)
                     }
                 }
             }
             var all: [LyricsCandidate] = []
             var previousSource: LyricsSource?
-            for await candidates in group {
+            for await (source, candidates, elapsedMS, timedOut) in group {
+                GoCoRunLog.debug(
+                    .lyrics,
+                    "provider trackID=\(track.id) source=\(source.rawValue) count=\(candidates.count) timedOut=\(timedOut) elapsedMs=\(elapsedMS)"
+                )
                 all.append(contentsOf: candidates)
                 if !Task.isCancelled, let best = LyricsMatching.best(all, for: track), best.source != previousSource {
                     previousSource = best.source
+                    GoCoRunLog.debug(.lyrics, "best-switch trackID=\(track.id) winner=\(best.source.rawValue)")
                     await onUpdate?(best)
                 }
             }
@@ -326,11 +364,33 @@ extension LyricsSource {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let startedAt = Date()
+        let host = components.url?.host ?? "-"
+        let path = components.url?.path ?? "-"
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.lyrics, "http-error host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
-        if http.statusCode == 404 { throw Failure.noMatch }
-        guard (200..<300).contains(http.statusCode) else { throw Failure.invalidResponse }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        guard let http = response as? HTTPURLResponse else {
+            GoCoRunLog.warning(.lyrics, "http-invalid host=\(host) path=\(path) detail=non-http elapsedMs=\(elapsedMS)")
+            throw Failure.invalidResponse
+        }
+        if http.statusCode == 404 {
+            GoCoRunLog.debug(.lyrics, "http-404 host=\(host) path=\(path) elapsedMs=\(elapsedMS)")
+            throw Failure.noMatch
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            GoCoRunLog.warning(.lyrics, "http-failed host=\(host) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            throw Failure.invalidResponse
+        }
+        GoCoRunLog.debug(.lyrics, "http-ok host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         let json = try JSONSerialization.jsonObject(with: data)
         if let object = json as? [String: Any] { return object }
         if let list = json as? [[String: Any]] { return ["results": list] }

@@ -266,10 +266,21 @@ final class PluginRuntime: @unchecked Sendable {
     func invoke(source: String, capability: String, member: String, _ arguments: [JSONValue] = [],
                 timeout: TimeInterval? = nil) async throws -> JSONValue {
         let argumentsJSON = String(decoding: (try? JSONEncoder().encode(arguments)) ?? Data("[]".utf8), as: UTF8.self)
-        return try await run(timeout: timeout ?? Self.callTimeout) { [self] id in
-            guard let context, !isClosed else { throw PluginError.notRunning }
-            context.objectForKeyedSubscript("__coda_invoke__")?.call(withArguments: [id, source, capability, member, argumentsJSON])
-            if let error = takeException(context) { throw PluginError.host("script", error) }
+        let startedAt = Date()
+        do {
+            let value = try await run(timeout: timeout ?? Self.callTimeout) { [self] id in
+                guard let context, !isClosed else { throw PluginError.notRunning }
+                context.objectForKeyedSubscript("__coda_invoke__")?.call(withArguments: [id, source, capability, member, argumentsJSON])
+                if let error = takeException(context) { throw PluginError.host("script", error) }
+            }
+            GoCoRunLog.debug(.plugin, "invoke-ok plugin=\(manifest.id) source=\(source) cap=\(capability).\(member) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            return value
+        } catch {
+            let pluginCode = (error as? PluginError)?.code
+            if pluginCode != "cancelled" && !(error is CancellationError) {
+                GoCoRunLog.warning(.plugin, "invoke-failed plugin=\(manifest.id) source=\(source) cap=\(capability).\(member) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
         }
     }
 
@@ -319,10 +330,18 @@ final class PluginRuntime: @unchecked Sendable {
     private func record(_ level: String, _ message: String) {
         let id = manifest.id
         switch level {
-        case "error": Self.log.error("plugin=\(id, privacy: .public) \(message, privacy: .private)")
-        case "warn": Self.log.warning("plugin=\(id, privacy: .public) \(message, privacy: .private)")
-        case "info": Self.log.info("plugin=\(id, privacy: .public) \(message, privacy: .private)")
-        default: Self.log.debug("plugin=\(id, privacy: .public) \(message, privacy: .private)")
+        case "error":
+            Self.log.error("plugin=\(id, privacy: .public) \(message, privacy: .private)")
+            GoCoRunLog.error(.plugin, "plugin=\(id) \(message)")
+        case "warn":
+            Self.log.warning("plugin=\(id, privacy: .public) \(message, privacy: .private)")
+            GoCoRunLog.warning(.plugin, "plugin=\(id) \(message)")
+        case "info":
+            Self.log.info("plugin=\(id, privacy: .public) \(message, privacy: .private)")
+            GoCoRunLog.debug(.plugin, "plugin=\(id) [info] \(message)")
+        default:
+            Self.log.debug("plugin=\(id, privacy: .public) \(message, privacy: .private)")
+            GoCoRunLog.debug(.plugin, "plugin=\(id) [\(level)] \(message)")
         }
         if level == "error" || level == "warn" { onLog?(level, message) }
     }

@@ -26,8 +26,15 @@ extension MusicAccountManager {
         guard !isSwitching else { throw MusicProviderError.unsupported }
         try rememberCurrent()
         for provider in MusicProvider.allCases where provider.isBuiltIn { syncLiveSession(of: provider) }
-        let selected = MusicProvider.allCases.filter(\.isBuiltIn).compactMap { provider -> WatchAccount? in
-            let candidates = accounts.filter { $0.provider == provider }
+        var orderedProviders: [MusicProvider] = []
+        for provider in AggregateMode.shared.order where !orderedProviders.contains(provider) {
+            orderedProviders.append(provider)
+        }
+        for provider in accounts.map(\.provider) where !orderedProviders.contains(provider) {
+            orderedProviders.append(provider)
+        }
+        let selected = orderedProviders.compactMap { provider -> WatchAccount? in
+            let candidates = accounts.filter { $0.provider == provider && !$0.credentials.isEmpty }
             let liveUser = liveUserID(of: provider)
             guard let account = candidates.first(where: { $0.userID == liveUser }) ?? candidates.last else {
                 return nil

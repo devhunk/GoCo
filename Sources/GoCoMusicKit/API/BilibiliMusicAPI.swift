@@ -783,17 +783,39 @@ public final class BilibiliMusicAPI {
             request.setValue(cookie, forHTTPHeaderField: "Cookie")
         }
 
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw BilibiliError.invalidResponse }
-        if http.statusCode == 412 { throw BilibiliError.rateLimited }
+        let startedAt = Date()
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "bilibili-error path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        guard let http = response as? HTTPURLResponse else {
+            GoCoRunLog.warning(.network, "bilibili-invalid path=\(path) detail=non-http elapsedMs=\(elapsedMS)")
+            throw BilibiliError.invalidResponse
+        }
+        if http.statusCode == 412 {
+            GoCoRunLog.warning(.network, "bilibili-rate-limited path=\(path) status=412 elapsedMs=\(elapsedMS)")
+            throw BilibiliError.rateLimited
+        }
         guard (200..<300).contains(http.statusCode) else {
+            GoCoRunLog.warning(.network, "bilibili-http-failed path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.httpStatus(http.statusCode, "")
         }
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            GoCoRunLog.warning(.network, "bilibili-decode-failed path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             throw BilibiliError.invalidResponse
         }
         let code = Self.int(root["code"]) ?? 0
-        if code == 0 { return root }
+        if code == 0 {
+            GoCoRunLog.debug(.network, "bilibili-ok path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            return root
+        }
+        GoCoRunLog.warning(.network, "bilibili-business-error path=\(path) code=\(code) elapsedMs=\(elapsedMS)")
         switch code {
         case -101: throw BilibiliError.authRequired
         case -412, -509, -799: throw BilibiliError.rateLimited
@@ -807,10 +829,25 @@ public final class BilibiliMusicAPI {
         var request = URLRequest(url: url)
         request.setValue(Self.desktopUserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        let (data, response) = try await session.data(for: request)
+        let startedAt = Date()
+        let host = url.host ?? "-"
+        let path = url.path
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "bilibili-error host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            GoCoRunLog.warning(.network, "bilibili-http-failed host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
             throw BilibiliError.invalidResponse
         }
+        GoCoRunLog.debug(.network, "bilibili-ok host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return data
     }
 

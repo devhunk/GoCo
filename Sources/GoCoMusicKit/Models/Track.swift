@@ -189,11 +189,32 @@ import Foundation
     private init(copying track: Track, id: Int, key: String, watch: Bool) {
         self.id = id
         name = track.name
-        if watch, let song = track.platformSong, !song.source.isBuiltIn {
+        if watch, let song = track.platformSong {
             let fields = song.pluginData?.filter { $0.key == "_id" || $0.key == "_kind" }
-            platformSong = ProviderSong(id: id, name: song.name, artists: song.artists, album: song.album,
-                                        coverURL: song.coverURL, duration: song.duration, source: song.source,
-                                        fee: song.fee, pluginData: fields)
+            platformSong = ProviderSong(
+                id: id,
+                name: song.name,
+                artists: song.artists,
+                album: song.album,
+                coverURL: song.coverURL,
+                duration: song.duration,
+                source: song.source,
+                qqMid: song.qqMid,
+                qqMediaMid: song.qqMediaMid,
+                qqAlbumMID: song.qqAlbumMID,
+                qqArtistReferences: song.qqArtistReferences,
+                kugouHash: song.kugouHash,
+                kugouAlbumAudioId: song.kugouAlbumAudioId,
+                kugouMixSongID: song.kugouMixSongID,
+                kugouAlbumId: song.kugouAlbumId,
+                kugouQualityHashes: song.kugouQualityHashes,
+                kugouCloud: song.kugouCloud,
+                qishui: song.qishui,
+                bodian: song.bodian,
+                bilibili: song.bilibili,
+                fee: song.fee,
+                pluginData: fields
+            )
         } else {
             platformSong = track.platformSong
         }

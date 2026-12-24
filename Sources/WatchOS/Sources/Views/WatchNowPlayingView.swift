@@ -244,10 +244,7 @@ private struct WatchNowPlayingControlsPage: View {
             } label: {
                 ZStack {
                     Circle()
-                        // Apple Music's play control: a translucent disc with
-                        // a white ring, the glyph in white.
                         .fill(.white.opacity(0.22))
-                        .overlay(Circle().strokeBorder(.white, lineWidth: 2))
                     if coordinator.isBuffering {
                         ProgressView()
                             .tint(.white)

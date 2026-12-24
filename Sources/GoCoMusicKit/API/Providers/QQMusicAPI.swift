@@ -56,17 +56,28 @@ import Foundation
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 QQMusic/9.0.5", forHTTPHeaderField: "User-Agent")
         request.setValue(referer, forHTTPHeaderField: "Referer")
         request.setValue(cookie.isEmpty ? "uin=0; qqmusic_fromtag=66" : cookie, forHTTPHeaderField: "Cookie")
+        let startedAt = Date()
+        let host = url.host ?? "-"
+        let path = url.path
         do {
             let (data, response) = try await session.data(for: request)
+            let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                GoCoRunLog.warning(.network, "qq-http-failed op=get host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.network
             }
             guard let json = parseJSON(data) else {
                 let snippet = String(data: data, encoding: .utf8)?.prefix(120) ?? ""
+                GoCoRunLog.warning(.network, "qq-decode-failed op=get host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.decoding(String(snippet))
             }
+            GoCoRunLog.debug(.network, "qq-ok op=get host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             return json
         } catch {
+            if !(error is ProviderRequestError) && !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "qq-error op=get host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
             throw error
         }
     }
@@ -88,17 +99,34 @@ import Foundation
             request.setValue(cookie, forHTTPHeaderField: "Cookie")
         }
         request.httpBody = body
+        let startedAt = Date()
+        let host = url.host ?? "-"
+        let path = url.path
+        let ops = payload.keys.sorted().compactMap { key -> String? in
+            guard let entry = payload[key] as? [String: Any],
+                  let method = entry["method"] as? String else { return nil }
+            if let module = entry["module"] as? String { return "\(module).\(method)" }
+            return method
+        }.joined(separator: ",")
         do {
             let (data, response) = try await session.data(for: request)
+            let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                GoCoRunLog.warning(.network, "qq-http-failed op=musicu ops=\(ops) host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.network
             }
             guard let json = parseJSON(data) else {
                 let snippet = String(data: data, encoding: .utf8)?.prefix(120) ?? ""
+                GoCoRunLog.warning(.network, "qq-decode-failed op=musicu ops=\(ops) host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.decoding(String(snippet))
             }
+            GoCoRunLog.debug(.network, "qq-ok op=musicu ops=\(ops) host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             return json
         } catch {
+            if !(error is ProviderRequestError) && !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "qq-error op=musicu ops=\(ops) host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
             throw error
         }
     }
@@ -115,14 +143,30 @@ import Foundation
         var comps = URLComponents()
         comps.queryItems = body.map { URLQueryItem(name: $0.key, value: "\($0.value)") }
         request.httpBody = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
-        let (data, response) = try await session.data(for: request)
+        let startedAt = Date()
+        let host = url.host ?? "-"
+        let path = url.path
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "qq-error op=postForm host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            GoCoRunLog.warning(.network, "qq-http-failed op=postForm host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.network
         }
         guard let json = parseJSON(data) else {
             let snippet = String(data: data, encoding: .utf8)?.prefix(120) ?? ""
+            GoCoRunLog.warning(.network, "qq-decode-failed op=postForm host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.decoding(String(snippet))
         }
+        GoCoRunLog.debug(.network, "qq-ok op=postForm host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return json
     }
 

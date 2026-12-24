@@ -298,6 +298,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     public var currentCheckpointTrackIDs: (() -> Set<Int>)?
 
     public func importTransferredFile(at fileURL: URL, manifest: WatchOfflineTransferManifest) async throws {
+        GoCoRunLog.debug(.watch, "import-start trackID=\(manifest.track.id) format=\(manifest.format.rawValue) quality=\(manifest.quality) bytes=\(manifest.byteCount) hasHash=\(manifest.assetHash?.isEmpty == false)")
         try await validateOfflineStorage()
         receivedTrackIDs.insert(manifest.track.id)
         _ = try await store.importAudio(
@@ -685,7 +686,9 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
 
     nonisolated public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let idString = task.taskDescription, let trackID = Int(idString) else { return }
-        _ = error
+        if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+            GoCoRunLog.error(.watch, "bg-download-failed trackID=\(trackID) reason=\(GoCoRunLog.describe(error))")
+        }
         Task { @MainActor in
             self.activeDownloads[trackID] = nil
             self.pendingDownloads[trackID] = nil

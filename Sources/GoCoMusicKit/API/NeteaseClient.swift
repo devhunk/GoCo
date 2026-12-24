@@ -384,9 +384,23 @@ import os.log
         // finishing while it is in flight does not make its answer stale.
         let anonymous = authentication.binding == nil
         guard anonymous || isCurrent(authentication) else { throw CancellationError() }
-        let (data, response) = try await session.data(for: request)
+        let startedAt = Date()
+        let host = request.url?.host ?? "-"
+        let path = request.url?.path ?? "-"
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "netease-error host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
         guard anonymous || isCurrent(authentication) else { throw CancellationError() }
-        guard let http = response as? HTTPURLResponse else { throw NeteaseAPIError.http(-1) }
+        guard let http = response as? HTTPURLResponse else {
+            GoCoRunLog.warning(.network, "netease-invalid host=\(host) path=\(path) detail=non-http elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            throw NeteaseAPIError.http(-1)
+        }
         let refreshSucceeded = ["/weapi/login/token/refresh", "/eapi/login/token/refresh"].contains(request.url?.path ?? "")
             && (200..<300).contains(http.statusCode)
             && (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? Int == 200
@@ -396,10 +410,13 @@ import os.log
             // but its older Set-Cookie must not roll back the renewed credentials.
             guard isCurrent(authentication) else { throw CancellationError() }
         }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard (200..<300).contains(http.statusCode) else {
             Self.log.error("HTTP \(http.statusCode) for \(request.url?.path ?? "?")")
+            GoCoRunLog.warning(.network, "netease-http-failed host=\(host) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
             throw NeteaseAPIError.http(http.statusCode)
         }
+        GoCoRunLog.debug(.network, "netease-ok host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return data
     }
 
@@ -456,6 +473,7 @@ import os.log
      public func decoded<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let code = obj["code"] as? Int, code != 200 {
+            GoCoRunLog.warning(.network, "netease-business-error type=\(String(describing: T.self)) code=\(code)")
             if code == 301 { throw NeteaseAPIError.needLogin }
             let message = (obj["message"] as? String) ?? (obj["msg"] as? String)
             throw NeteaseAPIError.business(code: code, message: message)
@@ -464,6 +482,7 @@ import os.log
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
             Self.log.error("Decoding \(String(describing: T.self)) failed: \(error)")
+            GoCoRunLog.error(.network, "netease-decode-failed type=\(String(describing: T.self)) reason=\(GoCoRunLog.describe(error))")
             throw NeteaseAPIError.decoding(String(describing: error))
         }
     }

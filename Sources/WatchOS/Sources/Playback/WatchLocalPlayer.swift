@@ -514,6 +514,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private func resolveAudio(for track: Track, isPreload: Bool) async throws -> ResolvedPlaybackItem {
         // Tier 1: Local offline file via WatchOfflineManager (works offline, zero network).
         if let offlineLease = await WatchOfflineManager.shared.acquireOfflinePlayback(for: track) {
+            GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=offline quality=\(offlineLease.descriptor.identity.quality)")
             return ResolvedPlaybackItem(
                 url: offlineLease.url,
                 lease: .offline(offlineLease),
@@ -558,12 +559,14 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         // Tier 2: Official platform stream with network-aware quality.
         do {
             if let official = try await resolveOfficialStream(for: track, quality: requestedQuality) {
+                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=official network=\(connection.rawValue) quality=\(official.quality?.rawValue ?? requestedQuality.rawValue) source=\(official.sourceName)")
                 return official
             }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             officialError = error
+            GoCoRunLog.debug(.watch, "resolve-tier-failed trackID=\(track.id) tier=official network=\(connection.rawValue) reason=\(GoCoRunLog.describe(error))")
         }
 
         // Plugin code and credentials live on iPhone. The phone resolves the
@@ -579,6 +582,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 guard let url = proxy.streamURL, isAllowedRemotePlaybackURL(url) else {
                     throw WatchLocalPlaybackError.unplayable("插件没有返回可播放地址。")
                 }
+                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=plugin-proxy network=\(connection.rawValue) quality=\(proxy.quality?.rawValue ?? requestedQuality.rawValue) source=\(proxy.sourceName ?? track.provider.name)")
                 return ResolvedPlaybackItem(
                     url: url,
                     lease: .none,
@@ -591,6 +595,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 throw CancellationError()
             } catch {
                 officialError = error
+                GoCoRunLog.debug(.watch, "resolve-tier-failed trackID=\(track.id) tier=plugin-proxy reason=\(GoCoRunLog.describe(error))")
             }
         }
 
@@ -606,6 +611,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         if let source = resolution.source {
             if let localQishui = QishuiAudio.localURL(source.url) {
                 let leaseURL = try createQishuiTempLease(from: localQishui)
+                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=unblock-local network=\(connection.rawValue) source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? requestedQuality.rawValue)")
                 return ResolvedPlaybackItem(
                     url: leaseURL,
                     lease: .qishuiTemp(leaseURL),
@@ -616,6 +622,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 )
             }
             if isAllowedRemotePlaybackURL(source.url) {
+                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=unblock network=\(connection.rawValue) source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? requestedQuality.rawValue)")
                 return ResolvedPlaybackItem(
                     url: source.url,
                     lease: .none,
@@ -633,6 +640,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 for: track,
                 quality: requestedQuality
             ), let url = proxy.streamURL, isAllowedRemotePlaybackURL(url) {
+                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=iphone-proxy network=\(connection.rawValue) source=\(proxy.sourceName ?? "iPhone") quality=\(proxy.quality?.rawValue ?? requestedQuality.rawValue)")
                 return ResolvedPlaybackItem(
                     url: url,
                     lease: .none,
@@ -642,6 +650,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     sourceName: proxy.sourceName ?? "iPhone 代理音源"
                 )
             }
+            GoCoRunLog.debug(.watch, "resolve-tier-failed trackID=\(track.id) tier=iphone-proxy")
         }
 
         // Every tier failed. Only blame the network when the monitor still

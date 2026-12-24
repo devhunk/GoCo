@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import GoCoMusicKit
 
 #if os(iOS)
     import UIKit
@@ -185,10 +186,14 @@ final class SyncService: ObservableObject {
                 return false
             }
             try await activateConnection(activeConnectionID)
+            GoCoRunLog.info(.sync, "enabled")
             return true
         } catch {
             guard connectionID == activeConnectionID else { throw CancellationError() }
             connected = false
+            if !(error is CancellationError) {
+                GoCoRunLog.warning(.sync, "enable-failed reason=\(GoCoRunLog.describe(error))")
+            }
             throw error
         }
     }
@@ -208,10 +213,12 @@ final class SyncService: ObservableObject {
             connectedRoot = Self.repositoryRoot(for: directory)
             connectedScopeURL = directory
             try await activateConnection(activeConnectionID)
+            GoCoRunLog.info(.sync, "connected")
         } catch {
             guard connectionID == activeConnectionID else { return }
             connected = false
             errorMessage = error.localizedDescription
+            GoCoRunLog.warning(.sync, "connect-failed reason=\(GoCoRunLog.describe(error))")
         }
     }
 
@@ -248,6 +255,7 @@ final class SyncService: ObservableObject {
         if scoped { scopeURL?.stopAccessingSecurityScopedResource() }
         connectedRoot = nil
         connectedScopeURL = nil
+        GoCoRunLog.info(.sync, "disabled owned=\(owned)")
         return connectionID == disabledConnectionID
     }
 
@@ -369,6 +377,7 @@ final class SyncService: ObservableObject {
             guard enabled, connected, connection == connectionID, resumeRequestID == request else {
                 throw CancellationError()
             }
+            GoCoRunLog.warning(.sync, "resume-load-failed reason=\(GoCoRunLog.describe(error))")
             throw error
         }
         try Task.checkCancellation()
@@ -377,6 +386,7 @@ final class SyncService: ObservableObject {
             sessions.contains(where: { $0.id == record.id && $0.payload?.accountID == accountID })
         else { throw CancellationError() }
         try PlayerService.shared.resume(session)
+        GoCoRunLog.debug(.sync, "resume-ok")
     }
 
     @discardableResult
@@ -403,7 +413,9 @@ final class SyncService: ObservableObject {
         else { throw CancellationError() }
         await synchronizeNow(refreshing: [.login], publishing: [.login, .playback])
         await AccountStore.shared.refreshLibrary()
-        return AccountStore.shared.authenticatedAccountID == login.accountID
+        let imported = AccountStore.shared.authenticatedAccountID == login.accountID
+        GoCoRunLog.info(.sync, "import-login completed=\(imported)")
+        return imported
     }
 
     /// Refreshes may merge and publish domain state. Bypasses the coalescing window
@@ -466,6 +478,9 @@ final class SyncService: ObservableObject {
     private func synchronizeDomains(
         _ request: SyncRequest, connectionID: UUID, clock: SyncRevisionClock
     ) async -> SyncRequest {
+        let startedAt = Date()
+        let refreshList = request.refreshDomains.map(\.rawValue).sorted().joined(separator: ",")
+        let publishList = request.publicationDomains.map(\.rawValue).sorted().joined(separator: ",")
         var retryRequest = SyncRequest()
         var failures: [Error] = []
         for domain in SyncRepository.Domain.allCases
@@ -496,6 +511,9 @@ final class SyncService: ObservableObject {
                 }
             } catch {
                 guard enabled, connectionID == self.connectionID else { return SyncRequest() }
+                if !(error is CancellationError) {
+                    GoCoRunLog.warning(.sync, "domain-failed domain=\(domain.rawValue) reason=\(GoCoRunLog.describe(error))")
+                }
                 retryRequest.refreshDomains.insert(domain)
                 retryRequest.publicationDomains.insert(domain)
                 if domain == .login, !logins.isEmpty { logins = [] }
@@ -503,6 +521,8 @@ final class SyncService: ObservableObject {
             }
         }
         guard enabled, connected, self.connectionID == connectionID, !Task.isCancelled else { return SyncRequest() }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        GoCoRunLog.debug(.sync, "domains-sync refresh=[\(refreshList)] publish=[\(publishList)] failures=\(failures.count) elapsedMs=\(elapsedMS)")
         let message =
             failures.isEmpty ? nil : Set(failures.map(\.localizedDescription)).sorted().joined(separator: "\n")
         if failures.contains(where: {
@@ -511,6 +531,7 @@ final class SyncService: ObservableObject {
         }) {
             let previousConnectionID = invalidateConnection()
             errorMessage = message
+            GoCoRunLog.error(.sync, "disconnected reason=unavailable")
             await repository.disconnect(connectionID: previousConnectionID)
             return SyncRequest()
         }
@@ -622,12 +643,14 @@ final class SyncService: ObservableObject {
                 throw SyncError.invalidRecord
             }
             if let current = FileManager.default.ubiquityIdentityToken, previous.isEqual(current) { return false }
+            GoCoRunLog.warning(.sync, "disconnected reason=identity-changed")
             guard await disable() else { return false }
             defaults.removeObject(forKey: Keys.bookmark)
             defaults.removeObject(forKey: Keys.identity)
             errorMessage = SyncError.identityChanged.localizedDescription
             return true
         } catch {
+            GoCoRunLog.warning(.sync, "identity-check-failed reason=\(GoCoRunLog.describe(error))")
             guard await disable() else { return false }
             errorMessage = error.localizedDescription
             return true

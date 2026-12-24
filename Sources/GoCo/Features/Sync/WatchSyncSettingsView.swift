@@ -43,15 +43,7 @@ struct WatchSyncSettingsView: View {
     var body: some View {
         Form {
             connectionSection
-            if cloud.isEnabled {
-                accountSyncSection
-            } else {
-                Section("账号同步") {
-                    Text("GoCo 只通过 WatchConnectivity 把账号同步到手表，不读取 iCloud 或写入云端。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            accountSyncSection
             offlineSelectionSection
             storageAndQualitySection
             if !bridge.transfers.isEmpty {
@@ -102,21 +94,27 @@ struct WatchSyncSettingsView: View {
 
     private var accountSyncSection: some View {
                 Section {
-                    Toggle(isOn: Binding(
-                        get: { bridge.syncConfig.iCloudAutoSyncEnabled },
-                        set: { enabled in
-                            bridge.updateSyncConfig { $0.iCloudAutoSyncEnabled = enabled }
+                    if cloud.isEnabled {
+                        Toggle(isOn: Binding(
+                            get: { bridge.syncConfig.iCloudAutoSyncEnabled },
+                            set: { enabled in
+                                bridge.updateSyncConfig { $0.iCloudAutoSyncEnabled = enabled }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("iCloud 自动同步")
+                                Text("通过 iCloud 同步账号、平台顺序与播放进度")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("iCloud 自动同步")
-                            Text("通过 iCloud 同步平台顺序与播放进度")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                    } else {
+                        Text("通过 WatchConnectivity 将账号凭据与插件目录同步到手表。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
-                    if manager.accounts.contains(where: { $0.provider.isBuiltIn }) {
+                    if !manager.accounts.isEmpty {
                         Button {
                             Task { await triggerManualAccountSync() }
                         } label: {
@@ -131,9 +129,9 @@ struct WatchSyncSettingsView: View {
                         .disabled(isSyncingAccounts || manager.isSwitching)
                     }
                 } header: {
-                    Text("账号与云端同步")
+                    Text("账号与插件同步")
                 } footer: {
-                    Text("插件账号与凭据仅保存在本机，Apple Watch 接收由手机准备好的离线曲目。")
+                    Text("已登录的账号凭据（不含 QQ 音乐刷新令牌）和插件目录会同步到 Apple Watch，以便手表直接使用在线与插件能力。")
                 }
     }
 

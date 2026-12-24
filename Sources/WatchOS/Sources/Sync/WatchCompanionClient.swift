@@ -14,6 +14,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private static let configContextKey = "watch_config_envelope"
     nonisolated private static let legacyEnvelopeKey = "watch_envelope_data"
     nonisolated private static let pluginCatalogContextKey = "watch_plugin_catalog"
+    nonisolated private static let pluginCatalogDefaultsKey = "watch.pluginCatalog.v1"
     nonisolated private static let builtInPluginFeedDefaultsKey = "watch.pluginFeed.builtIn.v1"
     // Register plugin descriptors before account bundles. Account ordering keeps
     // dynamic providers only when their descriptor is already present.
@@ -78,6 +79,19 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
     private override init() {
         super.init()
+        if let data = UserDefaults.standard.data(forKey: Self.pluginCatalogDefaultsKey),
+           let cached = try? JSONDecoder().decode(WatchPluginCatalog.self, from: data) {
+            pluginCatalog = cached
+            registerPluginDescriptors(cached)
+        }
+    }
+
+    private func updatePluginCatalog(_ catalog: WatchPluginCatalog) {
+        pluginCatalog = catalog
+        registerPluginDescriptors(catalog)
+        if let data = try? JSONEncoder().encode(catalog) {
+            UserDefaults.standard.set(data, forKey: Self.pluginCatalogDefaultsKey)
+        }
     }
 
     // MARK: - Lifecycle
@@ -137,6 +151,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             guard WCSession.default.activationState != .activated else { return }
             self.isActivationInFlight = false
             self.isActivated = false
+            GoCoRunLog.warning(.watch, "session-activation-timeout seconds=\(Int(Self.activationTimeoutSeconds))")
             if self.lastAccountSyncError == nil {
                 self.lastAccountSyncError = CompanionError.activationTimedOut.localizedDescription
             }
@@ -151,10 +166,14 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         isActivated = session.activationState == .activated
         isReachable = session.isReachable
         if let error {
+            GoCoRunLog.warning(.watch, "session-activation-failed state=\(session.activationState.rawValue) reason=\(GoCoRunLog.describe(error))")
             lastAccountSyncError = error.localizedDescription
-        } else if isActivated, lastAccountSyncError == CompanionError.activationTimedOut.localizedDescription
-                    || lastAccountSyncError == CompanionError.notActivated.localizedDescription {
-            lastAccountSyncError = nil
+        } else {
+            GoCoRunLog.debug(.watch, "session-activated activated=\(isActivated) reachable=\(isReachable) pending=\(pendingOutgoing.count)")
+            if isActivated, lastAccountSyncError == CompanionError.activationTimedOut.localizedDescription
+                        || lastAccountSyncError == CompanionError.notActivated.localizedDescription {
+                lastAccountSyncError = nil
+            }
         }
         if isActivated {
             _ = processContextIfPresent(session.receivedApplicationContext)
@@ -256,8 +275,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             throw CompanionError.transport(response.errorMessage ?? "安装插件失败")
         }
         if let catalog = response.catalog {
-            pluginCatalog = catalog
-            registerPluginDescriptors(catalog)
+            updatePluginCatalog(catalog)
             WatchAccountStore.shared.refreshProviderOrder()
         }
     }
@@ -280,11 +298,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 // The phone owns this timestamp. Keeping the old value avoids a
                 // fast watch clock rejecting the authoritative catalog that
                 // follows this acknowledgement.
-                pluginCatalog = WatchPluginCatalog(
+                updatePluginCatalog(WatchPluginCatalog(
                     sources: sources,
                     updatedAt: pluginCatalog.updatedAt
-                )
-                registerPluginDescriptors(pluginCatalog)
+                ))
             }
             return ack.saved
         } catch {
@@ -332,6 +349,22 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         return lyric
     }
 
+    public func requestPluginCatalog(
+        sourceID: String,
+        action: WatchPluginCatalogRequest.Action
+    ) async throws -> WatchPluginCatalogResponse {
+        let request = WatchPluginCatalogRequest(sourceID: sourceID, action: action)
+        let reply = try await sendEnvelope(.pluginCatalogRequest(request))
+        guard case .pluginCatalogResponse(let response) = reply,
+              response.requestID == request.requestID else {
+            throw CompanionError.invalidReply
+        }
+        if let errorMessage = response.errorMessage, !errorMessage.isEmpty {
+            throw CompanionError.transport(errorMessage)
+        }
+        return response
+    }
+
     public func requestAccountSync() async {
         guard WCSession.isSupported() else {
             lastAccountSyncError = CompanionError.unsupported.localizedDescription
@@ -369,10 +402,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 let reply = try await sendEnvelope(.syncRequest)
                 switch reply {
                 case .accountBundle(let bundle):
-                    try WatchAccountStore.shared.applyAccountBundle(bundle)
+                    _ = try WatchAccountStore.shared.applyAccountBundle(bundle, force: true)
                     lastAccountSyncError = nil
                 case .accountTransfer(let transfer):
-                    try WatchAccountStore.shared.applyLegacyTransfer(transfer)
+                    _ = try WatchAccountStore.shared.applyLegacyTransfer(transfer, force: true)
                     lastAccountSyncError = nil
                 case .ack(let ack) where !ack.saved && ack.accountCount == 0:
                     lastAccountSyncError = CompanionError.emptyIPhoneAccounts.localizedDescription
@@ -408,7 +441,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         if processContextIfPresent(session.receivedApplicationContext) {
             return true
         }
-        return await WatchAccountStore.shared.syncFromCloud()
+        return await WatchAccountStore.shared.syncFromCloud(force: true)
     }
 
     private func sendEnvelope(_ envelope: WatchWireEnvelope) async throws -> WatchWireEnvelope {
@@ -437,7 +470,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
     // MARK: - Inbound Dispatch
 
-    private func handleIncomingData(_ data: Data, expectsLegacyReply: Bool = false) -> (reply: Data?, appliedAccounts: Bool) {
+    private func handleIncomingData(_ data: Data, expectsLegacyReply: Bool = false, isLiveMessage: Bool = false) -> (reply: Data?, appliedAccounts: Bool) {
         guard let envelope = try? WatchWireEnvelope.decode(data) else {
             lastAccountSyncError = WatchAccountTransfer.TransferError.invalid.localizedDescription
             let fail = WatchAccountTransferReply(accountCount: 0, saved: false)
@@ -447,10 +480,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         switch envelope {
         case .accountBundle(let bundle):
             do {
-                try WatchAccountStore.shared.applyAccountBundle(bundle)
-                lastAccountSyncError = nil
-                let ack = WatchAccountTransferReply(accountCount: bundle.accounts.count, saved: true)
-                return (try? WatchWireEnvelope.ack(ack).encoded(), true)
+                let applied = try WatchAccountStore.shared.applyAccountBundle(bundle, force: isLiveMessage)
+                if applied { lastAccountSyncError = nil }
+                let ack = WatchAccountTransferReply(accountCount: bundle.accounts.count, saved: applied)
+                return (try? WatchWireEnvelope.ack(ack).encoded(), applied)
             } catch {
                 lastAccountSyncError = error.localizedDescription
                 let ack = WatchAccountTransferReply(accountCount: 0, saved: false)
@@ -459,13 +492,13 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
         case .accountTransfer(let transfer):
             do {
-                try WatchAccountStore.shared.applyLegacyTransfer(transfer)
-                lastAccountSyncError = nil
-                let reply = WatchAccountTransferReply(accountCount: transfer.accounts.count, saved: true)
+                let applied = try WatchAccountStore.shared.applyLegacyTransfer(transfer, force: isLiveMessage)
+                if applied { lastAccountSyncError = nil }
+                let reply = WatchAccountTransferReply(accountCount: transfer.accounts.count, saved: applied)
                 let replyData = expectsLegacyReply
                     ? (try? JSONEncoder().encode(reply))
                     : (try? WatchWireEnvelope.ack(reply).encoded())
-                return (replyData, !transfer.accounts.isEmpty)
+                return (replyData, applied && !transfer.accounts.isEmpty)
             } catch {
                 lastAccountSyncError = error.localizedDescription
                 let reply = WatchAccountTransferReply(accountCount: 0, saved: false)
@@ -493,8 +526,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
         case .pluginCatalog(let catalog):
             guard catalog.updatedAt >= pluginCatalog.updatedAt else { return (nil, false) }
-            pluginCatalog = catalog
-            registerPluginDescriptors(catalog)
+            updatePluginCatalog(catalog)
             WatchAccountStore.shared.refreshProviderOrder()
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
 
@@ -518,14 +550,15 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         case .remoteCommand, .offlineManifest, .customUnblockRequest, .customUnblockResponse,
              .syncRequest, .ack, .offlineReceipt, .offlineInventory, .playlistStatus,
              .offlineTransferState, .pluginStateChange, .pluginSearchRequest, .pluginSearchResponse,
-             .pluginLyricsRequest, .pluginLyricsResponse, .pluginInstallRequest, .pluginInstallResponse:
+             .pluginLyricsRequest, .pluginLyricsResponse, .pluginInstallRequest, .pluginInstallResponse,
+             .pluginCatalogRequest, .pluginCatalogResponse:
             return (nil, false)
         }
     }
 
     /// Makes dynamic provider identities available to the shared watch catalog.
     /// The descriptor is metadata only. Requests still execute in the iPhone
-    /// JavaScriptCore host.
+    /// JavaScriptCore host or via synced native credentials on watchOS.
     private func registerPluginDescriptors(_ catalog: WatchPluginCatalog) {
         let incoming = Set(catalog.sources.compactMap { MusicProvider(rawValue: $0.id) })
         for provider in PluginSourceDirectory.shared.providers where !incoming.contains(provider) {
@@ -534,7 +567,6 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         for source in catalog.sources {
             guard let provider = MusicProvider(rawValue: source.id) else { continue }
             let features = Set(source.features.compactMap(MusicServiceFeature.init(rawValue:)))
-                .intersection([.searchSongs, .playback, .lyrics])
             PluginSourceDirectory.shared.register(PluginProviderDescriptor(
                 provider: provider,
                 name: source.name,
@@ -598,19 +630,26 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         let session = WCSession.default
         guard session.activationState == .activated else {
             pendingOutgoing.append(data)
+            GoCoRunLog.debug(.watch, "send-queued reason=not-activated bytes=\(data.count) queued=\(pendingOutgoing.count)")
             activate()
             return
         }
         if let contextKey {
             var context = session.applicationContext
             context[contextKey] = data
-            try? session.updateApplicationContext(context)
+            do {
+                try session.updateApplicationContext(context)
+            } catch {
+                GoCoRunLog.warning(.watch, "context-update-failed key=\(contextKey) reason=\(GoCoRunLog.describe(error))")
+            }
         }
         guard session.isReachable else {
+            GoCoRunLog.debug(.watch, "send-fallback channel=userInfo reason=unreachable bytes=\(data.count)")
             session.transferUserInfo([Self.envelopeUserInfoKey: data])
             return
         }
-        session.sendMessageData(data, replyHandler: nil) { _ in
+        session.sendMessageData(data, replyHandler: nil) { error in
+            GoCoRunLog.warning(.watch, "send-live-failed bytes=\(data.count) fallback=userInfo reason=\(GoCoRunLog.describe(error))")
             Task { @MainActor in
                 let activeSession = WCSession.default
                 guard activeSession.activationState == .activated else { return }
@@ -732,6 +771,7 @@ extension WatchCompanionClient: WCSessionDelegate {
 
     nonisolated public func sessionReachabilityDidChange(_ session: WCSession) {
         let reachable = session.isReachable
+        GoCoRunLog.debug(.watch, "session-reachability reachable=\(reachable) state=\(session.activationState.rawValue)")
         Task { @MainActor in
             self.isReachable = reachable
             if reachable {
@@ -742,8 +782,9 @@ extension WatchCompanionClient: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
+        GoCoRunLog.debug(.watch, "recv channel=message bytes=\(messageData.count)")
         Task { @MainActor in
-            _ = self.handleIncomingData(messageData)
+            _ = self.handleIncomingData(messageData, isLiveMessage: true)
         }
     }
 
@@ -752,9 +793,10 @@ extension WatchCompanionClient: WCSessionDelegate {
         didReceiveMessageData messageData: Data,
         replyHandler: @escaping (Data) -> Void
     ) {
+        GoCoRunLog.debug(.watch, "recv channel=message-reply bytes=\(messageData.count)")
         let isLegacyTransfer = (try? WatchAccountTransfer.decode(messageData)) != nil
         Task { @MainActor in
-            let reply = self.handleIncomingData(messageData, expectsLegacyReply: isLegacyTransfer).reply ?? Data()
+            let reply = self.handleIncomingData(messageData, expectsLegacyReply: isLegacyTransfer, isLiveMessage: true).reply ?? Data()
             replyHandler(reply)
         }
     }
@@ -762,6 +804,8 @@ extension WatchCompanionClient: WCSessionDelegate {
     nonisolated public func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         let payloads = Self.allEnvelopeKeys.compactMap { applicationContext[$0] as? Data }
         guard !payloads.isEmpty else { return }
+        let bytes = payloads.reduce(0) { $0 + $1.count }
+        GoCoRunLog.debug(.watch, "recv channel=context payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
         Task { @MainActor in
             _ = self.processPayloads(payloads)
@@ -774,6 +818,8 @@ extension WatchCompanionClient: WCSessionDelegate {
     nonisolated public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         let payloads = Self.allEnvelopeKeys.compactMap { userInfo[$0] as? Data }
         guard !payloads.isEmpty else { return }
+        let bytes = payloads.reduce(0) { $0 + $1.count }
+        GoCoRunLog.debug(.watch, "recv channel=userInfo payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
         Task { @MainActor in
             _ = self.processPayloads(payloads)
@@ -813,20 +859,32 @@ extension WatchCompanionClient: WCSessionDelegate {
             }
             return
         }
-        guard let manifest = WatchOfflineTransferManifest.fromTransferMetadata(file.metadata),
-              let stagedURL = Self.stageReceivedFile(file) else {
-            // Never leave the iPhone waiting: say which track could not even
-            // be read, using the manifest's raw bytes when decoding failed.
-            if let trackID = Self.trackID(fromRawMetadata: file.metadata) {
+        let manifest: WatchOfflineTransferManifest
+        do {
+            manifest = try WatchOfflineTransferManifest.decodeTransferMetadata(file.metadata)
+        } catch {
+            let trackID = Self.trackID(fromRawMetadata: file.metadata)
+            GoCoRunLog.error(.watch, "manifest-unreadable trackID=\(trackID.map(String.init) ?? "unknown") reason=\(GoCoRunLog.describe(error))")
+            if let trackID {
                 Task { @MainActor in
-                    // The source is unknown here; say so instead of claiming
-                    // the file was a local import.
                     sendFailureReceipt(
                         trackID: trackID,
                         sourceName: "unknown",
                         reason: String(localized: "手表无法读取传输文件"),
                         kind: .unreadable)
                 }
+            }
+            return
+        }
+        guard let stagedURL = Self.stageReceivedFile(file) else {
+            GoCoRunLog.error(.watch, "file-stage-failed trackID=\(manifest.track.id)")
+            Task { @MainActor in
+                sendFailureReceipt(
+                    trackID: manifest.track.id,
+                    sourceName: manifest.sourceName,
+                    assetHash: manifest.assetHash,
+                    reason: String(localized: "手表无法读取传输文件"),
+                    kind: .unreadable)
             }
             return
         }

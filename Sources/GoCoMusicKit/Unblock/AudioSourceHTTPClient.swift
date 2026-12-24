@@ -83,20 +83,28 @@ import os.log
                 )
                 throw AudioSourceError.httpStatus(httpResponse.statusCode)
             }
+            GoCoRunLog.debug(
+                .unblock,
+                "http-ok source=\(source.rawValue) op=\(operation) host=\(request.url?.host ?? "-") path=\(request.url?.path ?? "-") status=\(httpResponse.statusCode) bytes=\(data.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+            )
             return data
         } catch let error as AudioSourceError {
             throw error
         } catch let error as URLError {
-            logFailure(
-                source: source,
-                operation: operation,
-                url: request.url,
-                detail: "url-error=\(error.code.rawValue)",
-                startedAt: startedAt
-            )
+            if error.code != .cancelled {
+                logFailure(
+                    source: source,
+                    operation: operation,
+                    url: request.url,
+                    detail: "url-error=\(error.code.rawValue)",
+                    startedAt: startedAt
+                )
+            }
             throw AudioSourceError.transport(error.code)
         } catch {
-            logFailure(source: source, operation: operation, url: request.url, detail: "unexpected", startedAt: startedAt)
+            if !(error is CancellationError) {
+                logFailure(source: source, operation: operation, url: request.url, detail: "unexpected", startedAt: startedAt)
+            }
             throw error
         }
     }
@@ -108,9 +116,15 @@ import os.log
         detail: String,
         startedAt: Date
     ) {
-        let elapsedMS = Int(Date().timeIntervalSince(startedAt) * 1_000)
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        let host = url?.host ?? "-"
+        let path = url?.path ?? "-"
         Self.log.error(
-            "source=\(source.rawValue, privacy: .public) operation=\(operation, privacy: .public) host=\(url?.host ?? "", privacy: .public) detail=\(detail, privacy: .public) elapsed-ms=\(elapsedMS, privacy: .public)"
+            "source=\(source.rawValue, privacy: .public) operation=\(operation, privacy: .public) host=\(host, privacy: .public) detail=\(detail, privacy: .public) elapsed-ms=\(elapsedMS, privacy: .public)"
+        )
+        GoCoRunLog.warning(
+            .unblock,
+            "http-failed source=\(source.rawValue) op=\(operation) host=\(host) path=\(path) detail=\(detail) elapsedMs=\(elapsedMS)"
         )
     }
 }

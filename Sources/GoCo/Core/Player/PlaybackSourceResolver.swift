@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import GoCoMusicKit
 
 /// The one way every platform's track turns into something playable, on both
 /// iOS and macOS: the track's own platform, then imported sources and the
@@ -45,11 +46,24 @@ enum PlaybackSourceResolver {
             return Official(data: data, error: nil)
         }
         let settings = SettingsManager.shared
+        let startedAt = Date()
         do {
-            return Official(data: try await NeteaseAPI.preferredSongURL(
+            let data = try await NeteaseAPI.preferredSongURL(
                 id: track.id, quality: settings.preferredPlaybackQuality,
-                alwaysHighest: settings.prefersHighestQuality))
+                alwaysHighest: settings.prefersHighestQuality)
+            let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+            GoCoRunLog.debug(
+                .playback,
+                "official trackID=\(track.id) provider=\(track.provider.rawValue) quality=\(settings.preferredPlaybackQuality.rawValue) hasURL=\(data?.url != nil) trial=\(data?.freeTrialInfo != nil) served=\(data?.resolvedAudioQuality?.rawValue ?? data?.level ?? "-") br=\(data?.br ?? 0) elapsedMs=\(elapsedMS)"
+            )
+            return Official(data: data, error: nil)
         } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(
+                    .playback,
+                    "official-failed trackID=\(track.id) provider=\(track.provider.rawValue) quality=\(settings.preferredPlaybackQuality.rawValue) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                )
+            }
             return Official(error: error)
         }
     }
@@ -73,16 +87,32 @@ enum PlaybackSourceResolver {
         let url = official.data?.url.flatMap { track.playbackURL($0) }
         var failure = PlaybackFailure(platform: platformName(track), official: reason(official, url: url, track: track))
         if let url, official.data?.freeTrialInfo == nil {
+            GoCoRunLog.debug(
+                .playback,
+                "resolve trackID=\(track.id) provider=\(track.provider.rawValue) outcome=official served=\(official.data?.resolvedAudioQuality?.rawValue ?? official.data?.level ?? "-")"
+            )
             return Resolution(url: url, data: official.data, failure: failure)
         }
+        GoCoRunLog.debug(
+            .unblock,
+            "resolve-fallback trackID=\(track.id) provider=\(track.provider.rawValue) officialReason=\(failure.official ?? "none") excludedCount=\(excluded.count)"
+        )
         let replacement = await UnblockResolver.resolve(
             track, quality: SettingsManager.shared.preferredPlaybackQuality,
             excluding: excluded, purpose: purpose)
         failure.sources = replacement.failures
         if let source = replacement.source {
+            GoCoRunLog.debug(
+                .playback,
+                "resolve trackID=\(track.id) provider=\(track.provider.rawValue) outcome=unblock source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? "-") attempted=\(replacement.attemptedSources.count) failed=\(replacement.failures.count)"
+            )
             return Resolution(url: source.url, unblock: source,
                               attemptedSources: replacement.attemptedSources, failure: failure)
         }
+        GoCoRunLog.debug(
+            .playback,
+            "resolve trackID=\(track.id) provider=\(track.provider.rawValue) outcome=\(url == nil ? "none" : "trial-fallback") attempted=\(replacement.attemptedSources.count) failed=\(replacement.failures.count)"
+        )
         return Resolution(url: url, data: url == nil ? nil : official.data,
                           attemptedSources: replacement.attemptedSources, failure: failure)
     }

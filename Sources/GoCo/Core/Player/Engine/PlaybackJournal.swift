@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import GoCoMusicKit
 import os
 
 /// A one-line-per-event journal of the seam machinery, written to the unified
@@ -29,6 +30,7 @@ enum PlaybackJournal {
 
     static func note(_ message: String) {
         log.log("\(message, privacy: .public)")
+        GoCoRunLog.debug(.playback, "automix \(message)")
         tap.deliver(message)
     }
 

@@ -14,10 +14,22 @@ public struct WatchPlaylistFileEnvelope: Codable, Equatable, Sendable {
     public let version: Int
     public let sentAt: Date
 
+    private enum CodingKeys: String, CodingKey {
+        case playlistID, version, sentAt
+    }
+
     public init(playlistID: Int, version: Int, sentAt: Date = Date()) {
         self.playlistID = playlistID
         self.version = version
         self.sentAt = sentAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(Int64.self, forKey: .playlistID)
+        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        version = try c.decode(Int.self, forKey: .version)
+        sentAt = try c.decode(Date.self, forKey: .sentAt)
     }
 
     public init(manifest: WatchPlaylistManifest) {

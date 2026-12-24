@@ -115,18 +115,24 @@ import Foundation
 extension MusicProvider {
      public func supports(_ feature: MusicServiceFeature) -> Bool {
         if let descriptor = PluginSourceDirectory.shared.descriptor(for: self) {
-            return descriptor.features.contains(feature)
+            if descriptor.features.contains(feature) { return true }
+            #if os(watchOS)
+            if usesNativeClient {
+                return MusicServiceCatalog.mappings[feature]?.endpoint(for: self) != nil
+            }
+            #endif
+            return false
         }
-        guard isBuiltIn else { return false }
+        guard usesNativeClient else { return false }
         return MusicServiceCatalog.mappings[feature]?.endpoint(for: self) != nil
     }
     /// What each platform puts on the home page. A module without content is
     /// left out, and so are all modules of a disabled platform.
      public var homeModules: [HomeModule] {
-        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn {
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !usesNativeClient {
             return descriptor.homeModules
         }
-        guard isBuiltIn else { return [] }
+        guard usesNativeClient else { return [] }
         switch self {
         case .netease: return [.similar, .discovery(.trending), .discovery(.regional), .discovery(.playlists), .albums, .artists]
         case .qq: return [.similar, .discovery(.newSongs), .discovery(.playlists), .discovery(.radios), .albums, .artists]
@@ -140,13 +146,13 @@ extension MusicProvider {
         }
     }
      public var homeDiscoverySlots: [HomeDiscoverySlot] {
-        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn {
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !usesNativeClient {
             return descriptor.homeModules.compactMap {
                 if case .discovery(let slot) = $0 { return slot }
                 return nil
             }
         }
-        guard isBuiltIn else { return [] }
+        guard usesNativeClient else { return [] }
         if self == .qishui { return [.radios] }
         if self == .bodian { return [.personalPlaylists, .encounterSongs, .treasurePlaylists, .similarSongs, .themePlaylists] }
         if self == .bilibili { return [] }
@@ -155,13 +161,13 @@ extension MusicProvider {
         return supports(.regionalSongs) ? [.playlists, .trending, .regional] : [.playlists, .trending]
     }
      public var dailySongsTitle: String {
-        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn { return descriptor.dailySongsTitle }
-        guard isBuiltIn else { return String(localized: "每日推荐") }
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !usesNativeClient { return descriptor.dailySongsTitle }
+        guard usesNativeClient else { return String(localized: "每日推荐") }
         return self == .qq ? String(localized: "每日 30 首") : String(localized: "每日推荐")
     }
      public var playlistSectionTitle: String {
-        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !isBuiltIn { return descriptor.playlistSectionTitle }
-        guard isBuiltIn else { return String(localized: "我的歌单") }
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !usesNativeClient { return descriptor.playlistSectionTitle }
+        guard usesNativeClient else { return String(localized: "我的歌单") }
         return self == .netease ? String(localized: "创建的歌单") : String(localized: "我的歌单")
     }
 }

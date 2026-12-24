@@ -109,6 +109,15 @@ import Foundation
         return -Int(value + 1)
     }
 
+    public nonisolated static func watchPlaylistIdentifier(_ rawID: Int64) -> Int {
+        if let exact = Int32(exactly: rawID) {
+            return Int(exact)
+        }
+        let digest = SHA256.hash(data: Data("playlist:\(rawID)".utf8))
+        let value = digest.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        return -Int(0x4000_0000 | (value & 0x3fff_ffff))
+    }
+
     public nonisolated static func deviceIdentifier(key: String) -> Int {
         let fields = key.split(separator: ":", maxSplits: 2)
         guard fields.count == 3, let provider = MusicProvider(rawValue: String(fields[0])) else {
@@ -374,7 +383,7 @@ import Foundation
             return try await plugin.recommendedPlaylists(limit: limit)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(.recommendedPlaylists) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let items: [ProviderPlaylist]
@@ -407,7 +416,7 @@ import Foundation
             return try await plugin.topLists()
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(.toplists) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let items: [ProviderPlaylist]
@@ -435,7 +444,7 @@ import Foundation
             return try await plugin.userPlaylists()
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         var items: [ProviderPlaylist]
         if provider == .qishui {
@@ -519,7 +528,7 @@ import Foundation
             return try await plugin.playlistDetail(id: id)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         await prepareCatalog()
         try MusicProviderContext.shared.check(ticket)
@@ -651,7 +660,7 @@ import Foundation
             return try await plugin.toplistPreviewTracks(id: id)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         if provider == .qishui {
             guard isQishuiChart(id), let item = catalog.playlists[id] else { throw MusicProviderError.missingTrack }
             let ticket = MusicProviderContext.shared.ticket
@@ -701,7 +710,7 @@ import Foundation
             return try await plugin.recommendations(fm: fm)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(fm ? .personalFM : .recommendedSongs) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let songs: [ProviderSong]
@@ -872,7 +881,7 @@ import Foundation
             return try await plugin.likedSongs()
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(.likedSongs) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let songs: [ProviderSong]
@@ -895,7 +904,7 @@ import Foundation
             return
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supportsFavoriteChanges else { throw MusicProviderError.unsupported }
         let item = try song(id)
         let ticket = MusicProviderContext.shared.ticket
@@ -923,7 +932,7 @@ import Foundation
             return try await plugin.search(keyword, type: type, limit: limit, offset: offset)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
             let page = try await QishuiMusicAPI.shared.search(keyword: keyword, type: type, limit: limit, offset: offset)
@@ -1127,7 +1136,7 @@ import Foundation
             return try await plugin.artistPage(id: id)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(.artistDetail) else { throw MusicProviderError.unsupported }
         for song in Array(catalog.songs.values) { registerKugouReferences(song) }
         guard var item = catalog.artists[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
@@ -1198,7 +1207,7 @@ import Foundation
             return try await plugin.qualityOptions(id: id)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let item = try song(id)
         if item.kugouCloud != nil { return [] }
         let ticket = MusicProviderContext.shared.ticket
@@ -1241,7 +1250,7 @@ import Foundation
             return try await plugin.audioQualities(id: id)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let item = try song(id)
         guard item.source == .kugou, item.kugouCloud == nil else { return [] }
         let ticket = MusicProviderContext.shared.ticket
@@ -1258,7 +1267,7 @@ import Foundation
             return try await plugin.songURLs(ids: ids, level: level)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         var result: [SongURLData] = []
         let quality = ProviderAudioQuality(rawValue: level) ?? .hires
@@ -1367,7 +1376,7 @@ import Foundation
             return try await plugin.recentSongs(limit: limit)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         switch provider {
         case .kugou:
@@ -1403,7 +1412,7 @@ import Foundation
             return try await plugin.cloudSongs()
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         if provider == .qq {
             let ticket = MusicProviderContext.shared.ticket
             let entries = try await QQMusicAPI.shared.cloudEntries()
@@ -1465,7 +1474,7 @@ import Foundation
             return try await plugin.lyric(id: id)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(.lyrics) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let item = try song(id)
@@ -1513,7 +1522,7 @@ extension PlatformMusicAPI {
             return try await plugin.artistAlbums(id: id, limit: limit, offset: offset)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(.artistAlbums) else { throw MusicProviderError.unsupported }
         guard let artist = catalog.artists[id], source(artist.source) == provider else { throw MusicProviderError.missingTrack }
         let ticket = MusicProviderContext.shared.ticket
@@ -1556,7 +1565,7 @@ extension PlatformMusicAPI {
             return try await plugin.album(id: id)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard provider.supports(.albumDetail) else { throw MusicProviderError.unsupported }
         for song in Array(catalog.songs.values) { registerKugouReferences(song) }
         guard let item = catalog.albums[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
@@ -1608,7 +1617,7 @@ extension PlatformMusicAPI {
             return try await plugin.comments(id: id, sort: sort, offset: offset, limit: limit, before: before)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let item = try song(id)
         if provider == .qishui {
@@ -1710,7 +1719,7 @@ extension PlatformMusicAPI {
             return try await plugin.homeDiscovery()
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         guard !provider.homeDiscoverySlots.isEmpty else { return [:] }
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
@@ -1986,7 +1995,7 @@ extension PlatformMusicAPI {
             return try await plugin.renamePlaylist(id: id, name: name)
         }
 #endif
-        guard provider.isBuiltIn else { throw MusicProviderError.unsupported }
+        guard provider.usesNativeClient else { throw MusicProviderError.unsupported }
         switch provider {
         case .qq: return try await renameQQPlaylist(id: id, name: name)
         case .qishui: return try await renameQishuiPlaylist(id: id, name: name)

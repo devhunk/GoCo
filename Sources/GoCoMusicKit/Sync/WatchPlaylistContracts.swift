@@ -75,6 +75,10 @@ public struct WatchPlaylistManifest: Codable, Equatable, Sendable, Identifiable 
     public let isTruncated: Bool
     public let updatedAt: Date
 
+    private enum CodingKeys: String, CodingKey {
+        case playlistID, kind, name, version, members, isTruncated, updatedAt
+    }
+
     public init(
         playlistID: Int,
         kind: WatchPlaylistKind,
@@ -91,6 +95,18 @@ public struct WatchPlaylistManifest: Codable, Equatable, Sendable, Identifiable 
         self.members = members
         self.isTruncated = isTruncated
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(Int64.self, forKey: .playlistID)
+        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        kind = try c.decode(WatchPlaylistKind.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        version = try c.decode(Int.self, forKey: .version)
+        members = try c.decode([WatchPlaylistMember].self, forKey: .members)
+        isTruncated = try c.decode(Bool.self, forKey: .isTruncated)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
     }
 
     /// Safety ceiling before the size probe runs. How many members actually
@@ -210,6 +226,10 @@ public struct WatchPlaylistStatus: Codable, Equatable, Sendable, Identifiable {
     public let missingTrackIDs: [Int]
     public let updatedAt: Date
 
+    private enum CodingKeys: String, CodingKey {
+        case playlistID, version, readyCount, memberCount, missingTrackIDs, updatedAt
+    }
+
     public init(
         playlistID: Int,
         version: Int,
@@ -224,5 +244,16 @@ public struct WatchPlaylistStatus: Codable, Equatable, Sendable, Identifiable {
         self.memberCount = memberCount
         self.missingTrackIDs = missingTrackIDs
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(Int64.self, forKey: .playlistID)
+        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        version = try c.decode(Int.self, forKey: .version)
+        readyCount = try c.decode(Int.self, forKey: .readyCount)
+        memberCount = try c.decode(Int.self, forKey: .memberCount)
+        missingTrackIDs = try c.decode([Int].self, forKey: .missingTrackIDs)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
     }
 }

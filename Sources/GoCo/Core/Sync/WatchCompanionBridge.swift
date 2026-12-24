@@ -189,6 +189,8 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private var blockedLegacyPersistenceKeys: Set<String> = []
     private var pluginSourceObserver: NSObjectProtocol?
     private var pluginCatalogCancellables: Set<AnyCancellable> = []
+    private var accountSyncCancellables: Set<AnyCancellable> = []
+    private var autoAccountSyncTask: Task<Void, Never>?
 
     /// The watch reported movement (a receipt or a new inventory): a space
     /// verdict made against the old state may no longer hold, so the tasks it
@@ -237,6 +239,33 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in self?.pushPluginCatalog() }
             .store(in: &pluginCatalogCancellables)
+        MusicAccountManager.shared.$accounts
+            .dropFirst()
+            .sink { [weak self] _ in self?.scheduleAutoAccountSync() }
+            .store(in: &accountSyncCancellables)
+        AggregateMode.shared.$order
+            .dropFirst()
+            .sink { [weak self] _ in self?.scheduleAutoAccountSync() }
+            .store(in: &accountSyncCancellables)
+    }
+
+    private func scheduleAutoAccountSync() {
+        autoAccountSyncTask?.cancel()
+        autoAccountSyncTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            guard let self else { return }
+            guard WCSession.isSupported() else { return }
+            let session = WCSession.default
+            guard session.activationState == .activated,
+                  session.isPaired,
+                  session.isWatchAppInstalled else { return }
+            guard !MusicAccountManager.shared.isSwitching else { return }
+            do {
+                _ = try await self.syncAccountsToWatch(allowEmpty: true)
+            } catch {
+                GoCoRunLog.debug(.sync, "auto-sync skipped reason=\(GoCoRunLog.describe(error))")
+            }
+        }
     }
 
     // MARK: - Lifecycle
@@ -476,8 +505,11 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// Syncs all signed-in accounts (stripping QQ refresh tokens), platform order, and Qishui signer URL.
     /// Pushes to iCloud (when enabled) and WatchConnectivity.
     @discardableResult
-    public func syncAccountsToWatch(transfer explicitTransfer: WatchAccountTransfer? = nil) async throws -> (count: Int, confirmed: Bool) {
-        let transfer = try explicitTransfer ?? MusicAccountManager.shared.watchAccountTransfer()
+    public func syncAccountsToWatch(
+        transfer explicitTransfer: WatchAccountTransfer? = nil,
+        allowEmpty: Bool = false
+    ) async throws -> (count: Int, confirmed: Bool) {
+        let transfer = try explicitTransfer ?? MusicAccountManager.shared.watchAccountTransfer(allowEmpty: allowEmpty)
         let bundle = WatchAccountCloudPayload(
             accounts: transfer.accounts,
             providerOrder: AggregateMode.shared.order,
@@ -504,12 +536,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             throw WatchAccountSender.SyncError.unavailable
         }
 
+        pushPluginCatalog()
+
         let envelopeData = try WatchWireEnvelope.accountBundle(bundle).encoded()
         // Always update applicationContext under its own key so config edits never clobber unread accounts.
         do {
             try updateContext(envelopeData: envelopeData, forKey: Self.accountsContextKey, on: session)
         } catch {
-            // Reliable user-info delivery remains available if context staging fails.
+            GoCoRunLog.error(.sync, "accounts context-update-failed reason=\(GoCoRunLog.describe(error))")
         }
 
         if session.isReachable {
@@ -517,27 +551,32 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 let count = try await sendAccountPayload(envelopeData, expectedCount: bundle.accounts.count, on: session)
                 lastAccountSyncDate = Date()
                 lastSyncError = nil
+                GoCoRunLog.info(.sync, "accounts synced count=\(count) confirmed=true")
                 return (count, true)
             } catch WatchAccountSender.SyncError.rejected {
                 // Retry once with legacy v1 WatchAccountTransfer format for older Watch builds.
-                if let legacyData = try? transfer.encoded() {
+                if !transfer.accounts.isEmpty, let legacyData = try? transfer.encoded() {
                     let count = try await sendAccountPayload(legacyData, expectedCount: transfer.accounts.count, on: session)
                     lastAccountSyncDate = Date()
                     lastSyncError = nil
+                    GoCoRunLog.info(.sync, "accounts legacy-synced count=\(count) confirmed=true")
                     return (count, true)
                 }
                 lastSyncError = WatchAccountSender.SyncError.rejected.localizedDescription
+                GoCoRunLog.error(.sync, "accounts rejected count=\(bundle.accounts.count)")
                 throw WatchAccountSender.SyncError.rejected
             } catch {
                 // If reachability flickered mid-flight (common in Simulator), queue reliable userInfo delivery.
                 session.transferUserInfo([Self.accountsContextKey: envelopeData])
                 lastSyncError = nil
+                GoCoRunLog.info(.sync, "accounts queued-fallback count=\(bundle.accounts.count) reason=\(GoCoRunLog.describe(error))")
                 return (bundle.accounts.count, false)
             }
         } else {
             // Queue reliable background delivery via transferUserInfo when Watch is paired but not foregrounded.
             session.transferUserInfo([Self.accountsContextKey: envelopeData])
             lastSyncError = nil
+            GoCoRunLog.info(.sync, "accounts queued count=\(bundle.accounts.count) confirmed=false")
             return (bundle.accounts.count, false)
         }
     }
@@ -1185,7 +1224,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                         ? canonicalTrack.album.picUrl
                         : nil,
                     artworkName: prepared.artworkURL?.lastPathComponent,
-                    playlistID: entry.playlistID,
+                    playlistID: entry.playlistID.map { PlatformMusicAPI.watchPlaylistIdentifier(Int64($0)) },
                     playlistName: entry.playlistName,
                     isPinned: true
                 )
@@ -1730,13 +1769,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// code or account credentials. Watch uses this catalog for source-aware
     /// UI while all plugin execution stays in the iPhone host.
     private func currentPluginCatalog() -> WatchPluginCatalog {
-        let watchFeatures: Set<MusicServiceFeature> = [.searchSongs, .playback, .lyrics]
         let sources = PluginManager.shared.plugins.flatMap { plugin in
             plugin.manifest.sources.compactMap { manifestSource -> WatchPluginSource? in
                 guard plugin.isApproved,
                       let provider = MusicProvider(rawValue: manifestSource.id) else { return nil }
                 let descriptor = PluginSourceDirectory.shared.descriptor(for: provider)
-                let features = descriptor?.features.intersection(watchFeatures) ?? []
+                let features = descriptor?.features ?? []
                 return WatchPluginSource(
                     id: provider.rawValue,
                     pluginID: plugin.id,
@@ -1767,15 +1805,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private func sendReliably(_ data: Data, contextKey: String? = nil) {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
+        guard session.activationState == .activated else {
+            activate()
+            return
+        }
         if let contextKey {
             var context = session.applicationContext
             context[contextKey] = data
             try? session.updateApplicationContext(context)
-        }
-        guard session.activationState == .activated else {
-            session.transferUserInfo([contextKey ?? Self.legacyEnvelopeKey: data])
-            activate()
-            return
         }
         guard session.isReachable else {
             session.transferUserInfo([contextKey ?? Self.legacyEnvelopeKey: data])
@@ -1801,15 +1838,21 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             return try? WatchWireEnvelope.customUnblockResponse(response).encoded()
 
         case .syncRequest:
-            if let transfer = try? MusicAccountManager.shared.watchAccountTransfer() {
+            pushPluginCatalog()
+            do {
+                let transfer = try MusicAccountManager.shared.watchAccountTransfer(allowEmpty: false)
                 let bundle = WatchAccountCloudPayload(
                     accounts: transfer.accounts,
                     providerOrder: AggregateMode.shared.order,
-                    qishuiSignerURL: transfer.qishuiSignerURL
+                    qishuiSignerURL: transfer.qishuiSignerURL,
+                    updatedAt: Date()
                 ).sanitizedForWatch()
+                GoCoRunLog.info(.sync, "syncRequest answered count=\(bundle.accounts.count)")
                 return try? WatchWireEnvelope.accountBundle(bundle).encoded()
+            } catch {
+                GoCoRunLog.error(.sync, "syncRequest failed reason=\(GoCoRunLog.describe(error))")
+                return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: false)).encoded()
             }
-            return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: false)).encoded()
 
         case .offlineSyncConfig(let incoming):
             if incoming.updatedAt > syncConfig.updatedAt {
@@ -1876,13 +1919,143 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 )).encoded()
             }
 
+        case .pluginCatalogRequest(let request):
+            return await pluginCatalogResponse(for: request)
+
         // The watch never sends these back; a cleanup request it echoes is
         // not ours to run.
         case .accountTransfer, .accountBundle, .remoteState, .offlineManifest,
              .customUnblockResponse, .ack, .playlistManifest, .offlineCleanupRequest,
              .playlistDeletion, .pluginCatalog, .pluginSearchResponse, .pluginLyricsResponse,
-             .pluginInstallResponse:
+             .pluginInstallResponse, .pluginCatalogResponse:
             return nil
+        }
+    }
+
+    private func pluginCatalogResponse(for request: WatchPluginCatalogRequest) async -> Data? {
+        guard let provider = MusicProvider(rawValue: request.sourceID),
+              let plugin = PluginManager.shared.owner(ofSource: provider.rawValue),
+              plugin.isApproved,
+              PluginManager.shared.state(of: provider.rawValue) != .disabled,
+              PluginManager.shared.adapter(for: provider) != nil else {
+            return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                requestID: request.requestID,
+                errorMessage: "请先在 iPhone 启用此插件来源。"
+            )).encoded()
+        }
+        do {
+            switch request.action {
+            case .userPlaylists:
+                let lists = try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.userPlaylists()
+                }
+                var summaries = lists.map { summary in
+                    WatchPluginPlaylistSummary(
+                        watchID: PlatformMusicAPI.watchPlaylistIdentifier(Int64(summary.id)),
+                        rawID: Int64(summary.id),
+                        name: summary.name,
+                        coverURL: summary.coverURL,
+                        trackCount: summary.trackCount,
+                        isLikedSongsList: summary.isLikedSongsList,
+                        subscribed: summary.subscribed
+                    )
+                }
+                while !summaries.isEmpty,
+                      (try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                          requestID: request.requestID,
+                          playlists: summaries
+                      )).encoded()) == nil {
+                    summaries.removeLast()
+                }
+                return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                    requestID: request.requestID,
+                    playlists: summaries
+                )).encoded()
+
+            case .playlistTracks(let rawPlaylistID):
+                let detail = try await MusicProviderContext.scope(provider) {
+                    try await NeteaseAPI.playlistDetail(id: Int(rawPlaylistID))
+                }
+                var tracks = detail.playlist.tracks.map { $0.projectedForWatch() }
+                while !tracks.isEmpty,
+                      (try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                          requestID: request.requestID,
+                          tracks: tracks
+                      )).encoded()) == nil {
+                    tracks.removeLast()
+                }
+                return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                    requestID: request.requestID,
+                    tracks: tracks
+                )).encoded()
+
+            case .dailySongs:
+                let rawTracks = try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.recommendations(fm: false)
+                }
+                var tracks = rawTracks.map { $0.projectedForWatch() }
+                while !tracks.isEmpty,
+                      (try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                          requestID: request.requestID,
+                          tracks: tracks
+                      )).encoded()) == nil {
+                    tracks.removeLast()
+                }
+                return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                    requestID: request.requestID,
+                    tracks: tracks
+                )).encoded()
+
+            case .personalFM:
+                let rawTracks = try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.recommendations(fm: true)
+                }
+                var tracks = rawTracks.map { $0.projectedForWatch() }
+                while !tracks.isEmpty,
+                      (try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                          requestID: request.requestID,
+                          tracks: tracks
+                      )).encoded()) == nil {
+                    tracks.removeLast()
+                }
+                return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                    requestID: request.requestID,
+                    tracks: tracks
+                )).encoded()
+
+            case .likedTrackIDs:
+                let favs = try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.favorites()
+                }
+                var ids = favs.map { $0.projectedForWatch().id }
+                while !ids.isEmpty,
+                      (try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                          requestID: request.requestID,
+                          likedTrackIDs: ids
+                      )).encoded()) == nil {
+                    ids.removeLast()
+                }
+                return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                    requestID: request.requestID,
+                    likedTrackIDs: ids
+                )).encoded()
+
+            case .setFavorite(let rawTrack, let desired):
+                let track = rawTrack.resolvedForCurrentDevice()
+                PlatformMusicAPI.shared.restore(track)
+                try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.like(id: track.id, liked: desired)
+                }
+                return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                    requestID: request.requestID,
+                    saved: true
+                )).encoded()
+            }
+        } catch {
+            return try? WatchWireEnvelope.pluginCatalogResponse(.init(
+                requestID: request.requestID,
+                errorMessage: error.localizedDescription
+            )).encoded()
         }
     }
 
@@ -2015,6 +2188,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     public func sendPlaylistManifest(_ manifest: WatchPlaylistManifest, markDelivered: Bool = true) {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
+        guard session.activationState == .activated else {
+            sentPlaylistVersions[manifest.playlistID] = manifest.version
+            pendingPlaylistVersions[manifest.playlistID] = manifest.version
+            handedOffPlaylistVersions.removeValue(forKey: manifest.playlistID)
+            markPlaylistDirty(manifest.playlistID)
+            activate()
+            return
+        }
         let payload: Data?
         if let encoded = try? WatchWireEnvelope.playlistManifest(manifest).encoded() {
             payload = encoded
@@ -2028,7 +2209,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             var context = session.applicationContext
             context[Self.playlistContextKey] = payload
             try? session.updateApplicationContext(context)
-            if session.activationState == .activated, session.isReachable {
+            if session.isReachable {
                 session.sendMessageData(payload, replyHandler: nil) { _ in
                     session.transferUserInfo([Self.playlistContextKey: payload])
                 }
@@ -2173,7 +2354,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private func applyWatchReceipt(_ receipt: WatchOfflineReceipt) {
         let trackID = receipt.trackID
         let knownDate = storedStateDates[trackID] ?? lastInventoryDate
-        guard receipt.storedAt >= knownDate else { return }
+        guard receipt.storedAt >= knownDate else {
+            GoCoRunLog.debug(.receipt, "skipped trackID=\(trackID) reason=stale-timestamp")
+            return
+        }
         switch receipt.status {
         case .stored:
             // The receipt names the exact file version the watch stored. A
@@ -2181,6 +2365,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // version this sender named: adopting it would mark a newer
             // transfer as stored without any evidence.
             if receipt.assetHash == nil, inFlightTasks[trackID] != nil || sentTrackVersions[trackID] != nil {
+                GoCoRunLog.debug(.receipt, "skipped trackID=\(trackID) reason=missing-hash")
                 return
             }
             GoCoRunLog.info(
@@ -2247,7 +2432,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private func reconcileStoredState(with summary: WatchOfflineInventorySummary) {
         // An inventory older than the one already applied is a snapshot from
         // before a newer receipt or a deletion; it cannot take state back.
-        guard summary.updatedAt >= lastInventoryDate else { return }
+        guard summary.updatedAt > lastInventoryDate else {
+            GoCoRunLog.debug(.inventory, "skipped reason=stale-snapshot count=\(summary.storedHashes.count)")
+            return
+        }
         lastInventoryDate = summary.updatedAt
         let stored = summary.storedHashes
         watchStoredTrackIDs = summary.storedTrackIDs
@@ -2624,6 +2812,8 @@ extension WatchCompanionBridge: WCSessionDelegate {
         let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
             .compactMap { applicationContext[$0] as? Data }
         guard !payloads.isEmpty else { return }
+        let bytes = payloads.reduce(0) { $0 + $1.count }
+        GoCoRunLog.debug(.watch, "recv channel=context payloads=\(payloads.count) bytes=\(bytes)")
         Task { @MainActor in
             for data in payloads {
                 _ = await self.handleIncomingEnvelopeData(data)
@@ -2631,19 +2821,24 @@ extension WatchCompanionBridge: WCSessionDelegate {
         }
     }
 
-    nonisolated public func sessionDidBecomeInactive(_ session: WCSession) {}
+    nonisolated public func sessionDidBecomeInactive(_ session: WCSession) {
+        GoCoRunLog.debug(.watch, "session-state event=inactive paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
+    }
 
     nonisolated public func sessionDidDeactivate(_ session: WCSession) {
+        GoCoRunLog.debug(.watch, "session-state event=deactivated paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
         session.activate()
     }
 
     nonisolated public func sessionWatchStateDidChange(_ session: WCSession) {
+        GoCoRunLog.debug(.watch, "session-state event=watch-state paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
         Task { @MainActor in
             self.refreshSessionFlags(session)
         }
     }
 
     nonisolated public func sessionReachabilityDidChange(_ session: WCSession) {
+        GoCoRunLog.debug(.watch, "session-state event=reachability paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
         Task { @MainActor in
             self.refreshSessionFlags(session)
             if session.isReachable {
@@ -2653,6 +2848,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
+        GoCoRunLog.debug(.watch, "recv channel=message bytes=\(messageData.count)")
         Task { @MainActor in
             _ = await self.handleIncomingEnvelopeData(messageData)
         }
@@ -2663,6 +2859,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
         didReceiveMessageData messageData: Data,
         replyHandler: @escaping (Data) -> Void
     ) {
+        GoCoRunLog.debug(.watch, "recv channel=message-reply bytes=\(messageData.count)")
         Task { @MainActor in
             let reply = await self.handleIncomingEnvelopeData(messageData) ?? Data()
             replyHandler(reply)
@@ -2673,6 +2870,8 @@ extension WatchCompanionBridge: WCSessionDelegate {
         let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
             .compactMap { userInfo[$0] as? Data }
         guard !payloads.isEmpty else { return }
+        let bytes = payloads.reduce(0) { $0 + $1.count }
+        GoCoRunLog.debug(.watch, "recv channel=userInfo payloads=\(payloads.count) bytes=\(bytes)")
         Task { @MainActor in
             for data in payloads {
                 _ = await self.handleIncomingEnvelopeData(data)

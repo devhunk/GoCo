@@ -26,6 +26,7 @@ public final class WatchAccountStore: ObservableObject {
     private let storage = ProviderCredentialDefaults.shared
     private var hasActivated = false
     private var lastAppliedDate: Date = .distantPast
+    private var persistedOrder: [MusicProvider] = MusicProvider.allCases
 
     public var signedInProviders: [MusicProvider] {
         let available = Set(accounts.map(\.provider))
@@ -65,7 +66,7 @@ public final class WatchAccountStore: ObservableObject {
     }
 
     @discardableResult
-    public func syncFromCloud() async -> Bool {
+    public func syncFromCloud(force: Bool = false) async -> Bool {
         guard canSyncViaCloud else { return false }
         guard !isSyncing else { return false }
         isSyncing = true
@@ -73,9 +74,8 @@ public final class WatchAccountStore: ObservableObject {
 
         do {
             if let remote = try await CloudSyncEngine.shared.pullAccounts(sanitizeForWatch: true),
-               remote.updatedAt >= lastAppliedDate {
-                try applyAccountBundle(remote)
-                return true
+               force || remote.updatedAt > lastAppliedDate {
+                return try applyAccountBundle(remote, force: force)
             }
         } catch {
             // Cloud sync is best-effort; Watch continues working with local Keychain / WCSession accounts.
@@ -85,26 +85,43 @@ public final class WatchAccountStore: ObservableObject {
 
     // MARK: - Apply & Persist (QQ Refresh-Token Stripping Enforced)
 
-    public func applyAccountBundle(_ bundle: WatchAccountCloudPayload) throws {
+    @discardableResult
+    public func applyAccountBundle(_ bundle: WatchAccountCloudPayload, force: Bool = false) throws -> Bool {
         let sanitized = bundle.sanitizedForWatch()
-        guard sanitized.updatedAt > lastAppliedDate else { return }
-        let data = try JSONEncoder().encode(sanitized)
+        if !force {
+            guard sanitized.updatedAt > lastAppliedDate else {
+                GoCoRunLog.debug(.sync, "watch skipped stale account bundle count=\(sanitized.accounts.count)")
+                return false
+            }
+        }
+        let effectiveDate = force ? max(sanitized.updatedAt, nextMutationDate()) : sanitized.updatedAt
+        let stamped = WatchAccountCloudPayload(
+            accounts: sanitized.accounts,
+            providerOrder: sanitized.providerOrder,
+            qishuiSignerURL: sanitized.qishuiSignerURL,
+            updatedAt: effectiveDate
+        )
+        let data = try JSONEncoder().encode(stamped)
         guard storage.set(data, forKey: Self.bundleKeychainKey) else {
             throw MusicProviderError.storage(storage.lastError ?? -1)
         }
-        lastAppliedDate = sanitized.updatedAt
-        hydrate(sanitized)
+        lastAppliedDate = effectiveDate
+        persistedOrder = sanitized.providerOrder
+        hydrate(stamped)
         statusMessage = nil
+        GoCoRunLog.info(.sync, "watch applied accounts=\(stamped.accounts.count) force=\(force)")
+        return true
     }
 
-    public func applyLegacyTransfer(_ transfer: WatchAccountTransfer) throws {
+    @discardableResult
+    public func applyLegacyTransfer(_ transfer: WatchAccountTransfer, force: Bool = true) throws -> Bool {
         let bundle = WatchAccountCloudPayload(
             accounts: transfer.accounts,
-            providerOrder: providerOrder,
+            providerOrder: persistedOrder,
             qishuiSignerURL: transfer.qishuiSignerURL,
             updatedAt: Date()
         )
-        try applyAccountBundle(bundle)
+        return try applyAccountBundle(bundle, force: force)
     }
 
     public func credentials(for provider: MusicProvider) -> [String: String]? {
@@ -125,7 +142,7 @@ public final class WatchAccountStore: ObservableObject {
     /// them up without waiting for another manual account sync.
     func refreshProviderOrder() {
         let normalized = WatchAccountCloudPayload.normalizedOrder(
-            providerOrder,
+            persistedOrder,
             preservingAccountProviders: Set(accounts.map(\.provider))
         )
         if normalized != providerOrder {
@@ -177,6 +194,7 @@ public final class WatchAccountStore: ObservableObject {
            let decoded = try? JSONDecoder().decode(WatchAccountCloudPayload.self, from: data) {
             let safe = decoded.sanitizedForWatch()
             lastAppliedDate = safe.updatedAt
+            persistedOrder = safe.providerOrder
             hydrate(safe)
             return
         }
@@ -189,6 +207,7 @@ public final class WatchAccountStore: ObservableObject {
                 qishuiSignerURL: legacy.qishuiSignerURL,
                 updatedAt: .distantPast
             ).sanitizedForWatch()
+            persistedOrder = upgraded.providerOrder
             hydrate(upgraded)
         }
     }
@@ -226,23 +245,37 @@ public final class WatchAccountStore: ObservableObject {
     }
 
     private func restoreLiveSession(_ account: WatchAccount) {
+        var creds = account.credentials
         switch account.provider {
         case .netease:
-            try? NeteaseClient.shared.replaceAuthentication(with: account.credentials)
+            if let token = creds["MUSIC_U"], !token.isEmpty {
+                try? NeteaseClient.shared.replaceAuthentication(with: creds)
+            }
         case .qq:
             // Defense in depth: guarantee refresh keys are stripped before restoring QQ auth.
-            var safeCreds = account.credentials
-            safeCreds.removeValue(forKey: "refresh_token")
-            safeCreds.removeValue(forKey: "refresh_key")
-            QQMusicAuth.shared.importCookies(safeCreds, nickname: account.nickname)
+            creds.removeValue(forKey: "refresh_token")
+            creds.removeValue(forKey: "refresh_key")
+            QQMusicAuth.shared.importCookies(creds, nickname: account.nickname)
         case .qishui:
-            try? QishuiMusicAPI.shared.restore(account.credentials)
+            if creds["userid"]?.isEmpty != false, !account.userID.isEmpty {
+                creds["userid"] = account.userID
+            }
+            try? QishuiMusicAPI.shared.restore(creds)
         case .bodian:
-            try? BodianMusicAPI.shared.restore(account.credentials)
+            if creds["userid"]?.isEmpty != false, !account.userID.isEmpty {
+                creds["userid"] = account.userID
+            }
+            try? BodianMusicAPI.shared.restore(creds)
         case .bilibili:
-            try? BilibiliMusicAPI.shared.restore(account.credentials)
+            if creds["userid"]?.isEmpty != false, !account.userID.isEmpty {
+                creds["userid"] = account.userID
+            }
+            try? BilibiliMusicAPI.shared.restore(creds)
         case .kugou:
-            KugouMusicAuth.shared.restore(account.credentials)
+            if creds["userid"]?.isEmpty != false, !account.userID.isEmpty {
+                creds["userid"] = account.userID
+            }
+            KugouMusicAuth.shared.restore(creds)
         default:
             break
         }

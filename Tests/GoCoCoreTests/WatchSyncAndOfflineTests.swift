@@ -593,4 +593,190 @@ struct WatchSyncAndOfflineTests {
         let notificationHandled = await engine.handleRemoteNotification([:])
         #expect(!notificationHandled)
     }
+
+    // MARK: - 64-bit PlaylistID Folding, Track Projection & Plugin Catalog Proxy
+
+    @Test("PlatformMusicAPI.watchPlaylistIdentifier preserves 32-bit IDs and deterministically folds 64-bit plugin playlist IDs")
+    func watchPlaylistIdentifierFolding() {
+        #expect(PlatformMusicAPI.watchPlaylistIdentifier(42) == 42)
+        #expect(PlatformMusicAPI.watchPlaylistIdentifier(-1) == -1)
+        #expect(PlatformMusicAPI.watchPlaylistIdentifier(0) == 0)
+
+        let rawID: Int64 = -10_474_781_649_455_682
+        let folded = PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        let foldedAgain = PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        #expect(folded == foldedAgain)
+        #expect(folded < -1_073_741_823) // -0x4000_0000 range, never collides with GoCoPlaylist small negative IDs
+        #expect(Int32(exactly: folded) != nil)
+    }
+
+    @Test("Watch wire contracts decode 64-bit negative playlistIDs without overflowing 32-bit Int")
+    func sixtyFourBitPlaylistIDDecoding() throws {
+        let rawID: Int64 = -10_474_781_649_455_682
+        let expectedWatchID = PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 1. WatchPinnedPlaylist preserves rawPlaylistID while exposing 32-bit safe id
+        let pinnedJSON = try JSONSerialization.data(withJSONObject: [
+            "id": rawID,
+            "provider": "netease",
+            "name": "Plugin Playlist",
+            "trackCount": 12
+        ] as [String: Any])
+        let pinned = try JSONDecoder().decode(WatchPinnedPlaylist.self, from: pinnedJSON)
+        #expect(pinned.rawPlaylistID == rawID)
+        #expect(pinned.id == expectedWatchID)
+        let pinnedRoundTrip = try JSONDecoder().decode(
+            WatchPinnedPlaylist.self,
+            from: JSONEncoder().encode(pinned)
+        )
+        #expect(pinnedRoundTrip.rawPlaylistID == rawID)
+
+        // 2. WatchOfflineTransferManifest folds 64-bit playlistID
+        let track = makeTrack(id: 254_039, name: "Wide Playlist Song")
+        let manifest = WatchOfflineTransferManifest(
+            track: track,
+            format: .m4a,
+            byteCount: 1024,
+            duration: 180,
+            playlistID: -1,
+            sentAt: now
+        )
+        var manifestDict = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(manifest)) as? [String: Any]
+        )
+        manifestDict["playlistID"] = rawID
+        let decodedManifest = try WatchOfflineTransferManifest.decodeTransferMetadata([
+            WatchOfflineTransferManifest.metadataKey: try JSONSerialization.data(withJSONObject: manifestDict)
+        ])
+        #expect(decodedManifest.playlistID == expectedWatchID)
+
+        // 3. WatchPlaylistManifest folds 64-bit playlistID
+        let playlistManifest = WatchPlaylistManifest(
+            playlistID: 1,
+            kind: .platform,
+            name: "Wide",
+            version: 1,
+            members: [],
+            isTruncated: false,
+            updatedAt: now
+        )
+        var pmDict = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(playlistManifest)) as? [String: Any]
+        )
+        pmDict["playlistID"] = rawID
+        let decodedPM = try JSONDecoder().decode(
+            WatchPlaylistManifest.self,
+            from: try JSONSerialization.data(withJSONObject: pmDict)
+        )
+        #expect(decodedPM.playlistID == expectedWatchID)
+
+        // 4. WatchPlaylistDeletion folds 64-bit playlistID
+        let deletion = WatchPlaylistDeletion(playlistID: 1, deletedAt: now)
+        var delDict = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(deletion)) as? [String: Any]
+        )
+        delDict["playlistID"] = rawID
+        let decodedDel = try JSONDecoder().decode(
+            WatchPlaylistDeletion.self,
+            from: try JSONSerialization.data(withJSONObject: delDict)
+        )
+        #expect(decodedDel.playlistID == expectedWatchID)
+
+        // 5. WatchPlaylistFileEnvelope folds 64-bit playlistID
+        let fileEnv = WatchPlaylistFileEnvelope(playlistID: 1, version: 2, sentAt: now)
+        var envDict = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(fileEnv)) as? [String: Any]
+        )
+        envDict["playlistID"] = rawID
+        let decodedEnv = try JSONDecoder().decode(
+            WatchPlaylistFileEnvelope.self,
+            from: try JSONSerialization.data(withJSONObject: envDict)
+        )
+        #expect(decodedEnv.playlistID == expectedWatchID)
+    }
+
+    @Test("Track.projectedForWatch trims pluginData and projects ProviderSong.id while keeping native handles")
+    func trackProjectedForWatchPreservesNativeHandles() {
+        let song = ProviderSong(
+            id: 9_999_999_999,
+            name: "QQ Plugin Song",
+            artists: "Singer",
+            album: "Album",
+            coverURL: URL(string: "https://example.com/qq.jpg"),
+            duration: 210,
+            source: .qq,
+            qqMid: "001abcMID",
+            qqMediaMid: "002mediaMID",
+            fee: 0,
+            pluginData: [
+                "_id": .string("001abcMID"),
+                "_kind": .string("song"),
+                "hugeBlob": .string(String(repeating: "z", count: 4000))
+            ]
+        )
+        let track = Track(
+            id: -10_000_000_000,
+            song: song,
+            artists: [ArtistRef(id: 1, name: "Singer")],
+            album: AlbumRef(id: 2, name: "Album", picUrl: "https://example.com/qq.jpg")
+        )
+        let projected = track.projectedForWatch()
+        #expect(Int32(exactly: projected.id) != nil)
+        #expect(projected.platformSong?.id == projected.id)
+        #expect(projected.platformSong?.qqMid == "001abcMID")
+        #expect(projected.platformSong?.qqMediaMid == "002mediaMID")
+        #expect(projected.platformSong?.pluginData?["_id"] == .string("001abcMID"))
+        #expect(projected.platformSong?.pluginData?["hugeBlob"] == nil)
+    }
+
+    @Test("WatchWireEnvelope round-trips pluginCatalogRequest and pluginCatalogResponse")
+    func pluginCatalogEnvelopeRoundTrip() throws {
+        let track = makeTrack(id: 501, name: "Catalog Song")
+        let rawPlaylistID: Int64 = -37_773_552_267_618_551
+        let actions: [WatchPluginCatalogRequest.Action] = [
+            .userPlaylists,
+            .playlistTracks(rawPlaylistID: rawPlaylistID),
+            .dailySongs,
+            .personalFM,
+            .likedTrackIDs,
+            .setFavorite(track: track, desired: true)
+        ]
+        for action in actions {
+            let req = WatchWireEnvelope.pluginCatalogRequest(.init(sourceID: "netease", action: action))
+            #expect(try WatchWireEnvelope.decode(try req.encoded()) == req)
+        }
+        let summary = WatchPluginPlaylistSummary(
+            watchID: PlatformMusicAPI.watchPlaylistIdentifier(rawPlaylistID),
+            rawID: rawPlaylistID,
+            name: "Plugin List",
+            coverURL: "https://example.com/cover.jpg",
+            trackCount: 42,
+            isLikedSongsList: false,
+            subscribed: true
+        )
+        let resp = WatchWireEnvelope.pluginCatalogResponse(.init(
+            requestID: UUID(),
+            playlists: [summary],
+            tracks: [track],
+            likedTrackIDs: [track.id],
+            saved: true
+        ))
+        #expect(try WatchWireEnvelope.decode(try resp.encoded()) == resp)
+    }
+
+    @Test("WatchAccountTransfer validates more than 6 plugin accounts")
+    func watchAccountTransferSupportsManyPluginAccounts() throws {
+        let accounts = (1...8).map { index in
+            WatchAccount(
+                provider: MusicProvider(rawValue: "plugin.\(index)")!,
+                userID: "user-\(index)",
+                nickname: "User \(index)",
+                credentials: ["userid": "user-\(index)", "token": "tok-\(index)"]
+            )
+        }
+        let transfer = WatchAccountTransfer(accounts: accounts, qishuiSignerURL: nil)
+        let decoded = try WatchAccountTransfer.decode(try transfer.encoded())
+        #expect(decoded.accounts.count == 8)
+    }
 }

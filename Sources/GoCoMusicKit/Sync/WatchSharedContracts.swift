@@ -541,18 +541,50 @@ public struct WatchRemotePlaybackState: Codable, Equatable, Sendable {
 // MARK: - Offline Transfer, Pin List & Sync Config
 
 public struct WatchPinnedPlaylist: Codable, Equatable, Hashable, Identifiable, Sendable {
-    public let id: Int
+    private let rawID: Int64
+    public var id: Int { Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID) }
+    public var rawPlaylistID: Int64 { rawID }
     public let provider: MusicProvider
     public let name: String
     public let trackCount: Int
     public let coverURL: String?
 
+    private enum CodingKeys: String, CodingKey {
+        case id, provider, name, trackCount, coverURL
+    }
+
     public init(id: Int, provider: MusicProvider, name: String, trackCount: Int = 0, coverURL: String? = nil) {
-        self.id = id
+        self.rawID = Int64(id)
         self.provider = provider
         self.name = name
         self.trackCount = trackCount
         self.coverURL = coverURL
+    }
+
+    public init(rawID: Int64, provider: MusicProvider, name: String, trackCount: Int = 0, coverURL: String? = nil) {
+        self.rawID = rawID
+        self.provider = provider
+        self.name = name
+        self.trackCount = trackCount
+        self.coverURL = coverURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rawID = try c.decode(Int64.self, forKey: .id)
+        provider = try c.decode(MusicProvider.self, forKey: .provider)
+        name = try c.decode(String.self, forKey: .name)
+        trackCount = try c.decodeIfPresent(Int.self, forKey: .trackCount) ?? 0
+        coverURL = try c.decodeIfPresent(String.self, forKey: .coverURL)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(rawID, forKey: .id)
+        try c.encode(provider, forKey: .provider)
+        try c.encode(name, forKey: .name)
+        try c.encode(trackCount, forKey: .trackCount)
+        try c.encodeIfPresent(coverURL, forKey: .coverURL)
     }
 }
 
@@ -665,14 +697,48 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
         self.sentAt = sentAt
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case track, provider, sourceName, assetHash, quality, format, byteCount, duration
+        case lyrics, artworkURL, artworkName, playlistID, playlistName, isPinned, sentAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        track = try c.decode(Track.self, forKey: .track)
+        provider = try c.decode(MusicProvider.self, forKey: .provider)
+        sourceName = try c.decode(String.self, forKey: .sourceName)
+        assetHash = try c.decodeIfPresent(String.self, forKey: .assetHash)
+        quality = try c.decode(String.self, forKey: .quality)
+        format = try c.decode(OfflineAudioFormat.self, forKey: .format)
+        byteCount = try c.decode(Int64.self, forKey: .byteCount)
+        duration = try c.decode(TimeInterval.self, forKey: .duration)
+        lyrics = try c.decodeIfPresent(LyricResponse.self, forKey: .lyrics)
+        artworkURL = try c.decodeIfPresent(String.self, forKey: .artworkURL)
+        artworkName = try c.decodeIfPresent(String.self, forKey: .artworkName)
+        if let rawPlaylistID = try c.decodeIfPresent(Int64.self, forKey: .playlistID) {
+            playlistID = Int(exactly: rawPlaylistID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawPlaylistID)
+        } else {
+            playlistID = nil
+        }
+        playlistName = try c.decodeIfPresent(String.self, forKey: .playlistName)
+        isPinned = try c.decode(Bool.self, forKey: .isPinned)
+        sentAt = try c.decode(Date.self, forKey: .sentAt)
+    }
+
     public func toTransferMetadata() throws -> [String: Any] {
         let data = try JSONEncoder().encode(self)
         return [Self.metadataKey: data]
     }
 
+    public static func decodeTransferMetadata(_ metadata: [String: Any]?) throws -> WatchOfflineTransferManifest {
+        guard let data = metadata?[metadataKey] as? Data else {
+            throw WatchWireEnvelope.EnvelopeError.invalidPayload
+        }
+        return try JSONDecoder().decode(WatchOfflineTransferManifest.self, from: data)
+    }
+
     public static func fromTransferMetadata(_ metadata: [String: Any]?) -> WatchOfflineTransferManifest? {
-        guard let data = metadata?[metadataKey] as? Data else { return nil }
-        return try? JSONDecoder().decode(WatchOfflineTransferManifest.self, from: data)
+        try? decodeTransferMetadata(metadata)
     }
 }
 
@@ -964,9 +1030,20 @@ public struct WatchPlaylistDeletion: Codable, Equatable, Sendable {
     public let playlistID: Int
     public let deletedAt: Date
 
+    private enum CodingKeys: String, CodingKey {
+        case playlistID, deletedAt
+    }
+
     public init(playlistID: Int, deletedAt: Date = Date()) {
         self.playlistID = playlistID
         self.deletedAt = deletedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decode(Int64.self, forKey: .playlistID)
+        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        deletedAt = try c.decode(Date.self, forKey: .deletedAt)
     }
 }
 
@@ -1139,6 +1216,81 @@ public struct WatchPluginInstallResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct WatchPluginPlaylistSummary: Codable, Equatable, Sendable, Identifiable {
+    public var id: Int { watchID }
+    public let watchID: Int
+    public let rawID: Int64
+    public let name: String
+    public let coverURL: String?
+    public let trackCount: Int
+    public let isLikedSongsList: Bool
+    public let subscribed: Bool
+
+    public init(
+        watchID: Int,
+        rawID: Int64,
+        name: String,
+        coverURL: String? = nil,
+        trackCount: Int = 0,
+        isLikedSongsList: Bool = false,
+        subscribed: Bool = false
+    ) {
+        self.watchID = watchID
+        self.rawID = rawID
+        self.name = name
+        self.coverURL = coverURL
+        self.trackCount = trackCount
+        self.isLikedSongsList = isLikedSongsList
+        self.subscribed = subscribed
+    }
+}
+
+public struct WatchPluginCatalogRequest: Codable, Equatable, Sendable {
+    public enum Action: Codable, Equatable, Sendable {
+        case userPlaylists
+        case playlistTracks(rawPlaylistID: Int64)
+        case dailySongs
+        case personalFM
+        case likedTrackIDs
+        case setFavorite(track: Track, desired: Bool)
+    }
+
+    public let requestID: UUID
+    public let sourceID: String
+    public let action: Action
+
+    public init(requestID: UUID = UUID(), sourceID: String, action: Action) {
+        self.requestID = requestID
+        self.sourceID = sourceID
+        self.action = action
+    }
+}
+
+public struct WatchPluginCatalogResponse: Codable, Equatable, Sendable {
+    public let requestID: UUID
+    public let playlists: [WatchPluginPlaylistSummary]?
+    public let tracks: [Track]?
+    public let likedTrackIDs: [Int]?
+    public let saved: Bool?
+    public let errorMessage: String?
+
+    public init(
+        requestID: UUID,
+        playlists: [WatchPluginPlaylistSummary]? = nil,
+        tracks: [Track]? = nil,
+        likedTrackIDs: [Int]? = nil,
+        saved: Bool? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.requestID = requestID
+        self.playlists = playlists
+        self.tracks = tracks
+        self.likedTrackIDs = likedTrackIDs
+        self.saved = saved
+        self.errorMessage = errorMessage
+    }
+}
+
 // MARK: - Wire Envelope (with v1 WatchAccountTransfer fallback)
 
 public enum WatchWireEnvelope: Equatable, Sendable {
@@ -1184,6 +1336,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
     case pluginLyricsResponse(WatchPluginLyricsResponse)
     case pluginInstallRequest(WatchPluginInstallRequest)
     case pluginInstallResponse(WatchPluginInstallResponse)
+    case pluginCatalogRequest(WatchPluginCatalogRequest)
+    case pluginCatalogResponse(WatchPluginCatalogResponse)
 
     public enum EnvelopeError: LocalizedError, Equatable {
         case payloadTooLarge(Int)
@@ -1233,6 +1387,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case pluginLyricsResponse
         case pluginInstallRequest
         case pluginInstallResponse
+        case pluginCatalogRequest
+        case pluginCatalogResponse
     }
 
     private struct WireFrame: Codable {
@@ -1265,6 +1421,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         var pluginLyricsResponse: WatchPluginLyricsResponse? = nil
         var pluginInstallRequest: WatchPluginInstallRequest? = nil
         var pluginInstallResponse: WatchPluginInstallResponse? = nil
+        var pluginCatalogRequest: WatchPluginCatalogRequest? = nil
+        var pluginCatalogResponse: WatchPluginCatalogResponse? = nil
     }
 
     /// The watch's whole offline story in one small payload. `storedTrackIDs`
@@ -1444,6 +1602,18 @@ public enum WatchWireEnvelope: Equatable, Sendable {
                               offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
                               customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
                               pluginInstallResponse: v)
+        case .pluginCatalogRequest(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginCatalogRequest,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginCatalogRequest: v)
+        case .pluginCatalogResponse(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginCatalogResponse,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginCatalogResponse: v)
         }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= Self.maxPayloadBytes else {
@@ -1536,6 +1706,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
             case .pluginInstallResponse:
                 guard let value = frame.pluginInstallResponse else { throw EnvelopeError.invalidPayload }
                 return .pluginInstallResponse(value)
+            case .pluginCatalogRequest:
+                guard let value = frame.pluginCatalogRequest else { throw EnvelopeError.invalidPayload }
+                return .pluginCatalogRequest(value)
+            case .pluginCatalogResponse:
+                guard let value = frame.pluginCatalogResponse else { throw EnvelopeError.invalidPayload }
+                return .pluginCatalogResponse(value)
             }
         }
         // v1 fallback: raw WatchAccountTransfer payload

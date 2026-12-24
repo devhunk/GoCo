@@ -1108,13 +1108,44 @@ import WebKit
         if protectsAccount, let body = request.httpBody {
             request.setValue(body.md5Hex().uppercased(), forHTTPHeaderField: "X-SS-STUB")
         }
-        let (data, response) = try await session.data(for: request, delegate: protectsAccount ? QishuiNoRedirect() : nil)
+        let startedAt = Date()
+        let logHost = URL(string: host.rawValue)?.host ?? "-"
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request, delegate: protectsAccount ? QishuiNoRedirect() : nil)
+        } catch {
+            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+                GoCoRunLog.warning(.network, "qishui-error host=\(logHost) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            }
+            throw error
+        }
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse else { throw QishuiError.invalidResponse }
-        if [401, 403].contains(http.statusCode) { throw QishuiError.expiredLogin }
-        guard (200..<300).contains(http.statusCode) else { throw QishuiError.business(http.statusCode) }
-        guard let body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw QishuiError.invalidResponse }
-        if validatesBusiness { try Self.validate(body) }
+        let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
+        guard let http = response as? HTTPURLResponse else {
+            GoCoRunLog.warning(.network, "qishui-invalid host=\(logHost) path=\(path) detail=non-http elapsedMs=\(elapsedMS)")
+            throw QishuiError.invalidResponse
+        }
+        if [401, 403].contains(http.statusCode) {
+            GoCoRunLog.warning(.network, "qishui-auth-expired host=\(logHost) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            throw QishuiError.expiredLogin
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            GoCoRunLog.warning(.network, "qishui-http-failed host=\(logHost) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            throw QishuiError.business(http.statusCode)
+        }
+        guard let body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            GoCoRunLog.warning(.network, "qishui-decode-failed host=\(logHost) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            throw QishuiError.invalidResponse
+        }
+        if validatesBusiness {
+            do {
+                try Self.validate(body)
+            } catch {
+                GoCoRunLog.warning(.network, "qishui-business-error host=\(logHost) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(elapsedMS)")
+                throw error
+            }
+        }
+        GoCoRunLog.debug(.network, "qishui-ok host=\(logHost) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         let headers = http.allHeaderFields.reduce(into: [String: String]()) { $0[String(describing: $1.key)] = String(describing: $1.value) }
         let cookie = HTTPCookie.cookies(withResponseHeaderFields: headers, for: request.url!).map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
         return (body, cookie)

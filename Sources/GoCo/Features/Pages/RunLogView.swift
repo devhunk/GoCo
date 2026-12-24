@@ -2,29 +2,81 @@ import GoCoMusicKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum RunLogLevelFilter: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case problems = "仅警告与错误"
+    case errors = "仅错误"
+    case debug = "仅调试"
+
+    var id: String { rawValue }
+
+    func matches(_ entry: GoCoRunLogEntry) -> Bool {
+        switch self {
+        case .all: return true
+        case .problems: return entry.isProblem
+        case .errors: return entry.level == .error
+        case .debug: return entry.level == .debug
+        }
+    }
+}
+
 struct RunLogView: View {
     @StateObject private var model = RunLogModel()
     @State private var category: GoCoLogCategory?
-    @State private var problemsOnly = false
+    @State private var levelFilter: RunLogLevelFilter = .all
+    @State private var searchText = ""
+    @State private var verboseLogging = GoCoRunLog.isVerboseEnabled
     @State private var exportDocument: RunLogExportDocument?
     @State private var confirmsClear = false
 
     private static let shownLimit = 1500
 
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasActiveFilter: Bool {
+        category != nil || levelFilter != .all || !trimmedSearch.isEmpty
+    }
+
     private var matching: [GoCoRunLogEntry] {
-        model.entries.filter { entry in
-            (category == nil || entry.category == category?.rawValue)
-                && (!problemsOnly || entry.isProblem)
+        let query = trimmedSearch
+        return model.entries.filter { entry in
+            guard category == nil || entry.category == category?.rawValue else { return false }
+            guard levelFilter.matches(entry) else { return false }
+            if query.isEmpty { return true }
+            return entry.message.localizedCaseInsensitiveContains(query)
+                || entry.category.localizedCaseInsensitiveContains(query)
+                || entry.level.rawValue.localizedCaseInsensitiveContains(query)
+                || entry.timestamp.localizedCaseInsensitiveContains(query)
         }
+    }
+
+    private var sizeSummary: String {
+        let current = ByteCountFormatter.string(fromByteCount: Int64(model.fileSizeBytes), countStyle: .file)
+        let limit = ByteCountFormatter.string(fromByteCount: Int64(model.maximumBytes), countStyle: .file)
+        return "\(current) / \(limit)"
     }
 
     var body: some View {
         Form {
             Section {
+                Toggle("详细日志（调试）", isOn: $verboseLogging)
+                    .onChange(of: verboseLogging) { newValue in
+                        GoCoRunLog.isVerboseEnabled = newValue
+                        Task { await model.reload() }
+                    }
                 Button {
-                    Task { await copy() }
+                    Task { await copyAll() }
                 } label: {
                     Label("复制到剪贴板", systemImage: "doc.on.doc")
+                }
+                if hasActiveFilter && !matching.isEmpty {
+                    Button {
+                        copyFiltered()
+                    } label: {
+                        Label("复制当前筛选（\(matching.count) 条）", systemImage: "line.3.horizontal.decrease.circle")
+                    }
                 }
                 Button {
                     Task { await export() }
@@ -39,7 +91,7 @@ struct RunLogView: View {
                 }
                 .disabled(model.entries.isEmpty)
             } footer: {
-                Text("记录播放、导入、传表、回执、库存和手表状态。日志只保存在本机，不记录 Cookie、令牌、搜索词、带参数的音频地址或本地路径。")
+                Text("开启后记录播放、解灰、歌词、网络、同步与手表全链路调试细节，本地保留上限提升至 8 MB。仍会自动脱敏 Cookie、令牌、搜索词、带参数的音频地址和本地路径。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
             }
@@ -51,7 +103,11 @@ struct RunLogView: View {
                         Text(value.rawValue).tag(Optional(value))
                     }
                 }
-                Toggle("仅显示警告与错误", isOn: $problemsOnly)
+                Picker("级别", selection: $levelFilter) {
+                    ForEach(RunLogLevelFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }
             }
 
             Section {
@@ -69,8 +125,8 @@ struct RunLogView: View {
             } header: {
                 HStack {
                     Text(matching.count > Self.shownLimit
-                         ? "最近 \(Self.shownLimit) 条（共 \(matching.count) 条）"
-                         : "共 \(matching.count) 条")
+                         ? "最近 \(Self.shownLimit) 条（共 \(matching.count) 条）· \(sizeSummary)"
+                         : "共 \(matching.count) 条 · \(sizeSummary)")
                     Spacer()
                     Button {
                         Task { await model.reload() }
@@ -84,6 +140,7 @@ struct RunLogView: View {
         }
         .pageFormRows()
         .pageFormStyle()
+        .searchable(text: $searchText, prompt: "搜索关键词")
         .navigationTitle("运行日志")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -118,7 +175,7 @@ struct RunLogView: View {
         }
     }
 
-    private func copy() async {
+    private func copyAll() async {
         let text = GoCoRunLog.exportText(await GoCoRunLog.read())
         Platform.copyToPasteboard(string: text)
         GoCoRunLog.info(
@@ -126,6 +183,19 @@ struct RunLogView: View {
             "已复制运行日志（\(ByteCountFormatter.string(fromByteCount: Int64(text.utf8.count), countStyle: .file))）"
         )
         ToastCenter.shared.show("运行日志已复制到剪贴板")
+    }
+
+    private func copyFiltered() {
+        let body = matching.map(Self.formattedLine).joined(separator: "\n")
+        let text = GoCoRunLog.exportText(body)
+        Platform.copyToPasteboard(string: text)
+        GoCoRunLog.info(.app, "已复制筛选后的运行日志（\(matching.count) 条）")
+        ToastCenter.shared.show("已复制 \(matching.count) 条筛选日志")
+    }
+
+    private static func formattedLine(_ entry: GoCoRunLogEntry) -> String {
+        guard !entry.timestamp.isEmpty || !entry.category.isEmpty else { return entry.message }
+        return "\(entry.timestamp) [\(entry.category)][\(entry.level.rawValue)] \(entry.message)"
     }
 
     private func export() async {
@@ -150,9 +220,9 @@ private struct RunLogRow: View {
                         .padding(.horizontal, 5)
                         .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
                 }
-                if entry.isProblem {
+                if entry.level != .info {
                     Text(entry.level.rawValue)
-                        .foregroundStyle(entry.level == .error ? Color.red : Color.orange)
+                        .foregroundStyle(levelColor)
                 }
             }
             .font(.caption2)
@@ -164,17 +234,30 @@ private struct RunLogRow: View {
         .textSelection(.enabled)
         .padding(.vertical, 1)
     }
+
+    private var levelColor: Color {
+        switch entry.level {
+        case .error: return .red
+        case .warning: return .orange
+        case .debug: return .blue
+        case .info: return .secondary
+        }
+    }
 }
 
 @MainActor
 private final class RunLogModel: ObservableObject {
     @Published private(set) var entries: [GoCoRunLogEntry] = []
+    @Published private(set) var fileSizeBytes = 0
+    @Published private(set) var maximumBytes = GoCoRunLog.maximumBytes
     @Published private(set) var isLoading = false
 
     func reload() async {
         isLoading = true
         defer { isLoading = false }
         let text = await GoCoRunLog.read()
+        fileSizeBytes = await GoCoRunLog.fileSizeBytes()
+        maximumBytes = GoCoRunLog.maximumBytes
         entries = await Task.detached(priority: .userInitiated) {
             GoCoRunLog.parse(text)
         }.value

@@ -285,7 +285,7 @@ struct WatchAccountsSyncView: View {
                 if CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled {
                     Button {
                         hapticTrigger += 1
-                        Task { await accountStore.syncFromCloud() }
+                        Task { await accountStore.syncFromCloud(force: true) }
                     } label: {
                         HStack {
                             Label("从 iCloud 同步", systemImage: "icloud.and.arrow.down")
@@ -390,8 +390,8 @@ struct WatchAccountsSyncView: View {
                 )
             } footer: {
                 Text(CloudSyncEngine.shared.isEnabled
-                     ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。插件账号与凭据仅保存在 iPhone。"
-                     : "在 iPhone 的 GoCo 设置中管理和同步账号。插件账号与凭据仅保存在 iPhone。")
+                     ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。账号凭据（不含 QQ 刷新令牌）与插件目录将同步至手表。"
+                     : "在 iPhone 的 GoCo 设置中管理和同步账号。账号凭据（不含 QQ 刷新令牌）与插件目录将同步至手表。")
             }
 
             if !accountStore.accounts.isEmpty {

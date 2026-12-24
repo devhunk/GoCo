@@ -75,6 +75,113 @@ struct RunLogTests {
     @Test func exportAddsProductHeader() {
         let text = GoCoRunLog.exportText("01-01 00:00:00.000 [应用][信息] hello")
         #expect(text.contains("# GoCo 运行日志"))
+        #expect(text.contains("# 详细日志"))
+        #expect(text.contains("# 保留上限"))
         #expect(text.contains("hello"))
+    }
+
+    @Test func debugMessagesAreDroppedWhenVerboseDisabled() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GoCoRunLogDebugOff-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appendingPathComponent("run.log")
+        let store = GoCoRunLogStore(fileURL: fileURL)
+
+        var evaluated = false
+        store.writeDebug(category: .network, {
+            evaluated = true
+            return "should-not-write"
+        }())
+
+        let text = await store.read()
+        #expect(!evaluated)
+        #expect(text.isEmpty)
+    }
+
+    @Test func debugMessagesWriteAndParseWhenVerboseEnabled() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GoCoRunLogDebugOn-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appendingPathComponent("run.log")
+        let suiteName = "GoCoRunLogTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = GoCoRunLogStore(
+            fileURL: fileURL,
+            maximumBytes: 2_048,
+            verboseMaximumBytes: 4_096,
+            verboseDefaults: defaults,
+            verboseKey: "verbose"
+        )
+        store.isVerboseEnabled = true
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        store.writeDebug(category: .network, "netease-ok host=interface.music.163.com path=/eapi/song/lyric status=200", at: now)
+        store.writeDebug(category: .unblock, "source-hit source=qq quality=lossless elapsedMs=120", at: now)
+
+        let text = await store.read()
+        let entries = GoCoRunLog.parse(text)
+        #expect(entries.count == 2)
+        #expect(entries[0].category == GoCoLogCategory.network.rawValue)
+        #expect(entries[0].level == .debug)
+        #expect(!entries[0].isProblem)
+        #expect(entries[1].category == GoCoLogCategory.unblock.rawValue)
+        #expect(defaults.bool(forKey: "verbose"))
+        #expect(await store.fileSizeBytes() == Data(text.utf8).count)
+    }
+
+    @Test func verboseModeExpandsRetentionLimit() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GoCoRunLogLimit-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appendingPathComponent("run.log")
+        let store = GoCoRunLogStore(
+            fileURL: fileURL,
+            maximumBytes: 512,
+            verboseMaximumBytes: 1_536
+        )
+        #expect(store.effectiveMaximumBytes == 512)
+        store.isVerboseEnabled = true
+        #expect(store.effectiveMaximumBytes == 1_536)
+
+        let payload = String(repeating: "a", count: 80)
+        for index in 0..<12 {
+            store.write(.debug, category: .playback, message: "line-\(index) \(payload)")
+        }
+        let text = await store.read()
+        let size = await store.fileSizeBytes()
+        #expect(size > 512)
+        #expect(size <= 1_536)
+        #expect(text.contains("line-0"))
+        #expect(text.contains("line-11"))
+    }
+
+    @Test func describeIncludesUnderlyingErrorAndRedactsSecrets() {
+        let underlying = NSError(
+            domain: NSURLErrorDomain,
+            code: -1009,
+            userInfo: [NSLocalizedDescriptionKey: "Failed token=secret-inner"]
+        )
+        let outer = NSError(
+            domain: "com.iodevo.goco.test",
+            code: 42,
+            userInfo: [
+                NSLocalizedDescriptionKey: "Request failed cookie=abc123",
+                NSUnderlyingErrorKey: underlying
+            ]
+        )
+
+        let description = GoCoRunLog.describe(outer)
+        #expect(description.contains("com.iodevo.goco.test 42"))
+        #expect(description.contains("<-"))
+        #expect(description.contains("\(NSURLErrorDomain) -1009"))
+        #expect(!description.contains("abc123"))
+        #expect(!description.contains("secret-inner"))
+    }
+
+    @Test func redactorPreservesStructuredHostAndPathFields() {
+        let line = "netease-ok host=interface.music.163.com path=/eapi/song/lyric status=200 elapsedMs=42"
+        #expect(GoCoLogRedactor.redact(line) == line)
     }
 }

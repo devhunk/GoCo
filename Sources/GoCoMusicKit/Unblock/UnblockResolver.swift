@@ -70,6 +70,7 @@ import os.log
     ) async -> Resolution {
         let query = UnblockQuery(track: track)
         let origin = AudioSourceID(platform: query.origin)
+        let startedAt = Date()
         let available = await availableSources()
         var usable: [any UnblockSource] = []
         for source in available where source.id != origin && !excluded.contains(source.id) {
@@ -86,6 +87,11 @@ import os.log
             ordered = await order(usable)
         }
 
+        GoCoRunLog.debug(
+            .unblock,
+            "start trackID=\(track.id) origin=\(origin?.rawValue ?? "-") quality=\(quality.rawValue) purpose=\(purpose == .prefetch ? "prefetch" : "playback") candidates=[\(ordered.map(\.id.rawValue).joined(separator: ","))] excludedCount=\(excluded.count)"
+        )
+
         var attempted = Set<AudioSourceID>()
         var failures: [Failure] = []
         if !ordered.isEmpty {
@@ -94,38 +100,71 @@ import os.log
             attempted.formUnion(failed.map(\.source))
             if let winner {
                 attempted.insert(winner.id)
+                GoCoRunLog.debug(
+                    .unblock,
+                    "won trackID=\(track.id) winner=\(winner.id.rawValue) quality=\(winner.quality?.rawValue ?? "-") bitrate=\(winner.bitrate.map(String.init) ?? "-") attempted=\(attempted.count) failed=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                )
                 return Resolution(source: winner, attemptedSources: attempted, failures: failures)
             }
         }
 
-        guard purpose == .playback, lastSource.id != origin, !excluded.contains(lastSource.id),
-              !Task.isCancelled, await lastSource.isAvailable()
-        else { return Resolution(source: nil, attemptedSources: attempted, failures: failures) }
-        attempted.insert(lastSource.id)
-        switch await attempt(lastSource, query: query, quality: quality, timeout: qishuiTimeout) {
-        case .found(let stream):
-            return Resolution(source: ResolvedAudioSource(id: lastSource.id, stream: stream),
-                              attemptedSources: attempted, failures: failures)
-        case .failed(let reason):
-            failures.append(.init(source: lastSource.id, reason: reason))
-            return Resolution(source: nil, attemptedSources: attempted, failures: failures)
+        if purpose == .playback, lastSource.id != origin, !excluded.contains(lastSource.id),
+           !Task.isCancelled, await lastSource.isAvailable() {
+            attempted.insert(lastSource.id)
+            switch await attempt(lastSource, query: query, quality: quality, timeout: qishuiTimeout) {
+            case .found(let stream):
+                let winner = ResolvedAudioSource(id: lastSource.id, stream: stream)
+                GoCoRunLog.debug(
+                    .unblock,
+                    "won trackID=\(track.id) winner=\(winner.id.rawValue) quality=\(winner.quality?.rawValue ?? "-") bitrate=\(winner.bitrate.map(String.init) ?? "-") attempted=\(attempted.count) failed=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                )
+                return Resolution(source: winner, attemptedSources: attempted, failures: failures)
+            case .failed(let reason):
+                failures.append(.init(source: lastSource.id, reason: reason))
+            }
         }
+
+        if !Task.isCancelled, !failures.isEmpty {
+            let summary = failures.prefix(6).map { "\($0.source.rawValue):\($0.reason)" }.joined(separator: "; ")
+            GoCoRunLog.warning(
+                .unblock,
+                "all-failed trackID=\(track.id) origin=\(origin?.rawValue ?? "-") quality=\(quality.rawValue) count=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt)) detail=\(summary)"
+            )
+        } else {
+            GoCoRunLog.debug(
+                .unblock,
+                "no-source trackID=\(track.id) origin=\(origin?.rawValue ?? "-") attempted=\(attempted.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+            )
+        }
+        return Resolution(source: nil, attemptedSources: attempted, failures: failures)
     }
 
     /// Resolve only the selected source, even if installed plugins change during the request.
     public static func resolve(_ track: Track, source id: AudioSourceID, quality: AudioQuality) async -> Resolution {
         let query = UnblockQuery(track: track)
+        let startedAt = Date()
         let sources = await availableSources()
         guard id != AudioSourceID(platform: query.origin),
               let source = (sources + [lastSource]).first(where: { $0.id == id }),
               await source.isAvailable(), !Task.isCancelled else {
+            GoCoRunLog.debug(.unblock, "single-unavailable trackID=\(track.id) source=\(id.rawValue)")
             return Resolution(source: nil, attemptedSources: [])
         }
         let timeout = await Self.timeout(for: source)
         switch await attempt(source, query: query, quality: quality, timeout: timeout) {
         case .found(let stream):
+            GoCoRunLog.debug(
+                .unblock,
+                "single-hit trackID=\(track.id) source=\(id.rawValue) quality=\(stream.quality?.rawValue ?? "-") elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+            )
             return Resolution(source: ResolvedAudioSource(id: id, stream: stream), attemptedSources: [id])
         case .failed(let reason):
+            if !Task.isCancelled {
+                GoCoRunLog.warning(
+                    .unblock,
+                    "single-failed trackID=\(track.id) source=\(id.rawValue) reason=\(reason) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                )
+            }
             return Resolution(source: nil, attemptedSources: [id], failures: [.init(source: id, reason: reason)])
         }
     }
@@ -227,10 +266,18 @@ import os.log
     ) async -> Outcome {
         // Imported scripts can be edited, replaced or recover at any time.
         let remembers = !source.id.isImported
-        if remembers, let reason = await UnblockFailureMemory.shared.reason(source.id, query) { return .failed(reason) }
+        let startedAt = Date()
+        if remembers, let reason = await UnblockFailureMemory.shared.reason(source.id, query) {
+            GoCoRunLog.debug(.unblock, "cache-miss-hit source=\(source.id.rawValue) reason=\(reason)")
+            return .failed(reason)
+        }
         do {
             let stream = try await withTimeout(timeout) { try await source.resolve(query, quality: quality) }
             guard let stream else { throw UnblockMiss.noMatch }
+            GoCoRunLog.debug(
+                .unblock,
+                "source-hit source=\(source.id.rawValue) quality=\(stream.quality?.rawValue ?? "-") bitrate=\(stream.bitrate.map(String.init) ?? "-") elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+            )
             return .found(stream)
         } catch {
             let reason = PlaybackFailure.describe(error)
@@ -238,7 +285,12 @@ import os.log
                 if remembers, let miss = error as? UnblockMiss {
                     await UnblockFailureMemory.shared.remember(miss, source: source.id, query)
                 }
+                let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
                 log.error("source=\(source.id.rawValue, privacy: .public) operation=resolve error=\(reason, privacy: .public)")
+                GoCoRunLog.warning(
+                    .unblock,
+                    "source-failed source=\(source.id.rawValue) reason=\(reason) elapsedMs=\(elapsedMS)"
+                )
             }
             return .failed(reason)
         }

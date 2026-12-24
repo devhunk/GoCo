@@ -122,7 +122,7 @@ struct MusicAccountsSection: View {
                 }
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone,
-                   manager.accounts.contains(where: { $0.provider.isBuiltIn }) {
+                   !manager.accounts.isEmpty {
                     Button {
                         Task { await syncAccountsToWatch() }
                     } label: {
