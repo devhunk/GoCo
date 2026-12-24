@@ -6,7 +6,7 @@ GOCO_APP_GROUP = group.com.iodevo.goco
 GOCO_ICLOUD_CONTAINER = iCloud.com.iodevo.goco
 GOCO_ICLOUD_KVS_ID = com.iodevo.goco
 GOCO_KEYCHAIN_GROUP = com.iodevo.goco
-GOCO_REPOSITORY =
+GOCO_REPOSITORY = devhunk/GoCo
 GOCO_DEVELOPER_NAME = iodevo
 
 // Local = WatchConnectivity only. Cloud = GoCo-specific signed iCloud capability.

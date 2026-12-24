@@ -6,6 +6,8 @@ import SwiftUI
 struct AboutSections<LicensesRoute: Hashable>: View {
     let licensesRoute: LicensesRoute
     @Binding var showsDisclaimer: Bool
+    @Binding var showsSponsor: Bool
+    @State private var copiedQQGroup = false
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -22,31 +24,76 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             }
             .textSelection(.enabled)
 
-            #if os(iOS)
-            AboutUpdateRows()
-            #endif
-
-            if let url = info.websiteURL {
-                AboutLinkRow(title: "官网", systemImage: "globe", detail: AppAboutInfo.displayAddress(url), url: url)
-            }
             if let url = info.repositoryURL {
-                AboutLinkRow(title: "GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right",
+                AboutLinkRow(title: "开源仓库", systemImage: "chevron.left.forwardslash.chevron.right",
                              detail: info.repository, url: url)
             }
-            if let url = info.communityURL {
-                AboutLinkRow(title: "交流群", systemImage: "bubble.left.and.bubble.right", detail: "Telegram", url: url)
+
+            Button {
+                Platform.copyToPasteboard(string: info.qqGroup)
+                ToastCenter.shared.show(String(localized: "已复制 QQ 群号：\(info.qqGroup)"))
+                withAnimation { copiedQQGroup = true }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.5))
+                    withAnimation { copiedQQGroup = false }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Label("QQ 交流群", systemImage: "bubble.left.and.bubble.right")
+                    Spacer(minLength: 8)
+                    if copiedQQGroup {
+                        Label("已复制", systemImage: "checkmark")
+                            .font(.subheadline)
+                            .foregroundStyle(.green)
+                    } else {
+                        Text(info.qqGroup)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("about.qqGroup")
+
             if let url = info.issuesURL {
                 AboutLinkRow(title: "问题反馈", systemImage: "exclamationmark.bubble", detail: nil, url: url)
             }
-            if let url = info.releasesURL {
-                AboutLinkRow(title: "版本发布", systemImage: "shippingbox", detail: nil, url: url)
-            }
 
             NavigationLink(value: licensesRoute) {
-                Label("开源许可与致谢", systemImage: "doc.text")
+                HStack {
+                    Label("开源协议", systemImage: "doc.text")
+                    Spacer(minLength: 8)
+                    Text("GNU AGPL v3.0")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             .pageFormNavigationRow()
+            .accessibilityIdentifier("about.license")
+
+            Button {
+                showsSponsor = true
+            } label: {
+                HStack {
+                    Label {
+                        Text("赞助支持")
+                            .foregroundStyle(.primary)
+                    } icon: {
+                        Image(systemName: "heart.fill")
+                            .foregroundStyle(.pink)
+                    }
+                    Spacer(minLength: 8)
+                    DisclosureChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("about.sponsor")
 
             Button {
                 showsDisclaimer = true
@@ -67,26 +114,110 @@ struct AboutSections<LicensesRoute: Hashable>: View {
     }
 }
 
-#if os(iOS)
-private struct AboutUpdateRows: View {
-    @EnvironmentObject private var settings: SettingsManager
+struct SponsorView: View {
+    private enum SponsorChannel: String, CaseIterable, Identifiable {
+        case wechat
+        case alipay
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .wechat: String(localized: "微信赞赏")
+            case .alipay: String(localized: "支付宝")
+            }
+        }
+
+        var assetName: String {
+            switch self {
+            case .wechat: "SponsorWeChat"
+            case .alipay: "SponsorAlipay"
+            }
+        }
+
+        var tip: String {
+            switch self {
+            case .wechat: String(localized: "保存图片或在微信中扫一扫识别赞赏码")
+            case .alipay: String(localized: "保存图片或在支付宝中扫一扫识别收款码")
+            }
+        }
+
+        var shareTitle: String {
+            switch self {
+            case .wechat: String(localized: "GoCo 微信赞赏码")
+            case .alipay: String(localized: "GoCo 支付宝收款码")
+            }
+        }
+    }
+
+    @State private var channel: SponsorChannel = .wechat
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Toggle(isOn: $settings.autoCheckUpdates) {
-            Label("启动时自动检查更新", systemImage: "clock.arrow.circlepath")
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: Theme.Spacing.largeSection) {
+                    Picker("赞赏方式", selection: $channel) {
+                        ForEach(SponsorChannel.allCases) { item in
+                            Text(item.label).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 280)
+
+                    Image(channel.assetName)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(16)
+                        .frame(maxWidth: 280)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        )
+                        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+
+                    VStack(spacing: Theme.Spacing.tight) {
+                        Text(channel.tip)
+                            .font(Theme.Typography.secondary)
+                            .foregroundStyle(.secondary)
+                        Text("感谢支持 GoCo 的持续开发与维护")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .multilineTextAlignment(.center)
+
+                    #if os(iOS)
+                    if let uiImage = UIImage(named: channel.assetName) {
+                        let shareImage = Image(uiImage: uiImage)
+                        ShareLink(item: shareImage, preview: SharePreview(channel.shareTitle, image: shareImage)) {
+                            Label("保存 / 分享赞赏码", systemImage: "square.and.arrow.up")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .frame(maxWidth: 280)
+                    }
+                    #endif
+                }
+                .padding(.horizontal, Theme.Spacing.page)
+                .padding(.vertical, Theme.Spacing.largeSection)
+                .frame(maxWidth: .infinity)
+            }
+            .navigationTitle("赞助支持")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
         }
-        Button {
-            IOSUpdater.shared.check(interactive: true)
-        } label: {
-            Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
-
-#endif
 
 private struct AboutHeader: View {
     let info: AppAboutInfo

@@ -789,3 +789,20 @@
 "搜索歌曲、歌手或专辑" = "Search songs, artists, or albums";
 "全部传到 Apple Watch" = "Sync All to Apple Watch";
 "传到 Apple Watch" = "Sync to Apple Watch";
+
+/* About & Sponsor */
+"开源仓库" = "Open Source Repository";
+"QQ 交流群" = "QQ Group";
+"已复制" = "Copied";
+"已复制 QQ 群号：%@" = "Copied QQ Group: %@";
+"开源协议" = "Open Source License";
+"赞助支持" = "Sponsor";
+"赞赏方式" = "Payment Method";
+"微信赞赏" = "WeChat Pay";
+"支付宝" = "Alipay";
+"保存 / 分享赞赏码" = "Save / Share QR Code";
+"保存图片或在微信中扫一扫识别赞赏码" = "Save the image or scan with WeChat";
+"保存图片或在支付宝中扫一扫识别收款码" = "Save the image or scan with Alipay";
+"感谢支持 GoCo 的持续开发与维护" = "Thank you for supporting GoCo's development";
+"GoCo 微信赞赏码" = "GoCo WeChat Reward QR";
+"GoCo 支付宝收款码" = "GoCo Alipay QR";

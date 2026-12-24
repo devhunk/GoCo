@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var automaticCacheLimitMB: Int?
     #endif
     @State private var showsDisclaimer = false
+    @State private var showsSponsor = false
     @StateObject private var customSourcesPresentation = CustomSourcesPresentation()
     @StateObject private var fileImporter = FilePicker()
     #if os(iOS)
@@ -180,9 +181,9 @@ struct SettingsView: View {
                 if account.provider.isBuiltInNetease { SyncSettingsSection() }
 
                 if usesMainColumn {
-                    AboutSections(licensesRoute: Destination.openSourceLicenses, showsDisclaimer: $showsDisclaimer)
+                    AboutSections(licensesRoute: Destination.openSourceLicenses, showsDisclaimer: $showsDisclaimer, showsSponsor: $showsSponsor)
                 } else {
-                    AboutSections(licensesRoute: SettingsPage.licenses, showsDisclaimer: $showsDisclaimer)
+                    AboutSections(licensesRoute: SettingsPage.licenses, showsDisclaimer: $showsDisclaimer, showsSponsor: $showsSponsor)
                 }
             }
             .pageFormRows()
@@ -208,6 +209,7 @@ struct SettingsView: View {
         }
         #endif
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
+        .sheet(isPresented: $showsSponsor) { SponsorView() }
         .navigationDestination(for: SettingsPage.self) { page in
             switch page {
             case .licenses:

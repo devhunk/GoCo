@@ -3,6 +3,9 @@ import Foundation
 /// Product facts shown on the About page. Values come from the bundle's
 /// Info.plist, which the build fills from `Config/AppIdentity.xcconfig`.
  public struct AppAboutInfo {
+     public static let defaultRepository = "devhunk/GoCo"
+     public static let qqGroupNumber = "1136187351"
+
      public let name: String
      public let version: String
      public let build: String
@@ -15,7 +18,8 @@ import Foundation
         func value(_ key: String) -> String? {
             (info[key] as? String).map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
         }
-        self.repository = repository.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRepository = repository.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.repository = trimmedRepository.isEmpty ? Self.defaultRepository : trimmedRepository
         name = value("CFBundleDisplayName") ?? value("CFBundleName")
             ?? (self.repository.isEmpty ? "GoCo" : Self.repositoryName(self.repository))
         version = value("CFBundleShortVersionString") ?? "dev"
@@ -25,6 +29,7 @@ import Foundation
             ?? (self.repository.isEmpty ? "iodevo" : Self.repositoryOwner(self.repository))
     }
 
+     public var qqGroup: String { Self.qqGroupNumber }
      public var repositoryURL: URL? { repository.isEmpty ? nil : URL(string: "https://github.com/\(repository)") }
      public var issuesURL: URL? { repositoryURL?.appendingPathComponent("issues") }
      public var releasesURL: URL? { repositoryURL?.appendingPathComponent("releases") }

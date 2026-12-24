@@ -9,7 +9,6 @@ public struct GoCoRootView: View {
     @StateObject private var filePicker = FilePicker()
     @ObservedObject private var bridge = WatchCompanionBridge.shared
     @ObservedObject private var player = PlayerService.shared
-    @ObservedObject private var updater = IOSUpdater.shared
     @ObservedObject private var settings = SettingsManager.shared
     @Namespace private var nowPlayingTransition
     @AppStorage("goco.picker.selection.v1") private var savedSelection = Data()
@@ -233,9 +232,6 @@ public struct GoCoRootView: View {
         .modifier(ToastOverlay())
         .filePickerHost(filePicker)
         .task {
-            if SettingsManager.shared.autoCheckUpdates, !GoCoIdentity.releaseRepository.isEmpty {
-                updater.check(interactive: false)
-            }
             await WatchCompanionBridge.shared.syncDirtyPlaylists()
             await model.syncAllFollowedPlaylists()
         }
@@ -276,12 +272,6 @@ public struct GoCoRootView: View {
             pendingFeedback = nil
         }) { destination in
             sheetContent(destination)
-        }
-        .sheet(isPresented: Binding(
-            get: { sheet == nil && updater.showSheet },
-            set: { if !$0 { updater.showSheet = false } }
-        )) {
-            IOSUpdaterSheet()
         }
         .alert(item: $feedback) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message))
