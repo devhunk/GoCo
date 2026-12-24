@@ -54,6 +54,8 @@ private struct WatchLibraryDestinationView: View {
             WatchOfflineManagementView()
         case .accounts:
             WatchAccountsSyncView()
+        case .plugins:
+            WatchPluginsManagementView()
         case .playlist(let playlist):
             WatchPlaylistDetailView(playlist: playlist)
         case .playlistByID(let playlistID):
@@ -140,13 +142,13 @@ struct WatchLibraryView: View {
 
                 NavigationLink(value: WatchLibraryDestination.accounts) {
                     WatchLibraryRow(
-                        title: "账号与同步",
+                        title: "账号管理",
                         systemImage: "person.crop.circle",
-                        detail: "\(accountStore.signedInProviders.count)/5"
+                        detail: accountStore.accountsBadgeText
                     )
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("账号与同步，已登录 \(accountStore.signedInProviders.count) 个平台，iPhone \(companionClient.isReachable ? "已连接" : "未连接")")
+                .accessibilityLabel("账号管理，已登录 \(accountStore.signedInProviders.count) 个平台，iPhone \(companionClient.isReachable ? "已连接" : "未连接")")
             }
 
             if let warning = catalog.lastWarning {
@@ -209,7 +211,7 @@ struct WatchLibraryView: View {
                     .foregroundStyle(WatchTheme.secondaryText)
                 if accountStore.accounts.isEmpty {
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        Label("前往账号与同步", systemImage: "person.crop.circle")
+                        Label("前往账号管理", systemImage: "person.crop.circle")
                     }
                 } else {
                     Button("重试") {
@@ -263,7 +265,7 @@ struct WatchRadioView: View {
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        WatchLibraryRow(title: "账号与同步", systemImage: "person.crop.circle")
+                        WatchLibraryRow(title: "账号管理", systemImage: "person.crop.circle")
                     }
                 }
             }
@@ -461,7 +463,7 @@ struct WatchPlaylistsDirectoryView: View {
                     .foregroundStyle(WatchTheme.secondaryText)
                 if accountStore.accounts.isEmpty {
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        Label("前往账号与同步", systemImage: "person.crop.circle")
+                        Label("前往账号管理", systemImage: "person.crop.circle")
                     }
                 } else {
                     Button("重试") { refreshNonce += 1 }

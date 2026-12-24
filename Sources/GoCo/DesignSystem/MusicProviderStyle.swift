@@ -17,14 +17,15 @@ extension MusicProvider {
     }
 
     /// The platform's mark with a plus, drawn in the player controls' line style.
-    var addToPlaylistIcon: String {
+    /// Returns nil when no custom asset exists so callers can fall back to an SF Symbol.
+    var addToPlaylistAssetIcon: String? {
         switch self {
         case .netease: return "PlaylistAddNetease"
         case .qq: return "PlaylistAddQQ"
         case .kugou: return "PlaylistAddKugou"
         case .qishui: return "PlaylistAddQishui"
         case .bodian: return "PlaylistAddBodian"
-        default: return "playlist.badge.plus"
+        default: return nil
         }
     }
 

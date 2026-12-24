@@ -307,32 +307,91 @@ struct WatchAccountsSyncView: View {
             }
 
             Section {
-                ForEach(accountStore.providerOrder) { provider in
-                    let account = accountStore.accounts.first(where: { $0.provider == provider })
-                    HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(provider.name)
-                                .font(.subheadline.weight(.semibold))
-                            Text(account?.nickname ?? "未登录")
-                                .font(.caption2)
-                                .foregroundStyle(account != nil ? WatchTheme.accent : WatchTheme.secondaryText)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 2)
-                        Image(systemName: account != nil ? "checkmark.circle.fill" : "circle")
-                            .font(.caption)
-                            .foregroundStyle(account != nil ? WatchTheme.connected : WatchTheme.secondaryText.opacity(0.50))
-                            .accessibilityHidden(true)
+                if accountStore.providerOrder.isEmpty {
+                    Text("暂无可用平台。请前往插件管理安装并启用音乐平台插件。")
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                    NavigationLink(value: WatchLibraryDestination.plugins) {
+                        Label("前往插件管理", systemImage: "puzzlepiece.extension")
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(provider.name)，\(account.map { "已登录 \($0.nickname)" } ?? "未登录")")
+                } else {
+                    ForEach(accountStore.providerOrder) { provider in
+                        let account = accountStore.accounts.first(where: { $0.provider == provider })
+                        let pluginSource = companionClient.pluginCatalog.sources.first(where: { $0.id == provider.rawValue })
+                        HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(provider.name)
+                                    .font(.subheadline.weight(.semibold))
+                                if let account {
+                                    Text(account.nickname)
+                                        .font(.caption2)
+                                        .foregroundStyle(WatchTheme.accent)
+                                        .lineLimit(1)
+                                } else if pluginSource != nil {
+                                    Text("由 iPhone 插件托管")
+                                        .font(.caption2)
+                                        .foregroundStyle(WatchTheme.secondaryText)
+                                        .lineLimit(1)
+                                } else {
+                                    Text("未登录")
+                                        .font(.caption2)
+                                        .foregroundStyle(WatchTheme.secondaryText)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 2)
+                            if account != nil {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(WatchTheme.connected)
+                                    .accessibilityHidden(true)
+                            } else if pluginSource != nil {
+                                Image(systemName: "puzzlepiece.extension")
+                                    .font(.caption)
+                                    .foregroundStyle(WatchTheme.secondaryText)
+                                    .accessibilityHidden(true)
+                            } else {
+                                Image(systemName: "circle")
+                                    .font(.caption)
+                                    .foregroundStyle(WatchTheme.secondaryText.opacity(0.50))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(
+                            account.map { "\(provider.name)，已登录 \($0.nickname)" }
+                                ?? (pluginSource != nil ? "\(provider.name)，由 iPhone 插件托管" : "\(provider.name)，未登录")
+                        )
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            if account != nil {
+                                Button(role: .destructive) {
+                                    hapticTrigger += 1
+                                    do {
+                                        try accountStore.removeAccount(for: provider)
+                                        if accountStore.accounts.isEmpty || coordinator.currentTrack?.provider == provider {
+                                            coordinator.stop()
+                                        }
+                                        removalError = nil
+                                    } catch {
+                                        removalError = error.localizedDescription
+                                    }
+                                } label: {
+                                    Label("移除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
                 }
             } header: {
-                Text("平台账号 (\(accountStore.signedInProviders.count)/5)")
+                Text(
+                    accountStore.providerOrder.isEmpty
+                        ? "平台账号"
+                        : "平台账号 (\(accountStore.signedInProviders.count)/\(accountStore.providerOrder.count))"
+                )
             } footer: {
                 Text(CloudSyncEngine.shared.isEnabled
-                     ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。"
-                     : "在 iPhone 的 GoCo 设置中管理和同步平台账号。")
+                     ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。插件账号与凭据仅保存在 iPhone。"
+                     : "在 iPhone 的 GoCo 设置中管理和同步账号。插件账号与凭据仅保存在 iPhone。")
             }
 
             if !accountStore.accounts.isEmpty {
@@ -350,7 +409,7 @@ struct WatchAccountsSyncView: View {
             }
         }
         .watchLibraryBackground()
-        .navigationTitle("账号与同步")
+        .navigationTitle("账号管理")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()

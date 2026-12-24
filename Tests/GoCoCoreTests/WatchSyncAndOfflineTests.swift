@@ -3,7 +3,7 @@ import Testing
 @testable import GoCoCore
 @testable import GoCoMusicKit
 
-@Suite("Watch Sync, Contracts & Offline Storage")
+@Suite("Watch Sync, Contracts & Offline Storage", .serialized)
 struct WatchSyncAndOfflineTests {
     private func makeTrack(id: Int, name: String = "Track", provider: MusicProvider = .netease) -> Track {
         if provider == .netease {
@@ -185,6 +185,42 @@ struct WatchSyncAndOfflineTests {
         }
     }
 
+    @Test("Built-in plugin feed constants and Watch install envelopes round-trip")
+    func builtInPluginFeedAndInstallEnvelopeRoundTrip() throws {
+        #expect(PluginIndex.builtInURLString == "https://plugins.iodevo.com/index.json")
+        #expect(PluginIndex.builtInDefaultName == "GoCo插件源")
+
+        let legacySource = try JSONDecoder().decode(
+            WatchPluginSource.self,
+            from: Data(#"{"id":"fixture.legacy","pluginID":"fixture.legacy","pluginName":"Legacy","name":"Legacy","shortName":"L","state":"enabled","features":[],"palette":[]}"#.utf8)
+        )
+        #expect(legacySource.pluginVersion == nil)
+
+        let source = WatchPluginSource(
+            id: "fixture.plugin",
+            pluginID: "fixture.plugin.host",
+            pluginName: "Fixture",
+            name: "测试源",
+            shortName: "测试",
+            state: "enabled",
+            features: ["searchSongs"],
+            pluginVersion: "1.2.3"
+        )
+        let catalog = WatchPluginCatalog(
+            sources: [source],
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_001)
+        )
+        let request = WatchPluginInstallRequest(pluginID: "fixture.plugin.host")
+        let envelopes: [WatchWireEnvelope] = [
+            .pluginInstallRequest(request),
+            .pluginInstallResponse(.init(requestID: request.requestID, installed: true, catalog: catalog)),
+            .pluginInstallResponse(.init(requestID: request.requestID, installed: false, errorMessage: "失败")),
+        ]
+        for envelope in envelopes {
+            #expect(try WatchWireEnvelope.decode(try envelope.encoded()) == envelope)
+        }
+    }
+
     @Test("Oversized plugin search replies stay bounded by the Watch envelope limit")
     func oversizedPluginSearchReplyIsRejected() throws {
         let provider = try #require(MusicProvider(rawValue: "fixture.plugin"))
@@ -248,6 +284,51 @@ struct WatchSyncAndOfflineTests {
 
         // Provider order preserves legacy/installed providers with user preferences first.
         #expect(sanitized.providerOrder == [.qq, .netease])
+    }
+
+    @Test("WatchAccountCloudPayload.normalizedOrder drops unbacked legacy providers and keeps saved accounts or plugins")
+    func normalizedOrderDropsUnbackedLegacyProviders() {
+        let legacyOrder: [MusicProvider] = [.netease, .qq, .kugou, .qishui, .bilibili]
+
+        let emptyPayload = WatchAccountCloudPayload(accounts: [], providerOrder: legacyOrder)
+        for provider in legacyOrder {
+            #expect(!emptyPayload.providerOrder.contains(provider))
+        }
+
+        let singleAccountPayload = WatchAccountCloudPayload(
+            accounts: [
+                WatchAccount(
+                    provider: .netease,
+                    userID: "12345",
+                    nickname: "NeteaseUser",
+                    credentials: ["MUSIC_U": "token"]
+                ),
+            ],
+            providerOrder: legacyOrder
+        )
+        #expect(singleAccountPayload.providerOrder.contains(.netease))
+        for provider in legacyOrder where provider != .netease {
+            #expect(!singleAccountPayload.providerOrder.contains(provider))
+        }
+
+        let pluginProvider = MusicProvider(rawValue: "test-watch-order-plugin")!
+        PluginSourceDirectory.shared.register(PluginProviderDescriptor(
+            provider: pluginProvider,
+            name: "Test Watch Plugin",
+            shortName: "TWP",
+            features: [.searchSongs],
+            pluginID: "test.watch.order"
+        ))
+        defer { PluginSourceDirectory.shared.remove(pluginProvider) }
+
+        let pluginPayload = WatchAccountCloudPayload(
+            accounts: [],
+            providerOrder: legacyOrder + [pluginProvider]
+        )
+        #expect(pluginPayload.providerOrder.contains(pluginProvider))
+        for provider in legacyOrder {
+            #expect(!pluginPayload.providerOrder.contains(provider))
+        }
     }
 
     // MARK: - App Group Now Playing & Quick Play Codec

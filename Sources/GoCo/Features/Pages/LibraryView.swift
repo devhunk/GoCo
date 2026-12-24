@@ -11,7 +11,10 @@ struct LibraryView: View {
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
+    @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var recentHistory = LocalPlaybackHistory.shared
     @State private var showSettings = false
+    @State private var selectedAccountProvider: MusicProvider?
     #if os(iOS)
     @State private var localRecords: [LocalTrackRecord] = []
     @StateObject private var fileImporter = FilePicker()
@@ -35,6 +38,7 @@ struct LibraryView: View {
             #if os(iOS)
             localRecords = await LocalTrackLibrary.shared.all()
             #endif
+            await LocalPlaybackHistory.shared.load()
             async let saved: Void = AggregateCollections.shared.refresh(force: force)
             await refresh(force: force)
             await saved
@@ -43,6 +47,10 @@ struct LibraryView: View {
         .filePickerHost(fileImporter)
         .task {
             localRecords = await LocalTrackLibrary.shared.all()
+            await LocalPlaybackHistory.shared.load()
+        }
+        .onAppear {
+            Task { localRecords = await LocalTrackLibrary.shared.all() }
         }
         #endif
         .toolbar {
@@ -86,23 +94,235 @@ struct LibraryView: View {
     private var phonePage: some View {
         ProfileDetailPage() {
             // Its own stack, so the title can lift it; same spacing as the page's.
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                // The section spacing, then the account header's top padding.
-                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + Theme.Spacing.component)
+            VStack(alignment: .leading, spacing: Theme.Spacing.largeSection) {
+                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.component)
                 if account.provider.supports(.accountSync) { SyncedLoginButtons() }
-                accountHeader
+                phoneStatusBanner
                     .padding(.horizontal, phoneLayout.contentInset)
-                    .padding(.top, Theme.Spacing.component)
-                if !aggregate.providers.isEmpty { AggregateLibrarySections() }
-                #if os(iOS)
-                localMusicSection
+                phoneNavigationList
                     .padding(.horizontal, phoneLayout.contentInset)
-                #endif
+                phoneContentSections
                 PlayerClearanceSpacer()
             }
             .appTabRootTitleLift()
         }
     }
+
+    private struct LibraryNavRow: Identifiable {
+        let id: String
+        let title: String
+        let icon: String
+        let count: Int?
+        let action: () -> Void
+    }
+
+    private var phoneNavRows: [LibraryNavRow] {
+        var rows: [LibraryNavRow] = []
+        #if os(iOS)
+        rows.append(LibraryNavRow(
+            id: "library.row.localMusic",
+            title: String(localized: "本地音乐"),
+            icon: "music.note.house",
+            count: localRecords.count,
+            action: { openDestination(.localMusic) }
+        ))
+        #endif
+        rows.append(LibraryNavRow(
+            id: "library.row.downloads",
+            title: String(localized: "已下载"),
+            icon: "arrow.down.circle",
+            count: downloads.downloadedTracks.count,
+            action: { openPhoneShortcut(.downloaded, requiresLogin: false) }
+        ))
+        rows.append(LibraryNavRow(
+            id: "library.row.recents",
+            title: String(localized: "最近播放"),
+            icon: "clock",
+            count: recentHistory.records.count,
+            action: { openPhoneShortcut(.recents, requiresLogin: false) }
+        ))
+        if !aggregate.providers.isEmpty {
+            rows.append(LibraryNavRow(
+                id: "library.row.collections",
+                title: String(localized: "我的收藏"),
+                icon: "star",
+                count: nil,
+                action: { openPhoneShortcut(.collections, requiresLogin: false) }
+            ))
+        }
+        if aggregate.hasCloud {
+            rows.append(LibraryNavRow(
+                id: "library.row.cloud",
+                title: String(localized: "音乐云盘"),
+                icon: "icloud",
+                count: nil,
+                action: { openPhoneShortcut(.cloud) }
+            ))
+        }
+        if account.provider.supports(.playRanking) {
+            rows.append(LibraryNavRow(
+                id: "library.row.playRanking",
+                title: String(localized: "播放排行"),
+                icon: "chart.bar",
+                count: nil,
+                action: { openPhoneShortcut(.playRanking) }
+            ))
+        }
+        return rows
+    }
+
+    private var phoneStatusBanner: some View {
+        LibraryPhoneStatusBanner(
+            entries: LibraryAccountEntry.enabled,
+            selection: $selectedAccountProvider,
+            loginProvider: aggregate.order.first(where: { $0.supports(.login) }),
+            onOpenSettings: { showSettings = true },
+            onLogin: { showLogin = true },
+            onManagePlugins: { openDestination(.plugins) }
+        )
+    }
+
+    private var phoneNavigationList: some View {
+        let rows = phoneNavRows
+        return VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                Button(action: row.action) {
+                    HStack(spacing: Theme.Spacing.control) {
+                        Image(systemName: row.icon)
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 28, alignment: .center)
+                        Text(row.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if let count = row.count, count > 0 {
+                            Text("\(count)")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        DisclosureChevron()
+                    }
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(row.id)
+
+                if index < rows.count - 1 {
+                    Divider()
+                        .padding(.leading, 40)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var phoneContentSections: some View {
+        if !aggregate.providers.isEmpty {
+            AggregateLibrarySections()
+        } else {
+            #if os(iOS)
+            if localRecords.isEmpty {
+                localEmptyOnboardingCard
+                    .padding(.horizontal, phoneLayout.contentInset)
+            } else {
+                recentlyAddedLocalSection
+                    .padding(.horizontal, phoneLayout.contentInset)
+            }
+            #endif
+        }
+    }
+
+    #if os(iOS)
+    private var localEmptyOnboardingCard: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            Text("开始建立你的音乐库")
+                .font(.headline)
+            Text("导入本地 MP3、M4A、FLAC 即可离线收听与传表，或安装插件接入在线曲库。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            HStack(spacing: Theme.Spacing.control) {
+                Button(action: presentLocalImport) {
+                    Label("导入本地音乐", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .accessibilityIdentifier("library.emptyImport")
+
+                Button {
+                    openDestination(.plugins)
+                } label: {
+                    Label("浏览插件", systemImage: "puzzlepiece.extension")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("library.emptyPlugins")
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Spacing.component)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground).opacity(0.65),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+        )
+    }
+
+    private var recentlyAddedLocalSection: some View {
+        let recent = Array(localRecords.sorted { $0.addedAt > $1.addedAt }.prefix(6))
+        let columns = [
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14)
+        ]
+        return VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            Button {
+                openDestination(.localMusic)
+            } label: {
+                HStack(spacing: Theme.Spacing.tight) {
+                    Text("最近添加")
+                        .font(Theme.Typography.sectionTitle.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    DisclosureChevron()
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(recent) { record in
+                    Button {
+                        PlayerService.shared.play(tracks: recent.map(\.track), source: .none, startAt: record.track)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            GoCoCover(url: record.artworkURL(in: LocalTrackLibrary.shared.directory))
+                                .aspectRatio(1, contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+                            Text(record.track.name)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(record.track.artistNames)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+    #endif
 
     private var tabletPage: some View {
         List {
@@ -249,6 +469,166 @@ struct LibraryView: View {
         if account.provider.supports(.playRanking), isPhone {
             Button { openPhoneShortcut(.playRanking) } label: {
                 Label("播放排行", systemImage: "chart.bar")
+            }
+        }
+    }
+}
+
+private struct LibraryPhoneStatusBanner: View {
+    let entries: [LibraryAccountEntry]
+    @Binding var selection: MusicProvider?
+    let loginProvider: MusicProvider?
+    let onOpenSettings: () -> Void
+    let onLogin: () -> Void
+    let onManagePlugins: () -> Void
+
+    private var current: LibraryAccountEntry? {
+        entries.first { $0.provider == selection } ?? entries.first
+    }
+
+    var body: some View {
+        Group {
+            if let current {
+                signedInBanner(current)
+            } else if let loginProvider {
+                loginBanner(loginProvider)
+            } else {
+                noPluginsBanner
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.thinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                )
+        }
+        .accessibilityIdentifier("library.statusBanner")
+    }
+
+    private func signedInBanner(_ current: LibraryAccountEntry) -> some View {
+        HStack(spacing: Theme.Spacing.control) {
+            avatarStack
+            Button(action: onOpenSettings) {
+                HStack(spacing: Theme.Spacing.control) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(current.nickname)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(entries.count > 1
+                             ? "\(current.provider.name) · \(String(localized: "共 \(entries.count) 个账号"))"
+                             : current.provider.name)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    DisclosureChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func loginBanner(_ provider: MusicProvider) -> some View {
+        Button(action: onLogin) {
+            HStack(spacing: Theme.Spacing.control) {
+                PlatformMark(provider: provider, size: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("登录\(provider.name)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("同步歌单、收藏与播放记录")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("登录")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Theme.accent, in: Capsule())
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var noPluginsBanner: some View {
+        Button(action: onManagePlugins) {
+            HStack(spacing: Theme.Spacing.control) {
+                Image(systemName: "puzzlepiece.extension")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.accent.opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("插件扩展")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("安装插件以连接在线曲库")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("安装插件")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                DisclosureChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var avatarStack: some View {
+        let side: CGFloat = 36
+        let step: CGFloat = 10
+        let maxBehind = 2
+        let behind = min(max(entries.count - 1, 0), maxBehind)
+        let activeIndex = entries.firstIndex { $0.provider == current?.provider } ?? 0
+
+        return ZStack(alignment: .leading) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
+                let depth = (offset - activeIndex + entries.count) % entries.count
+                if depth <= behind {
+                    CachedAsyncImage(url: entry.avatarURL.flatMap(URL.init(string:))) {
+                        ZStack {
+                            Color.secondary.opacity(0.2)
+                            Image(systemName: "person.fill")
+                                .font(.system(size: side * 0.45))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: side, height: side)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.background, lineWidth: depth == 0 ? 0 : 1.5))
+                    .offset(x: CGFloat(depth) * step)
+                    .zIndex(Double(entries.count - depth))
+                }
+            }
+        }
+        .frame(width: side + CGFloat(behind) * step, height: side, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard entries.count > 1 else {
+                onOpenSettings()
+                return
+            }
+            let nextIndex = (activeIndex + 1) % entries.count
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                selection = entries[nextIndex].provider
             }
         }
     }

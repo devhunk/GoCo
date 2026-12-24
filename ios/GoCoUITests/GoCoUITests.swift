@@ -28,9 +28,20 @@ final class GoCoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["goco.transfer.import"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["goco.transfer.settings"].waitForExistence(timeout: 5))
 
-        // Open Library -> Settings and verify Plugins, Accounts, and Apple Watch Sync.
+        // Open Library, verify core rows and Local Music secondary page.
         let libraryTab = app.tabBars.buttons["音乐库"].exists ? app.tabBars.buttons["音乐库"] : app.buttons["音乐库"]
         libraryTab.tap()
+        let localMusicRow = app.buttons["library.row.localMusic"].exists
+            ? app.buttons["library.row.localMusic"]
+            : app.staticTexts["本地音乐"]
+        XCTAssertTrue(localMusicRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["已下载"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["最近播放"].waitForExistence(timeout: 5))
+        localMusicRow.tap()
+        XCTAssertTrue(app.navigationBars["本地音乐"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["音乐库"].tap()
+        XCTAssertTrue(localMusicRow.waitForExistence(timeout: 5))
+
         let settingsButton = app.buttons["设置"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
         settingsButton.tap()
@@ -39,7 +50,6 @@ final class GoCoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["插件"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["账号管理"].waitForExistence(timeout: 5))
 
-        let watchSyncRow = app.staticTexts["Apple Watch 同步"]
         let formContainer: XCUIElement = {
             let collection = app.collectionViews["settingsForm"]
             if collection.exists { return collection }
@@ -49,6 +59,22 @@ final class GoCoUITests: XCTestCase {
             if scroll.exists { return scroll }
             return app
         }()
+
+        // Open Storage secondary page and verify its contents, then return to Settings.
+        let storageRow = app.buttons["settingsStorageLink"].exists
+            ? app.buttons["settingsStorageLink"]
+            : app.staticTexts["存储空间"]
+        for _ in 0..<6 where !storageRow.exists {
+            formContainer.swipeUp()
+        }
+        XCTAssertTrue(storageRow.exists)
+        storageRow.tap()
+        XCTAssertTrue(app.navigationBars["存储空间"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["storageManageDownloads"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["设置"].tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+
+        let watchSyncRow = app.staticTexts["Apple Watch 同步"]
         for _ in 0..<6 where !watchSyncRow.exists {
             formContainer.swipeUp()
         }

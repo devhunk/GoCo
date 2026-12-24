@@ -607,6 +607,7 @@
 "GoCo 程序本身，卸载应用后释放。" = "GoCo itself, freed when the app is uninstalled.";
 "偏好设置、播放队列与临时文件。" = "Preferences, playback queue, and temporary files.";
 "存储明细" = "Storage Details";
+"下载与缓存" = "Downloads & Cache";
 "歌曲缓存上限" = "Song Cache Limit";
 "临时文件" = "Temporary Files";
 "未完成或中断的网络下载、上传等临时文件，可放心删除。" = "Leftovers from unfinished or interrupted downloads and uploads. Safe to delete.";
@@ -770,3 +771,21 @@
 "请求过于频繁，请稍后重试" = "Too many requests. Please retry later.";
 "音源服务器出错，请稍后重试" = "The source server had an error. Please retry later.";
 "返回的不是音频，请更换音源" = "The source didn’t return audio. Try another source.";
+
+/* Library & Local Music */
+"插件扩展" = "Plugins";
+"安装插件以连接在线曲库" = "Install plugins to connect online catalogs";
+"安装插件" = "Install";
+"同步歌单、收藏与播放记录" = "Sync playlists, favorites, and listening history";
+"共 %lld 个账号" = "%lld accounts";
+"开始建立你的音乐库" = "Start building your library";
+"导入本地 MP3、M4A、FLAC 即可离线收听与传表，或安装插件接入在线曲库。" = "Import local MP3, M4A, or FLAC files for offline playback and watch sync, or install plugins for online music.";
+"导入本地音乐" = "Import Local Music";
+"浏览插件" = "Browse Plugins";
+"最近添加" = "Recently Added";
+"暂无本地音乐" = "No Local Music";
+"支持导入 MP3、M4A、FLAC，无需账号即可播放并传到 Apple Watch。" = "Import MP3, M4A, or FLAC files to play offline and sync to Apple Watch without an account.";
+"没有匹配的本地歌曲" = "No matching local songs";
+"搜索歌曲、歌手或专辑" = "Search songs, artists, or albums";
+"全部传到 Apple Watch" = "Sync All to Apple Watch";
+"传到 Apple Watch" = "Sync to Apple Watch";

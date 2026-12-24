@@ -5,19 +5,19 @@ import SwiftUI
 /// platform accounts the watch holds, how it syncs, and how much storage it
 /// may use. What plays next and where it plays stays on the player's own page.
 struct WatchAppSettingsView: View {
-    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var companionClient: WatchCompanionClient
     @EnvironmentObject private var offlineManager: WatchOfflineManager
-    @EnvironmentObject private var router: WatchNavigationRouter
 
     @State private var isSyncingIPhone = false
-    @State private var showRemoveConfirm = false
-    @State private var accountError: String?
     @State private var hapticTrigger = 0
-    /// The five platform rows are detail, not a landing row: they stay folded
-    /// until the user opens them.
-    @State private var isAccountsExpanded = false
+
+    private var pluginsBadgeText: String {
+        let sources = companionClient.pluginCatalog.sources
+        guard !sources.isEmpty else { return "暂无" }
+        let enabledCount = sources.filter { $0.state == "enabled" }.count
+        return "\(enabledCount)/\(sources.count)"
+    }
 
     private var quotaFraction: Double? {
         guard let maxBytes = offlineManager.config.storageLimit.maxBytes, maxBytes > 0 else { return nil }
@@ -26,8 +26,7 @@ struct WatchAppSettingsView: View {
 
     var body: some View {
         List {
-            accountsSection
-            pluginSection
+            managementSection
             syncSection
             storageSection
         }
@@ -42,152 +41,41 @@ struct WatchAppSettingsView: View {
         .onAppear {
             companionClient.refreshSessionState()
         }
-        .confirmationDialog("移除手表上的全部账号？", isPresented: $showRemoveConfirm, titleVisibility: .visible) {
-            Button("移除", role: .destructive) {
-                hapticTrigger += 1
-                do {
-                    try accountStore.removeAllAccounts()
-                    coordinator.stop()
-                    accountError = nil
-                } catch {
-                    accountError = error.localizedDescription
-                }
-            }
-        }
     }
 
-    // MARK: - Plugins
+    // MARK: - Management
 
-    private var pluginSection: some View {
-        Section("插件") {
-            if companionClient.pluginCatalog.sources.isEmpty {
-                Text("请先在 iPhone 的 GoCo 中安装插件")
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
-            } else {
-                ForEach(companionClient.pluginCatalog.sources) { source in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            if let glyph = source.glyph, !glyph.isEmpty {
-                                Text(glyph)
-                                    .font(.caption.weight(.semibold))
-                                    .frame(width: 18, height: 18)
-                            }
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(source.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                Text(source.pluginName)
-                                    .font(.caption2)
-                                    .foregroundStyle(WatchTheme.secondaryText)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 2)
-                            Text(pluginStateTitle(source.state))
-                                .font(.caption2)
-                                .foregroundStyle(source.state == "enabled" ? WatchTheme.connected : WatchTheme.secondaryText)
-                        }
-
-                        if companionClient.pluginCatalog.allowsSearch(sourceID: source.id) {
-                            Button {
-                                hapticTrigger += 1
-                                router.openSearch(provider: MusicProvider(rawValue: source.id))
-                            } label: {
-                                Label("搜索此插件来源", systemImage: "magnifyingglass")
-                                    .font(.caption2)
-                            }
-                            .buttonStyle(.borderless)
-                        }
-
-                        Picker("状态", selection: Binding(
-                            get: { source.state },
-                            set: { state in
-                                hapticTrigger += 1
-                                Task { _ = await companionClient.requestPluginState(sourceID: source.id, state: state) }
-                            }
-                        )) {
-                            Text("启用").tag("enabled")
-                            Text("只用于匹配").tag("matchOnly")
-                            Text("停用").tag("disabled")
-                        }
-                        .pickerStyle(.navigationLink)
-                        .accessibilityLabel("\(source.name) 状态")
-                    }
-                }
-            }
-        }
-    }
-
-    private func pluginStateTitle(_ state: String) -> String {
-        switch state {
-        case "enabled": return "启用"
-        case "matchOnly": return "只匹配"
-        default: return "停用"
-        }
-    }
-
-    // MARK: - Platform Accounts
-
-    private var accountsSection: some View {
+    private var managementSection: some View {
         Section {
-            Button {
-                hapticTrigger += 1
-                isAccountsExpanded.toggle()
-            } label: {
-                HStack {
-                    Label {
-                        Text("平台账号")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    } icon: {
-                        Image(systemName: "person.crop.circle")
-                            .foregroundStyle(WatchTheme.accent)
-                            .accessibilityHidden(true)
-                    }
-                    Spacer(minLength: 4)
-                    Text("\(accountStore.signedInProviders.count)/\(max(accountStore.providerOrder.count, 1))")
-                        .font(.caption2)
-                        .foregroundStyle(WatchTheme.secondaryText)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Image(systemName: isAccountsExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(WatchTheme.secondaryText)
-                        .accessibilityHidden(true)
-                }
+            NavigationLink(value: WatchLibraryDestination.accounts) {
+                WatchLibraryRow(
+                    title: "账号管理",
+                    systemImage: "person.crop.circle",
+                    detail: accountStore.accountsBadgeText
+                )
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("平台账号，已登录 \(accountStore.signedInProviders.count) 个")
-            .accessibilityValue(isAccountsExpanded ? "已展开" : "已折叠")
-            .accessibilityHint("在 iPhone 的 GoCo 设置中登录和管理平台账号")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                accountStore.providerOrder.isEmpty
+                    ? "账号管理，暂无可用平台"
+                    : "账号管理，已登录 \(accountStore.signedInProviders.count) 个，共 \(accountStore.providerOrder.count) 个平台"
+            )
+            .accessibilityHint("轻点进入账号管理页面")
 
-            if isAccountsExpanded {
-                ForEach(accountStore.providerOrder) { provider in
-                    let account = accountStore.accounts.first(where: { $0.provider == provider })
-                    HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(provider.name)
-                                .font(.subheadline.weight(.semibold))
-                            Text(account?.nickname ?? "未登录")
-                                .font(.caption2)
-                                .foregroundStyle(account != nil ? WatchTheme.accent : WatchTheme.secondaryText)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 2)
-                        Image(systemName: account != nil ? "checkmark.circle.fill" : "circle")
-                            .font(.caption)
-                            .foregroundStyle(account != nil ? WatchTheme.connected : WatchTheme.secondaryText.opacity(0.50))
-                            .accessibilityHidden(true)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(provider.name)，\(account.map { "已登录 \($0.nickname)" } ?? "未登录")")
-                }
-
-                if !accountStore.accounts.isEmpty {
-                    Button("移除手表全部账号", role: .destructive) {
-                        showRemoveConfirm = true
-                    }
-                }
+            NavigationLink(value: WatchLibraryDestination.plugins) {
+                WatchLibraryRow(
+                    title: "插件管理",
+                    systemImage: "puzzlepiece.extension",
+                    detail: pluginsBadgeText
+                )
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                companionClient.pluginCatalog.sources.isEmpty
+                    ? "插件管理，暂无可用插件"
+                    : "插件管理，\(companionClient.pluginCatalog.sources.filter { $0.state == "enabled" }.count) 个已启用，共 \(companionClient.pluginCatalog.sources.count) 个"
+            )
+            .accessibilityHint("轻点进入插件管理页面")
         }
     }
 
@@ -240,7 +128,7 @@ struct WatchAppSettingsView: View {
                 .disabled(accountStore.isSyncing)
             }
 
-            if let message = accountError ?? companionClient.lastAccountSyncError ?? accountStore.statusMessage {
+            if let message = companionClient.lastAccountSyncError ?? accountStore.statusMessage {
                 Text(message)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
@@ -291,6 +179,224 @@ struct WatchAppSettingsView: View {
             .pickerStyle(.navigationLink)
             .accessibilityLabel("存储配额上限")
             .accessibilityValue(offlineManager.config.storageLimit.displayName)
+        }
+    }
+}
+
+// MARK: - Plugins Management View
+
+struct WatchPluginsManagementView: View {
+    @EnvironmentObject private var companionClient: WatchCompanionClient
+    @EnvironmentObject private var router: WatchNavigationRouter
+
+    @State private var hapticTrigger = 0
+    @State private var statusMessage: String?
+    @State private var installingPluginID: String?
+
+    var body: some View {
+        List {
+            if !companionClient.isReachable || statusMessage != nil {
+                Section {
+                    if !companionClient.isReachable {
+                        connectionStatusRow
+                    }
+                    if let statusMessage {
+                        Text(statusMessage)
+                            .font(.caption2)
+                            .foregroundStyle(WatchTheme.secondaryText)
+                    }
+                }
+            }
+
+            if !companionClient.pluginCatalog.sources.isEmpty {
+                ForEach(companionClient.pluginCatalog.sources) { source in
+                    Section {
+                        HStack(spacing: 6) {
+                            if let glyph = source.glyph, !glyph.isEmpty {
+                                Text(glyph)
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 18, height: 18)
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(source.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(source.pluginName)
+                                    .font(.caption2)
+                                    .foregroundStyle(WatchTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 2)
+                            Text(pluginStateTitle(source.state))
+                                .font(.caption2)
+                                .foregroundStyle(source.state == "enabled" ? WatchTheme.connected : WatchTheme.secondaryText)
+                        }
+                        .accessibilityElement(children: .combine)
+
+                        Picker("状态", selection: Binding(
+                            get: { source.state },
+                            set: { state in
+                                hapticTrigger += 1
+                                statusMessage = nil
+                                Task {
+                                    let saved = await companionClient.requestPluginState(sourceID: source.id, state: state)
+                                    if !saved {
+                                        statusMessage = companionClient.isReachable
+                                            ? "未能更新「\(source.name)」状态，请在 iPhone 端检查。"
+                                            : "iPhone 未连接，无法更新插件状态。"
+                                    }
+                                }
+                            }
+                        )) {
+                            Text("启用").tag("enabled")
+                            Text("只用于匹配").tag("matchOnly")
+                            Text("停用").tag("disabled")
+                        }
+                        .pickerStyle(.navigationLink)
+                        .accessibilityLabel("\(source.name) 状态")
+
+                        if companionClient.pluginCatalog.allowsSearch(sourceID: source.id) {
+                            Button {
+                                hapticTrigger += 1
+                                router.openSearch(provider: MusicProvider(rawValue: source.id))
+                            } label: {
+                                Label("搜索此插件来源", systemImage: "magnifyingglass")
+                                    .foregroundStyle(WatchTheme.accent)
+                            }
+                        }
+                    }
+                }
+            }
+
+            builtInFeedSection
+        }
+        .watchLibraryBackground()
+        .navigationTitle("插件管理")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                WatchNowPlayingToolbarButton()
+            }
+        }
+        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .onAppear {
+            companionClient.refreshSessionState()
+        }
+        .task {
+            await companionClient.refreshBuiltInPluginFeed()
+        }
+    }
+
+    private var builtInFeedSection: some View {
+        let feed = companionClient.builtInPluginFeed
+        return Section {
+            if companionClient.isRefreshingPluginFeed && feed.entries.isEmpty {
+                ProgressView("正在加载插件源…")
+            } else if let error = companionClient.pluginFeedError, feed.entries.isEmpty {
+                Text("加载插件源失败：\(error)")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            } else if feed.entries.isEmpty {
+                Text("插件源暂无可用插件")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            } else {
+                ForEach(feed.entries) { entry in
+                    feedEntryRow(entry)
+                }
+            }
+
+            if let error = companionClient.pluginFeedError, !feed.entries.isEmpty {
+                Text("刷新失败：\(error)")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
+
+            Button {
+                hapticTrigger += 1
+                Task { await companionClient.refreshBuiltInPluginFeed() }
+            } label: {
+                HStack {
+                    Label("刷新插件源", systemImage: "arrow.clockwise")
+                    Spacer()
+                    if companionClient.isRefreshingPluginFeed {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(companionClient.isRefreshingPluginFeed || installingPluginID != nil)
+        } header: {
+            Text(feed.name)
+        } footer: {
+            Text(PluginIndex.builtInURLString)
+                .font(.caption2)
+                .foregroundStyle(WatchTheme.secondaryText)
+        }
+    }
+
+    private func feedEntryRow(_ entry: PluginIndex.Entry) -> some View {
+        let installed = companionClient.pluginCatalog.sources.first(where: { $0.pluginID == entry.id })
+        let needsUpdate = installed.flatMap(\.pluginVersion).map { $0 != entry.version } ?? false
+        let isInstalling = installingPluginID == entry.id
+
+        return HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(entry.version)
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if isInstalling {
+                ProgressView()
+            } else if installed == nil || needsUpdate {
+                Button(needsUpdate ? "更新" : "安装") {
+                    hapticTrigger += 1
+                    statusMessage = nil
+                    installingPluginID = entry.id
+                    Task {
+                        defer { installingPluginID = nil }
+                        do {
+                            try await companionClient.requestPluginInstall(pluginID: entry.id)
+                        } catch {
+                            statusMessage = error.localizedDescription
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(installingPluginID != nil)
+            } else {
+                Text("已安装")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.connected)
+            }
+        }
+    }
+
+    private var connectionStatusRow: some View {
+        HStack {
+            Label(
+                "iPhone",
+                systemImage: companionClient.isReachable
+                    ? "iphone.radiowaves.left.and.right"
+                    : "iphone.slash"
+            )
+            Spacer()
+            Text(companionClient.isReachable ? "已连接" : (companionClient.isActivated ? "待机" : "未激活"))
+                .font(.caption2)
+                .foregroundStyle(companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func pluginStateTitle(_ state: String) -> String {
+        switch state {
+        case "enabled": return "启用"
+        case "matchOnly": return "只匹配"
+        default: return "停用"
         }
     }
 }

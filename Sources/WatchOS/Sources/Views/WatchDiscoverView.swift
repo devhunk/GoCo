@@ -309,7 +309,7 @@ struct WatchDiscoverView: View {
                 }
                 if accountStore.accounts.isEmpty {
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        WatchLibraryRow(title: "账号与同步", systemImage: "person.crop.circle")
+                        WatchLibraryRow(title: "账号管理", systemImage: "person.crop.circle")
                     }
                 }
             } else {

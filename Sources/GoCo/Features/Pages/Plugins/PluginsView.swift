@@ -1,26 +1,12 @@
 import GoCoMusicKit
 import SwiftUI
-import UniformTypeIdentifiers
-
-extension UTType {
-    static var gocoPlugin: UTType {
-        UTType("com.iodevo.goco.plugin") ?? UTType(filenameExtension: "codaplugin") ?? .zip
-    }
-}
 
 @MainActor
 final class PluginInstallFlow: ObservableObject {
     @Published var staged: StagedPlugin?
     @Published var isWorking = false
     @Published var error: String?
-    @Published var showsLinkPrompt = false
-    @Published var link = ""
-    // The picker imports copies. Read just one package at a time, advancing
-    // only after the previous approval sheet has actually left the screen.
-    private var pendingFiles: ArraySlice<URL> = []
     private var installError: String?
-
-    static let packageContentTypes: [UTType] = [.item, .data, .gocoPlugin, .zip]
 
     func stage(_ operation: @escaping @MainActor () async throws -> StagedPlugin) {
         guard !isWorking, staged == nil else {
@@ -32,24 +18,9 @@ final class PluginInstallFlow: ObservableObject {
             defer { isWorking = false }
             do { staged = try await operation() }
             catch {
-                pendingFiles = []
                 self.error = error.localizedDescription
                 GoCoRunLog.warning(.app, "插件安装失败：\(error.localizedDescription)")
             }
-        }
-    }
-
-    func importFiles(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard !isWorking, staged == nil, pendingFiles.isEmpty else {
-                ToastCenter.shared.show("正在处理插件，请稍候")
-                return
-            }
-            pendingFiles = urls[...]
-            advance()
-        case .failure(let error):
-            if (error as NSError).code != NSUserCancelledError { self.error = error.localizedDescription }
         }
     }
 
@@ -57,15 +28,7 @@ final class PluginInstallFlow: ObservableObject {
         if let installError {
             error = installError
             self.installError = nil
-            return
         }
-        guard let url = pendingFiles.popFirst() else { return }
-        stage { try await PluginManager.shared.stage(fileAt: url) }
-    }
-
-    func importLink() {
-        let address = link
-        stage { try await PluginManager.shared.stage(remote: address) }
     }
 
     func install(_ entry: PluginIndex.Entry, from index: PluginIndex?) {
@@ -83,7 +46,6 @@ final class PluginInstallFlow: ObservableObject {
             ToastCenter.shared.show("已安装「\(installed.manifest.name.localized)」")
         } catch {
             PluginManager.shared.discard(staged)
-            pendingFiles = []
             installError = error.localizedDescription
         }
     }
@@ -97,7 +59,6 @@ final class PluginInstallFlow: ObservableObject {
 struct PluginsView: View {
     @ObservedObject private var manager = PluginManager.shared
     @StateObject private var flow = PluginInstallFlow()
-    @StateObject private var fileImporter = FilePicker()
 
     var body: some View {
         Form {
@@ -122,27 +83,7 @@ struct PluginsView: View {
                 }
             }
 
-            Section("安装插件") {
-                Button {
-                    fileImporter.present(PluginInstallFlow.packageContentTypes, asCopy: true,
-                                         allowsMultipleSelection: true) { [flow] in flow.importFiles($0) }
-                } label: {
-                    Label("从文件安装…", systemImage: "doc.badge.plus")
-                }
-                Button {
-                    flow.link = ""
-                    flow.showsLinkPrompt = true
-                } label: {
-                    Label("从网址安装…", systemImage: "link.badge.plus")
-                }
-                NavigationLink {
-                    PluginIndexesView()
-                } label: {
-                    Label("插件源", systemImage: "tray.full")
-                }
-                if flow.isWorking { ProgressView("正在读取插件…") }
-            }
-            .disabled(flow.isWorking)
+            builtInFeedSection
 
             if CloudSyncEngine.shared.isEnabled {
                 PluginCloudSection(flow: flow)
@@ -158,7 +99,7 @@ struct PluginsView: View {
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button("更新") { flow.install(entry, from: nil) }
+                            Button("更新") { flow.install(entry, from: manager.builtInIndex) }
                                 .buttonStyle(.borderless)
                                 .disabled(flow.isWorking)
                         }
@@ -170,12 +111,77 @@ struct PluginsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .filePickerHost(fileImporter)
         .modifier(PluginInstallPresenter(flow: flow))
+        .refreshable { await manager.refreshIndexes() }
         .task {
             await PluginManager.shared.bootstrap()
             await manager.refreshIndexes()
             await manager.checkUpdateURLs()
+        }
+    }
+
+    private var builtInFeedSection: some View {
+        let index = manager.builtInIndex
+        return Section {
+            if manager.isRefreshingIndex && index.entries.isEmpty {
+                ProgressView("正在加载插件源…")
+            } else if let error = manager.indexError, index.entries.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("加载插件源失败").foregroundStyle(.secondary)
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+            } else if index.entries.isEmpty {
+                Text("插件源暂无可用插件").foregroundStyle(.secondary)
+            } else {
+                ForEach(index.entries) { entry in
+                    entryRow(entry, index: index)
+                }
+            }
+            if let error = manager.indexError, !index.entries.isEmpty {
+                Text("刷新失败：\(error)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if flow.isWorking { ProgressView("正在读取插件…") }
+        } header: {
+            HStack {
+                Text(index.name)
+                Spacer()
+                Button {
+                    Task { await manager.refreshIndexes() }
+                } label: {
+                    if manager.isRefreshingIndex {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("刷新")
+                    }
+                }
+                .textCase(nil)
+                .buttonStyle(.borderless)
+                .disabled(manager.isRefreshingIndex || flow.isWorking)
+            }
+        } footer: {
+            Text(PluginIndex.builtInURLString)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func entryRow(_ entry: PluginIndex.Entry, index: PluginIndex) -> some View {
+        let installed = manager.plugin(entry.id)?.manifest.version
+        let sameVersion = installed == entry.version
+        let action = installed == nil ? "安装" : sameVersion ? "已安装" : "更新"
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(entry.name) \(entry.version)")
+                if let description = entry.description {
+                    Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer()
+            Button(action) { flow.install(entry, from: index) }
+                .buttonStyle(.borderless)
+                .disabled(sameVersion || flow.isWorking || manager.isRefreshingIndex)
         }
     }
 }
@@ -228,7 +234,7 @@ private struct PluginCloudSection: View {
         } header: {
             Text("iCloud")
         } footer: {
-            Text("同步插件包、来源开关和不含登录信息或查询参数的 HTTPS 插件源地址。新设备需确认后才能运行。账号、密钥与缓存仅保存在本机。")
+            Text("同步插件包与来源开关。新设备需确认后才能运行。账号、密钥与缓存仅保存在本机。")
         }
         .confirmationDialog("卸载插件并清除本机数据？", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -244,18 +250,6 @@ struct PluginInstallPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("从网址安装插件", isPresented: $flow.showsLinkPrompt) {
-                TextField("https://…/plugin.codaplugin", text: $flow.link)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
-                    .autocorrectionDisabled()
-                Button("取消", role: .cancel) {}
-                Button("读取") { flow.importLink() }
-            } message: {
-                Text("输入 .codaplugin 文件的 https 地址")
-            }
             .alert("无法安装插件", isPresented: Binding(get: { flow.error != nil }, set: { if !$0 { flow.error = nil } })) {
                 Button("好", role: .cancel) {}
             } message: {
@@ -644,99 +638,6 @@ struct PluginDetailView: View {
         case .starting: "启动中"
         case .failed(let message): "加载失败：\(message)"
         case .stopped: "未运行"
-        }
-    }
-}
-
-struct PluginIndexesView: View {
-    @StateObject private var flow = PluginInstallFlow()
-    @ObservedObject private var manager = PluginManager.shared
-    @State private var address = ""
-    @State private var error: String?
-    @State private var isAdding = false
-    @State private var showsAdd = false
-
-    var body: some View {
-        Form {
-            if manager.indexes.isEmpty {
-                Section { Text("尚未添加插件源").foregroundStyle(.secondary) }
-            }
-            ForEach(manager.indexes) { index in
-                Section {
-                    ForEach(index.entries) { entry in
-                        entryRow(entry, index: index)
-                    }
-                } header: {
-                    HStack {
-                        Text(index.name)
-                        Spacer()
-                        Button("移除", role: .destructive) { manager.removeIndex(index.url) }
-                            .buttonStyle(.borderless)
-                    }
-                } footer: {
-                    Text(index.url).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                Button { showsAdd = true } label: {
-                    Label("添加插件源…", systemImage: "plus")
-                }
-                if isAdding { ProgressView("正在添加插件源…") }
-                if flow.isWorking { ProgressView("正在读取插件…") }
-            }
-            .disabled(isAdding || flow.isWorking)
-        }
-        .navigationTitle("插件源")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .alert("添加插件源", isPresented: $showsAdd) {
-            TextField("https://…/index.json", text: $address)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-                #endif
-                .autocorrectionDisabled()
-            Button("取消", role: .cancel) { address = "" }
-            Button("添加") {
-                let value = address
-                isAdding = true
-                Task {
-                    defer { isAdding = false }
-                    do {
-                        try await manager.addIndex(value)
-                        address = ""
-                    } catch {
-                        self.error = error.localizedDescription
-                    }
-                }
-            }
-            .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .alert("无法添加插件源", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(error ?? "")
-        }
-        .modifier(PluginInstallPresenter(flow: flow))
-        .refreshable { await manager.refreshIndexes() }
-    }
-
-    private func entryRow(_ entry: PluginIndex.Entry, index: PluginIndex) -> some View {
-        let installed = manager.plugin(entry.id)?.manifest.version
-        let sameVersion = installed == entry.version
-        let action = installed == nil ? "安装" : sameVersion ? "已安装" : "更新"
-        return HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(entry.name) \(entry.version)")
-                if let description = entry.description {
-                    Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-            Spacer()
-            Button(action) { flow.install(entry, from: index) }
-                .buttonStyle(.borderless)
-                .disabled(sameVersion || flow.isWorking || isAdding)
         }
     }
 }

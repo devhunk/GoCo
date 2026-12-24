@@ -8,100 +8,48 @@ struct StorageSpaceSections: View {
     @ObservedObject var model: StorageSpaceModel
     @Binding var pendingDeletion: StorageItem?
     var automaticLimitMB: Int?
+    var groupedIntoSections = false
     let onManageDownloads: () -> Void
     @EnvironmentObject private var settings: SettingsManager
 
     var body: some View {
-        Group {
+        if groupedIntoSections {
+            Group {
+                Section {
+                    overviewRows
+                    if model.snapshot?.partial == true && model.message == nil {
+                        Text("部分存储信息不可用")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.updatesFrequently)
+                    }
+                }
+
+                Section("下载与缓存") {
+                    downloadsAndQualityRows
+                    cacheLimitRows
+                }
+
+                Section {
+                    breakdownRows
+                    if let message = model.message {
+                        Text(message)
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.updatesFrequently)
+                    }
+                } header: {
+                    Text("存储明细")
+                } footer: {
+                    storageFooter
+                }
+            }
+        } else {
             Section {
-                VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-                    if let capacity = model.snapshot?.device {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(deviceName).font(Theme.Typography.cardTitle)
-                                Spacer()
-                                capacityText(capacity)
-                            }
-                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                                Text(deviceName).font(Theme.Typography.cardTitle)
-                                capacityText(capacity)
-                            }
-                        }
-                        StorageCapacityBar(capacity: capacity, appBytes: model.snapshot?.appBytes ?? 0)
-                    } else if model.isLoading {
-                        HStack { ProgressView(); Text("正在计算存储空间…").foregroundStyle(.secondary) }
-                    } else {
-                        Text("暂时无法读取设备容量").foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, Theme.Spacing.tight)
-
-                LabeledContent {
-                    Text(model.snapshot.map { format($0.appBytes) } ?? "—")
-                        .font(Theme.Typography.body.weight(.semibold)).monospacedDigit()
-                } label: {
-                    Label(model.snapshot?.partial == true ? "已统计的 \(GoCoIdentity.displayName) 占用" : "\(GoCoIdentity.displayName) 占用",
-                          systemImage: "internaldrive")
-                }
-
-                Button(action: onManageDownloads) {
-                    HStack {
-                        Label("已下载", systemImage: "arrow.down.circle")
-                        Spacer()
-                        Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
-                        DisclosureChevron()
-                    }
-                    .foregroundStyle(.primary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("storageManageDownloads")
-
-                Picker(selection: $settings.downloadQuality) {
-                    ForEach(DownloadQuality.allCases) { choice in
-                        Text(choice.displayName).tag(choice)
-                    }
-                } label: {
-                    Label("下载音质", systemImage: "waveform")
-                }
-                .accessibilityIdentifier("storageDownloadQuality")
-
-                ForEach(StorageItem.visible, id: \.self) { item in
-                    itemRow(item)
-                }
-
-                #if os(macOS)
-                LabeledContent {
-                    Picker("歌曲缓存上限", selection: $settings.audioCacheLimit) {
-                        Text("512 MB").tag(Int64(512) << 20)
-                        Text("2 GB").tag(Int64(2) << 30)
-                        Text("8 GB").tag(Int64(8) << 30)
-                        Text("不限").tag(Int64(0))
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                } label: {
-                    Label("歌曲缓存上限", systemImage: "slider.horizontal.3")
-                }
-                #else
-                Toggle(isOn: $settings.enableAudioCache) {
-                    Label("歌曲缓存", systemImage: "slider.horizontal.3")
-                }
-                if settings.enableAudioCache {
-                    Picker(selection: cacheLimitSelection) {
-                        if let automaticLimitMB {
-                            Text("自动（\(format(Int64(automaticLimitMB) * 1_000_000))）").tag(0)
-                        } else {
-                            Text("自动").tag(0)
-                        }
-                        ForEach(manualCacheLimitsMB, id: \.self) { megabytes in
-                            Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
-                        }
-                    } label: {
-                        Label("上限", systemImage: "arrow.up.to.line")
-                    }
-                }
-                #endif
+                overviewRows
+                downloadsAndQualityRows
+                breakdownRows
+                cacheLimitRows
 
                 if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
                     Text(message).font(Theme.Typography.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
@@ -109,14 +57,119 @@ struct StorageSpaceSections: View {
             } header: {
                 Text("存储空间")
             } footer: {
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。")
-                }
-                .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                storageFooter
             }
         }
+    }
+
+    @ViewBuilder
+    private var overviewRows: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            if let capacity = model.snapshot?.device {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(deviceName).font(Theme.Typography.cardTitle)
+                        Spacer()
+                        capacityText(capacity)
+                    }
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text(deviceName).font(Theme.Typography.cardTitle)
+                        capacityText(capacity)
+                    }
+                }
+                StorageCapacityBar(capacity: capacity, appBytes: model.snapshot?.appBytes ?? 0)
+            } else if model.isLoading {
+                HStack { ProgressView(); Text("正在计算存储空间…").foregroundStyle(.secondary) }
+            } else {
+                Text("暂时无法读取设备容量").foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, Theme.Spacing.tight)
+
+        LabeledContent {
+            Text(model.snapshot.map { format($0.appBytes) } ?? "—")
+                .font(Theme.Typography.body.weight(.semibold)).monospacedDigit()
+        } label: {
+            Label(model.snapshot?.partial == true ? "已统计的 \(GoCoIdentity.displayName) 占用" : "\(GoCoIdentity.displayName) 占用",
+                  systemImage: "internaldrive")
+        }
+    }
+
+    @ViewBuilder
+    private var downloadsAndQualityRows: some View {
+        Button(action: onManageDownloads) {
+            HStack {
+                Label("已下载", systemImage: "arrow.down.circle")
+                Spacer()
+                Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
+                DisclosureChevron()
+            }
+            .foregroundStyle(.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("storageManageDownloads")
+
+        Picker(selection: $settings.downloadQuality) {
+            ForEach(DownloadQuality.allCases) { choice in
+                Text(choice.displayName).tag(choice)
+            }
+        } label: {
+            Label("下载音质", systemImage: "waveform")
+        }
+        .accessibilityIdentifier("storageDownloadQuality")
+    }
+
+    @ViewBuilder
+    private var breakdownRows: some View {
+        ForEach(StorageItem.visible, id: \.self) { item in
+            itemRow(item)
+        }
+    }
+
+    @ViewBuilder
+    private var cacheLimitRows: some View {
+        #if os(macOS)
+        LabeledContent {
+            Picker("歌曲缓存上限", selection: $settings.audioCacheLimit) {
+                Text("512 MB").tag(Int64(512) << 20)
+                Text("2 GB").tag(Int64(2) << 30)
+                Text("8 GB").tag(Int64(8) << 30)
+                Text("不限").tag(Int64(0))
+            }
+            .labelsHidden()
+            .fixedSize()
+        } label: {
+            Label("歌曲缓存上限", systemImage: "slider.horizontal.3")
+        }
+        #else
+        Toggle(isOn: $settings.enableAudioCache) {
+            Label("歌曲缓存", systemImage: "slider.horizontal.3")
+        }
+        if settings.enableAudioCache {
+            Picker(selection: cacheLimitSelection) {
+                if let automaticLimitMB {
+                    Text("自动（\(format(Int64(automaticLimitMB) * 1_000_000))）").tag(0)
+                } else {
+                    Text("自动").tag(0)
+                }
+                ForEach(manualCacheLimitsMB, id: \.self) { megabytes in
+                    Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
+                }
+            } label: {
+                Label("上限", systemImage: "arrow.up.to.line")
+            }
+        }
+        #endif
+    }
+
+    private var storageFooter: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+            Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。")
+        }
+        .font(Theme.Typography.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var busy: Bool { model.isLoading || model.isClearing }
@@ -201,6 +254,50 @@ struct StorageSpaceSections: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Dedicated secondary page for storage management (iOS Settings).
+@MainActor
+struct StorageSpaceContent: View {
+    @ObservedObject var model: StorageSpaceModel
+    @State private var pendingDeletion: StorageItem?
+    @State private var automaticLimitMB: Int?
+    @Environment(\.openDestination) private var openDestination
+
+    var body: some View {
+        Form {
+            Group {
+                StorageSpaceSections(
+                    model: model,
+                    pendingDeletion: $pendingDeletion,
+                    automaticLimitMB: automaticLimitMB,
+                    groupedIntoSections: true
+                ) {
+                    openDestination(.downloaded)
+                }
+            }
+            .pageFormRows()
+        }
+        .accessibilityIdentifier("storageSpaceForm")
+        .pageFormStyle()
+        .nativeTabBarScrolling()
+        .navigationTitle("存储空间")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .refreshable { await model.reload() }
+        .storageSpaceHost(model: model, pendingDeletion: $pendingDeletion, automaticLimitMB: $automaticLimitMB)
+    }
+}
+
+/// Self-contained secondary page used when navigated via `Destination.storageSpace`.
+@MainActor
+struct StorageSpaceView: View {
+    @StateObject private var model = StorageSpaceModel()
+
+    var body: some View {
+        StorageSpaceContent(model: model)
     }
 }
 

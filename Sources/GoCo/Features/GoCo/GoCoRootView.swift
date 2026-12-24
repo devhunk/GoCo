@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 @MainActor
 public struct GoCoRootView: View {
     @StateObject private var model = GoCoPickerModel()
-    @StateObject private var pluginImport = PluginInstallFlow()
     @StateObject private var filePicker = FilePicker()
     @ObservedObject private var bridge = WatchCompanionBridge.shared
     @ObservedObject private var player = PlayerService.shared
@@ -87,14 +86,6 @@ public struct GoCoRootView: View {
             .tint(Theme.accent)
             .preferredColorScheme(settings.appearance.colorScheme)
             .modifier(PluginInterfaceHost())
-            .modifier(PluginInstallPresenter(flow: pluginImport))
-            .onOpenURL { url in
-                guard url.isFileURL, ["codaplugin", "gocoplugin"].contains(url.pathExtension.lowercased()) else { return }
-                pluginImport.stage {
-                    await PluginManager.shared.bootstrap()
-                    return try await PluginManager.shared.stage(fileAt: url)
-                }
-            }
             .task {
                 PluginCloudSync.shared.activate()
                 if CloudSyncEngine.shared.isEnabled && PluginCloudSync.shared.enabled {

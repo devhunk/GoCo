@@ -1561,11 +1561,7 @@ private struct NowPlayingTrackInfoRow: View {
             if let onAddToPlaylist { onAddToPlaylist() }
             else { showAddToPlaylist = true }
         } label: {
-            Image(track.provider.addToPlaylistIcon)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
+            addToPlaylistButtonIcon(for: track.provider)
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .background {
@@ -1580,6 +1576,21 @@ private struct NowPlayingTrackInfoRow: View {
         .accessibilityLabel("添加到歌单")
         .accessibilityValue(track.provider.name)
         .accessibilityIdentifier("iPadAddToPlaylistButton")
+    }
+
+    @ViewBuilder
+    private func addToPlaylistButtonIcon(for provider: MusicProvider) -> some View {
+        if let assetName = provider.addToPlaylistAssetIcon {
+            Image(assetName)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
+        } else {
+            Image(systemName: "text.badge.plus")
+                .font(.system(size: 20, weight: .regular))
+                .frame(width: 22, height: 22)
+        }
     }
 
     private func favoriteButton(for track: Track) -> some View {

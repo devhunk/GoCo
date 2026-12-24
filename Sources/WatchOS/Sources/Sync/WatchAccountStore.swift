@@ -32,6 +32,11 @@ public final class WatchAccountStore: ObservableObject {
         return providerOrder.filter { available.contains($0) }
     }
 
+    public var accountsBadgeText: String {
+        guard !providerOrder.isEmpty else { return "暂无" }
+        return "\(signedInProviders.count)/\(providerOrder.count)"
+    }
+
     public var canSyncViaCloud: Bool {
         CloudSyncEngine.shared.isEnabled && WatchOfflineManager.shared.config.iCloudAutoSyncEnabled
     }
@@ -119,17 +124,38 @@ public final class WatchAccountStore: ObservableObject {
     /// arrives. Re-run the saved order so an earlier account bundle can pick
     /// them up without waiting for another manual account sync.
     func refreshProviderOrder() {
-        let normalized = WatchAccountCloudPayload.normalizedOrder(providerOrder)
+        let normalized = WatchAccountCloudPayload.normalizedOrder(
+            providerOrder,
+            preservingAccountProviders: Set(accounts.map(\.provider))
+        )
         if normalized != providerOrder {
             providerOrder = normalized
         }
     }
 
+    public func removeAccount(for provider: MusicProvider) throws {
+        let remaining = accounts.filter { $0.provider != provider }
+        try applyAccountBundle(.init(
+            accounts: remaining,
+            providerOrder: providerOrder,
+            qishuiSignerURL: qishuiSignerURL,
+            updatedAt: nextMutationDate()
+        ))
+    }
+
     public func removeAllAccounts() throws {
         // Persist an empty bundle so an older queued transfer cannot restore
         // the removed accounts after the app relaunches.
-        try applyAccountBundle(.init(accounts: [], providerOrder: providerOrder))
+        try applyAccountBundle(.init(
+            accounts: [],
+            providerOrder: providerOrder,
+            updatedAt: nextMutationDate()
+        ))
         storage.removeObject(forKey: Self.legacyTransferKeychainKey)
+    }
+
+    private func nextMutationDate() -> Date {
+        max(Date(), lastAppliedDate.addingTimeInterval(0.001))
     }
 
     // MARK: - Private Hydration
@@ -170,7 +196,10 @@ public final class WatchAccountStore: ObservableObject {
     private func hydrate(_ bundle: WatchAccountCloudPayload) {
         let safe = bundle.sanitizedForWatch()
         accounts = safe.accounts
-        providerOrder = WatchAccountCloudPayload.normalizedOrder(safe.providerOrder)
+        providerOrder = WatchAccountCloudPayload.normalizedOrder(
+            safe.providerOrder,
+            preservingAccountProviders: Set(safe.accounts.map(\.provider))
+        )
         qishuiSignerURL = safe.qishuiSignerURL
 
         if let signer = safe.qishuiSignerURL {
@@ -181,7 +210,7 @@ public final class WatchAccountStore: ObservableObject {
         QishuiMusicAPI.shared.setWatchSignerURL(safe.qishuiSignerURL)
 
         let accountsByProvider = Dictionary(safe.accounts.map { ($0.provider, $0) }, uniquingKeysWith: { first, _ in first })
-        for provider in MusicProvider.allCases {
+        for provider in Set(MusicProvider.allCases).union(MusicProvider.legacy) {
             if let account = accountsByProvider[provider] {
                 restoreLiveSession(account)
             } else {

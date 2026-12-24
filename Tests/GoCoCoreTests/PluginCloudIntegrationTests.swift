@@ -72,7 +72,7 @@ struct PluginCloudIntegrationTests {
         try await sync.synchronize()
         #expect(store.assets.count == 1)
         #expect(store.revision == 2)
-        #expect(manager.indexes.isEmpty)
+        #expect(manager.indexes.map(\.url) == [PluginIndex.builtInURLString])
         let data = try #require(store.catalog)
         var remote = try PluginCloudCatalog.decode(data)
         #expect(remote.removed.contains("old-plugin"))

@@ -6,8 +6,10 @@ struct SettingsView: View {
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @Environment(\.openDestination) private var openDestination
     @StateObject private var storageModel = StorageSpaceModel()
+    #if os(macOS)
     @State private var pendingStorageDeletion: StorageItem?
     @State private var automaticCacheLimitMB: Int?
+    #endif
     @State private var showsDisclaimer = false
     @StateObject private var customSourcesPresentation = CustomSourcesPresentation()
     @StateObject private var fileImporter = FilePicker()
@@ -22,6 +24,7 @@ struct SettingsView: View {
         case licenses
         case runLog
         #if os(iOS)
+        case storageSpace
         case watchSync
         #endif
     }
@@ -124,11 +127,28 @@ struct SettingsView: View {
                 }
                 #endif
 
-                // On iPhone the sheet's openDestination closes settings first.
+                #if os(iOS)
+                Section("存储") {
+                    if usesMainColumn {
+                        NavigationLink(value: Destination.storageSpace) {
+                            storageNavigationLabel
+                        }
+                        .pageFormNavigationRow()
+                        .accessibilityIdentifier("settingsStorageLink")
+                    } else {
+                        NavigationLink(value: SettingsPage.storageSpace) {
+                            storageNavigationLabel
+                        }
+                        .pageFormNavigationRow()
+                        .accessibilityIdentifier("settingsStorageLink")
+                    }
+                }
+                #else
                 StorageSpaceSections(model: storageModel, pendingDeletion: $pendingStorageDeletion,
                                      automaticLimitMB: automaticCacheLimitMB) {
                     openDestination(.downloaded)
                 }
+                #endif
 
                 #if os(macOS)
                 Section("通用") {
@@ -176,8 +196,17 @@ struct SettingsView: View {
         #endif
         // Leaving settings ends any reordering; the edit mode above resets with the page.
         .onDisappear { SettingsReordering.shared.target = nil }
+        #if os(macOS)
         .storageSpaceHost(model: storageModel, pendingDeletion: $pendingStorageDeletion,
                           automaticLimitMB: $automaticCacheLimitMB)
+        #else
+        .task { await storageModel.reload() }
+        .onAppear {
+            if usesMainColumn, storageModel.snapshot != nil, !storageModel.isLoading, !storageModel.isClearing {
+                Task { await storageModel.reload() }
+            }
+        }
+        #endif
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
         .navigationDestination(for: SettingsPage.self) { page in
             switch page {
@@ -186,12 +215,31 @@ struct SettingsView: View {
             case .runLog:
                 RunLogView()
             #if os(iOS)
+            case .storageSpace:
+                StorageSpaceContent(model: storageModel)
             case .watchSync:
                 WatchSyncSettingsView()
             #endif
             }
         }
     }
+
+    #if os(iOS)
+    private var storageNavigationLabel: some View {
+        HStack {
+            Label("存储空间", systemImage: "internaldrive")
+            Spacer()
+            if let snapshot = storageModel.snapshot {
+                Text(ByteCountFormatter.string(fromByteCount: snapshot.appBytes, countStyle: .file))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            } else if storageModel.isLoading {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+    }
+    #endif
 
 }
 

@@ -1729,7 +1729,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// Mirrors the installed plugin sources to Watch without shipping plugin
     /// code or account credentials. Watch uses this catalog for source-aware
     /// UI while all plugin execution stays in the iPhone host.
-    public func pushPluginCatalog() {
+    private func currentPluginCatalog() -> WatchPluginCatalog {
         let watchFeatures: Set<MusicServiceFeature> = [.searchSongs, .playback, .lyrics]
         let sources = PluginManager.shared.plugins.flatMap { plugin in
             plugin.manifest.sources.compactMap { manifestSource -> WatchPluginSource? in
@@ -1746,12 +1746,17 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     state: PluginManager.shared.state(of: provider.rawValue).rawValue,
                     features: features.map(\.rawValue).sorted(),
                     glyph: descriptor?.glyph ?? manifestSource.mark?.glyph,
-                    palette: descriptor?.palette ?? manifestSource.mark?.palette ?? []
+                    palette: descriptor?.palette ?? manifestSource.mark?.palette ?? [],
+                    pluginVersion: plugin.manifest.version
                 )
             }
         }
+        return WatchPluginCatalog(sources: sources)
+    }
+
+    public func pushPluginCatalog() {
         guard let data = try? WatchWireEnvelope.pluginCatalog(
-            WatchPluginCatalog(sources: sources)
+            currentPluginCatalog()
         ).encoded() else { return }
         sendReliably(data, contextKey: Self.pluginCatalogContextKey)
     }
@@ -1853,11 +1858,30 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         case .pluginLyricsRequest(let request):
             return await pluginLyricsResponse(for: request)
 
+        case .pluginInstallRequest(let request):
+            do {
+                _ = try await PluginManager.shared.installFromBuiltInFeed(pluginID: request.pluginID)
+                let catalog = currentPluginCatalog()
+                pushPluginCatalog()
+                return try? WatchWireEnvelope.pluginInstallResponse(.init(
+                    requestID: request.requestID,
+                    installed: true,
+                    catalog: catalog
+                )).encoded()
+            } catch {
+                return try? WatchWireEnvelope.pluginInstallResponse(.init(
+                    requestID: request.requestID,
+                    installed: false,
+                    errorMessage: error.localizedDescription
+                )).encoded()
+            }
+
         // The watch never sends these back; a cleanup request it echoes is
         // not ours to run.
         case .accountTransfer, .accountBundle, .remoteState, .offlineManifest,
              .customUnblockResponse, .ack, .playlistManifest, .offlineCleanupRequest,
-             .playlistDeletion, .pluginCatalog, .pluginSearchResponse, .pluginLyricsResponse:
+             .playlistDeletion, .pluginCatalog, .pluginSearchResponse, .pluginLyricsResponse,
+             .pluginInstallResponse:
             return nil
         }
     }

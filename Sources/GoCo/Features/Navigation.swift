@@ -107,6 +107,11 @@ enum Destination: Hashable {
     case sidebar(SidebarItem)
     case downloaded, downloadTasks
     case openSourceLicenses
+    case storageSpace
+    case plugins
+    #if os(iOS)
+    case localMusic
+    #endif
     #if os(macOS)
     case shortcuts
     #endif
@@ -221,6 +226,14 @@ struct DestinationsModifier: ViewModifier {
             DownloadTasksView()
         case .openSourceLicenses:
             OpenSourceLicensesView()
+        case .storageSpace:
+            StorageSpaceView()
+        case .plugins:
+            PluginsView()
+        #if os(iOS)
+        case .localMusic:
+            LocalMusicView()
+        #endif
         #if os(macOS)
         case .shortcuts:
             ShortcutSettingsView()

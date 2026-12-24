@@ -148,3 +148,105 @@ public final class PluginSourceDirectory: @unchecked Sendable {
         if hadValues { NotificationCenter.default.post(name: Self.didChange, object: nil) }
     }
 }
+
+// MARK: - Built-in Plugin Feed Index
+
+public struct PluginIndex: Codable, Identifiable, Hashable, Sendable {
+    public static let builtInURLString = "https://plugins.iodevo.com/index.json"
+    public static let builtInURL = URL(string: builtInURLString)!
+    public static let builtInDefaultName = "GoCo插件源"
+    private static let maxIndexBytes = 4 * 1024 * 1024
+
+    public struct Entry: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+        public var version: String
+        public var description: String?
+        public var author: String?
+        public var url: String
+        public var sha256: String?
+
+        public init(
+            id: String,
+            name: String,
+            version: String,
+            description: String? = nil,
+            author: String? = nil,
+            url: String,
+            sha256: String? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.version = version
+            self.description = description
+            self.author = author
+            self.url = url
+            self.sha256 = sha256
+        }
+    }
+
+    public enum FetchError: LocalizedError, Sendable {
+        case invalidScheme
+        case http(Int)
+        case tooLarge
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidScheme: "只支持 https 地址"
+            case .http(let code): "下载失败：HTTP \(code)"
+            case .tooLarge: "插件源索引文件过大"
+            }
+        }
+    }
+
+    public var url: String
+    public var name: String
+    public var entries: [Entry]
+    public var fetchedAt: Date?
+    public var id: String { url }
+
+    public init(url: String, name: String, entries: [Entry] = [], fetchedAt: Date? = nil) {
+        self.url = url
+        self.name = name
+        self.entries = entries
+        self.fetchedAt = fetchedAt
+    }
+
+    public static var builtInPlaceholder: PluginIndex {
+        PluginIndex(url: builtInURLString, name: builtInDefaultName, entries: [])
+    }
+
+    public static func fetchBuiltIn() async throws -> PluginIndex {
+        try await fetch(from: builtInURL)
+    }
+
+    public static func fetch(from url: URL) async throws -> PluginIndex {
+        guard url.scheme?.lowercased() == "https" else {
+            throw FetchError.invalidScheme
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(from: url)
+        guard response.url?.scheme?.lowercased() == "https",
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            throw FetchError.http((response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        guard data.count <= maxIndexBytes else {
+            throw FetchError.tooLarge
+        }
+        struct Document: Decodable {
+            var name: String?
+            var plugins: [Entry]
+        }
+        let document = try JSONDecoder().decode(Document.self, from: data)
+        return PluginIndex(
+            url: url.absoluteString,
+            name: document.name ?? builtInDefaultName,
+            entries: document.plugins,
+            fetchedAt: Date()
+        )
+    }
+}

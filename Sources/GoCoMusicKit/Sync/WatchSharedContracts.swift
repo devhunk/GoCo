@@ -899,7 +899,10 @@ public struct WatchAccountCloudPayload: Codable, Equatable, Sendable {
         updatedAt: Date = Date()
     ) {
         self.accounts = accounts
-        self.providerOrder = Self.normalizedOrder(providerOrder)
+        self.providerOrder = Self.normalizedOrder(
+            providerOrder,
+            preservingAccountProviders: Set(accounts.map(\.provider))
+        )
         self.qishuiSignerURL = qishuiSignerURL
         self.updatedAt = updatedAt
     }
@@ -930,15 +933,21 @@ public struct WatchAccountCloudPayload: Codable, Equatable, Sendable {
         )
     }
 
-    public static func normalizedOrder(_ order: [MusicProvider]) -> [MusicProvider] {
+    public static func normalizedOrder(
+        _ order: [MusicProvider],
+        preservingAccountProviders: Set<MusicProvider> = []
+    ) -> [MusicProvider] {
         var result: [MusicProvider] = []
         for provider in order where !result.contains(provider)
             && (MusicProvider.activeBuiltIn.contains(provider)
-                || MusicProvider.legacy.contains(provider)
-                || PluginSourceDirectory.shared.descriptor(for: provider) != nil) {
+                || PluginSourceDirectory.shared.descriptor(for: provider) != nil
+                || preservingAccountProviders.contains(provider)) {
             result.append(provider)
         }
         for provider in MusicProvider.allCases where !result.contains(provider) {
+            result.append(provider)
+        }
+        for provider in preservingAccountProviders where !result.contains(provider) {
             result.append(provider)
         }
         return result
@@ -990,6 +999,7 @@ public struct WatchPluginSource: Codable, Equatable, Sendable, Identifiable {
     public let features: [String]
     public let glyph: String?
     public let palette: [String]
+    public let pluginVersion: String?
 
     public init(
         id: String,
@@ -1000,7 +1010,8 @@ public struct WatchPluginSource: Codable, Equatable, Sendable, Identifiable {
         state: String,
         features: [String] = [],
         glyph: String? = nil,
-        palette: [String] = []
+        palette: [String] = [],
+        pluginVersion: String? = nil
     ) {
         self.id = id
         self.pluginID = pluginID
@@ -1011,6 +1022,7 @@ public struct WatchPluginSource: Codable, Equatable, Sendable, Identifiable {
         self.features = features
         self.glyph = glyph
         self.palette = palette
+        self.pluginVersion = pluginVersion
     }
 }
 
@@ -1098,6 +1110,35 @@ public struct WatchPluginLyricsResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct WatchPluginInstallRequest: Codable, Equatable, Sendable {
+    public let requestID: UUID
+    public let pluginID: String
+
+    public init(requestID: UUID = UUID(), pluginID: String) {
+        self.requestID = requestID
+        self.pluginID = pluginID
+    }
+}
+
+public struct WatchPluginInstallResponse: Codable, Equatable, Sendable {
+    public let requestID: UUID
+    public let installed: Bool
+    public let catalog: WatchPluginCatalog?
+    public let errorMessage: String?
+
+    public init(
+        requestID: UUID,
+        installed: Bool,
+        catalog: WatchPluginCatalog? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.requestID = requestID
+        self.installed = installed
+        self.catalog = catalog
+        self.errorMessage = errorMessage
+    }
+}
+
 // MARK: - Wire Envelope (with v1 WatchAccountTransfer fallback)
 
 public enum WatchWireEnvelope: Equatable, Sendable {
@@ -1141,6 +1182,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
     case pluginSearchResponse(WatchPluginSearchResponse)
     case pluginLyricsRequest(WatchPluginLyricsRequest)
     case pluginLyricsResponse(WatchPluginLyricsResponse)
+    case pluginInstallRequest(WatchPluginInstallRequest)
+    case pluginInstallResponse(WatchPluginInstallResponse)
 
     public enum EnvelopeError: LocalizedError, Equatable {
         case payloadTooLarge(Int)
@@ -1188,6 +1231,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case pluginSearchResponse
         case pluginLyricsRequest
         case pluginLyricsResponse
+        case pluginInstallRequest
+        case pluginInstallResponse
     }
 
     private struct WireFrame: Codable {
@@ -1218,6 +1263,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         var pluginSearchResponse: WatchPluginSearchResponse? = nil
         var pluginLyricsRequest: WatchPluginLyricsRequest? = nil
         var pluginLyricsResponse: WatchPluginLyricsResponse? = nil
+        var pluginInstallRequest: WatchPluginInstallRequest? = nil
+        var pluginInstallResponse: WatchPluginInstallResponse? = nil
     }
 
     /// The watch's whole offline story in one small payload. `storedTrackIDs`
@@ -1385,6 +1432,18 @@ public enum WatchWireEnvelope: Equatable, Sendable {
                               offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
                               customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
                               pluginLyricsResponse: v)
+        case .pluginInstallRequest(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginInstallRequest,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginInstallRequest: v)
+        case .pluginInstallResponse(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .pluginInstallResponse,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              pluginInstallResponse: v)
         }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= Self.maxPayloadBytes else {
@@ -1471,6 +1530,12 @@ public enum WatchWireEnvelope: Equatable, Sendable {
             case .pluginLyricsResponse:
                 guard let value = frame.pluginLyricsResponse else { throw EnvelopeError.invalidPayload }
                 return .pluginLyricsResponse(value)
+            case .pluginInstallRequest:
+                guard let value = frame.pluginInstallRequest else { throw EnvelopeError.invalidPayload }
+                return .pluginInstallRequest(value)
+            case .pluginInstallResponse:
+                guard let value = frame.pluginInstallResponse else { throw EnvelopeError.invalidPayload }
+                return .pluginInstallResponse(value)
             }
         }
         // v1 fallback: raw WatchAccountTransfer payload

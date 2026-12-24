@@ -64,24 +64,6 @@ public struct StagedPlugin: Identifiable, Sendable {
     var syncedStates: [String: PluginSourceState]? = nil
 }
 
-public struct PluginIndex: Codable, Identifiable, Hashable, Sendable {
-    public struct Entry: Codable, Hashable, Sendable, Identifiable {
-        public var id: String
-        public var name: String
-        public var version: String
-        public var description: String?
-        public var author: String?
-        public var url: String
-        public var sha256: String?
-    }
-
-    public var url: String
-    public var name: String
-    public var entries: [Entry]
-    public var fetchedAt: Date?
-    public var id: String { url }
-}
-
 /// Installs, enables and runs plugins. GoCo keeps its five built-in platforms
 /// and adds plugin sources alongside them; a plugin cannot claim a built-in
 /// source id.
@@ -129,8 +111,14 @@ public final class PluginManager: ObservableObject {
     @Published public private(set) var plugins: [InstalledPlugin] = []
     @Published public private(set) var states: [String: PluginSourceState] = [:]
     @Published public private(set) var statuses: [String: Status] = [:]
-    @Published public private(set) var indexes: [PluginIndex] = []
+    @Published public private(set) var indexes: [PluginIndex] = [PluginIndex.builtInPlaceholder]
+    @Published public private(set) var isRefreshingIndex = false
+    @Published public private(set) var indexError: String?
     @Published public private(set) var updates: [String: PluginIndex.Entry] = [:]
+
+    public var builtInIndex: PluginIndex {
+        indexes.first(where: { $0.url == PluginIndex.builtInURLString }) ?? .builtInPlaceholder
+    }
     @Published public private(set) var logs: [String: [LogEntry]] = [:]
     @Published public private(set) var crashedPlugins: Set<String> = []
 
@@ -182,7 +170,8 @@ public final class PluginManager: ObservableObject {
                 && FileManager.default.fileExists(atPath: PluginDirectories.package(plugin.id).path)
         }
         states = registry.states
-        indexes = registry.indexes
+        let savedBuiltIn = registry.indexes.first(where: { $0.url == PluginIndex.builtInURLString })
+        indexes = [savedBuiltIn ?? .builtInPlaceholder]
         refreshUpdates()
     }
 
@@ -355,7 +344,8 @@ public final class PluginManager: ObservableObject {
         GoCoMusicKitHooks.notifyLibraryChanged()
     }
 
-    public func restart(_ id: String) {
+    @discardableResult
+    public func restart(_ id: String) -> Task<Void, Never>? {
         stop(id)
         #if DEBUG
         if let index = plugins.firstIndex(where: { $0.id == id }), case .development(let path) = plugins[index].origin {
@@ -369,11 +359,11 @@ public final class PluginManager: ObservableObject {
             } catch {
                 record(error.localizedDescription, level: "error", plugin: id)
                 statuses[id] = .failed(error.localizedDescription)
-                return
+                return nil
             }
         }
         #endif
-        start(id)
+        return start(id)
     }
 
     private func registered(_ source: String, _ registration: PluginSourceRegistration, plugin id: String) {
@@ -451,15 +441,16 @@ public final class PluginManager: ObservableObject {
         }
     }
 
-    public func approve(_ id: String, legacy: [String]) {
-        guard let index = plugins.firstIndex(where: { $0.id == id && !$0.isDevelopment }) else { return }
+    @discardableResult
+    public func approve(_ id: String, legacy: [String]) -> Task<Void, Never>? {
+        guard let index = plugins.firstIndex(where: { $0.id == id && !$0.isDevelopment }) else { return nil }
         plugins[index].approvedDigest = plugins[index].digest
         plugins[index].legacyGrants = legacy.filter { plugins[index].manifest.legacy?[$0] != nil }
         for source in plugins[index].manifest.sources where states[source.id] == nil {
             states[source.id] = .enabled
         }
         save()
-        restart(id)
+        return restart(id)
     }
 
     // MARK: Installing
@@ -648,25 +639,27 @@ public final class PluginManager: ObservableObject {
     // MARK: Indexes and updates
 
     public func addIndex(_ address: String) async throws {
-        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https" else {
-            throw InstallError.download("只支持 https 地址")
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed == PluginIndex.builtInURLString else {
+            throw InstallError.download("仅支持内置插件源")
         }
-        let index = try await Self.fetchIndex(url)
-        indexes.removeAll { $0.url == index.url }
-        indexes.append(index)
-        save()
-        refreshUpdates()
+        await refreshIndexes()
+        if let indexError {
+            throw InstallError.download(indexError)
+        }
     }
 
     public func removeIndex(_ url: String) {
+        guard url != PluginIndex.builtInURLString else { return }
         indexes.removeAll { $0.url == url }
         save(removed: PluginCloudCatalog.indexID(url))
         refreshUpdates()
     }
 
     func restoreCloudIndex(_ url: URL) {
-        guard !indexes.contains(where: { $0.url == url.absoluteString }) else { return }
-        indexes.append(PluginIndex(url: url.absoluteString, name: url.host ?? url.absoluteString, entries: []))
+        guard url.absoluteString == PluginIndex.builtInURLString else { return }
+        guard !indexes.contains(where: { $0.url == PluginIndex.builtInURLString }) else { return }
+        indexes = [.builtInPlaceholder]
         save()
     }
 
@@ -679,29 +672,49 @@ public final class PluginManager: ObservableObject {
     }
 
     public func refreshIndexes() async {
-        await refreshCloudIndexes(Set(indexes.map(\.url)))
+        guard !isRefreshingIndex else { return }
+        isRefreshingIndex = true
+        defer { isRefreshingIndex = false }
+        do {
+            let fresh = try await PluginIndex.fetchBuiltIn()
+            indexes = [fresh]
+            indexError = nil
+            save()
+            refreshUpdates()
+        } catch {
+            indexError = error.localizedDescription
+        }
     }
 
     func refreshCloudIndexes(_ addresses: Set<String>) async {
-        guard !addresses.isEmpty else { return }
-        for index in indexes where addresses.contains(index.url) {
-            guard !Task.isCancelled else { return }
-            guard let url = URL(string: index.url), let fresh = try? await Self.fetchIndex(url) else { continue }
-            if let position = indexes.firstIndex(where: { $0.url == index.url }) { indexes[position] = fresh }
-        }
-        save()
-        refreshUpdates()
+        guard addresses.contains(PluginIndex.builtInURLString) else { return }
+        await refreshIndexes()
     }
 
-    private nonisolated static func fetchIndex(_ url: URL) async throws -> PluginIndex {
-        struct Document: Decodable {
-            var name: String?
-            var plugins: [PluginIndex.Entry]
+    public func installFromBuiltInFeed(pluginID: String) async throws -> InstalledPlugin {
+        await bootstrap()
+        var feed = builtInIndex
+        var entry = feed.entries.first(where: { $0.id == pluginID })
+        if entry == nil {
+            await refreshIndexes()
+            feed = builtInIndex
+            entry = feed.entries.first(where: { $0.id == pluginID })
         }
-        let data = try await download(url)
-        let document = try JSONDecoder().decode(Document.self, from: data)
-        return PluginIndex(url: url.absoluteString, name: document.name ?? url.host ?? url.absoluteString,
-                           entries: document.plugins, fetchedAt: Date())
+        guard let entry else {
+            throw InstallError.notFound
+        }
+        let staged = try await stage(entry: entry, index: feed.name)
+        let installed: InstalledPlugin
+        do {
+            installed = try install(staged)
+        } catch {
+            discard(staged)
+            throw error
+        }
+        if let startTask = approve(installed.id, legacy: []) {
+            await startTask.value
+        }
+        return installed
     }
 
     public func refreshUpdates() {

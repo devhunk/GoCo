@@ -14,6 +14,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private static let configContextKey = "watch_config_envelope"
     nonisolated private static let legacyEnvelopeKey = "watch_envelope_data"
     nonisolated private static let pluginCatalogContextKey = "watch_plugin_catalog"
+    nonisolated private static let builtInPluginFeedDefaultsKey = "watch.pluginFeed.builtIn.v1"
     // Register plugin descriptors before account bundles. Account ordering keeps
     // dynamic providers only when their descriptor is already present.
     nonisolated private static let allEnvelopeKeys = [pluginCatalogContextKey, accountsContextKey, configContextKey, legacyEnvelopeKey, playlistContextKey]
@@ -49,6 +50,16 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     @Published public private(set) var isReachable = false
     @Published public private(set) var remotePlaybackState: WatchRemotePlaybackState?
     @Published public private(set) var pluginCatalog = WatchPluginCatalog(updatedAt: .distantPast)
+    @Published public private(set) var builtInPluginFeed: PluginIndex = {
+        if let data = UserDefaults.standard.data(forKey: builtInPluginFeedDefaultsKey),
+           let decoded = try? JSONDecoder().decode(PluginIndex.self, from: data),
+           decoded.url == PluginIndex.builtInURLString {
+            return decoded
+        }
+        return .builtInPlaceholder
+    }()
+    @Published public private(set) var isRefreshingPluginFeed = false
+    @Published public private(set) var pluginFeedError: String?
     @Published public private(set) var lastAccountSyncError: String?
 
     public var onRemoteStateUpdate: (@MainActor (WatchRemotePlaybackState) -> Void)?
@@ -218,6 +229,39 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         return response
     }
 
+    public func refreshBuiltInPluginFeed() async {
+        guard !isRefreshingPluginFeed else { return }
+        isRefreshingPluginFeed = true
+        defer { isRefreshingPluginFeed = false }
+        do {
+            let fresh = try await PluginIndex.fetchBuiltIn()
+            builtInPluginFeed = fresh
+            pluginFeedError = nil
+            if let data = try? JSONEncoder().encode(fresh) {
+                UserDefaults.standard.set(data, forKey: Self.builtInPluginFeedDefaultsKey)
+            }
+        } catch {
+            pluginFeedError = error.localizedDescription
+        }
+    }
+
+    public func requestPluginInstall(pluginID: String) async throws {
+        let request = WatchPluginInstallRequest(pluginID: pluginID)
+        let reply = try await sendEnvelope(.pluginInstallRequest(request))
+        guard case .pluginInstallResponse(let response) = reply,
+              response.requestID == request.requestID else {
+            throw CompanionError.invalidReply
+        }
+        guard response.installed else {
+            throw CompanionError.transport(response.errorMessage ?? "安装插件失败")
+        }
+        if let catalog = response.catalog {
+            pluginCatalog = catalog
+            registerPluginDescriptors(catalog)
+            WatchAccountStore.shared.refreshProviderOrder()
+        }
+    }
+
     /// Enables or disables one mirrored plugin source on the iPhone host.
     /// The watch never receives plugin code or credentials.
     public func requestPluginState(sourceID: String, state: String) async -> Bool {
@@ -230,7 +274,8 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 sources[index] = WatchPluginSource(
                     id: source.id, pluginID: source.pluginID, pluginName: source.pluginName,
                     name: source.name, shortName: source.shortName, state: state,
-                    features: source.features, glyph: source.glyph, palette: source.palette
+                    features: source.features, glyph: source.glyph, palette: source.palette,
+                    pluginVersion: source.pluginVersion
                 )
                 // The phone owns this timestamp. Keeping the old value avoids a
                 // fast watch clock rejecting the authoritative catalog that
@@ -473,7 +518,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         case .remoteCommand, .offlineManifest, .customUnblockRequest, .customUnblockResponse,
              .syncRequest, .ack, .offlineReceipt, .offlineInventory, .playlistStatus,
              .offlineTransferState, .pluginStateChange, .pluginSearchRequest, .pluginSearchResponse,
-             .pluginLyricsRequest, .pluginLyricsResponse:
+             .pluginLyricsRequest, .pluginLyricsResponse, .pluginInstallRequest, .pluginInstallResponse:
             return (nil, false)
         }
     }
