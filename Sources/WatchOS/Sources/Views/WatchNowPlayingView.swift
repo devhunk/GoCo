@@ -230,7 +230,22 @@ private struct WatchNowPlayingControlsPage: View {
         }
     }
 
+    @ViewBuilder
     private var transportRow: some View {
+        #if compiler(>=6.2)
+        if #available(watchOS 26.0, *) {
+            GlassEffectContainer {
+                transportButtons
+            }
+        } else {
+            transportButtons
+        }
+        #else
+        transportButtons
+        #endif
+    }
+
+    private var transportButtons: some View {
         HStack(spacing: 0) {
             skipButton("上一首", symbol: "backward.end.fill", isEnabled: coordinator.canGoBack) {
                 coordinator.previous()
@@ -243,8 +258,6 @@ private struct WatchNowPlayingControlsPage: View {
                 coordinator.togglePlayback()
             } label: {
                 ZStack {
-                    Circle()
-                        .fill(.white.opacity(0.22))
                     if coordinator.isBuffering {
                         ProgressView()
                             .tint(.white)
@@ -256,9 +269,9 @@ private struct WatchNowPlayingControlsPage: View {
                     }
                 }
                 .frame(width: PlayerMetrics.transportHeight, height: PlayerMetrics.transportHeight)
+                .watchLiquidGlassCircle(interactive: true)
             }
             .buttonStyle(.plain)
-            .watchPrimaryHandGesture()
             .accessibilityLabel(coordinator.isPlaying ? "暂停" : "播放")
             .accessibilityValue(coordinator.isBuffering ? "正在缓冲" : "")
 
@@ -285,8 +298,7 @@ private struct WatchNowPlayingControlsPage: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.white.opacity(isEnabled ? 1 : 0.35))
                 .frame(width: 40, height: 40)
-                .background(.white.opacity(isEnabled ? 0.22 : 0.10), in: Circle())
-                .contentShape(Rectangle())
+                .watchLiquidGlassCircle(interactive: isEnabled, fallbackOpacity: isEnabled ? 0.22 : 0.10)
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
@@ -719,5 +731,26 @@ private struct WatchNowPlayingControlsPage: View {
             defer { isLoadingQuickStart = false }
             await action()
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func watchLiquidGlassCircle(interactive: Bool = true, fallbackOpacity: Double = 0.22) -> some View {
+        #if compiler(>=6.2)
+        if #available(watchOS 26.0, *) {
+            self
+                .contentShape(Circle())
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: Circle())
+        } else {
+            self
+                .background(.white.opacity(fallbackOpacity), in: Circle())
+                .contentShape(Circle())
+        }
+        #else
+        self
+            .background(.white.opacity(fallbackOpacity), in: Circle())
+            .contentShape(Circle())
+        #endif
     }
 }
