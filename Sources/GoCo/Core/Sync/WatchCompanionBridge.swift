@@ -1114,11 +1114,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     }
 
     private func fetchTracks(for playlist: WatchPinnedPlaylist) async throws -> [Track] {
+        let playlistID = Int(playlist.rawPlaylistID)
         if playlist.provider == .netease {
-            return try await NeteaseAPI.playlistDetail(id: playlist.id).playlist.tracks
+            return try await NeteaseAPI.playlistDetail(id: playlistID).playlist.tracks
         }
         return try await MusicProviderContext.scope(playlist.provider) {
-            try await NeteaseAPI.playlistDetail(id: playlist.id).playlist.tracks
+            try await NeteaseAPI.playlistDetail(id: playlistID).playlist.tracks
         }
     }
 

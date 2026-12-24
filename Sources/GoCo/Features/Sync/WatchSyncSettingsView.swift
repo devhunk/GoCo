@@ -157,7 +157,9 @@ struct WatchSyncSettingsView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(availablePlaylists, id: \.playlist.id) { entry in
-                    let isSelected = bridge.syncConfig.pinList.pinnedPlaylistIDs.contains(entry.playlist.id)
+                    let isSelected = bridge.syncConfig.pinList.pinnedPlaylists.contains {
+                        $0.rawPlaylistID == Int64(entry.playlist.id)
+                    }
                     Button {
                         togglePinnedPlaylist(entry.playlist, provider: entry.provider)
                     } label: {
@@ -339,7 +341,7 @@ struct WatchSyncSettingsView: View {
 
     private func togglePinnedPlaylist(_ playlist: PlaylistSummary, provider: MusicProvider) {
         bridge.updateSyncConfig { config in
-            if let existing = config.pinList.pinnedPlaylists.firstIndex(where: { $0.id == playlist.id }) {
+            if let existing = config.pinList.pinnedPlaylists.firstIndex(where: { $0.rawPlaylistID == Int64(playlist.id) }) {
                 config.pinList.pinnedPlaylists.remove(at: existing)
             } else {
                 config.pinList.pinnedPlaylists.append(WatchPinnedPlaylist(

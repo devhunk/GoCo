@@ -27,7 +27,7 @@ public struct WatchPlaylistFileEnvelope: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawID = try c.decode(Int64.self, forKey: .playlistID)
-        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        playlistID = PlatformMusicAPI.watchPlaylistIdentifier(rawID)
         version = try c.decode(Int.self, forKey: .version)
         sentAt = try c.decode(Date.self, forKey: .sentAt)
     }

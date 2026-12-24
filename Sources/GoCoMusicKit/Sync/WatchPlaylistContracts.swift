@@ -100,7 +100,7 @@ public struct WatchPlaylistManifest: Codable, Equatable, Sendable, Identifiable 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawID = try c.decode(Int64.self, forKey: .playlistID)
-        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        playlistID = PlatformMusicAPI.watchPlaylistIdentifier(rawID)
         kind = try c.decode(WatchPlaylistKind.self, forKey: .kind)
         name = try c.decode(String.self, forKey: .name)
         version = try c.decode(Int.self, forKey: .version)
@@ -249,7 +249,7 @@ public struct WatchPlaylistStatus: Codable, Equatable, Sendable, Identifiable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawID = try c.decode(Int64.self, forKey: .playlistID)
-        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        playlistID = PlatformMusicAPI.watchPlaylistIdentifier(rawID)
         version = try c.decode(Int.self, forKey: .version)
         readyCount = try c.decode(Int.self, forKey: .readyCount)
         memberCount = try c.decode(Int.self, forKey: .memberCount)

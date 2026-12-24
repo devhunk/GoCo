@@ -542,7 +542,7 @@ public struct WatchRemotePlaybackState: Codable, Equatable, Sendable {
 
 public struct WatchPinnedPlaylist: Codable, Equatable, Hashable, Identifiable, Sendable {
     private let rawID: Int64
-    public var id: Int { Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID) }
+    public var id: Int { PlatformMusicAPI.watchPlaylistIdentifier(rawID) }
     public var rawPlaylistID: Int64 { rawID }
     public let provider: MusicProvider
     public let name: String
@@ -716,7 +716,7 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
         artworkURL = try c.decodeIfPresent(String.self, forKey: .artworkURL)
         artworkName = try c.decodeIfPresent(String.self, forKey: .artworkName)
         if let rawPlaylistID = try c.decodeIfPresent(Int64.self, forKey: .playlistID) {
-            playlistID = Int(exactly: rawPlaylistID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawPlaylistID)
+            playlistID = PlatformMusicAPI.watchPlaylistIdentifier(rawPlaylistID)
         } else {
             playlistID = nil
         }
@@ -1042,7 +1042,7 @@ public struct WatchPlaylistDeletion: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawID = try c.decode(Int64.self, forKey: .playlistID)
-        playlistID = Int(exactly: rawID) ?? PlatformMusicAPI.watchPlaylistIdentifier(rawID)
+        playlistID = PlatformMusicAPI.watchPlaylistIdentifier(rawID)
         deletedAt = try c.decode(Date.self, forKey: .deletedAt)
     }
 }
