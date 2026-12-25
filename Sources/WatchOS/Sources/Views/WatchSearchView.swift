@@ -15,31 +15,13 @@ struct WatchAggregatedSearchView: View {
     @State private var results: [Track] = []
     @State private var hotKeywords: [String] = []
     @State private var isSearching = false
+    @State private var hasLoadedHotKeywords = false
     @State private var errorMessage: String?
     @State private var hapticTrigger = 0
     @State private var boundaryHapticTrigger = 0
 
     var body: some View {
         List {
-            Section {
-                TextField("艺人、歌曲、歌词等", text: $inputText)
-                    .submitLabel(.search)
-                    .onSubmit {
-                        submitSearch(inputText)
-                    }
-                    .accessibilityLabel("搜索输入框")
-                    .accessibilityHint("轻点使用听写、涂鸦或键盘输入歌曲或歌手")
-
-                if !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
-                        submitSearch(inputText)
-                    } label: {
-                        Label("搜索「\(inputText.trimmingCharacters(in: .whitespacesAndNewlines))」", systemImage: "magnifyingglass")
-                            .foregroundStyle(WatchTheme.accent)
-                    }
-                }
-            }
-
             if !submittedQuery.isEmpty {
                 searchResultsSection
             } else {
@@ -48,6 +30,14 @@ struct WatchAggregatedSearchView: View {
                 }
                 if !hotKeywords.isEmpty {
                     hotKeywordsSection
+                }
+                if catalog.searchHistory.isEmpty && hotKeywords.isEmpty && hasLoadedHotKeywords {
+                    Section {
+                        Text("轻点上方搜索框，支持听写、涂鸦与键盘输入")
+                            .font(.footnote)
+                            .foregroundStyle(WatchTheme.secondaryText)
+                            .listRowBackground(Color.clear)
+                    }
                 }
             }
         }
@@ -62,17 +52,26 @@ struct WatchAggregatedSearchView: View {
         .onSubmit(of: .search) {
             submitSearch(inputText)
         }
-        .onChange(of: inputText) { _, newValue in
-            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !submittedQuery.isEmpty {
-                submittedQuery = ""
-                results = []
-                errorMessage = nil
+        .task(id: inputText) {
+            let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                if !submittedQuery.isEmpty || !results.isEmpty || errorMessage != nil {
+                    submittedQuery = ""
+                    results = []
+                    errorMessage = nil
+                }
+                return
             }
+            guard trimmed != submittedQuery else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, trimmed != submittedQuery else { return }
+            submittedQuery = trimmed
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
         .task {
             if provider == nil { hotKeywords = await catalog.fetchHotKeywords(limit: 8) }
+            hasLoadedHotKeywords = true
         }
         .task(id: "\(submittedQuery)|\(searchNonce)") {
             await performSearch()
