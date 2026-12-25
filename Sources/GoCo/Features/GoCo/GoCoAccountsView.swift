@@ -11,7 +11,6 @@ struct GoCoAccountsView: View {
     @State private var editMode: EditMode = .inactive
     @State private var isSyncing = false
     @State private var syncStatus: String?
-    @State private var clipboardStatus: String?
     @State private var pendingBuiltInRemoval: MusicProvider?
 
     private var removedBuiltInProviders: [MusicProvider] {
@@ -72,19 +71,6 @@ struct GoCoAccountsView: View {
                     Text(syncStatus).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-
-            Section("账号备份") {
-                Menu {
-                    Button("导出到剪贴板", systemImage: "square.and.arrow.up", action: exportAccounts)
-                    Button("从剪贴板导入", systemImage: "square.and.arrow.down", action: importAccounts)
-                } label: {
-                    Label("导入或导出登录资料", systemImage: "doc.on.clipboard")
-                }
-                .disabled(manager.isSwitching)
-                if let clipboardStatus {
-                    Text(clipboardStatus).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
         }
         .navigationTitle("账号管理")
         .navigationBarTitleDisplayMode(.inline)
@@ -139,26 +125,6 @@ struct GoCoAccountsView: View {
             syncStatus = result.confirmed
                 ? "手表已保存 \(result.count) 个平台账号"
                 : "已提交 \(result.count) 个平台账号，等待手表接收"
-        } catch { presentation.errorMessage = error.localizedDescription }
-    }
-
-    private func exportAccounts() {
-        clipboardStatus = nil
-        do {
-            Platform.copyToPasteboard(string: try manager.exportLoginData())
-            clipboardStatus = "登录资料已复制"
-        } catch { presentation.errorMessage = error.localizedDescription }
-    }
-
-    private func importAccounts() {
-        clipboardStatus = nil
-        do {
-            let count = try manager.importLoginData(Platform.pasteboardString ?? "")
-            clipboardStatus = count > 0 ? "已导入 \(count) 个账号" : "账号已存在"
-            Task {
-                if !AccountStore.shared.hasAuthCookie { await aggregate.adoptBase() }
-                await aggregate.refresh(force: true)
-            }
         } catch { presentation.errorMessage = error.localizedDescription }
     }
 }

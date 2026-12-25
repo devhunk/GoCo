@@ -107,7 +107,13 @@ struct GoCoAboutView: View {
                 }
                 .buttonStyle(.plain)
 
-                externalLink("问题反馈", symbol: "bubble.left", url: info.issuesURL)
+                Divider().padding(.horizontal, 16)
+                NavigationLink {
+                    GoCoFeedbackView()
+                } label: {
+                    actionLabel("问题反馈", symbol: "bubble.left", trailing: "chevron.right")
+                }
+                .buttonStyle(.plain)
 
                 Divider().padding(.horizontal, 16)
                 NavigationLink {

@@ -60,9 +60,13 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("about.qqGroup")
 
-            if let url = info.issuesURL {
-                AboutLinkRow(title: "问题反馈", systemImage: "exclamationmark.bubble", detail: nil, url: url)
+            NavigationLink {
+                GoCoFeedbackView()
+            } label: {
+                Label("问题反馈", systemImage: "exclamationmark.bubble")
             }
+            .pageFormNavigationRow()
+            .accessibilityIdentifier("about.feedback")
 
             NavigationLink(value: licensesRoute) {
                 HStack {

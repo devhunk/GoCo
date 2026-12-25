@@ -38,17 +38,6 @@ struct GoCoIdentityTests {
         #expect(release.version == "0.1.1")
         #expect(release.ipaURL?.lastPathComponent == "GoCo-iOS-0.1.1.ipa")
     }
-    @MainActor @Test func loginTransferRejectsOtherProductBeforeCredentialAccess() throws {
-        let account = MusicAccount(id: "netease:42", provider: .netease, userID: "42",
-                                   nickname: "Fixture", credentials: ["MUSIC_U": "synthetic"])
-        let encoder = JSONEncoder()
-        let old = MusicAccountManager.LoginTransfer(format: "kumone-login", version: 1, accounts: [account])
-        let text = String(decoding: try encoder.encode(old), as: UTF8.self)
-        #expect(throws: (any Error).self) { try MusicAccountManager.decodeLoginTransfer(text) }
-        let current = MusicAccountManager.LoginTransfer(format: "comusic-login", version: 1, accounts: [account])
-        let accepted = try MusicAccountManager.decodeLoginTransfer(String(decoding: try encoder.encode(current), as: UTF8.self))
-        #expect(accepted.accounts.first?.id == "netease:42")
-    }
     @Test func requestEncryptionRetainsUpstreamProtocolConstants() {
         let result = NeteaseCrypto.weapi(payload: Data("{}".utf8))
         #expect(result["params"] == "5mw8zRQyOCBTOQT0PwAPQxLmYc/qef/kC0BeaiRwIKA=")

@@ -1,10 +1,11 @@
-#if os(iOS)
 import GoCoMusicKit
 import SwiftUI
 
 struct GoCoFeedbackView: View {
+    #if os(iOS)
     @ObservedObject private var bridge = WatchCompanionBridge.shared
     @ObservedObject private var cloud = CloudSyncEngine.shared
+    #endif
 
     @State private var category: FeedbackCategory = .playback
     @State private var message: String = ""
@@ -73,7 +74,9 @@ struct GoCoFeedbackView: View {
 
             Section {
                 TextField("微信 / QQ / 邮箱（选填）", text: $contact)
+                    #if os(iOS)
                     .textInputAutocapitalization(.never)
+                    #endif
                     .autocorrectionDisabled()
             } header: {
                 Text("联系方式（选填）")
@@ -118,8 +121,13 @@ struct GoCoFeedbackView: View {
                 .disabled(trimmedMessage.isEmpty || isSubmitting || message.count > FeedbackService.maxMessageLength)
             }
         }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
         .navigationTitle("问题反馈")
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .task {
             logSizeBytes = await GoCoRunLog.fileSizeBytes()
         }
@@ -179,10 +187,14 @@ struct GoCoFeedbackView: View {
         errorMessage = nil
         defer { isSubmitting = false }
 
+        #if os(iOS)
         let extraContext: [String: String] = [
             "watchReachable": bridge.isReachable ? "yes" : "no",
             "cloudSyncEnabled": cloud.isEnabled ? "yes" : "no",
         ]
+        #else
+        let extraContext: [String: String] = [:]
+        #endif
 
         do {
             let response = try await FeedbackService.shared.submit(
@@ -199,4 +211,3 @@ struct GoCoFeedbackView: View {
         }
     }
 }
-#endif
