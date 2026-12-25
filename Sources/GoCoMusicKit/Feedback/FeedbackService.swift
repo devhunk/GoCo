@@ -137,7 +137,7 @@ public final class FeedbackService: @unchecked Sendable {
     public func submit(
         category: FeedbackCategory,
         message: String,
-        contact: String?,
+        contact: String? = nil,
         includeRunLog: Bool,
         extraContext: [String: String] = [:],
         rawLogOverride: String? = nil

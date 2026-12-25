@@ -46,21 +46,51 @@ public enum FeedbackCategory: String, CaseIterable, Identifiable, Codable, Senda
         }
     }
 
+    public var shortSubtitle: String {
+        switch self {
+        case .playback: return "无法播放、卡顿、外放中断"
+        case .syncOffline: return "传表卡住、未同步、离线失败"
+        case .searchLyrics: return "搜不到、歌词不同步、缺歌词"
+        case .accountPlugin: return "登录失效、插件安装/音源异常"
+        case .suggestion: return "新功能、交互或音质优化"
+        case .other: return "闪退、显示错乱、耗电异常"
+        }
+    }
+
     public var quickPrompts: [String] {
         switch self {
         case .playback:
-            return ["无法播放", "外放中断", "加载很慢"]
+            return ["无法播放", "播放卡顿或加载慢", "外放中断", "切歌或进度异常"]
         case .syncOffline:
-            return ["传表失败", "账号未同步", "离线无法播放"]
+            return ["传表失败或卡住", "歌单或账号未同步", "离线曲目无法播放", "手表缓存异常"]
         case .searchLyrics:
-            return ["搜不到歌曲", "歌词不同步", "缺少歌词"]
+            return ["搜不到歌曲", "歌词不同步", "缺少歌词", "封面或信息错误"]
         case .accountPlugin:
-            return ["登录失效", "插件无法安装", "插件音源异常"]
+            return ["账号登录失效", "插件安装失败", "插件音源无结果", "插件更新异常"]
         case .suggestion:
-            return ["希望增加功能", "交互体验优化"]
+            return ["希望增加新功能", "界面或交互优化", "手表操作优化", "音质或播放优化"]
         case .other:
-            return ["界面显示异常", "闪退或卡顿"]
+            return ["应用闪退", "界面显示错乱", "耗电或发热明显", "其他体验问题"]
         }
+    }
+}
+
+public enum FeedbackMessageComposer {
+    public static func compose(
+        orderedPrompts: [String],
+        selectedPrompts: Set<String>,
+        note: String
+    ) -> String {
+        let chosen = orderedPrompts.filter { selectedPrompts.contains($0) }
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !chosen.isEmpty && !trimmedNote.isEmpty {
+            return "常见现象：\(chosen.joined(separator: "、"))\n\n\(trimmedNote)"
+        }
+        if !chosen.isEmpty {
+            return chosen.joined(separator: "、")
+        }
+        return trimmedNote
     }
 }
 

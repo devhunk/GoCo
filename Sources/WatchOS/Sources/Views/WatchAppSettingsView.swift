@@ -11,6 +11,7 @@ struct WatchAppSettingsView: View {
     @EnvironmentObject private var offlineManager: WatchOfflineManager
 
     @State private var isSyncingIPhone = false
+    @State private var isPlaybackExpanded = false
     @State private var hapticTrigger = 0
     private let aboutInfo = AppAboutInfo()
 
@@ -87,43 +88,83 @@ struct WatchAppSettingsView: View {
 
     private var playbackSection: some View {
         Section {
-            Picker(
-                "扬声器外放",
-                selection: Binding(
-                    get: { coordinator.speakerPlaybackMode },
-                    set: { mode in
-                        hapticTrigger += 1
-                        coordinator.speakerPlaybackMode = mode
+            Button {
+                hapticTrigger += 1
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isPlaybackExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.wave.2")
+                        .foregroundStyle(WatchTheme.accent)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("播放与外放")
+                            .foregroundStyle(WatchTheme.primaryText)
+                            .lineLimit(1)
+
+                        if !isPlaybackExpanded {
+                            Text(coordinator.speakerPlaybackMode.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(WatchTheme.secondaryText)
+                                .lineLimit(1)
+                        }
                     }
-                )
-            ) {
-                ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(WatchTheme.secondaryText)
+                        .rotationEffect(.degrees(isPlaybackExpanded ? 180 : 0))
+                        .accessibilityHidden(true)
                 }
             }
-            .pickerStyle(.navigationLink)
-            .accessibilityLabel("扬声器外放策略")
-            .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
+            .buttonStyle(.plain)
+            .accessibilityLabel("播放与外放，当前\(coordinator.speakerPlaybackMode.displayName)")
+            .accessibilityValue(isPlaybackExpanded ? "已展开" : "已折叠")
+            .accessibilityHint(isPlaybackExpanded ? "轻点收起外放设置" : "轻点展开外放设置")
 
-            if coordinator.speakerPlaybackMode != .systemOnly {
-                Toggle(
-                    "外放息屏保活",
-                    isOn: Binding(
-                        get: { coordinator.speakerKeepAliveEnabled },
-                        set: { enabled in
+            if isPlaybackExpanded {
+                Picker(
+                    "扬声器外放",
+                    selection: Binding(
+                        get: { coordinator.speakerPlaybackMode },
+                        set: { mode in
                             hapticTrigger += 1
-                            coordinator.speakerKeepAliveEnabled = enabled
+                            coordinator.speakerPlaybackMode = mode
                         }
                     )
-                )
-                .accessibilityHint("开启后在兼容外放模式下尽量保持息屏不断播，单次最长约 1 小时")
+                ) {
+                    ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.navigationLink)
+                .accessibilityLabel("扬声器外放策略")
+                .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
+
+                if coordinator.speakerPlaybackMode != .systemOnly {
+                    Toggle(
+                        "外放息屏保活",
+                        isOn: Binding(
+                            get: { coordinator.speakerKeepAliveEnabled },
+                            set: { enabled in
+                                hapticTrigger += 1
+                                coordinator.speakerKeepAliveEnabled = enabled
+                            }
+                        )
+                    )
+                    .accessibilityHint("开启后在兼容外放模式下尽量保持息屏不断播，单次最长约 1 小时")
+                }
             }
-        } header: {
-            Text("播放与外放")
         } footer: {
-            Text("\(coordinator.speakerPlaybackMode.summary)。息屏保活仅在兼容外放时生效，单次最长约 1 小时。")
-                .font(.caption2)
-                .foregroundStyle(WatchTheme.secondaryText)
+            if isPlaybackExpanded {
+                Text("\(coordinator.speakerPlaybackMode.summary)。息屏保活仅在兼容外放时生效，单次最长约 1 小时。")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
         }
     }
 

@@ -1,107 +1,171 @@
 import GoCoMusicKit
 import SwiftUI
 
+private extension FeedbackCategory {
+    var watchTint: Color {
+        switch self {
+        case .playback: return WatchTheme.accent
+        case .syncOffline: return .blue
+        case .searchLyrics: return .purple
+        case .accountPlugin: return .orange
+        case .suggestion: return .yellow
+        case .other: return .gray
+        }
+    }
+}
+
 struct WatchFeedbackView: View {
+    var body: some View {
+        List {
+            Section {
+                ForEach(FeedbackCategory.allCases) { item in
+                    NavigationLink {
+                        WatchFeedbackDetailView(category: item)
+                    } label: {
+                        WatchHomeListRow(
+                            title: item.title,
+                            subtitle: item.shortSubtitle,
+                            systemImage: item.systemImage,
+                            tint: item.watchTint
+                        )
+                    }
+                }
+            } footer: {
+                Text("选择分类后输入描述问题")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
+        }
+        .watchLibraryBackground()
+        .navigationTitle("问题反馈")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                WatchNowPlayingToolbarButton()
+            }
+        }
+    }
+}
+
+struct WatchFeedbackDetailView: View {
+    let category: FeedbackCategory
+
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var companionClient: WatchCompanionClient
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
 
-    @State private var category: FeedbackCategory = .playback
-    @State private var message: String = ""
-    @State private var contact: String = ""
+    @State private var selectedPrompts: Set<String> = []
+    @State private var note: String = ""
     @State private var includeRunLog: Bool = true
     @State private var isSubmitting = false
     @State private var submittedIssueNumber: Int?
     @State private var errorMessage: String?
-    @State private var hapticTrigger = 0
+    @State private var selectionHaptic = 0
+    @State private var successHaptic = 0
+    @State private var errorHaptic = 0
 
-    private var trimmedMessage: String {
-        message.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var trimmedNote: String {
+        note.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var composedMessage: String {
+        FeedbackMessageComposer.compose(
+            orderedPrompts: category.quickPrompts,
+            selectedPrompts: selectedPrompts,
+            note: note
+        )
+    }
+
+    private var canSubmit: Bool {
+        !trimmedNote.isEmpty
+            && composedMessage.count <= FeedbackService.maxMessageLength
+            && !isSubmitting
     }
 
     var body: some View {
-        List {
+        Group {
             if let issueNumber = submittedIssueNumber {
-                submittedSection(issueNumber: issueNumber)
+                submittedSuccessView(issueNumber: issueNumber)
+            } else {
+                feedbackForm
             }
-
-            Section("问题类型") {
-                Picker("类型", selection: $category) {
-                    ForEach(FeedbackCategory.allCases) { item in
-                        Label(item.title, systemImage: item.systemImage)
-                            .tag(item)
-                    }
-                }
-                .pickerStyle(.navigationLink)
-                .accessibilityLabel("问题类型")
-                .accessibilityValue(category.title)
+        }
+        .watchLibraryBackground()
+        .navigationTitle(category.title)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                WatchNowPlayingToolbarButton()
             }
+        }
+        .sensoryFeedback(.selection, trigger: selectionHaptic)
+        .sensoryFeedback(.success, trigger: successHaptic)
+        .sensoryFeedback(.error, trigger: errorHaptic)
+    }
 
+    private var feedbackForm: some View {
+        List {
             Section {
-                TextField("轻点听写、涂鸦或输入", text: $message)
-                    .accessibilityLabel("问题描述")
-
-                ForEach(category.quickPrompts, id: \.self) { prompt in
-                    Button {
-                        hapticTrigger += 1
-                        appendQuickPrompt(prompt)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus.circle")
-                                .font(.caption2)
-                                .foregroundStyle(WatchTheme.accent)
-                            Text(prompt)
-                                .font(.caption)
-                                .foregroundStyle(WatchTheme.primaryText)
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    .accessibilityHint("点击追加到问题描述")
-                }
+                TextField("轻点语音听写或输入", text: $note)
+                    .accessibilityLabel("问题描述，必填，支持语音听写或输入")
             } header: {
                 Text("问题描述")
             } footer: {
-                Text("\(message.count)/\(FeedbackService.maxMessageLength)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(
-                        message.count > FeedbackService.maxMessageLength
-                            ? .red
-                            : WatchTheme.secondaryText
+                if composedMessage.count > FeedbackService.maxMessageLength {
+                    Text("内容已超出 \(FeedbackService.maxMessageLength) 字上限")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                } else {
+                    Text("必填")
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                }
+            }
+
+            Section("常见现象（选填）") {
+                ForEach(category.quickPrompts, id: \.self) { prompt in
+                    let isSelected = selectedPrompts.contains(prompt)
+                    Button {
+                        selectionHaptic += 1
+                        if isSelected {
+                            selectedPrompts.remove(prompt)
+                        } else {
+                            selectedPrompts.insert(prompt)
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.body)
+                                .foregroundStyle(isSelected ? category.watchTint : WatchTheme.secondaryText)
+                            Text(prompt)
+                                .font(.footnote.weight(isSelected ? .semibold : .regular))
+                                .foregroundStyle(WatchTheme.primaryText)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(isSelected ? category.watchTint.opacity(0.22) : WatchTheme.listRowSurface)
                     )
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
             }
 
             Section {
-                TextField("微信 / QQ / 邮箱", text: $contact)
-                    .accessibilityLabel("联系方式，选填")
-            } header: {
-                Text("联系方式（选填）")
-            } footer: {
-                Text("选填，方便需要时联系你。")
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
-            }
-
-            Section {
-                Toggle("附带运行日志", isOn: $includeRunLog)
+                Toggle("附带脱敏日志", isOn: $includeRunLog)
                     .accessibilityHint("开启后将附带已脱敏的尾部运行日志，仅开发者可见")
-            } header: {
-                Text("诊断信息")
-            } footer: {
-                Text("手表连网即可直连提交，日志已脱敏且仅开发者可见。")
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
-            }
 
-            Section {
                 if let errorMessage {
-                    Text(errorMessage)
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2)
                         .foregroundStyle(.red)
                 }
 
                 Button {
-                    hapticTrigger += 1
+                    selectionHaptic += 1
                     Task { await submitFeedback() }
                 } label: {
                     HStack(spacing: 6) {
@@ -118,60 +182,62 @@ struct WatchFeedbackView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(WatchTheme.accent)
-                .disabled(trimmedMessage.isEmpty || isSubmitting || message.count > FeedbackService.maxMessageLength)
+                .disabled(!canSubmit)
                 .listRowBackground(Color.clear)
-            }
-        }
-        .watchLibraryBackground()
-        .navigationTitle("问题反馈")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                WatchNowPlayingToolbarButton()
-            }
-        }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
-    }
-
-    private func submittedSection(issueNumber: Int) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("反馈已提交（#\(issueNumber)）", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(WatchTheme.connected)
-                Text("感谢你的反馈，已记录编号 #\(issueNumber)。")
+            } footer: {
+                Text("日志已脱敏。")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
-                Button("继续反馈") {
-                    hapticTrigger += 1
-                    submittedIssueNumber = nil
-                    errorMessage = nil
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
-            .padding(.vertical, 2)
         }
     }
 
-    private func appendQuickPrompt(_ prompt: String) {
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            message = prompt
-            return
-        }
-        if trimmed.contains(prompt) {
-            return
-        }
-        let separator = trimmed.hasSuffix("，") || trimmed.hasSuffix(",") || trimmed.hasSuffix("。") ? "" : "，"
-        let candidate = "\(trimmed)\(separator)\(prompt)"
-        if candidate.count <= FeedbackService.maxMessageLength {
-            message = candidate
+    private func submittedSuccessView(issueNumber: Int) -> some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(WatchTheme.connected)
+                    .padding(.top, 6)
+
+                Text("反馈已收到")
+                    .font(.headline)
+                    .foregroundStyle(WatchTheme.primaryText)
+
+                Text("#\(issueNumber)")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(WatchTheme.connected)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(WatchTheme.connected.opacity(0.18), in: Capsule())
+
+                VStack(spacing: 8) {
+                    Button("完成") {
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(WatchTheme.accent)
+
+                    Button("再提一条") {
+                        selectionHaptic += 1
+                        submittedIssueNumber = nil
+                        selectedPrompts.removeAll()
+                        note = ""
+                        errorMessage = nil
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 12)
         }
     }
 
     @MainActor
     private func submitFeedback() async {
-        guard !isSubmitting else { return }
+        guard canSubmit else { return }
         isSubmitting = true
         errorMessage = nil
         defer { isSubmitting = false }
@@ -187,15 +253,15 @@ struct WatchFeedbackView: View {
         do {
             let response = try await FeedbackService.shared.submit(
                 category: category,
-                message: message,
-                contact: contact,
+                message: composedMessage,
                 includeRunLog: includeRunLog,
                 extraContext: extraContext
             )
             submittedIssueNumber = response.issueNumber
-            message = ""
+            successHaptic += 1
         } catch {
             errorMessage = error.localizedDescription
+            errorHaptic += 1
         }
     }
 }

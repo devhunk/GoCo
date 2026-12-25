@@ -244,7 +244,6 @@ struct FeedbackServiceTests {
         let response = try await service.submit(
             category: .other,
             message: "无签名测试",
-            contact: nil,
             includeRunLog: false
         )
 
@@ -252,6 +251,45 @@ struct FeedbackServiceTests {
         let request = try #require(transport.recordedRequests.first)
         #expect(request.value(forHTTPHeaderField: "X-GoCo-Timestamp") == nil)
         #expect(request.value(forHTTPHeaderField: "X-GoCo-Signature") == nil)
+        let body = try #require(request.httpBody)
+        let payload = try JSONDecoder().decode(FeedbackSubmissionRequest.self, from: body)
+        #expect(payload.contact == nil)
+    }
+
+    @Test func messageComposerHandlesPromptsNoteAndOrder() {
+        let ordered = ["无法播放", "播放卡顿或加载慢", "外放中断", "切歌或进度异常"]
+
+        #expect(
+            FeedbackMessageComposer.compose(
+                orderedPrompts: ordered,
+                selectedPrompts: ["切歌或进度异常", "无法播放"],
+                note: ""
+            ) == "无法播放、切歌或进度异常"
+        )
+
+        #expect(
+            FeedbackMessageComposer.compose(
+                orderedPrompts: ordered,
+                selectedPrompts: [],
+                note: "  切换蓝牙耳机后无声  "
+            ) == "切换蓝牙耳机后无声"
+        )
+
+        #expect(
+            FeedbackMessageComposer.compose(
+                orderedPrompts: ordered,
+                selectedPrompts: ["外放中断"],
+                note: "  熄屏约 2 分钟后停止  "
+            ) == "常见现象：外放中断\n\n熄屏约 2 分钟后停止"
+        )
+
+        #expect(
+            FeedbackMessageComposer.compose(
+                orderedPrompts: ordered,
+                selectedPrompts: [],
+                note: "   \n\t  "
+            ) == ""
+        )
     }
 
     @Test func submitMapsErrorResponsesAndNetworkFailure() async {
