@@ -113,5 +113,9 @@
     <string>$(GOCO_WATCH_WIDGET_KIND_PREFIX)</string>
     <key>GoCoWatchBackgroundSessionIdentifier</key>
     <string>$(GOCO_WATCH_BACKGROUND_SESSION_ID)</string>
+    <key>GoCoFeedbackEndpoint</key>
+    <string>$(GOCO_FEEDBACK_ENDPOINT)</string>
+    <key>GoCoFeedbackSigningSecret</key>
+    <string>$(GOCO_FEEDBACK_SIGNING_SECRET)</string>
 </dict>
 </plist>

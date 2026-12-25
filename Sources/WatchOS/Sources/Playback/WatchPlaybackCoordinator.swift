@@ -150,6 +150,29 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     @Published private(set) var remoteVolume: Float = 0.7
     @Published private(set) var resolvedQuality: AudioQuality?
     @Published private(set) var resolvedSourceName: String?
+    @Published private(set) var activeAudioSessionPolicy: WatchAudioSessionPolicyKind?
+
+    var isUsingSpeakerCompatMode: Bool {
+        route == .local && activeAudioSessionPolicy == .speakerCompat
+    }
+
+    var speakerPlaybackMode: WatchSpeakerPlaybackMode {
+        get { localPlayer.speakerPlaybackMode }
+        set {
+            guard localPlayer.speakerPlaybackMode != newValue else { return }
+            objectWillChange.send()
+            localPlayer.speakerPlaybackMode = newValue
+        }
+    }
+
+    var speakerKeepAliveEnabled: Bool {
+        get { localPlayer.speakerKeepAliveEnabled }
+        set {
+            guard localPlayer.speakerKeepAliveEnabled != newValue else { return }
+            objectWillChange.send()
+            localPlayer.speakerKeepAliveEnabled = newValue
+        }
+    }
 
     @Published private(set) var artworkColor: WatchArtworkColor?
     @Published private(set) var artworkRGB: [Double]?
@@ -301,6 +324,15 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     /// back to the foreground after being suspended on a stale path.
     func refreshNetworkPath() {
         localPlayer.refreshNetworkPath()
+    }
+
+    func handleAppBecameActive() {
+        localPlayer.refreshNetworkPath()
+        localPlayer.handleAppBecameActive()
+    }
+
+    func reconcileAudioSessionAfterRoutePicker() {
+        localPlayer.reconcileAudioSessionAfterRoutePicker()
     }
 
     // MARK: - Unified Playback Controls
@@ -1027,6 +1059,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             isCurrentTrackOffline = localPlayer.currentTrackIsOffline
             resolvedQuality = localPlayer.resolvedQuality
             resolvedSourceName = localPlayer.resolvedSourceName
+            activeAudioSessionPolicy = localPlayer.activeAudioSessionPolicy
         case .remoteIPhone:
             queue = remotePlayer.queue
             currentIndex = remotePlayer.currentIndex
@@ -1044,6 +1077,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             isCurrentTrackOffline = currentTrack.map { WatchOfflineManager.shared.isOffline($0) } ?? false
             resolvedQuality = nil
             resolvedSourceName = "iPhone"
+            activeAudioSessionPolicy = nil
         }
 
         lyricsController.update(playbackTime: elapsed)

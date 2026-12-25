@@ -74,6 +74,30 @@ public enum GoCoIdentity {
             ?? "com.iodevo.goco.watch.offline.downloads"
     }
 
+    public static let defaultFeedbackEndpointURL = URL(string: "https://feedback.goco.iodevo.com/v1/feedback")!
+
+    /// Endpoint for submitting user feedback directly over HTTPS.
+    public static var feedbackEndpointURL: URL {
+        guard let raw = configuredString("GoCoFeedbackEndpoint"),
+              !raw.contains("$("),
+              let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              url.host != nil else {
+            return defaultFeedbackEndpointURL
+        }
+        return url
+    }
+
+    /// Optional build-time HMAC signing secret for feedback requests.
+    public static var feedbackSigningSecret: String? {
+        guard let raw = configuredString("GoCoFeedbackSigningSecret"),
+              !raw.contains("$(") else {
+            return nil
+        }
+        return raw
+    }
+
     private static func configuredString(_ key: String) -> String? {
         guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

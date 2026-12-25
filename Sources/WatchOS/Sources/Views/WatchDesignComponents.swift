@@ -613,13 +613,14 @@ final class WatchAudioOutputRouteMonitor: ObservableObject {
 
     /// Triggers the watchOS system Bluetooth / AirPlay audio output picker via
     /// `AVAudioSession` `.longFormAudio` activation (the native watchOS equivalent of `AVRoutePickerView`).
-    func presentSystemRoutePicker() async {
+    func presentSystemRoutePicker(onComplete: (@MainActor () -> Void)? = nil) async {
         guard !isPresentingPicker else { return }
         isPresentingPicker = true
         pickerFeedback = nil
         defer {
             isPresentingPicker = false
             refreshCurrentRoute()
+            onComplete?()
         }
 
         let session = AVAudioSession.sharedInstance()

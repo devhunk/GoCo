@@ -8,6 +8,7 @@ Icon?
 .env
 .env.local
 .env.*.local
+Config/LocalSecrets.xcconfig
 *.p12
 *.pem
 *.key

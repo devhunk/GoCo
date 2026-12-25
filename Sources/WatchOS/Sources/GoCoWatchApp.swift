@@ -61,7 +61,7 @@ struct GoCoWatchApp: App {
                     switch phase {
                     case .active:
                         companionClient.refreshSessionState()
-                        coordinator.refreshNetworkPath()
+                        coordinator.handleAppBecameActive()
                     case .inactive, .background:
                         coordinator.saveLocalCheckpointNow()
                     @unknown default:

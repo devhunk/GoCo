@@ -11,6 +11,10 @@
         <string>audio</string>
         <string>remote-notification</string>
     </array>
+    <key>WKBackgroundModes</key>
+    <array>
+        <string>mindfulness</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoadsForMedia</key>
@@ -37,6 +41,10 @@
             </array>
         </dict>
     </array>
+    <key>GoCoReleaseRepository</key>
+    <string>$(GOCO_REPOSITORY)</string>
+    <key>GoCoDeveloperName</key>
+    <string>$(GOCO_DEVELOPER_NAME)</string>
     <key>GoCoAppGroup</key>
     <string>$(GOCO_APP_GROUP)</string>
     <key>GoCoCloudContainerIdentifier</key>
@@ -49,5 +57,9 @@
     <string>$(GOCO_WATCH_WIDGET_KIND_PREFIX)</string>
     <key>GoCoWatchBackgroundSessionIdentifier</key>
     <string>$(GOCO_WATCH_BACKGROUND_SESSION_ID)</string>
+    <key>GoCoFeedbackEndpoint</key>
+    <string>$(GOCO_FEEDBACK_ENDPOINT)</string>
+    <key>GoCoFeedbackSigningSecret</key>
+    <string>$(GOCO_FEEDBACK_SIGNING_SECRET)</string>
 </dict>
 </plist>

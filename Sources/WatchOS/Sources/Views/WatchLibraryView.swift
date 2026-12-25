@@ -56,6 +56,10 @@ private struct WatchLibraryDestinationView: View {
             WatchAccountsSyncView()
         case .plugins:
             WatchPluginsManagementView()
+        case .feedback:
+            WatchFeedbackView()
+        case .about:
+            WatchAboutView()
         case .playlist(let playlist):
             WatchPlaylistDetailView(playlist: playlist)
         case .playlistByID(let playlistID):
@@ -75,7 +79,6 @@ struct WatchLibraryView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var accountStore: WatchAccountStore
-    @EnvironmentObject private var companionClient: WatchCompanionClient
     @EnvironmentObject private var router: WatchNavigationRouter
 
     @State private var library: WatchLibraryPlaylists = .empty
@@ -139,16 +142,6 @@ struct WatchLibraryView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("已下载音乐，共 \(offlineManager.items.count) 首，已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))")
-
-                NavigationLink(value: WatchLibraryDestination.accounts) {
-                    WatchLibraryRow(
-                        title: "账号管理",
-                        systemImage: "person.crop.circle",
-                        detail: accountStore.accountsBadgeText
-                    )
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("账号管理，已登录 \(accountStore.signedInProviders.count) 个平台，iPhone \(companionClient.isReachable ? "已连接" : "未连接")")
             }
 
             if let warning = catalog.lastWarning {

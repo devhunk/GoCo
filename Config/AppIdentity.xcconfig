@@ -22,3 +22,6 @@ GOCO_WATCH_WIDGET_KIND_PREFIX = com.iodevo.goco.watch
 GOCO_WATCH_BACKGROUND_SESSION_ID = com.iodevo.goco.watch.offline.downloads
 GOCO_APPICON_NAME = GoCoAppIcon
 GOCO_BG_REFRESH_TASK_ID = com.iodevo.goco.refresh.v1
+GOCO_FEEDBACK_ENDPOINT = https://feedback.goco.iodevo.com/v1/feedback
+GOCO_FEEDBACK_SIGNING_SECRET =
+#include? "LocalSecrets.xcconfig"

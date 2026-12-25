@@ -148,6 +148,25 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     @Published private(set) var resolvedQuality: AudioQuality?
     @Published private(set) var resolvedSourceName: String?
     @Published private(set) var currentArtwork: MPMediaItemArtwork?
+    @Published private(set) var activeAudioSessionPolicy: WatchAudioSessionPolicyKind?
+    @Published var speakerPlaybackMode: WatchSpeakerPlaybackMode {
+        didSet {
+            guard oldValue != speakerPlaybackMode else { return }
+            UserDefaults.standard.set(speakerPlaybackMode.rawValue, forKey: Self.speakerPlaybackModeKey)
+            handleSpeakerPolicySettingChanged()
+        }
+    }
+    @Published var speakerKeepAliveEnabled: Bool {
+        didSet {
+            guard oldValue != speakerKeepAliveEnabled else { return }
+            UserDefaults.standard.set(speakerKeepAliveEnabled, forKey: Self.speakerKeepAliveKey)
+            updateSpeakerKeepAlive()
+        }
+    }
+
+    var isUsingSpeakerCompatMode: Bool {
+        activeAudioSessionPolicy == .speakerCompat
+    }
 
     var currentTrack: Track? {
         guard let currentIndex, queue.indices.contains(currentIndex) else { return nil }
@@ -181,12 +200,15 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
     private static var didCleanLaunchTempLeases = false
     private static let maxNetworkRetryAttempts = 3
+    private static let speakerPlaybackModeKey = "watch.speaker.playbackMode.v1"
+    private static let speakerKeepAliveKey = "watch.speaker.keepAlive.v1"
 
     private let player = AVQueuePlayer()
     private var network = NWPathMonitor()
     private let networkQueue = DispatchQueue(label: "GoCoWatch.LocalPlayer.NetworkPath")
     private var networkGeneration = UUID()
     private let audioSession = AVAudioSession.sharedInstance()
+    private let speakerKeepAlive = WatchSpeakerKeepAlive()
     private let nowPlaying = MPNowPlayingInfoCenter.default()
     private let remoteCommands = MPRemoteCommandCenter.shared()
     private let localHistoryRecorder = LocalHistoryRecorder()
@@ -211,7 +233,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private var didRetry = false
     private var isFinished = false
     private var resumeAfterInterruption = false
-    private var audioSessionActive = false
+    private var audioSessionActive: Bool { activeAudioSessionPolicy != nil }
     private var waitingForNetwork = false
     private var hasReceivedPathSample = false
     private var networkRetryAttempt = 0
@@ -221,6 +243,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private(set) var playsOfflineOnly = false
 
     init() {
+        let defaults = UserDefaults.standard
+        self.speakerPlaybackMode = defaults.string(forKey: Self.speakerPlaybackModeKey)
+            .flatMap(WatchSpeakerPlaybackMode.init(rawValue:)) ?? .auto
+        self.speakerKeepAliveEnabled = defaults.object(forKey: Self.speakerKeepAliveKey) as? Bool ?? true
+
         if !Self.didCleanLaunchTempLeases {
             Self.didCleanLaunchTempLeases = true
             WatchQishuiLeasePolicy.cleanStaleTempLeases()
@@ -333,6 +360,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         if let selectedItem {
             if audioSessionActive {
                 player.play()
+                updateSpeakerKeepAlive()
                 preloadNext()
             } else {
                 activateAndResume(item: selectedItem)
@@ -350,6 +378,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         waitingForNetwork = false
         resumeAfterInterruption = false
         wantsPlayback = false
+        speakerKeepAlive.stop()
         player.pause()
         localHistoryRecorder.discontinuity()
         updateBuffering()
@@ -950,24 +979,132 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
     // MARK: - Audio Session
 
+    private var hasExternalAudioOutput: Bool {
+        audioSession.currentRoute.outputs.contains {
+            $0.portType != .builtInSpeaker && $0.portType != .builtInReceiver
+        }
+    }
+
     private func activateAudioSession() async throws {
-        guard !audioSessionActive else { return }
-        try audioSession.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
-        try await audioSession.activate()
-        audioSessionActive = true
+        let plan = WatchSpeakerPlaybackPolicy.activationPlan(
+            mode: speakerPlaybackMode,
+            hasExternalOutput: hasExternalAudioOutput,
+            supportsNativeSpeaker: WatchHardwareSpeakerSupport.supportsNativeLongFormSpeaker,
+            isCharging: WatchHardwareSpeakerSupport.isCharging
+        )
+        if activeAudioSessionPolicy == plan.primary {
+            updateSpeakerKeepAlive()
+            return
+        }
+        if activeAudioSessionPolicy != nil {
+            speakerKeepAlive.stop()
+            try? audioSession.setActive(false)
+            activeAudioSessionPolicy = nil
+        }
+
+        do {
+            try await activatePolicy(plan.primary)
+        } catch {
+            if plan.fallbackToSpeakerCompat {
+                GoCoRunLog.warning(
+                    .watch,
+                    "audio-session-longform-failed fallback=speakerCompat reason=\(GoCoRunLog.describe(error))"
+                )
+                try await activatePolicy(.speakerCompat)
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private func activatePolicy(_ policy: WatchAudioSessionPolicyKind) async throws {
+        switch policy {
+        case .longFormAudio:
+            try audioSession.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+            try await audioSession.activate()
+            activeAudioSessionPolicy = .longFormAudio
+            speakerKeepAlive.stop()
+        case .speakerCompat:
+            try audioSession.setCategory(.playback, mode: .default, policy: .default, options: [])
+            try audioSession.setActive(true)
+            activeAudioSessionPolicy = .speakerCompat
+            updateSpeakerKeepAlive()
+            GoCoRunLog.info(
+                .watch,
+                "audio-session-speaker-compat machine=\(WatchHardwareSpeakerSupport.machineIdentifier) os=\(WatchHardwareSpeakerSupport.osMajorVersion)"
+            )
+        }
+    }
+
+    private func updateSpeakerKeepAlive() {
+        if wantsPlayback && activeAudioSessionPolicy == .speakerCompat && speakerKeepAliveEnabled {
+            speakerKeepAlive.startIfNeeded()
+        } else {
+            speakerKeepAlive.stop()
+        }
+    }
+
+    private func handleSpeakerPolicySettingChanged() {
+        guard wantsPlayback else {
+            updateSpeakerKeepAlive()
+            return
+        }
+        let generation = loadGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.activateAudioSession()
+                guard self.loadGeneration == generation, self.wantsPlayback else { return }
+                self.player.play()
+            } catch {
+                guard self.loadGeneration == generation, self.wantsPlayback else { return }
+                self.showFailure(error)
+            }
+        }
+    }
+
+    func handleAppBecameActive() {
+        if wantsPlayback && activeAudioSessionPolicy == .speakerCompat && speakerKeepAliveEnabled {
+            speakerKeepAlive.startIfNeeded()
+        }
+    }
+
+    func reconcileAudioSessionAfterRoutePicker() {
+        // WatchAudioOutputRouteMonitor mutates AVAudioSession to .longFormAudio when opening the picker.
+        activeAudioSessionPolicy = nil
+        guard wantsPlayback else {
+            speakerKeepAlive.stop()
+            return
+        }
+        let generation = loadGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.activateAudioSession()
+                guard self.loadGeneration == generation, self.wantsPlayback else { return }
+                self.player.play()
+                self.updateBuffering()
+            } catch {
+                guard self.loadGeneration == generation, self.wantsPlayback else { return }
+                self.showFailure(error)
+            }
+        }
     }
 
     private func deactivateAudioSession() {
-        guard audioSessionActive else { return }
-        audioSessionActive = false
+        speakerKeepAlive.stop()
+        guard let previousPolicy = activeAudioSessionPolicy else { return }
+        activeAudioSessionPolicy = nil
 
-        // The asynchronous API requires the watchOS 27 SDK as well as the runtime.
-        #if compiler(>=6.4)
-        if #available(watchOS 27, *) {
-            audioSession.deactivate(options: [.notifyOthersOnDeactivation]) { _, _ in }
-            return
+        if previousPolicy == .longFormAudio {
+            // The asynchronous API requires the watchOS 27 SDK as well as the runtime.
+            #if compiler(>=6.4)
+            if #available(watchOS 27, *) {
+                audioSession.deactivate(options: [.notifyOthersOnDeactivation]) { _, _ in }
+                return
+            }
+            #endif
         }
-        #endif
 
         try? audioSession.setActive(false, options: [.notifyOthersOnDeactivation])
     }
@@ -1039,17 +1176,35 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 Task { @MainActor in self?.handleInterruption(type: type, options: options) }
             },
             center.addObserver(forName: AVAudioSession.routeChangeNotification, object: audioSession, queue: .main) { [weak self] notification in
-                guard let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                      AVAudioSession.RouteChangeReason(rawValue: reason) == .oldDeviceUnavailable else { return }
-                Task { @MainActor in
-                    self?.audioSessionActive = false
-                    self?.pause()
+                guard let reasonRaw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
+                switch reason {
+                case .oldDeviceUnavailable:
+                    Task { @MainActor in
+                        self?.speakerKeepAlive.stop()
+                        self?.activeAudioSessionPolicy = nil
+                        self?.pause()
+                    }
+                case .newDeviceAvailable:
+                    Task { @MainActor in
+                        guard let self,
+                              self.wantsPlayback,
+                              self.activeAudioSessionPolicy == .speakerCompat,
+                              self.hasExternalAudioOutput else { return }
+                        let generation = self.loadGeneration
+                        try? await self.activateAudioSession()
+                        guard self.loadGeneration == generation, self.wantsPlayback else { return }
+                        self.player.play()
+                    }
+                default:
+                    break
                 }
             },
             center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: audioSession, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, let index = self.currentIndex else { return }
-                    self.audioSessionActive = false
+                    self.speakerKeepAlive.stop()
+                    self.activeAudioSessionPolicy = nil
                     self.loadTrack(at: index, position: self.elapsed, retry: false, autoplay: self.wantsPlayback)
                 }
             }
@@ -1149,7 +1304,8 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         switch interruption {
         case .began:
             let wasPlaying = wantsPlayback
-            audioSessionActive = false
+            speakerKeepAlive.stop()
+            activeAudioSessionPolicy = nil
             pause()
             resumeAfterInterruption = wasPlaying
         case .ended:

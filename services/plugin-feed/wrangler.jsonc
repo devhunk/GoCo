@@ -1,0 +1,14 @@
+{
+  "name": "goco-plugin-feed",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-24",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "PUBLIC_BASE_URL": "https://plugins.iodevo.com"
+  }
+}

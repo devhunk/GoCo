@@ -26,6 +26,11 @@ struct GoCoSettingsView: View {
                     PluginSettingsLabel()
                 }
                 NavigationLink {
+                    GoCoFeedbackView()
+                } label: {
+                    Label("问题反馈", systemImage: "exclamationmark.bubble")
+                }
+                NavigationLink {
                     GoCoAboutView()
                 } label: {
                     Label("关于 GoCo", systemImage: "info.circle")

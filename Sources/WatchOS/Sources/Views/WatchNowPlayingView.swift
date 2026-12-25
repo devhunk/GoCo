@@ -324,7 +324,11 @@ private struct WatchNowPlayingControlsPage: View {
                     if coordinator.route == .remoteIPhone {
                         router.nowPlayingSubPage = .queueOutput
                     } else {
-                        Task { await audioRouteMonitor.presentSystemRoutePicker() }
+                        Task {
+                            await audioRouteMonitor.presentSystemRoutePicker {
+                                coordinator.reconcileAudioSessionAfterRoutePicker()
+                            }
+                        }
                     }
                 } label: {
                     HStack {

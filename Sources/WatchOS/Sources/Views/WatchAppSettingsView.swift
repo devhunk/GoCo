@@ -7,10 +7,12 @@ import SwiftUI
 struct WatchAppSettingsView: View {
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var companionClient: WatchCompanionClient
+    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var offlineManager: WatchOfflineManager
 
     @State private var isSyncingIPhone = false
     @State private var hapticTrigger = 0
+    private let aboutInfo = AppAboutInfo()
 
     private var pluginsBadgeText: String {
         let sources = companionClient.pluginCatalog.sources
@@ -27,8 +29,10 @@ struct WatchAppSettingsView: View {
     var body: some View {
         List {
             managementSection
+            playbackSection
             syncSection
             storageSection
+            aboutSection
         }
         .watchLibraryBackground()
         .navigationTitle("设置")
@@ -76,6 +80,50 @@ struct WatchAppSettingsView: View {
                     : "插件管理，\(companionClient.pluginCatalog.sources.filter { $0.state == "enabled" }.count) 个已启用，共 \(companionClient.pluginCatalog.sources.count) 个"
             )
             .accessibilityHint("轻点进入插件管理页面")
+        }
+    }
+
+    // MARK: - Playback & Speaker
+
+    private var playbackSection: some View {
+        Section {
+            Picker(
+                "扬声器外放",
+                selection: Binding(
+                    get: { coordinator.speakerPlaybackMode },
+                    set: { mode in
+                        hapticTrigger += 1
+                        coordinator.speakerPlaybackMode = mode
+                    }
+                )
+            ) {
+                ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.navigationLink)
+            .accessibilityLabel("扬声器外放策略")
+            .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
+
+            if coordinator.speakerPlaybackMode != .systemOnly {
+                Toggle(
+                    "外放息屏保活",
+                    isOn: Binding(
+                        get: { coordinator.speakerKeepAliveEnabled },
+                        set: { enabled in
+                            hapticTrigger += 1
+                            coordinator.speakerKeepAliveEnabled = enabled
+                        }
+                    )
+                )
+                .accessibilityHint("开启后在兼容外放模式下尽量保持息屏不断播，单次最长约 1 小时")
+            }
+        } header: {
+            Text("播放与外放")
+        } footer: {
+            Text("\(coordinator.speakerPlaybackMode.summary)。息屏保活仅在兼容外放时生效，单次最长约 1 小时。")
+                .font(.caption2)
+                .foregroundStyle(WatchTheme.secondaryText)
         }
     }
 
@@ -179,6 +227,34 @@ struct WatchAppSettingsView: View {
             .pickerStyle(.navigationLink)
             .accessibilityLabel("存储配额上限")
             .accessibilityValue(offlineManager.config.storageLimit.displayName)
+        }
+    }
+
+    // MARK: - About
+
+    private var aboutSection: some View {
+        Section {
+            NavigationLink(value: WatchLibraryDestination.feedback) {
+                WatchLibraryRow(
+                    title: "问题反馈",
+                    systemImage: "exclamationmark.bubble",
+                    detail: nil
+                )
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("问题反馈")
+            .accessibilityHint("轻点进入问题反馈页面，手表连网即可直接提交")
+
+            NavigationLink(value: WatchLibraryDestination.about) {
+                WatchLibraryRow(
+                    title: "关于",
+                    systemImage: "info.circle",
+                    detail: "v\(aboutInfo.version)"
+                )
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("关于 \(aboutInfo.name)，版本 \(aboutInfo.version)")
+            .accessibilityHint("轻点查看版本、项目信息与免责声明")
         }
     }
 }
@@ -397,6 +473,152 @@ struct WatchPluginsManagementView: View {
         case "enabled": return "启用"
         case "matchOnly": return "只匹配"
         default: return "停用"
+        }
+    }
+}
+
+// MARK: - About View
+
+struct WatchAboutView: View {
+    private let info = AppAboutInfo()
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 6) {
+                    appEmblem
+                    Text(info.name)
+                        .font(.headline.weight(.bold))
+                    Text("多平台音乐客户端")
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
+            }
+            .listRowBackground(Color.clear)
+
+            Section("应用信息") {
+                infoRow(title: "版本", value: info.version, monospaced: true)
+                infoRow(title: "构建号", value: info.build, monospaced: true)
+                if let commit = info.commit {
+                    infoRow(title: "提交", value: commit, monospaced: true)
+                }
+                infoRow(title: "开发者", value: info.developer)
+            }
+
+            Section {
+                infoRow(title: "开源仓库", value: info.repository)
+                infoRow(title: "QQ 交流群", value: info.qqGroup, monospaced: true)
+                infoRow(title: "开源协议", value: "GNU AGPL v3.0")
+
+                NavigationLink {
+                    WatchDisclaimerView(appName: info.name)
+                } label: {
+                    Label("免责声明", systemImage: "exclamationmark.shield")
+                        .font(.caption)
+                }
+            } header: {
+                Text("项目与社区")
+            } footer: {
+                Text("\(info.name) 以 GNU AGPL v3.0 开源。非官方第三方客户端，音乐内容版权归原权利人所有。")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
+        }
+        .watchLibraryBackground()
+        .navigationTitle("关于")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                WatchNowPlayingToolbarButton()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var appEmblem: some View {
+        if let icon = Self.primaryIcon {
+            Image(uiImage: icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(WatchTheme.accent)
+                Image(systemName: "music.note")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(WatchTheme.accentInk)
+            }
+            .frame(width: 44, height: 44)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func infoRow(title: String, value: String, monospaced: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.caption)
+            Spacer(minLength: 4)
+            Group {
+                if monospaced {
+                    Text(value)
+                        .font(.caption2.monospacedDigit())
+                } else {
+                    Text(value)
+                        .font(.caption2)
+                }
+            }
+            .foregroundStyle(WatchTheme.secondaryText)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private static let primaryIcon: UIImage? = {
+        guard let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
+              let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+              let name = (primary["CFBundleIconFiles"] as? [String])?.last else {
+            return nil
+        }
+        return UIImage(named: name)
+    }()
+}
+
+private struct WatchDisclaimerView: View {
+    let appName: String
+
+    private var clauses: [(title: String, body: String)] {
+        [
+            ("软件性质", "\(appName) 是开源的非官方第三方音乐客户端，与各音乐平台无隶属、合作或授权关系。"),
+            ("内容与版权", "音频、歌词与封面均来自当前音乐平台，版权归原权利人所有。"),
+            ("账号与插件风险", "通过非官方接口或插件访问服务可能触发平台限制，相关风险由使用者自行承担。"),
+            ("数据与隐私", "本应用不设服务器，登录凭证仅保存在本机钥匙串中。主动提交问题反馈时，仅上传你填写的内容及勾选的脱敏诊断日志。"),
+            ("用途与许可", "仅供个人学习与交流使用，以 GNU AGPL v3.0 协议开源。"),
+            ("无担保声明", "软件按“现状”提供，开发者不对使用造成的任何直接或间接损失承担责任。"),
+        ]
+    }
+
+    var body: some View {
+        List {
+            ForEach(Array(clauses.enumerated()), id: \.offset) { index, clause in
+                Section("\(index + 1). \(clause.title)") {
+                    Text(clause.body)
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                }
+            }
+        }
+        .watchLibraryBackground()
+        .navigationTitle("免责声明")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                WatchNowPlayingToolbarButton()
+            }
         }
     }
 }

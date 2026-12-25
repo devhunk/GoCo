@@ -136,7 +136,11 @@ struct WatchQueueOutputView: View {
 
             Button {
                 actionHapticTrigger += 1
-                Task { await audioRouteMonitor.presentSystemRoutePicker() }
+                Task {
+                    await audioRouteMonitor.presentSystemRoutePicker {
+                        coordinator.reconcileAudioSessionAfterRoutePicker()
+                    }
+                }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: audioRouteMonitor.currentOutputSymbol)
@@ -145,7 +149,7 @@ struct WatchQueueOutputView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("AirPlay / AirPods")
                             .font(.caption.weight(.semibold))
-                        Text(audioRouteMonitor.currentOutputName)
+                        Text(outputSubtitle)
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                             .lineLimit(1)
@@ -157,7 +161,7 @@ struct WatchQueueOutputView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("音频输出设备，当前为 \(audioRouteMonitor.currentOutputName)")
+            .accessibilityLabel("音频输出设备，当前为 \(outputSubtitle)")
 
             if let feedback = audioRouteMonitor.pickerFeedback {
                 Text(feedback)
@@ -189,6 +193,13 @@ struct WatchQueueOutputView: View {
                 .accessibilityLabel("iPhone 音量")
             }
         }
+    }
+
+    private var outputSubtitle: String {
+        if coordinator.route == .local && coordinator.isUsingSpeakerCompatMode && !audioRouteMonitor.isExternalOutputConnected {
+            return "手表扬声器 · 兼容外放"
+        }
+        return audioRouteMonitor.currentOutputName
     }
 
     private func routeToggleButton(

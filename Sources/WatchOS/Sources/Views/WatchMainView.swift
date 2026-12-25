@@ -20,6 +20,8 @@ enum WatchLibraryDestination: Hashable {
     case offlineManager
     case accounts
     case plugins
+    case feedback
+    case about
     case playlist(WatchProviderPlaylist)
     case playlistByID(Int)
     /// A playlist arranged on the iPhone, browsed in its sent order. The
@@ -85,6 +87,11 @@ final class WatchNavigationRouter: ObservableObject {
     func openPlugins() {
         isShowingNowPlaying = false
         libraryPath = [.plugins]
+    }
+
+    func openAbout() {
+        isShowingNowPlaying = false
+        libraryPath = [.about]
     }
 
     func openPlaylist(_ playlist: WatchProviderPlaylist) {

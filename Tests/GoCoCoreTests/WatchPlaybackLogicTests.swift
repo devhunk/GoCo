@@ -391,4 +391,106 @@ struct WatchPlaybackLogicTests {
         #expect(roundTripped.repeatMode == .all)
         #expect(roundTripped.isShuffled == true)
     }
+
+    // MARK: - 7. Speaker Playback Compatibility Policy
+
+    @Test("Speaker compatibility policy detects native watchOS 11+ speaker support by model and OS")
+    func speakerNativeCapabilityDetection() {
+        let olderModels = [
+            "Watch5,4",
+            "Watch6,18", // Ultra 1
+            "Watch7,1",  // Series 9
+            "Watch7,2",
+            "Watch7,3",
+            "Watch7,4",
+            "Watch7,6",
+            "Watch7,7",
+            "WatchUnknown",
+            "Watch7"
+        ]
+        for model in olderModels {
+            #expect(WatchSpeakerPlaybackPolicy.supportsNativeLongFormSpeaker(machineIdentifier: model, osMajorVersion: 11) == false)
+            #expect(WatchSpeakerPlaybackPolicy.supportsNativeLongFormSpeaker(machineIdentifier: model, osMajorVersion: 26) == false)
+        }
+
+        let capableModels = [
+            "Watch7,5",  // Ultra 2
+            "Watch7,8",  // Series 10
+            "Watch7,9",
+            "Watch7,10",
+            "Watch7,11",
+            "Watch7,12", // Series 11 / Ultra 3 / SE 3
+            "Watch8,1"
+        ]
+        for model in capableModels {
+            #expect(WatchSpeakerPlaybackPolicy.supportsNativeLongFormSpeaker(machineIdentifier: model, osMajorVersion: 10) == false)
+            #expect(WatchSpeakerPlaybackPolicy.supportsNativeLongFormSpeaker(machineIdentifier: model, osMajorVersion: 11) == true)
+            #expect(WatchSpeakerPlaybackPolicy.supportsNativeLongFormSpeaker(machineIdentifier: model, osMajorVersion: 26) == true)
+        }
+
+        #expect(WatchSpeakerPlaybackPolicy.supportsNativeLongFormSpeaker(machineIdentifier: "arm64", osMajorVersion: 10) == false)
+        #expect(WatchSpeakerPlaybackPolicy.supportsNativeLongFormSpeaker(machineIdentifier: "arm64", osMajorVersion: 11) == true)
+    }
+
+    @Test("Speaker compatibility activation plan preserves Bluetooth longFormAudio and falls back on older watches")
+    func speakerActivationPlanMatrix() {
+        // Connected Bluetooth / AirPlay always uses native .longFormAudio across all modes and hardware.
+        for mode in WatchSpeakerPlaybackMode.allCases {
+            for supportsNative in [false, true] {
+                for charging in [false, true] {
+                    let plan = WatchSpeakerPlaybackPolicy.activationPlan(
+                        mode: mode,
+                        hasExternalOutput: true,
+                        supportsNativeSpeaker: supportsNative,
+                        isCharging: charging
+                    )
+                    #expect(plan == WatchAudioSessionActivationPlan(primary: .longFormAudio, fallbackToSpeakerCompat: false))
+                }
+            }
+        }
+
+        // Auto mode on built-in speaker.
+        #expect(
+            WatchSpeakerPlaybackPolicy.activationPlan(
+                mode: .auto,
+                hasExternalOutput: false,
+                supportsNativeSpeaker: false,
+                isCharging: false
+            ) == WatchAudioSessionActivationPlan(primary: .speakerCompat, fallbackToSpeakerCompat: false)
+        )
+        #expect(
+            WatchSpeakerPlaybackPolicy.activationPlan(
+                mode: .auto,
+                hasExternalOutput: false,
+                supportsNativeSpeaker: true,
+                isCharging: false
+            ) == WatchAudioSessionActivationPlan(primary: .longFormAudio, fallbackToSpeakerCompat: true)
+        )
+        #expect(
+            WatchSpeakerPlaybackPolicy.activationPlan(
+                mode: .auto,
+                hasExternalOutput: false,
+                supportsNativeSpeaker: true,
+                isCharging: true
+            ) == WatchAudioSessionActivationPlan(primary: .speakerCompat, fallbackToSpeakerCompat: false)
+        )
+
+        // Explicit modes on built-in speaker.
+        #expect(
+            WatchSpeakerPlaybackPolicy.activationPlan(
+                mode: .forceCompat,
+                hasExternalOutput: false,
+                supportsNativeSpeaker: true,
+                isCharging: false
+            ) == WatchAudioSessionActivationPlan(primary: .speakerCompat, fallbackToSpeakerCompat: false)
+        )
+        #expect(
+            WatchSpeakerPlaybackPolicy.activationPlan(
+                mode: .systemOnly,
+                hasExternalOutput: false,
+                supportsNativeSpeaker: false,
+                isCharging: true
+            ) == WatchAudioSessionActivationPlan(primary: .longFormAudio, fallbackToSpeakerCompat: false)
+        )
+    }
 }

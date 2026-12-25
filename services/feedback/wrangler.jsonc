@@ -1,0 +1,26 @@
+{
+  "name": "goco-feedback",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-24",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "routes": [
+    {
+      "pattern": "feedback.goco.iodevo.com",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "GITHUB_REPO": "devhunk/GoCo-feedback"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "RATE_LIMIT_KV",
+      "id": "566ec189144a432095eca3fb89eb0827"
+    }
+  ]
+}
