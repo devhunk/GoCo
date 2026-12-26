@@ -18,6 +18,7 @@ struct SettingsView: View {
     private enum SettingsPage: Hashable {
         case licenses
         case runLog
+        case feedback
         #if os(iOS)
         case storageSpace
         case watchSync
@@ -114,6 +115,12 @@ struct SettingsView: View {
                         Label("运行日志", systemImage: "doc.text.magnifyingglass")
                     }
                     .pageFormNavigationRow()
+
+                    NavigationLink(value: SettingsPage.feedback) {
+                        Label("问题反馈", systemImage: "exclamationmark.bubble")
+                    }
+                    .pageFormNavigationRow()
+                    .accessibilityIdentifier("settings.feedback")
                 }
 
                 if account.provider.isBuiltInNetease { SyncSettingsSection() }
@@ -149,6 +156,8 @@ struct SettingsView: View {
                 OpenSourceLicensesView()
             case .runLog:
                 RunLogView()
+            case .feedback:
+                GoCoFeedbackView()
             #if os(iOS)
             case .storageSpace:
                 StorageSpaceContent(model: storageModel)

@@ -61,14 +61,6 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("about.qqGroup")
 
-            NavigationLink {
-                GoCoFeedbackView()
-            } label: {
-                Label("问题反馈", systemImage: "exclamationmark.bubble")
-            }
-            .pageFormNavigationRow()
-            .accessibilityIdentifier("about.feedback")
-
             NavigationLink(value: licensesRoute) {
                 HStack {
                     Label("开源协议", systemImage: "doc.text")
