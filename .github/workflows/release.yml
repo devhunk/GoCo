@@ -40,7 +40,7 @@ jobs:
           elif [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="$(awk '$1 == "MARKETING_VERSION" { print $3; exit }' 'Sources/iOS&iPadOS/Config/Shared.xcconfig')"
+            VERSION="$(awk '$1 == "MARKETING_VERSION" { print $3; exit }' 'Sources/iOS/Config/Shared.xcconfig')"
           fi
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p dist

@@ -1,3 +1,4 @@
+#if os(iOS)
 import CoreText
 import QuartzCore
 import SwiftUI
@@ -420,4 +421,5 @@ final class KaraokeLineView: UIView {
         setNeedsDisplay()
     }
 }
+#endif
 #endif

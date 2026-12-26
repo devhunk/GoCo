@@ -1,3 +1,4 @@
+#if os(iOS)
 import Combine
 import SwiftUI
 
@@ -936,3 +937,4 @@ private struct LyricPressButtonStyle: ButtonStyle {
 }
 
 
+#endif

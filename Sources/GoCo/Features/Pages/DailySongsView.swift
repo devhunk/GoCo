@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct DailySongsView: View {
@@ -139,3 +140,4 @@ struct DailySongsView: View {
            binding == MusicProviderContext.shared.authenticationKey { replacements = [:] }
     }
 }
+#endif

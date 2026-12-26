@@ -54,7 +54,7 @@ struct SyncRecord<Payload: Codable>: Codable, Identifiable {
 ### Shared folder
 
 ```text
-Comusic/
+GoCo/
 ├── repository.json                                     # Repository metadata
 └── Devices/
     ├── <Device-UUID-A>/                                # Device A's namespace
@@ -79,7 +79,7 @@ Local playback restore
 └── player-state.json
 
 Sync folder (iCloud Drive / user-authorized folder)
-└── Comusic/
+└── GoCo/
     └── ...
 ```
 
@@ -176,7 +176,7 @@ Sync folder (iCloud Drive / user-authorized folder)
 
 - **Per-field LWW merge**: each preference field carries the `SyncRevision` of its last edit. Conflicts are resolved per field and the higher revision wins, independent of device clocks.
 - **Echo suppression**: `lastObservedValues` records the adopted settings projection. When a remote value is applied locally, the baseline is updated too, so the Combine observers do not mistake the remote write for a new local edit.
-- **Local-only settings**: volume, audio output device, local cache cleanup, window position and the Mac-only AutoMix settings stay in the local sandbox and never sync.
+- **Local-only settings**: volume, audio output device, local cache cleanup, stay in the local sandbox and never sync.
 - **Read before write on first connect**: a device connecting for the first time reads and applies the existing settings first and only publishes fields missing from the cloud, so a new device's defaults never overwrite existing settings.
 
 ---
@@ -238,4 +238,4 @@ Sync folder (iCloud Drive / user-authorized folder)
 
 > [!TIP]
 > **Local debugging cleanup**
-> If you changed the data format or tested with damaged files during development, turn sync off and delete the `Comusic/` folder inside the sync folder. This device's playback restore data (`player-state.json`) lives in the sandbox and is not lost.
+> If you changed the data format or tested with damaged files during development, turn sync off and delete the `GoCo/` folder inside the sync folder. This device's playback restore data (`player-state.json`) lives in the sandbox and is not lost.

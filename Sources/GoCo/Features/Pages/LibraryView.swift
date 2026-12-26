@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 #if os(iOS)
 import GoCoMusicKit
@@ -633,3 +634,4 @@ private struct LibraryPhoneStatusBanner: View {
         }
     }
 }
+#endif

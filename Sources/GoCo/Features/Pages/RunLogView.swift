@@ -1,3 +1,4 @@
+#if os(iOS)
 import GoCoMusicKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -284,3 +285,4 @@ private struct RunLogExportDocument: FileDocument {
         FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
+#endif

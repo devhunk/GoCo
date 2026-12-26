@@ -11,6 +11,6 @@ GoCo 是 iPhone 和 Apple Watch 的音乐应用。在 iPhone 搜索、选歌、�
 
 ## 构建
 
-打开 `ios/GoCo.xcworkspace` 并选 `GoCo` 或 `GoCoWatch`。使用原 GoCo 的开发团队和相应的描述文件可覆盖升级。详见 [工程说明](ios/README.md) 与 [验收计划](PLAN.md)。
+打开 `ios/GoCo.xcworkspace` 并选 `GoCo` 或 `GoCoWatch`。使用原 GoCo 的开发团队和相应的描述文件可覆盖升级。详见 [工程说明](ios/README.md)。
 
 插件格式、宿主 API 和打包工具见 [PluginSDK](PluginSDK/README.md)。

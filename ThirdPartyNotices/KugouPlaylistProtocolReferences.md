@@ -1,6 +1,6 @@
 # KuGou playlist protocol references
 
-Kumone's Swift playlist creation, collection, song-addition and unsubscription
+GoCo's Swift playlist creation, collection, song-addition and unsubscription
 requests were checked against the public protocol modules in
 https://github.com/MakcRe/KuGouMusicApi:
 
@@ -12,7 +12,7 @@ https://github.com/MakcRe/KuGouMusicApi:
 - `util/crypto.js`
 
 These references supply endpoint names, request fields and the existing
-AES-CBC/RSA envelope parameters. Kumone integrates the operations with its
+AES-CBC/RSA envelope parameters. GoCo integrates the operations with its
 account isolation, catalog identifiers, transport and UI. No JavaScript source
 files are bundled. Existing Beans-Music adaptations retain their separate notice.
 
@@ -33,7 +33,7 @@ catalog downloads also reference `module/user_history.js`, `user_listen.js`,
 `user_cloud.js`, `user_cloud_url.js`, `song_url.js`, `util/helper.js` and
 `util/crypto.js`. Those references provide protocol fields, cursor semantics,
 the raw RSA listening envelope, the existing cloud AES/RSA envelope and
-resource signatures. The Swift adapters use Kumone's account generation checks,
+resource signatures. The Swift adapters use GoCo's account generation checks,
 track model, storage validation and existing UI. See `docs/development/kugou-cloud-library.md`.
 
 Real playback reporting additionally references `module/playhistory_upload.js`

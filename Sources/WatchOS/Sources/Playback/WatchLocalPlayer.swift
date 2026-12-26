@@ -205,7 +205,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
     private let player = AVQueuePlayer()
     private var network = NWPathMonitor()
-    private let networkQueue = DispatchQueue(label: "GoCoWatch.LocalPlayer.NetworkPath")
+    private let networkQueue = DispatchQueue(label: "com.iodevo.goco.watch.local-player.network-path")
     private var networkGeneration = UUID()
     private let audioSession = AVAudioSession.sharedInstance()
     private let speakerKeepAlive = WatchSpeakerKeepAlive()

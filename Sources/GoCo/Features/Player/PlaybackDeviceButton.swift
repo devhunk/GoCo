@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVKit
 import Combine
 #if os(iOS)
@@ -553,4 +554,5 @@ struct CurrentPlaybackDeviceButton: View {
         .accessibilityValue(controller.currentDisplayName)
     }
 }
+#endif
 #endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// 私人漫游 — immersive personal FM page.
@@ -195,3 +196,4 @@ struct FMView: View {
         }
     }
 }
+#endif

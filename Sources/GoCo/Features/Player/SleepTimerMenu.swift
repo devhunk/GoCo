@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct SleepTimerMenu: View {
@@ -76,3 +77,4 @@ struct SleepTimerMenu: View {
         return Formatters.duration(max(0, deadline.timeIntervalSinceNow))
     }
 }
+#endif

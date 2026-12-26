@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// First-launch guide in one sheet: the disclaimer, then platform sign-in.
@@ -176,3 +177,4 @@ struct FirstLaunchOnboarding: ViewModifier {
         #endif
     }
 }
+#endif

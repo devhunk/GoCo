@@ -1,3 +1,4 @@
+#if os(iOS)
 import Combine
 import QuartzCore
 import SwiftUI
@@ -271,3 +272,4 @@ private final class MixCloudsView: PlatformView {
         CATransaction.commit()
     }
 }
+#endif

@@ -135,18 +135,6 @@ enum Theme {
         /// Extra breathing margin for scrollable content clearing chrome.
         static let scrollBreathingMargin: CGFloat = 8
 
-        #if os(iOS)
-        /// Shared dimensions for the floating iPad playback surface.
-        static let iPadPlayerBarHeight = playerBarHeight
-        static let iPadPlayerBarHorizontalMargin = playerBarHorizontalMargin
-        static let iPadPlayerBarBottomMargin = playerBarBottomMargin
-        static let iPadChromeCornerRadius: CGFloat = 26
-        static var iPadPlayerChromeClearance: CGFloat {
-            iPadPlayerBarHeight + iPadPlayerBarBottomMargin
-        }
-
-        #endif
-
         enum FloatingChrome {
             /// Total height of GlassTabBar: 56pt content + 2 * 4pt inset.
             static let tabBarHeight: CGFloat = 64

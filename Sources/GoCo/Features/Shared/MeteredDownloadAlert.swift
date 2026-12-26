@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Hosts `PlaybackSourcePicker` (音源优选) at the window root so menus that
@@ -26,3 +27,4 @@ struct MeteredDownloadAlert: ViewModifier {
             }
     }
 }
+#endif

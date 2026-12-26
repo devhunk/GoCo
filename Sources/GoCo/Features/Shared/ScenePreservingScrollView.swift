@@ -7,20 +7,10 @@ struct ScenePreservingScrollView<Content: View>: View {
     var showsIndicators = true
     var isPrimaryContent = true
     @ViewBuilder var content: () -> Content
-    @Environment(\.compactWindowLayout) private var compactWindowLayout
-    #if os(macOS)
-    @Environment(\.mainColumnGeometry) private var mainColumnGeometry
-    #endif
     #if os(iOS)
     @StateObject private var position: SceneScrollPosition
     @Environment(\.sceneScrollStore) private var scrollStore
     @Environment(\.sceneScrollPage) private var scrollPage
-    @Environment(\.iPadChrome) private var iPadChrome
-    @Environment(\.mainColumnGeometry) private var mainColumnGeometry
-
-    private var allowsChromeOverflow: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && !compactWindowLayout && iPadChrome == .legacy && mainColumnGeometry != nil
-    }
 
     /// iOS 16 drops a finger tap inside a nested horizontal scroll view when
     /// the touch's contact radius (about 30pt on iPad) reaches past the scroll
@@ -62,51 +52,15 @@ struct ScenePreservingScrollView<Content: View>: View {
                 #if os(iOS)
                 .background(SceneScrollProbe(position: position,
                     store: axes.contains(.vertical) ? scrollStore : nil, page: scrollPage,
-                    isPrimaryContent: isPrimaryContent && axes == .vertical,
-                    allowsChromeOverflow: allowsChromeOverflow))
+                    isPrimaryContent: isPrimaryContent && axes == .vertical))
                 .padding(.vertical, fingerTouchClearance)
                 #endif
         }
         #if os(iOS)
         .padding(.vertical, -fingerTouchClearance)
-        .modifier(IPadScrollOverflow(enabled: allowsChromeOverflow))
-        #elseif os(macOS)
-        .modifier(DesktopScrollOverflow(enabled: mainColumnGeometry != nil && !compactWindowLayout))
         #endif
     }
 }
-
-#if os(macOS)
-/// Both shelves and their enclosing vertical viewport must allow overflow;
-/// MainWindow clips the resulting canvas at the actual window edges.
-private struct DesktopScrollOverflow: ViewModifier {
-    let enabled: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            content.scrollClipDisabled()
-        } else {
-            content
-        }
-    }
-}
-#endif
-
-#if os(iOS)
-private struct IPadScrollOverflow: ViewModifier {
-    let enabled: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 17.0, *), enabled {
-            content.scrollClipDisabled()
-        } else {
-            content
-        }
-    }
-}
-#endif
 
 extension View {
     /// Draws this view above a following horizontal `ScenePreservingScrollView`
@@ -176,7 +130,6 @@ private struct SceneScrollProbe: UIViewRepresentable {
     let page: SceneScrollPositionStore.Page?
     let isPrimaryContent: Bool
     var searchesDescendants = false
-    var allowsChromeOverflow = false
 
     func makeUIView(context: Context) -> Probe {
         position?.configure(store: store, page: page)
@@ -185,7 +138,6 @@ private struct SceneScrollProbe: UIViewRepresentable {
         probe.position = position
         probe.isPrimaryContent = isPrimaryContent
         probe.searchesDescendants = searchesDescendants
-        probe.allowsChromeOverflow = allowsChromeOverflow
         return probe
     }
 
@@ -193,51 +145,18 @@ private struct SceneScrollProbe: UIViewRepresentable {
         position?.configure(store: store, page: page)
         view.isPrimaryContent = isPrimaryContent
         view.searchesDescendants = searchesDescendants
-        view.allowsChromeOverflow = allowsChromeOverflow
         view.connect()
         view.scheduleRegistration()
     }
 
     static func dismantleUIView(_ view: Probe, coordinator: Void) {
         view.unregisterPrimaryScrollView()
-        view.restoreClipping()
     }
 
     final class Probe: UIView {
         var position: SceneScrollPosition?
         var isPrimaryContent = false
         var searchesDescendants = false
-        var allowsChromeOverflow = false
-        private weak var overflowScrollView: UIScrollView?
-        private var originalClipping = true
-
-        func restoreClipping() {
-            overflowScrollView?.clipsToBounds = originalClipping
-            overflowScrollView = nil
-        }
-
-        private func updateClipping() {
-            guard allowsChromeOverflow else {
-                restoreClipping()
-                return
-            }
-            // Every shelf and enclosing vertical viewport has its own probe.
-            // Change only our scroll view so nested probes never fight over
-            // restoring an ancestor's clipping, or retain their own hierarchy.
-            var ancestor = superview
-            while let view = ancestor {
-                if let scroll = view as? UIScrollView {
-                    if overflowScrollView !== scroll {
-                        restoreClipping()
-                        originalClipping = scroll.clipsToBounds
-                        overflowScrollView = scroll
-                    }
-                    scroll.clipsToBounds = false
-                    return
-                }
-                ancestor = view.superview
-            }
-        }
 
         private struct Registration {
             weak var controller: UIViewController?
@@ -251,7 +170,6 @@ private struct SceneScrollProbe: UIViewRepresentable {
             super.didMoveToWindow()
             if window == nil {
                 unregisterPrimaryScrollView()
-                restoreClipping()
             }
             connect()
             scheduleRegistration()
@@ -264,7 +182,6 @@ private struct SceneScrollProbe: UIViewRepresentable {
 
         func connect() {
             guard window != nil else { return }
-            updateClipping()
             if !isPrimaryContent { unregisterPrimaryScrollView() }
             var ancestor = superview
             while let view = ancestor {

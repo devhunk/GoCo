@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// A non-intrusive floating capsule banner presented at the top of the screen
@@ -85,3 +86,4 @@ struct PlaybackHandoffBanner: View {
         }
     }
 }
+#endif

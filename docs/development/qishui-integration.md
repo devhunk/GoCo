@@ -28,17 +28,17 @@
 
 搜索改用 `GET /luna/search/track` 和 `GET /luna/search/playlist`，使用 Android 客户端参数和结果组返回的游标。歌词和播放先走 Web `GET /luna/pc/track_v2`，请求失败时回退到 SEO 接口。扫码继续使用已经验收的 WebKit Passport 会话。账号歌单支持按上游游标翻页。
 
-当 Web 返回试听或音质较低，且已经登录时，客户端可以用 `POST /luna/pc/track_v2` 获取 App 播放流。签名器接收 URL、方法、原始 JSON、请求头及时间戳，返回逐请求的 `X-Helios` 和 `X-Medusa`。Comusic 使用 SodaM 内置的默认 HTTP 签名服务，签名请求可能包含汽水登录 Cookie。
+当 Web 返回试听或音质较低，且已经登录时，客户端可以用 `POST /luna/pc/track_v2` 获取 App 播放流。签名器接收 URL、方法、原始 JSON、请求头及时间戳，返回逐请求的 `X-Helios` 和 `X-Medusa`。GoCo 使用 SodaM 内置的默认 HTTP 签名服务，签名请求可能包含汽水登录 Cookie。
 
 播放器按流返回的实际时长确认整曲，从 CDN 下载加密 MP4 后，以响应中的 `play_auth` 本地解密，再把文件交给现有播放器。受限曲目的试听片段仍会给出错误提示。协议版本和 Swift 移植的授权见 [第三方声明](../../ThirdPartyNotices/Qishui-API.md)。
 
 ## 首期接入记录
 
-日期：2026-10-31。接入前完整审计见 [qishui-netease-api-comparison.md](../archive/qishui-netease-api-comparison.md)。开始前已将工作区完整保存为 Git 提交 `a3e1246`。
+日期：2026-10-31。开始前已将工作区完整保存为 Git 提交 `a3e1246`。
 
 ## 当前登录实现（后续签名修正）
 
-最新修正与用户指定仓库的逐项对照见 [mineradio-qishui-login-comparison.md](../archive/mineradio-qishui-login-comparison.md)。在仅有 bdms 签名仍返回错误 7 后，本轮补齐了缺失的 msToken、account_sdk_source_info、设备身份持久化、2046 官方验证界面及同会话重发；43 项检查通过。2026-10-31 用户已在汽水音乐 App 确认登录；Mac 端观察到 scanned → confirmed 并收到会话，账号列表显示汽水会员及“登录状态：有效”，真实扫码登录和资料校验已验收。重启恢复、真实 2046 挑战仍未单独验收。
+在仅有 bdms 签名仍返回错误 7 后，本轮补齐了缺失的 msToken、account_sdk_source_info、设备身份持久化、2046 官方验证界面及同会话重发；43 项检查通过。2026-10-31 用户已在汽水音乐 App 确认登录；Mac 端观察到 scanned → confirmed 并收到会话，账号列表显示汽水会员及“登录状态：有效”，真实扫码登录和资料校验已验收。重启恢复、真实 2046 挑战仍未单独验收。
 
 用户连续反馈扫码后的 1049 与访问频繁（7），此前直接 HTTP 请求的参数/等待修正仍不足以完成登录。现在 Passport 创建和轮询改为 `QishuiPassportSession`：每个二维码独立的非持久化 WebKit 会话，从官方 CDN 加载 `bdms.js 1.0.0.41`，由官方组件为同源 XHR 生成 `a_bogus`，并从同一浏览器 Cookie jar 收集包括 HttpOnly 在内的会话 Cookie。
 
@@ -112,7 +112,7 @@
 
 部署按用户后续指示先限定为 Mac 开发版，保留开发版标识、证书签名和用户数据；未向 iPhone、iPad、模拟器部署，未启动真机自动化。
 
-Mac 已执行 `bash Scripts/deploy-mac-dev.sh debug`，覆盖安装至 `/Applications/Comusic Dev.app`。脚本确认安装副本标识为 `com.iodevo.comusic.dev`，使用现有 Apple Development 证书签名，并对去除签名后的可执行文件与本次构建作一致性校验；安装后深度严格签名校验通过。应用未运行，未额外启动。
+（旧 Mac 开发版部署记录已移除。）
 
 ## 使用入口
 

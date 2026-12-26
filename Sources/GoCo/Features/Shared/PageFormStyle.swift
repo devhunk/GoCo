@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 extension View {
@@ -173,4 +174,5 @@ private struct PageFormNavigationRowStyle: ButtonStyle {
         .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
+#endif
 #endif

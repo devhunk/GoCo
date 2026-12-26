@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Full disclaimer text. Bump `version` whenever the terms change in substance:
@@ -135,3 +136,4 @@ struct DisclaimerView: View {
         }
     }
 }
+#endif

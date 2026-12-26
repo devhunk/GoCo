@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Every aggregated platform's charts, one two-row cover shelf per platform.
@@ -107,3 +108,4 @@ struct ProviderToplistsView: View {
         }
     }
 }
+#endif

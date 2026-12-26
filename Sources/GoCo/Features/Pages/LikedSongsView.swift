@@ -1,3 +1,4 @@
+#if os(iOS)
 import Combine
 import SwiftUI
 
@@ -150,3 +151,4 @@ struct LikedSongsView: View {
         Dictionary(tracks.map { ($0.id, [.init(provider: $0.provider, item: $0)]) }, uniquingKeysWith: { first, _ in first })
     }
 }
+#endif

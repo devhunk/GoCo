@@ -25,11 +25,7 @@ final class StorageSpaceModel: ObservableObject {
     /// The song cache the player on this platform actually writes to.
     static var musicCacheDirectories: [URL] {
         // Decrypted Qishui songs are played from the temporary folder.
-        #if os(macOS)
-        [GoCoDirectories.caches("Audio"), QishuiAudio.directory, QMCAudio.directory]
-        #else
         [AudioCache.shared.directory, QishuiAudio.directory, QMCAudio.directory]
-        #endif
     }
 
     /// Where each kind of app data lives. Paths not listed count as `.other`.
@@ -149,11 +145,7 @@ final class StorageSpaceModel: ObservableObject {
                 try await images.clear()
                 message = String(localized: "图片缓存已清除")
             case .musicCache:
-                #if os(macOS)
-                await EngineAudioCache.shared.removeAll()
-                #else
                 try await AudioCache.shared.clear()
-                #endif
                 let cutoff = Date().addingTimeInterval(-Self.inUseWindow)
                 _ = await Task.detached(priority: .userInitiated) {
                     Self.remove([QishuiAudio.directory, QMCAudio.directory], keepingModifiedAfter: cutoff)

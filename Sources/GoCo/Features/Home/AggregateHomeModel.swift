@@ -209,7 +209,11 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
         let liked = AggregateMode.shared.likedIDs(of: provider)
         guard !liked.isEmpty else { return }
         let context = HomeSongSuggestionsModel.Context(accountKey: id, uid: Int(userID), likedIDs: liked.sorted())
+        #if os(iOS)
         let current = PlayerService.shared.currentTrack.flatMap { $0.provider == provider ? $0 : nil }
+        #else
+        let current: Track? = nil
+        #endif
         await MusicProviderContext.scope(provider) {
             if force { await suggestions.load(context: context, currentTrack: current) }
             else { await suggestions.loadIfNeeded(context: context, currentTrack: current) }
@@ -225,6 +229,15 @@ enum AggregateFeatureAction: Hashable {
     case qishuiScene
     case pluginScene(MusicProvider)
 }
+
+#if !os(iOS)
+enum FeaturedCard {
+    enum Artwork: Equatable {
+        case mix(variant: Int)
+        case cover(URL?)
+    }
+}
+#endif
 
 struct AggregateFeature: Identifiable {
     let id: String

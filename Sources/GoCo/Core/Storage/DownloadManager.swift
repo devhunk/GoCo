@@ -1104,12 +1104,8 @@ final class DownloadManager: ObservableObject {
     }
 
     static func platformCachedTrackIDs() async -> Set<Int> {
-        #if os(macOS)
-        return await EngineAudioCache.shared.cachedTrackIDs()
-        #else
         guard SettingsManager.shared.enableAudioCache else { return [] }
         return (try? await AudioCache.shared.cachedTrackIDs()) ?? []
-        #endif
     }
 
     nonisolated private static func precedes(_ lhs: OfflineLibraryTrack, _ rhs: OfflineLibraryTrack) -> Bool {

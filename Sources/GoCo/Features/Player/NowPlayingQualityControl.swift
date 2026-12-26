@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Show the last resolved stream quality until the next stream resolves.
@@ -215,3 +216,4 @@ private struct QualityWaveMark: Shape {
         return path
     }
 }
+#endif

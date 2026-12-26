@@ -41,7 +41,7 @@ fi
 # The catalogue entry has to match the built app — AltStore checks the bundle
 # identifier and hides versions the device cannot run — so read both from the
 # file that defines them for the build rather than from a copy that can drift.
-XCCONFIG="$ROOT/Sources/iOS&iPadOS/Config/Shared.xcconfig"
+XCCONFIG="$ROOT/Sources/iOS/Config/Shared.xcconfig"
 setting() { awk -F'[[:space:]=]+' -v key="$1" '$1 == key { print $2; exit }' "$XCCONFIG"; }
 source "$ROOT/Scripts/app-identity.sh"
 MIN_OS="$(setting IPHONEOS_DEPLOYMENT_TARGET)"

@@ -39,7 +39,7 @@ final class GoCoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["最近播放"].waitForExistence(timeout: 5))
         localMusicRow.tap()
         XCTAssertTrue(app.navigationBars["本地音乐"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["音乐库"].tap()
+        app.navigationBars["本地音乐"].buttons["音乐库"].tap()
         XCTAssertTrue(localMusicRow.waitForExistence(timeout: 5))
 
         let settingsButton = app.buttons["设置"]
@@ -71,7 +71,7 @@ final class GoCoUITests: XCTestCase {
         storageRow.tap()
         XCTAssertTrue(app.navigationBars["存储空间"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["storageManageDownloads"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["设置"].tap()
+        app.navigationBars["存储空间"].buttons["设置"].tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
 
         let watchSyncRow = app.staticTexts["Apple Watch 同步"]

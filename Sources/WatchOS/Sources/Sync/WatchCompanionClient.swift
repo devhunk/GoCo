@@ -739,7 +739,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// Falls back to a copy when the inbox file cannot be renamed (different volume).
     private nonisolated static func stageReceivedFile(_ file: WCSessionFile) -> URL? {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("comusic-watch-inbox", isDirectory: true)
+            .appendingPathComponent("goco-watch-inbox", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let ext = file.fileURL.pathExtension.isEmpty ? "m4a" : file.fileURL.pathExtension

@@ -1,3 +1,4 @@
+#if os(iOS)
 import QuartzCore
 import SwiftUI
 
@@ -689,4 +690,5 @@ private extension CoverFlowItem {
         }
     }
 }
+#endif
 #endif

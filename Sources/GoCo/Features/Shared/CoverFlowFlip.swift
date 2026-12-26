@@ -389,6 +389,7 @@ final class CoverFlowFlip {
 
     /// The centered cover's play button, as the live row draws it at the cover's corner.
     private func playButtonLayer(_ item: CoverFlowItem, geometry: CoverFlowGeometry) -> CALayer? {
+        #if os(iOS)
         let view = CoverFlowPlayButton(target: item.target, side: geometry.side) {}
             .environment(\.colorScheme, floor < 0.5 ? .dark : .light)
         guard let image = render(view) else { return nil }
@@ -401,6 +402,9 @@ final class CoverFlowFlip {
                              width: shown.width, height: shown.height)
         layer.zPosition = geometry.side * 4
         return layer
+        #else
+        return nil
+        #endif
     }
 
     private func render<V: View>(_ view: V) -> CGImage? {

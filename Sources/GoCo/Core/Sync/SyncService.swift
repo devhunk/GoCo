@@ -4,8 +4,6 @@ import GoCoMusicKit
 
 #if os(iOS)
     import UIKit
-#elseif os(macOS)
-    import AppKit
 #elseif os(watchOS)
     import WatchKit
 #endif
@@ -73,7 +71,11 @@ final class SyncService: ObservableObject {
             try await SyncDeviceIdentity.load()
         },
         playbackContext: @escaping @MainActor () -> (session: PlaybackSession?, accountID: Int?) = {
+            #if os(iOS)
             (PlayerService.shared.playbackSession, AccountStore.shared.authenticatedAccountID)
+            #else
+            (nil, AccountStore.shared.authenticatedAccountID)
+            #endif
         },
         periodicRefreshSleep: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(20))
@@ -86,8 +88,6 @@ final class SyncService: ObservableObject {
         enabled = defaults.bool(forKey: Keys.enabled)
         #if os(iOS)
             deviceName = UIDevice.current.name
-        #elseif os(macOS)
-            deviceName = Host.current().localizedName ?? "Mac"
         #elseif os(watchOS)
             deviceName = WKInterfaceDevice.current().name
         #else
@@ -113,8 +113,9 @@ final class SyncService: ObservableObject {
             .sink { [weak self] _ in
                 Task { await self?.disconnectChangedIdentity() }
             }.store(in: &subscriptions)
+        #if os(iOS)
         let player = PlayerService.shared
-        var playbackChanges = [
+        let playbackChanges = [
             player.$currentTrack.map { _ in () }.eraseToAnyPublisher(),
             player.$queue.map { _ in () }.eraseToAnyPublisher(),
             player.$shuffledQueue.map { _ in () }.eraseToAnyPublisher(),
@@ -123,14 +124,8 @@ final class SyncService: ObservableObject {
             player.$source.map { _ in () }.eraseToAnyPublisher(),
             player.$repeatMode.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             player.$isFMMode.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            player.$shuffleEnabled.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
         ]
-        #if os(macOS)
-            playbackChanges.append(player.$queueOrder.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
-            playbackChanges.append(player.$autoMixQueue.map { _ in () }.eraseToAnyPublisher())
-        #else
-            playbackChanges.append(player.$shuffleEnabled.removeDuplicates().map { _ in () }.eraseToAnyPublisher())
-        #endif
-        let account = AccountStore.shared
         Publishers.MergeMany(playbackChanges).sink { [weak self] in
             self?.scheduleSync(SyncRequest(publicationDomains: [.playback]))
         }.store(in: &subscriptions)
@@ -138,6 +133,8 @@ final class SyncService: ObservableObject {
             self?.updatePeriodicRefreshTask(isPlaying: isPlaying)
             self?.scheduleSync(SyncRequest(publicationDomains: [.playback]))
         }.store(in: &subscriptions)
+        #endif
+        let account = AccountStore.shared
         SettingsManager.shared.syncPreferenceChanges.sink { [weak self] in
             self?.scheduleSync(SyncRequest(publicationDomains: [.preferences]))
         }.store(in: &subscriptions)
@@ -339,7 +336,11 @@ final class SyncService: ObservableObject {
         connected = true
         enabled = true
         defaults.set(true, forKey: Keys.enabled)
+        #if os(iOS)
         updatePeriodicRefreshTask(isPlaying: PlayerService.shared.isPlaying)
+        #else
+        updatePeriodicRefreshTask(isPlaying: false)
+        #endif
         await observeDirectory()
         guard self.connectionID == connectionID, enabled else { throw CancellationError() }
         await synchronizeNow()
@@ -348,7 +349,11 @@ final class SyncService: ObservableObject {
 
     func setForeground(_ active: Bool) async {
         foreground = active
+        #if os(iOS)
         updatePeriodicRefreshTask(isPlaying: PlayerService.shared.isPlaying)
+        #else
+        updatePeriodicRefreshTask(isPlaying: false)
+        #endif
         guard enabled, connected else { return }
         await synchronizeNow()
     }
@@ -385,8 +390,12 @@ final class SyncService: ObservableObject {
             AccountStore.shared.authenticatedAccountID == accountID,
             sessions.contains(where: { $0.id == record.id && $0.payload?.accountID == accountID })
         else { throw CancellationError() }
+        #if os(iOS)
         try PlayerService.shared.resume(session)
         GoCoRunLog.debug(.sync, "resume-ok")
+        #else
+        throw SyncError.unavailable
+        #endif
     }
 
     @discardableResult
@@ -603,8 +612,13 @@ final class SyncService: ObservableObject {
         let activeConnectionID = connectionID
         await repository.observeChanges { [weak self] url in
             Task { @MainActor in
+                #if os(iOS)
+                let isPlaying = PlayerService.shared.isPlaying
+                #else
+                let isPlaying = false
+                #endif
                 guard let self, self.enabled, self.connected, self.connectionID == activeConnectionID,
-                    self.foreground || PlayerService.shared.isPlaying
+                    self.foreground || isPlaying
                 else { return }
                 let affectedDomains: Set<SyncRepository.Domain>
                 if url.lastPathComponent == "Queues" || url.deletingLastPathComponent().lastPathComponent == "Queues" {

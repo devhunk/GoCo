@@ -15,6 +15,6 @@ MeloX changes:
 
 Test fixtures are synthetic chirps generated for MeloX (FFmpeg lavfi), encoded as CBR/VBR MP3, AAC and FLAC.
 
-Kumone additions (MIT):
+GoCo additions (MIT):
 - An optional `httpDataSink` observes raw response bytes from the existing playback connection, including MP4 atom requests, before decoding/restructuring. It does not make requests or alter audio timing.
 - HTTP range metadata is validated and offsets are tracked per request so disk caching can combine seeks without treating holes as complete files.

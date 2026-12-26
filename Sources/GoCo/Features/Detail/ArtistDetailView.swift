@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct ArtistDetailView: View {
@@ -301,19 +302,6 @@ struct ArtistDetailView: View {
 }
 
 
-enum ArtistSection: String, Hashable {
-    case songs, albums, singles, similar
-
-    var title: String {
-        switch self {
-        case .songs: return String(localized: "热门单曲")
-        case .albums: return String(localized: "专辑")
-        case .singles: return String(localized: "EP 与单曲")
-        case .similar: return String(localized: "相似歌手")
-        }
-    }
-}
-
 struct ArtistSectionView: View {
     let artistID: Int
     let section: ArtistSection
@@ -417,3 +405,4 @@ struct ArtistSectionView: View {
         }
     }
 }
+#endif

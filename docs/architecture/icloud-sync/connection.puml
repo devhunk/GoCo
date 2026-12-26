@@ -36,7 +36,7 @@ note right of Connecting
   4. disconnect the previous repository connection
 
   enable: bookmark → restore; otherwise ask for a folder.
-  connect: the picked root or its Comusic subfolder.
+  connect: the picked root or its GoCo subfolder.
   restore never re-creates a deleted authorized folder.
 end note
 note right of Connected

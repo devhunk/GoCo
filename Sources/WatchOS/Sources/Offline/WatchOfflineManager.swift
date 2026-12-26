@@ -611,7 +611,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     private nonisolated static func stageCompletedDownload(from location: URL, trackID: Int, format: OfflineAudioFormat) -> URL? {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("comusic-watch-bg-downloads", isDirectory: true)
+            .appendingPathComponent("goco-watch-bg-downloads", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let dest = dir.appendingPathComponent("\(trackID)-\(UUID().uuidString).\(format.rawValue)")

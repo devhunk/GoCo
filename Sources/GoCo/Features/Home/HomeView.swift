@@ -275,6 +275,7 @@ final class HomeViewModel: ObservableObject {
 
 }
 
+#if os(iOS)
 struct HomeView: View {
     var body: some View {
         AggregateHomeView()
@@ -551,3 +552,4 @@ private struct HomeToplistPreview: View, Equatable {
         .frame(maxWidth: .infinity, minHeight: reservedHeight, alignment: .topLeading)
     }
 }
+#endif

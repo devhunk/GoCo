@@ -1,4 +1,4 @@
-#include "../../iOS&iPadOS/Config/Shared.xcconfig"
+#include "../../iOS/Config/Shared.xcconfig"
 
 PRODUCT_NAME = GoCoWatch
 PRODUCT_BUNDLE_IDENTIFIER = $(GOCO_BUNDLE_IDENTIFIER).watchkitapp

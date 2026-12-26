@@ -1,3 +1,4 @@
+#if os(iOS)
 import Combine
 import SwiftUI
 #if os(macOS)
@@ -140,3 +141,4 @@ private struct QishuiSceneShelf: View {
         #endif
     }
 }
+#endif

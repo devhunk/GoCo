@@ -12,7 +12,7 @@ case "${1:-Release}" in
   *) echo "usage: $0 [Release|Debug]" >&2; exit 2 ;;
 esac
 
-XCCONFIG="$ROOT/Sources/iOS&iPadOS/Config/Shared.xcconfig"
+XCCONFIG="$ROOT/Sources/iOS/Config/Shared.xcconfig"
 setting() {
   awk -v key="$1" '$1 == key && $2 == "=" { print $3; exit }' "$XCCONFIG"
 }

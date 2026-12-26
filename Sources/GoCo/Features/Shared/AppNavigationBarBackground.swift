@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// The active page supplies the same color to its system bar and window safe areas.
@@ -347,4 +348,5 @@ private final class NavigationGlassController: UIViewController {
     }
 }
 
+#endif
 #endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Storage sections shown inline in Settings. Dialogs and lifecycle work are
@@ -365,6 +366,7 @@ extension StorageItem {
         }
     }
 }
+#endif
 
 extension AppDataKind {
     var title: String {

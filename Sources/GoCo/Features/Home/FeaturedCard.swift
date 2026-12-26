@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// A tall editorial card: a generated mix cover with a large title, or an album
@@ -155,3 +156,4 @@ struct FeaturedCardPlayButton: View {
 private extension FeaturedCard.Artwork {
     var isMix: Bool { if case .mix = self { return true } else { return false } }
 }
+#endif

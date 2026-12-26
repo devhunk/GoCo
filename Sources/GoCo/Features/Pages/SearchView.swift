@@ -264,6 +264,7 @@ final class SearchViewModel: ObservableObject {
 
 }
 
+#if os(iOS)
 /// The models behind the search page: one for the active platform, or one for
 /// the merged results and one per platform while aggregating.
 @MainActor
@@ -337,9 +338,6 @@ struct SearchView: View {
     #endif
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
-    #if os(iOS)
-    @Environment(\.iPadChrome) private var iPadChrome
-    #endif
 
     init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
         _focusRequested = focusRequested
@@ -351,11 +349,6 @@ struct SearchView: View {
         searchPage
         .onSubmit(of: .search) {
             session.setQuery(searchText)
-            #if os(iOS)
-            if UIDevice.current.userInterfaceIdiom == .pad, iPadChrome == .legacy {
-                searchFocused = false
-            }
-            #endif
         }
         .onChange(of: searchText) { newValue in
             session.setQuery(newValue)
@@ -437,11 +430,6 @@ struct SearchView: View {
             await Task.yield()
             guard !Task.isCancelled, focusRequested else { return }
             focusRequested = false
-            #if os(macOS)
-            // On iPad, opening Explore must not raise the keyboard; the field
-            // focuses only when tapped.
-            searchFocused = true
-            #endif
         }
         .onDisappear { searchFocused = false }
     }
@@ -601,22 +589,6 @@ private struct SearchTabPicker: View {
         .labelsHidden()
         .padding(.horizontal, Theme.Layout.contentInset)
     }
-}
-
-/// One kind of search result in full, pushed from a section title of the
-/// mixed results so the back button returns to them.
-struct SearchKindRoute: Hashable {
-    enum Source: Hashable {
-        /// The active platform outside aggregate mode.
-        case current
-        /// Every searched platform merged.
-        case merged
-        case platform(MusicProvider)
-    }
-
-    let query: String
-    let kind: SearchViewModel.Tab
-    let source: Source
 }
 
 struct SearchKindView: View {
@@ -901,3 +873,4 @@ private enum SearchLayout {
     static let songRows = 5
     static let artistSize: CGFloat = 128
 }
+#endif

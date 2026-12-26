@@ -1,8 +1,5 @@
+#if os(iOS)
 import SwiftUI
-
-enum QQMusicBrowseKind: Hashable {
-    case songRelated(Int)
-}
 
 struct QQMusicBrowseView: View {
     let kind: QQMusicBrowseKind
@@ -97,3 +94,4 @@ struct QQMusicBrowseView: View {
     }
 }
 
+#endif

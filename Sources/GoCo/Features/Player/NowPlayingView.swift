@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 #if os(iOS)
 import GoCoMusicKit
@@ -1656,10 +1657,6 @@ struct NowPlayingTrackMoreMenu: View {
                         showsMorePopover = false
                     } label: { Label("歌词", systemImage: "quote.bubble") }
                     Button {
-                        settings.showDesktopLyrics.toggle()
-                        showsMorePopover = false
-                    } label: { Label("桌面歌词", systemImage: "inset.filled.bottomthird.square") }
-                    Button {
                         player.activePanel = player.activePanel == .queue ? nil : .queue
                         showsMorePopover = false
                     } label: { Label("播放列表", systemImage: "list.bullet") }
@@ -2283,4 +2280,5 @@ private struct DesktopPlayerHandle: View {
             .accessibilityAction { close() }
     }
 }
+#endif
 #endif

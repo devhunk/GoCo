@@ -367,7 +367,9 @@ final class AggregateMode: ObservableObject {
             set(trackID, liked: !like, on: provider)
             ToastCenter.shared.show(error.localizedDescription)
         }
+        #if os(iOS)
         NowPlayingManager.shared.refreshLikeState()
+        #endif
     }
 
     private func set(_ trackID: Int, liked: Bool, on provider: MusicProvider) {

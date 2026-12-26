@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct AlbumDetailView: View {
@@ -284,3 +285,4 @@ struct AlbumDetailView: View {
         MusicLibraryHeaderSkeleton()
     }
 }
+#endif

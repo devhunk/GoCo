@@ -55,7 +55,6 @@ let package = Package(
             name: "GoCoCore",
             dependencies: [
                 "GoCoMusicKit",
-                .target(name: "GoCoObjC", condition: .when(platforms: [.macOS])),
                 .target(name: "GoCoAudioTag", condition: .when(platforms: [.iOS, .macOS])),
             ],
             path: "Sources/GoCo",
@@ -64,12 +63,6 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]
-        ),
-        // Objective-C exception catching for the playback engine (macOS only):
-        // AVFAudio reports some failures as NSExceptions Swift cannot catch.
-        .target(
-            name: "GoCoObjC",
-            path: "Sources/GoCoObjC"
         ),
         // Vendored static TagLib C++ engine (commit a27dca557e85db1e23de33d2118cde87c8f32770)
         // with utfcpp headers. Consumed internally by GoCoAudioTagC.
@@ -182,7 +175,6 @@ let package = Package(
             dependencies: [
                 "GoCoMusicKit",
                 "GoCoCore",
-                .target(name: "GoCoObjC", condition: .when(platforms: [.macOS])),
                 .target(name: "GoCoAudioTag", condition: .when(platforms: [.iOS, .macOS])),
             ],
             path: "Tests/GoCoCoreTests",

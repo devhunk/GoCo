@@ -1,3 +1,4 @@
+#if os(iOS)
 // Adapted from MeloX's PlaylistDetailContent.swift at
 // 9c2f87b57b54ddbab76a4a53736f4840719a0947 (GPL-3.0-only).
 // Copyright MeloX contributors. See ThirdPartyNotices/MeloX.md.
@@ -407,3 +408,4 @@ struct MusicLibraryActionSkeleton: View {
         .padding(.horizontal, usesWideDetailHeader ? 0 : phoneLayout.contentInset)
     }
 }
+#endif

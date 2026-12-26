@@ -1,6 +1,6 @@
 #include "../../../Config/AppIdentity.xcconfig"
 
-GOCO_IOS_CONFIG_DIR = $(SRCROOT)/../Sources/iOS&iPadOS/Config
+GOCO_IOS_CONFIG_DIR = $(SRCROOT)/../Sources/iOS/Config
 PRODUCT_NAME = GoCo
 PRODUCT_BUNDLE_IDENTIFIER = $(GOCO_BUNDLE_IDENTIFIER)
 INFOPLIST_KEY_CFBundleDisplayName = $(GOCO_APP_NAME)

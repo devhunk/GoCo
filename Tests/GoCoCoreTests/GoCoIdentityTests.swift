@@ -16,28 +16,12 @@ struct GoCoIdentityTests {
         // Fail-closed: a bundle identifier the product table does not know gets
         // its own namespace instead of being folded into the release one, and a
         // process with no identifier at all is never the release namespace.
-        #expect(GoCoIdentity.namespace(for: "sb.moe.kumone.dev") == "sb.moe.kumone.dev")
+        #expect(GoCoIdentity.namespace(for: "com.example.other.dev") == "com.example.other.dev")
         #expect(GoCoIdentity.namespace(for: nil) == "com.iodevo.goco.tests")
         #expect(GoCoPaths.applicationSupport.lastPathComponent == GoCoIdentity.namespace)
         #expect(GoCoPaths.imageCache.path.contains(GoCoIdentity.namespace + "/images"))
     }
 
-    @Test func unreleasedRepositoryHasAnUnderstandableResponse() throws {
-        let url = try #require(URL(string: "https://api.github.com/repos/iodevo/GoCo/releases/latest"))
-        let response = try #require(HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil))
-        #expect(throws: ReleaseChecker.UpdateError.self) {
-            try ReleaseChecker.parseLatest(data: Data(), response: response)
-        }
-    }
-
-    @Test func newReleaseUsesGoCoAsset() throws {
-        let url = try #require(URL(string: "https://api.github.com/repos/iodevo/GoCo/releases/latest"))
-        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
-        let payload = Data(#"{"tag_name":"v0.1.1","html_url":"https://github.com/iodevo/GoCo/releases/tag/v0.1.1","assets":[{"name":"GoCo-iOS-0.1.1.ipa","browser_download_url":"https://github.com/iodevo/GoCo/releases/download/v0.1.1/GoCo-iOS-0.1.1.ipa"}]}"#.utf8)
-        let release = try ReleaseChecker.parseLatest(data: payload, response: response)
-        #expect(release.version == "0.1.1")
-        #expect(release.ipaURL?.lastPathComponent == "GoCo-iOS-0.1.1.ipa")
-    }
     @Test func requestEncryptionRetainsUpstreamProtocolConstants() {
         let result = NeteaseCrypto.weapi(payload: Data("{}".utf8))
         #expect(result["params"] == "5mw8zRQyOCBTOQT0PwAPQxLmYc/qef/kC0BeaiRwIKA=")

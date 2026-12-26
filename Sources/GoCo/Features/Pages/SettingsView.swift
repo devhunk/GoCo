@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct SettingsView: View {
@@ -6,17 +7,11 @@ struct SettingsView: View {
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @Environment(\.openDestination) private var openDestination
     @StateObject private var storageModel = StorageSpaceModel()
-    #if os(macOS)
-    @State private var pendingStorageDeletion: StorageItem?
-    @State private var automaticCacheLimitMB: Int?
-    #endif
     @State private var showsDisclaimer = false
     @State private var showsSponsor = false
     @StateObject private var fileImporter = FilePicker()
-    #if os(iOS)
     /// Edit mode for the whole Form; used by the accounts section to reorder.
     @State private var editMode: EditMode = .inactive
-    #endif
 
     /// iPhone presents settings in a sheet with its own stack; Mac and iPad
     /// show them in the main content column and push shared destinations.
@@ -60,12 +55,7 @@ struct SettingsView: View {
                 }
 
                 MusicAccountsSection(presentation: accountsPresentation)
-                #if os(macOS)
 
-                AutoMixSettingsSection()
-                #endif
-
-                #if os(iOS)
                 Section("杂项") {
                     Picker("主题", selection: $settings.appearance) {
                         ForEach(AppAppearance.allCases) { appearance in
@@ -93,26 +83,7 @@ struct SettingsView: View {
                     .accessibilityLabel("允许与其他应用同时播放")
                     .accessibilityHint("锁屏、控制中心与车载将不显示播放的歌曲")
                 }
-                #endif
 
-                #if os(macOS)
-                Section("外观") {
-                    Picker("主题", selection: $settings.appearance) {
-                        ForEach(AppAppearance.allCases) { appearance in
-                            Text(appearance.displayName).tag(appearance)
-                        }
-                    }
-                    Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
-                    if settings.showDesktopLyrics {
-                        Toggle("桌面歌词水平居中", isOn: $settings.desktopLyricsCentered)
-                    }
-                    Text("在屏幕上悬浮显示当前歌词，可拖动调整位置")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-                #endif
-
-                #if os(iOS)
                 Section("存储") {
                     if usesMainColumn {
                         NavigationLink(value: Destination.storageSpace) {
@@ -128,23 +99,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settingsStorageLink")
                     }
                 }
-                #else
-                StorageSpaceSections(model: storageModel, pendingDeletion: $pendingStorageDeletion,
-                                     automaticLimitMB: automaticCacheLimitMB) {
-                    openDestination(.downloaded)
-                }
-                #endif
 
-                #if os(macOS)
-                Section("通用") {
-                    NavigationLink(value: Destination.shortcuts) {
-                        Label("快捷键", systemImage: "keyboard")
-                    }
-                    .pageFormNavigationRow()
-                }
-                #endif
-
-                #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     Section("Apple Watch") {
                         NavigationLink(value: SettingsPage.watchSync) {
@@ -153,7 +108,6 @@ struct SettingsView: View {
                         .pageFormNavigationRow()
                     }
                 }
-                #endif
 
                 Section("诊断") {
                     NavigationLink(value: SettingsPage.runLog) {
@@ -181,17 +135,12 @@ struct SettingsView: View {
         #endif
         // Leaving settings ends any reordering; the edit mode above resets with the page.
         .onDisappear { SettingsReordering.shared.target = nil }
-        #if os(macOS)
-        .storageSpaceHost(model: storageModel, pendingDeletion: $pendingStorageDeletion,
-                          automaticLimitMB: $automaticCacheLimitMB)
-        #else
         .task { await storageModel.reload() }
         .onAppear {
             if usesMainColumn, storageModel.snapshot != nil, !storageModel.isLoading, !storageModel.isClearing {
                 Task { await storageModel.reload() }
             }
         }
-        #endif
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
         .sheet(isPresented: $showsSponsor) { SponsorView() }
         .navigationDestination(for: SettingsPage.self) { page in
@@ -244,3 +193,5 @@ struct PluginSettingsLabel: View {
         }
     }
 }
+
+#endif

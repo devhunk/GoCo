@@ -13,7 +13,7 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: "../Sources/iOS&iPadOS/GoCoIOSApp.swift"
+      - path: "../Sources/iOS/GoCoIOSApp.swift"
       - path: ../Sources/iOSWidgets/Intents
       - path: GoCo/Assets.xcassets
         buildPhase: resources
@@ -29,8 +29,8 @@ targets:
       - path: ../Sources/GoCo/Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
     configFiles:
-      Debug: "../Sources/iOS&iPadOS/Config/Debug.xcconfig"
-      Release: "../Sources/iOS&iPadOS/Config/Release.xcconfig"
+      Debug: "../Sources/iOS/Config/Debug.xcconfig"
+      Release: "../Sources/iOS/Config/Release.xcconfig"
     dependencies:
       - package: GoCo
         product: GoCoCore
@@ -68,7 +68,6 @@ targets:
       Release: ../Sources/WatchOS/Config/WatchRelease.xcconfig
     sources:
       - ../Sources/WatchOS/Sources
-      - ../Sources/WatchOS/Assets.xcassets
       - path: GoCoAppIcon.icon
         buildPhase: resources
       - ../Sources/GoCo/Resources/PrivacyInfo.xcprivacy
@@ -118,8 +117,8 @@ targets:
     sources:
       - GoCoUITests
     configFiles:
-      Debug: "../Sources/iOS&iPadOS/Config/Tests.xcconfig"
-      Release: "../Sources/iOS&iPadOS/Config/Tests.xcconfig"
+      Debug: "../Sources/iOS/Config/Tests.xcconfig"
+      Release: "../Sources/iOS/Config/Tests.xcconfig"
     dependencies:
       - target: GoCo
 schemes:

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import WebKit
 
@@ -270,3 +271,4 @@ struct PluginWebPageView: View {
         #endif
     }
 }
+#endif

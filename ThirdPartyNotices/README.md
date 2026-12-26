@@ -1,19 +1,19 @@
 # 开源仓库与第三方参考索引
 
-本目录汇总 Comusic 使用或参考的全部开源仓库。各条目的详细修改说明、参考版本与许可证全文见对应的说明文件。新增引用时，请同步更新本索引和对应说明。
+本目录汇总 GoCo 使用或参考的全部开源仓库。各条目的详细修改说明、参考版本与许可证全文见对应的说明文件。新增引用时，请同步更新本索引和对应说明。
 
 ## 1. 派生来源
 
 | 仓库 | 许可证 | 说明 |
 | --- | --- | --- |
-| [missuo/kumone](https://github.com/missuo/kumone) | LGPL-3.0（[Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)） | Comusic 的上游项目。保留原作者版权；派生前的版本历史见[上游变更记录](https://github.com/missuo/kumone/blob/main/CHANGELOG.md)。 |
+| [missuo/kumone](https://github.com/missuo/kumone) | LGPL-3.0（[Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)） | GoCo 的上游项目。保留原作者版权；派生前的版本历史见[上游变更记录](https://github.com/missuo/kumone/blob/main/CHANGELOG.md)。 |
 | [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) | AGPL-3.0-or-later | GoCo 的派生上游。0.1.7 `1e8deb6` 提供插件格式、运行时、SDK 与设置界面的来源，详见 [Coda.md](Coda.md)。 |
 
 ## 2. 集成或改编的代码与资源
 
 这些仓库的代码、算法或素材已进入本仓库，分发时需遵守其许可证。
 
-| 仓库 | 版本 | 许可证 | 在 Comusic 中的位置 | 说明文件 |
+| 仓库 | 版本 | 许可证 | 在 GoCo 中的位置 | 说明文件 |
 | --- | --- | --- | --- | --- |
 | [dimitris-c/AudioStreaming](https://github.com/dimitris-c/AudioStreaming) | 1.2.8 `4d9bb98` | MIT | `Sources/GoCo/Core/Player/Streaming`（iOS 播放） | [AudioStreaming.md](AudioStreaming.md) |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | `a41ea0e`、`09713ed`、`8dc1142` | GPL-3.0-only | `GoCoMusicKit/Lyrics`、`LyricsCursor`、`DesktopLyricScrollTransition`、TTML 解析、歌词排版与网易云歌词请求 | [MeloX.md](MeloX.md) |
@@ -63,18 +63,10 @@
 | [jayfunc/BetterLyrics](https://github.com/jayfunc/BetterLyrics) | — | 流光背景与歌词高亮的视觉参考 | [BetterLyrics.md](BetterLyrics.md) |
 | [FFmpeg/FFmpeg](https://github.com/FFmpeg/FFmpeg) | LGPL-2.1+ | `qt-faststart.c` 的 MP4 重排思路（AudioStreaming 上游注释） | `Streaming/.../Mp4Restructure.swift` |
 
-## 5. 历史调研资料
-
-`docs/archive` 中的调研文档还提到以下仓库，仅用于方案对比，未进入代码：
-
-- 网易云接口对照：[qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic)、[Lincb522/NeteaseCloudMusicAPI-Swift](https://github.com/Lincb522/NeteaseCloudMusicAPI-Swift)
-- AutoMix 混音：[walkywalker/automix](https://github.com/walkywalker/automix)、[sony/fxnorm-automix](https://github.com/sony/fxnorm-automix)、[c4dm/qm-dsp](https://github.com/c4dm/qm-dsp)、[libsndfile/libsamplerate](https://github.com/libsndfile/libsamplerate)
-- 音源分离：[facebookresearch/demucs](https://github.com/facebookresearch/demucs)、[adefossez/demucs](https://github.com/adefossez/demucs)、[lucidrains/BS-RoFormer](https://github.com/lucidrains/BS-RoFormer)、[deezer/spleeter](https://github.com/deezer/spleeter)、[sigsep/open-unmix-pytorch](https://github.com/sigsep/open-unmix-pytorch)、[Anjok07/ultimatevocalremovergui](https://github.com/Anjok07/ultimatevocalremovergui)、[CarlGao4/Demucs-Gui](https://github.com/CarlGao4/Demucs-Gui)、[dexxdean/htdemucs-coreml](https://github.com/dexxdean/htdemucs-coreml)、[StemSplit/demucs-onnx](https://github.com/StemSplit/demucs-onnx)、[sevagh/demucs.cpp](https://github.com/sevagh/demucs.cpp)、[sevagh/demucs.onnx](https://github.com/sevagh/demucs.onnx)、[ssmall256/demucs-mlx](https://github.com/ssmall256/demucs-mlx)、[ssmall256/mlx-audio-separator](https://github.com/ssmall256/mlx-audio-separator)
-- 其他模型与工具：[apple/coremltools](https://github.com/apple/coremltools)、[ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[snakers4/silero-vad](https://github.com/snakers4/silero-vad)、[CPJKU/madmom_models](https://github.com/CPJKU/madmom_models)、[f0k/ismir2015](https://github.com/f0k/ismir2015)、[tensorflow/models](https://github.com/tensorflow/models)
 
 ## 许可证说明
 
-Comusic 整体以 AGPL-3.0-or-later 发布（[LICENSE](../LICENSE)）。各来源的许可关系：
+GoCo 整体以 AGPL-3.0-or-later 发布（[LICENSE](../LICENSE)）。各来源的许可关系：
 
 - Kumone（LGPL-3.0）：LGPL-3.0 允许改按 GPL / AGPL 分发，原文保留在 [Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)。
 - MeloX（GPL-3.0-only）：改编文件保持 GPL-3.0-only 并带 SPDX 文件头，全文见 [COPYING](../COPYING)；GPL-3.0 第 13 条允许与 AGPL-3.0 代码组合。

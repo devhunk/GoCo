@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// A checkmark while the account is enabled, a bar while it is off.
@@ -39,3 +40,4 @@ struct MusicAccountCardBackground: View {
     }
 
 }
+#endif

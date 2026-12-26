@@ -4,7 +4,7 @@ Source: https://github.com/XIaodou0416/Beans-Music
 
 Revision: `f9881318caf774129205c3160510ef0dfa318adc`
 
-Kumone adapts QQMusicAPI.swift, KugouMusicAPI.swift, QQMusicAuth.swift,
+GoCo adapts QQMusicAPI.swift, KugouMusicAPI.swift, QQMusicAuth.swift,
 KugouMusicAuth.swift, and their network models. Changes include symbol isolation,
 macOS support, app keychain persistence, staged QR sessions, cancellation fences,
 platform-aware identifiers, model conversion and account management.

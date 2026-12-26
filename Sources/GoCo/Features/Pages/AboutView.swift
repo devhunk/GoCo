@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Product information, updates, project links and notices, shown inline in
@@ -445,3 +446,4 @@ private struct LegalDocumentSheet: View {
         #endif
     }
 }
+#endif

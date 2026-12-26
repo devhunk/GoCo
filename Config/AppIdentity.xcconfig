@@ -1,7 +1,6 @@
 // Upgrade-compatible GoCo identity. Supply the team's signing settings locally.
 GOCO_APP_NAME = GoCo
 GOCO_BUNDLE_IDENTIFIER = com.iodevo.goco
-GOCO_DEVELOPMENT_BUNDLE_IDENTIFIER = $(GOCO_BUNDLE_IDENTIFIER).dev
 GOCO_APP_GROUP = group.com.iodevo.goco
 GOCO_ICLOUD_CONTAINER = iCloud.com.iodevo.goco
 GOCO_ICLOUD_KVS_ID = com.iodevo.goco
@@ -21,7 +20,6 @@ GOCO_WATCH_URL_SCHEME = gocowatch
 GOCO_WATCH_WIDGET_KIND_PREFIX = com.iodevo.goco.watch
 GOCO_WATCH_BACKGROUND_SESSION_ID = com.iodevo.goco.watch.offline.downloads
 GOCO_APPICON_NAME = GoCoAppIcon
-GOCO_BG_REFRESH_TASK_ID = com.iodevo.goco.refresh.v1
 GOCO_FEEDBACK_ENDPOINT = https://feedback.goco.iodevo.com/v1/feedback
 GOCO_FEEDBACK_SIGNING_SECRET =
 #include? "LocalSecrets.xcconfig"

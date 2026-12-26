@@ -114,6 +114,7 @@ final class PlaybackPlatforms: ObservableObject {
         return match
     }
 
+    #if os(iOS)
     /// Continues the current song from another platform.
     func switchCurrent(_ track: Track, to provider: MusicProvider, player: PlayerService) async {
         guard provider != track.provider, switchingTo == nil else { return }
@@ -130,4 +131,5 @@ final class PlaybackPlatforms: ObservableObject {
             ToastCenter.shared.show(error.localizedDescription)
         }
     }
+    #endif
 }

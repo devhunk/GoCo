@@ -7,7 +7,7 @@ implementations:
 - https://github.com/jsososo/QQMusicApi at `13b08afd3180cc74d76fff208956b77a560abd22` (GPL-3.0).
 - https://github.com/Yyyangshenghao/simple-music at `9e4ef81e0404bb6f39696677a43f6bffb6a29444` (GPL-3.0).
 
-References provide endpoint names, request fields and response shapes. Kumone's
+References provide endpoint names, request fields and response shapes. GoCo's
 Swift code integrates these operations into its existing isolated account,
 transport, model and UI layers. No reference JavaScript/TypeScript source files
 are bundled. Existing Beans-Music adaptations retain their separate notice.

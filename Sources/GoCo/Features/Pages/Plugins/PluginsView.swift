@@ -1,3 +1,4 @@
+#if os(iOS)
 import GoCoMusicKit
 import SwiftUI
 
@@ -684,3 +685,4 @@ enum PluginDescriptions {
         return "可访问：" + hosts.joined(separator: "、")
     }
 }
+#endif

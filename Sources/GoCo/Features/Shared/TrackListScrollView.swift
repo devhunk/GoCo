@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 private struct MusicLibraryContentWidthKey: EnvironmentKey {
@@ -757,3 +758,4 @@ extension View {
         modifier(MusicLibraryArtworkBackground(artworkURL: artworkURL))
     }
 }
+#endif

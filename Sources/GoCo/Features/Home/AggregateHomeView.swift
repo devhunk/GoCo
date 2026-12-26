@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Recommendations of every enabled platform on one page.
@@ -408,29 +409,6 @@ struct AggregateSectionHeader: View {
     }
 }
 
-enum AggregatePage: Hashable {
-    case daily(MusicProvider), liked(MusicProvider)
-    case discovery(MusicProvider, HomeDiscoverySlot)
-    case albums(MusicProvider), artists(MusicProvider)
-
-    var provider: MusicProvider {
-        switch self {
-        case .daily(let provider), .liked(let provider), .discovery(let provider, _),
-             .albums(let provider), .artists(let provider): return provider
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .daily(let provider): return AggregateProviderHome.dailyTitle(of: provider)
-        case .liked: return String(localized: "根据你喜爱的歌曲推荐")
-        case .discovery(let provider, let slot): return slot.title(on: provider)
-        case .albums: return String(localized: "新碟上架")
-        case .artists: return String(localized: "推荐歌手")
-        }
-    }
-}
-
 /// The full content of one section of the aggregated home page: songs as a
 /// playlist page, anything else as a grid.
 struct AggregatePageView: View {
@@ -626,3 +604,4 @@ private struct AggregateSongsPage: View {
         }
     }
 }
+#endif

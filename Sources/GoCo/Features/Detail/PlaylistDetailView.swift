@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct PlaylistSearchActionKey: LayoutValueKey {
@@ -451,3 +452,4 @@ struct PlaylistDetailView: View {
         MusicLibraryHeaderSkeleton()
     }
 }
+#endif

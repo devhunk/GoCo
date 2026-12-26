@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -57,3 +58,4 @@ struct SyncSettingsSection: View {
         }
     }
 }
+#endif

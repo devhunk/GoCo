@@ -4,7 +4,7 @@ Source: https://github.com/guowenye/qishui-api
 
 Reference commit: e409c10fe7441a10d370da7da61d62bbc1e5126c
 
-Kumone's native `QishuiMusicAPI.swift` adapts endpoint parameters, QR cookie handling and resource normalization from this reference. It does not embed or run the Node.js server. The existing Kumone UI is reused.
+GoCo's native `QishuiMusicAPI.swift` adapts endpoint parameters, QR cookie handling and resource normalization from this reference. It does not embed or run the Node.js server. The existing GoCo UI is reused.
 
 `QishuiPassportSession.swift` uses a per-login ephemeral WebKit session and loads ByteDance's official browser security SDK at runtime from `https://lf-headquarters-speed.yhgfb-cn-static.com/obj/rc-client-security/web/stable/1.0.0.41/bdms.js`. The SDK is not copied into this repository or distributed in the app. The native bridge is independently implemented; no third-party Electron, Chromium signer, or bundled SDK code is incorporated. Browser security protections remain enabled.
 
@@ -12,11 +12,11 @@ Additional protocol reference: `XxHuberrr/Mineradio-paused` commit `d43de565acab
 
 ## SodaM and libresoda
 
-Comusic follows the SodaM protocol at [f43a22b](https://github.com/sodahub-org/sodam/tree/f43a22b6239e4fb6c4c099566f6722bcecfb9b60) and the [libresoda 5edd2ff source](https://github.com/sodahub-org/libresoda/tree/5edd2ff3b825f0a16b1e281204822ee06842df9c) it depends on. The original Rust code derives from [music-lib](https://github.com/guohuiyuan/music-lib). The Swift adaptations for search, playback requests and audio decryption are in `Sources/GoCoMusicKit/API/QishuiPlayback.swift` and `Sources/GoCoMusicKit/API/QishuiAudio.swift`. These adaptations retain the upstream GNU Affero General Public License, version 3 or later. The signing service URL and bearer token in `QishuiPlayback.swift` are SodaM's published defaults (`DEFAULT_SIGNER_URL` and `DEFAULT_SIGNER_TOKEN` in `crates/sodam-core/src/config.rs` at f43a22b); they are not Comusic credentials. See [libresoda's NOTICE](https://github.com/sodahub-org/libresoda/blob/5edd2ff3b825f0a16b1e281204822ee06842df9c/NOTICE.md) and the bundled [license text](libresoda-AGPL-3.0.txt).
+GoCo follows the SodaM protocol at [f43a22b](https://github.com/sodahub-org/sodam/tree/f43a22b6239e4fb6c4c099566f6722bcecfb9b60) and the [libresoda 5edd2ff source](https://github.com/sodahub-org/libresoda/tree/5edd2ff3b825f0a16b1e281204822ee06842df9c) it depends on. The original Rust code derives from [music-lib](https://github.com/guohuiyuan/music-lib). The Swift adaptations for search, playback requests and audio decryption are in `Sources/GoCoMusicKit/API/QishuiPlayback.swift` and `Sources/GoCoMusicKit/API/QishuiAudio.swift`. These adaptations retain the upstream GNU Affero General Public License, version 3 or later. The signing service URL and bearer token in `QishuiPlayback.swift` are SodaM's published defaults (`DEFAULT_SIGNER_URL` and `DEFAULT_SIGNER_TOKEN` in `crates/sodam-core/src/config.rs` at f43a22b); they are not GoCo credentials. See [libresoda's NOTICE](https://github.com/sodahub-org/libresoda/blob/5edd2ff3b825f0a16b1e281204822ee06842df9c/NOTICE.md) and the bundled [license text](libresoda-AGPL-3.0.txt).
 
 ### Listening mode icons
 
-Comusic's Qishui home tiles bundle the scene and preference icons from [SodaM's icon assets](https://github.com/sodahub-org/sodam/tree/a378433493a2d9a84e1c1934ac38bdf2847f4607/crates/sodam/assets/icons). Comusic tints the original PNG artwork and uses a rasterized copy of SodaM's `music.svg` for the default and fallback icon. The artwork remains subject to its respective licenses and source terms. See [SodaM's notice](https://github.com/sodahub-org/sodam/blob/a378433493a2d9a84e1c1934ac38bdf2847f4607/NOTICE.md).
+GoCo's Qishui home tiles bundle the scene and preference icons from [SodaM's icon assets](https://github.com/sodahub-org/sodam/tree/a378433493a2d9a84e1c1934ac38bdf2847f4607/crates/sodam/assets/icons). GoCo tints the original PNG artwork and uses a rasterized copy of SodaM's `music.svg` for the default and fallback icon. The artwork remains subject to its respective licenses and source terms. See [SodaM's notice](https://github.com/sodahub-org/sodam/blob/a378433493a2d9a84e1c1934ac38bdf2847f4607/NOTICE.md).
 
 ## qishui-api license
 

@@ -224,7 +224,7 @@ public final class PluginManager: ObservableObject {
     /// Explicitly trusted, unpacked development folders live only for this run.
     private func loadDevelopmentPlugins() {
         let environment = ProcessInfo.processInfo.environment
-        guard let path = [environment["GOCO_PLUGIN_DEV_DIR"], environment["CODA_PLUGIN_DEV_DIR"]]
+        guard let path = [environment["GOCO_PLUGIN_DEV_DIR"]]
             .compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return }
         let root = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
             .resolvingSymlinksInPath()

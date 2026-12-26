@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 extension AggregateMode {
@@ -212,3 +213,4 @@ private struct PlatformSectionHeader: View {
         .aboveHorizontalScroller()
     }
 }
+#endif

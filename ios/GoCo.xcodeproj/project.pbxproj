@@ -28,13 +28,13 @@
 		5F03A51301C218D90DBA3BDE /* GoCoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 95C47A864A780D193FB49802 /* GoCoCore */; };
 		6AA0CB1612DF15050987A383 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F69C20A5F517C06738588FB5 /* PrivacyInfo.xcprivacy */; };
 		6C328E5DE70B09C4C01CA6E9 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F69C20A5F517C06738588FB5 /* PrivacyInfo.xcprivacy */; };
-		6C99258ABEEC15511959FC1D /* GoCoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 666EBB9231D18DC67FAE8062 /* GoCoIOSApp.swift */; };
 		6EDB8C3604C5E22B1FB46EF2 /* GoCoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2146038B9A7F9435A36A5A67 /* GoCoCore */; };
 		707CC044A45457D62B1236F1 /* WatchFeedbackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E0EAE9B02C9E2149CD092B8 /* WatchFeedbackView.swift */; };
 		707EED5A31F06F9869C99071 /* WatchAppSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A3068A461C45323E8EC3C37 /* WatchAppSettingsView.swift */; };
 		735947E702EDD0048316B29D /* WatchOfflineManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5D2F2F14FFA478B4B50AB5 /* WatchOfflineManager.swift */; };
 		77EC02F7C15F475F7CF791FA /* GoCoWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1B43E9A13E940E7183534821 /* GoCoWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		7F4D1BE7221A588F6B478DAD /* WatchDesignComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BB0269384CC008253416B0A /* WatchDesignComponents.swift */; };
+		83A60C4735889BB095BD228E /* GoCoIOSCoreSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D82C8E2C90AFE47205BEC3 /* GoCoIOSCoreSmokeTests.swift */; };
 		872611B42DC9DE076FC42F92 /* WatchArtistAlbumViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40301885106CBCBBCE073425 /* WatchArtistAlbumViews.swift */; };
 		8E39E6EA65DB2AF3D4413D18 /* NowPlayingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8E46CD4D75E281AC2259D9F /* NowPlayingWidget.swift */; };
 		954749120ED6CA8CBBDD20D7 /* WatchGoCoPlaylistViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AB251BF02530D0C2B431382 /* WatchGoCoPlaylistViews.swift */; };
@@ -43,12 +43,12 @@
 		9BDDF48C5EDEA5D952FB6700 /* IOSPlaybackLiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AA7508BA9F6A3C7AECF546A /* IOSPlaybackLiveActivityIntents.swift */; };
 		A33CC2D8D579E66F1B75E218 /* GoCoMusicKit in Frameworks */ = {isa = PBXBuildFile; productRef = F31216FBBCDE5820D36B36A0 /* GoCoMusicKit */; };
 		B11E00CE3FEB02D71EDC39EB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 48001473FE64D2B25FB5E7BB /* Assets.xcassets */; };
-		B2CFFBAADE5D6872E7AEF897 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BACA032AA5B198BB817394A5 /* Assets.xcassets */; };
 		B3BD9B2F9AE9E071B0BEA835 /* WidgetHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDE5AAB136664745CD5FB3A7 /* WidgetHelpers.swift */; };
 		B91510B6AE34568491300CB5 /* WatchPlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5650123E2EA20D8A5FC896B1 /* WatchPlaybackIntents.swift */; };
 		BA9835D46F29B38350A1A2FA /* WatchLyricsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51CF9A8D9328DFBA2B4B97A /* WatchLyricsController.swift */; };
 		BBCAAD2165578DC5678D43DE /* WatchOfflineDownloadHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89B3F47A055074DEB1711D33 /* WatchOfflineDownloadHelper.swift */; };
 		BDB034C7982A69226761D8A5 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F69C20A5F517C06738588FB5 /* PrivacyInfo.xcprivacy */; };
+		C376246FBCF1880A8E3D346B /* GoCoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7B2C725B6737C53FB02CB57 /* GoCoIOSApp.swift */; };
 		C9EACAF59169270B7EBDC581 /* GoCoWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6EC7A28BA8FD193C3F687C22 /* GoCoWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CBBDEC49FF10A5AF2B302BFF /* GoCoWatchShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B11627A4C2EA49A39A7C7F3 /* GoCoWatchShortcuts.swift */; };
 		D123BE911C4B64224C725329 /* GoCoWatchWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B2D4006C064D9835D4E7CB6 /* GoCoWatchWidgetsBundle.swift */; };
@@ -66,7 +66,6 @@
 		F798EA012A65817F193BB65D /* QuickPlayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3304275AE0C37F3512D5F9B4 /* QuickPlayWidget.swift */; };
 		F9B4A9353000FE361F058D92 /* GoCoMusicKit in Frameworks */ = {isa = PBXBuildFile; productRef = A91603D2744AED7FEE96F0A7 /* GoCoMusicKit */; };
 		FB6E19A3E2E803C85C06BF30 /* WatchLyricsPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D15B5CB891D14D7A02D0FC4 /* WatchLyricsPageView.swift */; };
-		FC7FF4900E3B8D0E870AF10C /* CarPlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B74DD12D8A2B14557E271B24 /* CarPlayTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -142,60 +141,59 @@
 		1A3068A461C45323E8EC3C37 /* WatchAppSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAppSettingsView.swift; sourceTree = "<group>"; };
 		1B43E9A13E940E7183534821 /* GoCoWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GoCoWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		22C1110263A9236F09BDFE73 /* GoCoIOSWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoIOSWidgetsBundle.swift; sourceTree = "<group>"; };
-		234ABB6F90AB56D5025B661B /* GoCoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GoCoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		234ABB6F90AB56D5025B661B /* GoCoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GoCoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		27B7084CD46D794CA59A78C1 /* ThirdPartyNotices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ThirdPartyNotices; path = ../ThirdPartyNotices; sourceTree = SOURCE_ROOT; };
 		2A11F3954052C005E75655AA /* WatchOfflineAndAccountsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineAndAccountsViews.swift; sourceTree = "<group>"; };
 		2E0EAE9B02C9E2149CD092B8 /* WatchFeedbackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFeedbackView.swift; sourceTree = "<group>"; };
+		32C5952639AB4FEE59FF0CBC /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		3304275AE0C37F3512D5F9B4 /* QuickPlayWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPlayWidget.swift; sourceTree = "<group>"; };
 		36DB8D684B796F5CD034D221 /* IOSWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = IOSWidgets.xcconfig; sourceTree = "<group>"; };
 		40301885106CBCBBCE073425 /* WatchArtistAlbumViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchArtistAlbumViews.swift; sourceTree = "<group>"; };
 		48001473FE64D2B25FB5E7BB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		4AECE10507EE2DC8AA85DE34 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		4B2D4006C064D9835D4E7CB6 /* GoCoWatchWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoWatchWidgetsBundle.swift; sourceTree = "<group>"; };
-		5474ACF2D76E24F0218EE954 /* COPYING */ = {isa = PBXFileReference; lastKnownFileType = text; path = COPYING; sourceTree = "<group>"; };
+		5474ACF2D76E24F0218EE954 /* COPYING */ = {isa = PBXFileReference; path = COPYING; sourceTree = "<group>"; };
 		55CDF56B3795A51A05D85DFD /* WatchSpeakerKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSpeakerKeepAlive.swift; sourceTree = "<group>"; };
 		5650123E2EA20D8A5FC896B1 /* WatchPlaybackIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPlaybackIntents.swift; sourceTree = "<group>"; };
+		57938C4C06DF71027748B066 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		583E4BD698CB6CD553286F33 /* WatchMainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMainView.swift; sourceTree = "<group>"; };
 		5AB251BF02530D0C2B431382 /* WatchGoCoPlaylistViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchGoCoPlaylistViews.swift; sourceTree = "<group>"; };
 		5D94BBAEB425B75B545CE9B9 /* GoCoPlaybackLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoPlaybackLiveActivityWidget.swift; sourceTree = "<group>"; };
 		62C43D782EDF68AB260838B1 /* WatchNowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchNowPlayingView.swift; sourceTree = "<group>"; };
-		666EBB9231D18DC67FAE8062 /* GoCoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoIOSApp.swift; sourceTree = "<group>"; };
 		68503FDD9100553DE7B4036E /* GoCoNext */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GoCoNext; path = ..; sourceTree = SOURCE_ROOT; };
 		6BB0269384CC008253416B0A /* WatchDesignComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDesignComponents.swift; sourceTree = "<group>"; };
 		6D15B5CB891D14D7A02D0FC4 /* WatchLyricsPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLyricsPageView.swift; sourceTree = "<group>"; };
-		6EC7A28BA8FD193C3F687C22 /* GoCoWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = GoCoWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		6EC7A28BA8FD193C3F687C22 /* GoCoWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = GoCoWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		7AA7508BA9F6A3C7AECF546A /* IOSPlaybackLiveActivityIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPlaybackLiveActivityIntents.swift; sourceTree = "<group>"; };
 		7B94F84F8E51A6F104A4C4A6 /* WatchLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLibraryView.swift; sourceTree = "<group>"; };
 		7C5189A5691BDF12408C5A25 /* WatchMusicCatalogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMusicCatalogService.swift; sourceTree = "<group>"; };
 		7EE521EB5B737C4DDB9E4959 /* WatchBilibiliVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBilibiliVideoView.swift; sourceTree = "<group>"; };
 		80FCFE2A3784F6E2DD392B63 /* GoCoCoreTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = GoCoCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		84273C00214508B941001A30 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		86D82C8E2C90AFE47205BEC3 /* GoCoIOSCoreSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoIOSCoreSmokeTests.swift; sourceTree = "<group>"; };
+		888C5C215CFCA4C3A92B8263 /* Tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Tests.xcconfig; sourceTree = "<group>"; };
 		89B3F47A055074DEB1711D33 /* WatchOfflineDownloadHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineDownloadHelper.swift; sourceTree = "<group>"; };
 		8C3A8580A37D915449A8A120 /* WatchDiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDiscoverView.swift; sourceTree = "<group>"; };
 		8E5D2F2F14FFA478B4B50AB5 /* WatchOfflineManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOfflineManager.swift; sourceTree = "<group>"; };
 		93447384029102EAA11C5D5E /* GoCoAppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = GoCoAppIcon.icon; sourceTree = "<group>"; };
-		981EC375D92415AEADF42B0E /* Tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Tests.xcconfig; sourceTree = "<group>"; };
 		9998284566A5FD743340FB97 /* WatchAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAccountStore.swift; sourceTree = "<group>"; };
 		9B11627A4C2EA49A39A7C7F3 /* GoCoWatchShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoWatchShortcuts.swift; sourceTree = "<group>"; };
 		A8E46CD4D75E281AC2259D9F /* NowPlayingWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingWidget.swift; sourceTree = "<group>"; };
 		ADAE0B4B7EB81D29340D1291 /* GoCoWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoWatchApp.swift; sourceTree = "<group>"; };
 		B2310B0102E822CBF5F18D0A /* WatchRelease.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchRelease.xcconfig; sourceTree = "<group>"; };
-		B74DD12D8A2B14557E271B24 /* CarPlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayTests.swift; sourceTree = "<group>"; };
-		BACA032AA5B198BB817394A5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BBEA13251B796084B84E8C77 /* WatchWidgets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchWidgets.xcconfig; sourceTree = "<group>"; };
 		BDE1B1A1D79DA4E2C312D0E4 /* WatchMusicCatalogService+Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WatchMusicCatalogService+Library.swift"; sourceTree = "<group>"; };
 		C0F0BA85F1CD99E8F63A3FAE /* WatchPlaybackCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchPlaybackCoordinator.swift; sourceTree = "<group>"; };
-		CB1248134AF9D9838101A8C9 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		CB1248134AF9D9838101A8C9 /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		DD02372DBF6B6FF872BFF442 /* WatchCompanionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCompanionClient.swift; sourceTree = "<group>"; };
 		DDE5AAB136664745CD5FB3A7 /* WidgetHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetHelpers.swift; sourceTree = "<group>"; };
 		DF64E49EF68EC14441AD4FC9 /* WatchSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSearchView.swift; sourceTree = "<group>"; };
 		E1F7EC03D844B373A6027351 /* WatchQueueOutputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchQueueOutputView.swift; sourceTree = "<group>"; };
-		E30F86C7FC077BEF2680CDC1 /* GoCo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GoCo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E30F86C7FC077BEF2680CDC1 /* GoCo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = GoCo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E51CF9A8D9328DFBA2B4B97A /* WatchLyricsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLyricsController.swift; sourceTree = "<group>"; };
 		E8D1E690BCC5B3BEF7D1226F /* GoCoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoUITests.swift; sourceTree = "<group>"; };
 		EAC11D2628E1BA56314EFA33 /* WatchLocalPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLocalPlayer.swift; sourceTree = "<group>"; };
 		EB05AB2E22CB63839D606149 /* WatchDebug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchDebug.xcconfig; sourceTree = "<group>"; };
-		F69C20A5F517C06738588FB5 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		F69C20A5F517C06738588FB5 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		F7B2C725B6737C53FB02CB57 /* GoCoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoIOSApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -313,7 +311,7 @@
 			isa = PBXGroup;
 			children = (
 				0F4147C17DF9FE74E8ED8DF0 /* GoCo */,
-				F5021CC3F5499A1A4800DD53 /* iOS&iPadOS */,
+				FC795271160419650DE31652 /* iOS */,
 				538784B719BB2808CED5247C /* iOSWidgets */,
 				A6B345188D9CF5C8D0FBEFCE /* WatchOS */,
 				731215C474F91D8B0656D7C0 /* WatchOSWidgets */,
@@ -330,12 +328,12 @@
 			path = Sync;
 			sourceTree = "<group>";
 		};
-		4449A7E7E28F385B53126EA4 /* Config */ = {
+		3F3AEB4A9B1F322652494527 /* Config */ = {
 			isa = PBXGroup;
 			children = (
-				84273C00214508B941001A30 /* Debug.xcconfig */,
-				4AECE10507EE2DC8AA85DE34 /* Release.xcconfig */,
-				981EC375D92415AEADF42B0E /* Tests.xcconfig */,
+				57938C4C06DF71027748B066 /* Debug.xcconfig */,
+				32C5952639AB4FEE59FF0CBC /* Release.xcconfig */,
+				888C5C215CFCA4C3A92B8263 /* Tests.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -343,7 +341,7 @@
 		4E38300B71ECAE30E43E9831 /* GoCoIOSCoreTests */ = {
 			isa = PBXGroup;
 			children = (
-				B74DD12D8A2B14557E271B24 /* CarPlayTests.swift */,
+				86D82C8E2C90AFE47205BEC3 /* GoCoIOSCoreSmokeTests.swift */,
 			);
 			path = GoCoIOSCoreTests;
 			sourceTree = "<group>";
@@ -454,7 +452,6 @@
 		A6B345188D9CF5C8D0FBEFCE /* WatchOS */ = {
 			isa = PBXGroup;
 			children = (
-				BACA032AA5B198BB817394A5 /* Assets.xcassets */,
 				8BF8B93CE69B11A04BB15A23 /* Config */,
 				131D961D48FD6F1DE0FEC31D /* Sources */,
 			);
@@ -523,13 +520,13 @@
 			path = Offline;
 			sourceTree = "<group>";
 		};
-		F5021CC3F5499A1A4800DD53 /* iOS&iPadOS */ = {
+		FC795271160419650DE31652 /* iOS */ = {
 			isa = PBXGroup;
 			children = (
-				666EBB9231D18DC67FAE8062 /* GoCoIOSApp.swift */,
-				4449A7E7E28F385B53126EA4 /* Config */,
+				F7B2C725B6737C53FB02CB57 /* GoCoIOSApp.swift */,
+				3F3AEB4A9B1F322652494527 /* Config */,
 			);
-			path = "iOS&iPadOS";
+			path = iOS;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -724,7 +721,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B2CFFBAADE5D6872E7AEF897 /* Assets.xcassets in Resources */,
 				10E77E98F3B92A1AFB3EB4BE /* GoCoAppIcon.icon in Resources */,
 				95A0F15CDEEB3DB9578BCC95 /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -758,7 +754,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				6C99258ABEEC15511959FC1D /* GoCoIOSApp.swift in Sources */,
+				C376246FBCF1880A8E3D346B /* GoCoIOSApp.swift in Sources */,
 				9BDDF48C5EDEA5D952FB6700 /* IOSPlaybackLiveActivityIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -780,7 +776,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				FC7FF4900E3B8D0E870AF10C /* CarPlayTests.swift in Sources */,
+				83A60C4735889BB095BD228E /* GoCoIOSCoreSmokeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -881,7 +877,7 @@
 		};
 		020F299F6BD09A7A41BC960B /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 981EC375D92415AEADF42B0E /* Tests.xcconfig */;
+			baseConfigurationReference = 888C5C215CFCA4C3A92B8263 /* Tests.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -902,7 +898,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GOCO_IOS_WIDGET_EXTENSION";
@@ -919,7 +914,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GOCO_WATCH_WIDGET_EXTENSION";
@@ -929,7 +923,7 @@
 		};
 		30B436D248DC0089A7E67860 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 981EC375D92415AEADF42B0E /* Tests.xcconfig */;
+			baseConfigurationReference = 888C5C215CFCA4C3A92B8263 /* Tests.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -950,7 +944,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GOCO_WATCH_WIDGET_EXTENSION";
@@ -967,7 +960,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) GOCO_IOS_WIDGET_EXTENSION";
@@ -1114,7 +1106,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = EB05AB2E22CB63839D606149 /* WatchDebug.xcconfig */;
 			buildSettings = {
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -1123,32 +1114,28 @@
 		};
 		ADC29ABC611418789B698388 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 4AECE10507EE2DC8AA85DE34 /* Release.xcconfig */;
+			baseConfigurationReference = 32C5952639AB4FEE59FF0CBC /* Release.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = iphoneos;
 			};
 			name = Release;
 		};
 		AF47BB5A6741E5C9039FACAA /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 84273C00214508B941001A30 /* Debug.xcconfig */;
+			baseConfigurationReference = 57938C4C06DF71027748B066 /* Debug.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = iphoneos;
 			};
 			name = Debug;
@@ -1157,7 +1144,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B2310B0102E822CBF5F18D0A /* WatchRelease.xcconfig */;
 			buildSettings = {
-				MARKETING_VERSION = 1.0.1;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;

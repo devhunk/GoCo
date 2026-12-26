@@ -2498,7 +2498,7 @@ final class PlayerService: ObservableObject {
 
 #if os(iOS)
 import os
-private let zzLog = Logger(subsystem: "com.iodevo.goco.zz", category: "seek")
+private let zzLog = Logger(subsystem: "com.iodevo.goco", category: "seek")
 func zzTrace(_ m: String) {
     zzLog.notice("ZZ \(m, privacy: .public)")
     GoCoRunLog.debug(.playback, m)

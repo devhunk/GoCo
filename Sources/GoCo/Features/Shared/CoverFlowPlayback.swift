@@ -20,6 +20,7 @@ enum CoverFlowTarget: Hashable {
     }
 }
 
+#if os(iOS)
 /// Plays whole albums and playlists from their cards, without opening them.
 @MainActor
 final class CoverFlowPlayback: ObservableObject {
@@ -116,3 +117,4 @@ struct CoverFlowPlayButton: View {
         .onReceive(PlayerService.shared.$currentTrack.map { $0?.id }.removeDuplicates()) { trackID = $0 }
     }
 }
+#endif

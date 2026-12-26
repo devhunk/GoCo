@@ -18,7 +18,7 @@ final class BilibiliVideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate
     init(remoteURL: URL, headers: [String: String]) {
         self.remoteURL = remoteURL
         self.headers = headers
-        self.queue = DispatchQueue(label: "goco.bilibili.video.resourceLoader")
+        self.queue = DispatchQueue(label: "com.iodevo.goco.bilibili.video.resourceLoader")
         super.init()
     }
 

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct OfflinePlaybackAlert: ViewModifier {
@@ -27,3 +28,4 @@ struct OfflinePlaybackAlert: ViewModifier {
         player.offlineIssue?.kind == .emptyQueue ? String(localized: "暂无离线歌曲") : String(localized: "歌曲暂不可离线播放")
     }
 }
+#endif

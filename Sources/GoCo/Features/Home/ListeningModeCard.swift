@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -249,3 +250,4 @@ enum ListeningModeIcons {
     }()
     #endif
 }
+#endif

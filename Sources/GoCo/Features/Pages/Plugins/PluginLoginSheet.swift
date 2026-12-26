@@ -1,3 +1,4 @@
+#if os(iOS)
 import CoreImage.CIFilterBuiltins
 import GoCoMusicKit
 import SwiftUI
@@ -371,3 +372,4 @@ struct PluginLoginSheet: View {
         #endif
     }
 }
+#endif

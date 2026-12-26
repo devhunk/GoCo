@@ -354,7 +354,7 @@ struct PluginHostParityTests {
         #expect(decodedLegacy.provider == .qishui)
     }
 
-    @Test func legacyIDsRouteThroughPluginSystem() {
+    @Test @MainActor func legacyIDsRouteThroughPluginSystem() {
         #expect(MusicProvider.builtIn.isEmpty)
         for provider in [MusicProvider.netease, .qq, .kugou, .qishui, .bilibili, .bodian] {
             #expect(!provider.isBuiltIn)

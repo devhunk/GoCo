@@ -109,15 +109,7 @@ module.exports.activate = function (coda) {
 };
 ```
 
-在 Coda 仓库目录下用 DEBUG 构建加载它：
-
-```bash
-CODA_PLUGIN_DEV_DIR=~/hello-music swift run
-```
-
-在「设置 → 插件」能看到它标着「开发」并处于「运行中」，就可以去搜索了。
-
-> 直接运行的可执行文件没有版本号，所以 `swift run` 时不检查清单里的 `host`；打包后的应用会检查。
+在 GoCo Xcode scheme 的 DEBUG 环境变量中设置 `GOCO_PLUGIN_DEV_DIR=~/hello-music` 加载它（或打包为 `.codaplugin` 后在 iPhone「设置 → 插件」从文件安装）。
 
 ## 3. 清单 plugin.json
 
@@ -758,28 +750,24 @@ throw coda.sources.error('auth-required', '登录已过期，请重新扫码');
 
 ## 13. 调试与测试
 
-**加载目录。** `CODA_PLUGIN_DEV_DIR` 可以指向一个插件文件夹，或包含多个插件文件夹的目录。只有 DEBUG 构建支持，加载后自动确认并启用，清单里的 `legacy` 也视为已同意。
+**加载目录。** `GOCO_PLUGIN_DEV_DIR` 可以指向一个插件文件夹，或包含多个插件文件夹的目录。只有 DEBUG 构建支持，加载后自动确认并启用，清单里的 `legacy` 也视为已同意。
 
-使用打包后的开发版（会检查 `host`）。先退出正在运行的 Coda Dev，再执行：
-
-```bash
-CODA_PLUGIN_DEV_DIR=~/hello-music "/Applications/Coda Dev.app/Contents/MacOS/Coda"
-```
+在 Xcode 的 `GoCo` DEBUG scheme 环境变量中设置 `GOCO_PLUGIN_DEV_DIR=~/hello-music` 后启动即可。
 
 **改动生效。** 改了脚本或字符串表，在插件详情页点「重新启动」；改了 `plugin.json`，重启应用。
 
 **插件没出现在列表里。** 多半是清单校验失败，在系统日志里查看原因：
 
 ```bash
-log stream --level debug --predicate 'subsystem == "wow.caicai.coda" && category == "plugins"'
+log stream --level debug --predicate 'subsystem == "com.iodevo.goco" && category == "plugins"'
 ```
 
 **iPhone 和 iPad。** 打包成 `.codaplugin` 后，用「从文件安装」或「从网址安装」。
 
-**自动化测试。** 宿主测试可以直接驱动插件，参考 [`PluginPlatformTests.swift`](../Tests/CodaCoreTests/PluginPlatformTests.swift)：用 `PluginRuntime` 加载文件夹，`invoke` 调用成员，再用 `ScriptPlatform` 检查映射后的结果。`PluginRuntime` 的 `protocolClasses` 参数可以用录制的响应代替真实网络。录制前去掉凭证和个人信息。
+**自动化测试。** 宿主测试可以直接驱动插件，参考 [`PluginRuntimeTests.swift`](../Tests/GoCoCoreTests/PluginRuntimeTests.swift)：用 `PluginRuntime` 加载文件夹，`invoke` 调用成员，再用 `ScriptPlatform` 检查映射后的结果。`PluginRuntime` 的 `protocolClasses` 参数可以用录制的响应代替真实网络。录制前去掉凭证和个人信息。
 
 ```bash
-swift test --filter PluginPlatformTests
+swift test --filter PluginRuntimeTests
 ```
 
 ## 14. 打包、签名与发布

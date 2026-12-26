@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// The iPad queue shares the player's backdrop and replaces its lyric column.
@@ -139,3 +140,4 @@ private struct InlineQueueItem: Identifiable {
     let id = UUID()
     var track: Track
 }
+#endif

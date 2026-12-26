@@ -1,3 +1,4 @@
+#if os(iOS)
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -422,3 +423,4 @@ extension MusicProvider {
         isBuiltIn ? supports(.cloudChanges) : PluginManager.shared.adapter(for: self)?.supportsCloudDeletion == true
     }
 }
+#endif

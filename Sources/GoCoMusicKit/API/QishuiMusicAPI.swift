@@ -141,6 +141,12 @@ import WebKit
      public func isCurrentSession(_ account: [String: String]) -> Bool {
         Self.session(credentials) == Self.session(account)
     }
+    private var enforcesContextTicket: Bool {
+        self === Self.shared && MusicProviderContext.scoped == nil && MusicProviderContext.shared.current == .qishui
+    }
+    private func checkContextTicket(_ ticket: UUID, enforced: Bool) throws {
+        if enforced { try MusicProviderContext.shared.check(ticket) } else { try Task.checkCancellation() }
+    }
      public func logout() throws {
         if persistsSession {
             ProviderCredentialDefaults.shared.removeObject(forKey: credentialKey)
@@ -657,6 +663,7 @@ import WebKit
         guard isLoggedIn else { throw QishuiError.expiredLogin }
         guard limit > 0 else { return [] }
         let account = credentials
+        let enforcesContextTicket = self.enforcesContextTicket
         let ticket = MusicProviderContext.shared.ticket
         var cursor = ""
         var cursors = Set<String>()
@@ -667,7 +674,7 @@ import WebKit
             let body = try await historyRequest(account: account, query: [
                 "cursor": cursor, "count": String(min(50, limit)), "media_type": "track", "scene": ""
             ])
-            try MusicProviderContext.shared.check(ticket)
+            try checkContextTicket(ticket, enforced: enforcesContextTicket)
             guard isCurrentSession(account) else { throw CancellationError() }
             guard let rows = body["media"] as? [[String: Any]] else {
                 // The service omits default-valued fields, including an empty media list.
@@ -819,8 +826,10 @@ import WebKit
         case .albums: entityType = "album"
         case .artists: entityType = "artist"
         }
+        let enforcesContextTicket = self.enforcesContextTicket
         let revision = MusicProviderContext.shared.ticket
-        let key = "\(revision):\(keyword):\(entityType)"
+        let scope = enforcesContextTicket ? revision.uuidString : "local"
+        let key = "\(scope):\(keyword):\(entityType)"
         var page = offset == 0 ? CursorPage() : searchPages[key] ?? CursorPage()
         // Fill the shared offset/limit contract using the actual server cursor.
         while page.resources.count < offset + limit, page.more {
@@ -838,9 +847,9 @@ import WebKit
             let next = Self.string(pagination?["next_cursor"] ?? body["next_cursor"] ?? body["cursor"])
             page.more = Self.boolean(pagination?["has_more"] ?? body["has_more"]) && !next.isEmpty && next != page.cursor
             page.cursor = next
-            try MusicProviderContext.shared.check(revision)
+            try checkContextTicket(revision, enforced: enforcesContextTicket)
         }
-        try MusicProviderContext.shared.check(revision)
+        try checkContextTicket(revision, enforced: enforcesContextTicket)
         if searchPages.count > 30 { searchPages = [:] }
         searchPages[key] = page
         let objects = Array(page.resources.dropFirst(offset).prefix(limit))
@@ -856,8 +865,10 @@ import WebKit
     private struct CommentPage { var items: [[String: Any]] = []; var cursor = ""; var more = true; var seen: Set<String> = []; var cursors: Set<String> = []; var total = 0 }
     private var commentPages: [String: CommentPage] = [:]
      public func comments(trackID: String, sort: SongCommentSort, offset: Int, limit: Int) async throws -> SongCommentsPage {
+        let enforcesContextTicket = self.enforcesContextTicket
         let revision = MusicProviderContext.shared.ticket
-        let key = "\(revision):\(trackID):\(sort.rawValue)"
+        let scope = enforcesContextTicket ? revision.uuidString : "local"
+        let key = "\(scope):\(trackID):\(sort.rawValue)"
         var page = offset == 0 ? CommentPage() : commentPages[key] ?? CommentPage()
         while page.items.count < offset + limit, page.more {
             guard page.cursors.count < 200, page.cursors.insert(page.cursor).inserted else { throw QishuiError.invalidResponse }
@@ -880,9 +891,9 @@ import WebKit
             guard !hasMore || (!next.isEmpty && !page.cursors.contains(next)) else { throw QishuiError.invalidResponse }
             page.more = hasMore
             page.cursor = next
-            try MusicProviderContext.shared.check(revision)
+            try checkContextTicket(revision, enforced: enforcesContextTicket)
         }
-        try MusicProviderContext.shared.check(revision)
+        try checkContextTicket(revision, enforced: enforcesContextTicket)
         if commentPages.count > 30 { commentPages = [:] }
         commentPages[key] = page
         let items = Array(page.items.dropFirst(offset).prefix(limit))
@@ -968,15 +979,17 @@ import WebKit
 
      public func artistContent(_ id: String, kind: ArtistContent, limit: Int, offset: Int) async throws -> (items: [[String: Any]], hasMore: Bool) {
         guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }) else { throw QishuiError.unavailable }
+        let enforcesContextTicket = self.enforcesContextTicket
         let revision = MusicProviderContext.shared.ticket
-        let key = "\(revision):\(id):\(kind.rawValue)"
+        let scope = enforcesContextTicket ? revision.uuidString : "local"
+        let key = "\(scope):\(id):\(kind.rawValue)"
         var page = offset == 0 ? CursorPage(cursor: "") : artistPages[key] ?? CursorPage(cursor: "")
         while page.resources.count < offset + limit, page.more {
             guard page.cursors.count < 200, page.cursors.insert(page.cursor).inserted else { throw QishuiError.invalidResponse }
             let body = try await send(host: .pc, path: "/luna/pc/artists/\(id)/\(kind.rawValue)",
                 query: ["aid": "386088", "cursor": page.cursor, "count": String(min(100, max(1, limit)))],
                 cookie: nil, userAgent: "LunaPC/3.3.0(359450208)").0
-            try MusicProviderContext.shared.check(revision)
+            try checkContextTicket(revision, enforced: enforcesContextTicket)
             let items = body[kind.rawValue] as? [[String: Any]] ?? []
             for item in items {
                 let id = Self.string(item["id"])
@@ -987,7 +1000,7 @@ import WebKit
                 && (body["has_more"].map(Self.boolean) ?? true)
             page.cursor = next
         }
-        try MusicProviderContext.shared.check(revision)
+        try checkContextTicket(revision, enforced: enforcesContextTicket)
         if artistPages.count > 30 { artistPages.removeAll() }
         artistPages[key] = page
         return (Array(page.resources.dropFirst(offset).prefix(limit)),

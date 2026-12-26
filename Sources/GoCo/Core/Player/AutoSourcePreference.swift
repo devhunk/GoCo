@@ -14,6 +14,7 @@ final class AutoSourcePreference {
 
     private init() {}
 
+    #if os(iOS)
     func attach(to player: PlayerService) {
         observation = player.$servedQuality.combineLatest(player.$currentTrack.map { $0?.id })
             .receive(on: DispatchQueue.main)
@@ -48,6 +49,7 @@ final class AutoSourcePreference {
             await player.switchSource(to: .custom(best.pin))
         }
     }
+    #endif
 
     /// A preview counts as nothing to keep.
     static func officialRank(served: String?, trial: Bool) -> Int {

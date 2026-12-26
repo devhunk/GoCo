@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import Combine
 
@@ -1087,3 +1088,4 @@ struct AddToPlaylistSheet: View {
             #endif
     }
 }
+#endif

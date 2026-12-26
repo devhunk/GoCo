@@ -88,6 +88,7 @@ struct CoverFlowItem: Identifiable, Equatable {
     var coverURL: URL? { cover?.resizedImageURL(768) }
 }
 
+#if os(iOS)
 /// The iPod's row of covers. It draws on black, whatever the app's appearance.
 struct CoverFlowView: View {
     let items: [CoverFlowItem]
@@ -332,11 +333,10 @@ private final class CoverFlowMotion {
     }
 
     @MainActor func prepareFeedback() {
-        #if os(iOS)
         feedback.prepare()
-        #endif
     }
 }
+#endif
 
 /// Tells when a cover passes the center. A finger resting between two covers does not repeat it.
 struct CoverFlowTicker {
@@ -351,6 +351,7 @@ struct CoverFlowTicker {
     }
 }
 
+#if os(iOS)
 private struct CoverFlowStage: View, Animatable {
     var position: CGFloat
     let showsControls: Bool
@@ -456,55 +457,6 @@ private struct CoverFlowArtwork<Placeholder: View>: View {
                 let found = await PlaylistArtworkStore.shared.cover(id: playlistID)
                 if !Task.isCancelled { resolved = found?.resizedImageURL(768) }
             }
-    }
-}
-
-#if os(macOS)
-/// Scroll wheel and trackpad swipes over the row.
-private struct CoverFlowScrollWheel: NSViewRepresentable {
-    let onScroll: (CGFloat) -> Void
-    let onEnd: () -> Void
-    let isEnabled: Bool
-
-    func makeNSView(context: Context) -> Probe { Probe() }
-
-    func updateNSView(_ view: Probe, context: Context) {
-        view.onScroll = onScroll
-        view.onEnd = onEnd
-        view.isEnabled = isEnabled
-    }
-
-    final class Probe: NSView {
-        var onScroll: (CGFloat) -> Void = { _ in }
-        var onEnd: () -> Void = {}
-        var isEnabled = false
-        private var monitor: Any?
-        private var ending: DispatchWorkItem?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self, self.isEnabled, !self.isHiddenOrHasHiddenAncestor, event.window === self.window,
-                      self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
-                self.handle(event)
-                return nil
-            }
-        }
-
-        private func handle(_ event: NSEvent) {
-            let raw = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
-            let delta = event.hasPreciseScrollingDeltas ? raw : raw * 12
-            if delta != 0 { onScroll(delta) }
-            ending?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.onEnd() }
-            ending = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
-        }
-
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }
 #endif

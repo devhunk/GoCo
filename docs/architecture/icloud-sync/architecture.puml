@@ -28,7 +28,7 @@ package "SyncRepository actor isolation" {
 database "Keychain\npersistent deviceID\nlogin key (not synced)" as Keychain
 database "Local auth file\nwritten atomically by NeteaseClient" as AuthFile
 database "UserDefaults\ntoggles / bookmark / identity token\nlogical clock / local preference restore" as Defaults
-folder "Authorized folder in iCloud Drive\nComusic/Devices/<deviceID>/\nComusic/login-key.json" as Files
+folder "Authorized folder in iCloud Drive\nGoCo/Devices/<deviceID>/\nGoCo/login-key.json" as Files
 component "File system / File Provider\nNSFilePresenter notifications" as Provider
 component "PlaybackStateStorage\nown utility serial queue\n150 ms batching / flush" as Local
 database "Local player-state.json" as LocalFile

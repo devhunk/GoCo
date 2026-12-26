@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// What the account list shows for one account or signed-out platform.
@@ -168,3 +169,4 @@ enum AccountCardEntry: Identifiable, Equatable {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// What the album wall and its Cover Flow share, so turning the phone keeps the place.
@@ -338,19 +339,6 @@ struct AlbumWallCard: View {
     }
 }
 
-enum LibrarySection: Hashable {
-    case createdPlaylists, subscribedPlaylists, albums, artists
-
-    var title: String {
-        switch self {
-        case .createdPlaylists: return String(localized: "创建的歌单")
-        case .subscribedPlaylists: return String(localized: "收藏的歌单")
-        case .albums: return String(localized: "收藏的专辑")
-        case .artists: return String(localized: "收藏的歌手")
-        }
-    }
-}
-
 struct LibrarySectionView: View {
     let section: LibrarySection
     @EnvironmentObject private var account: AccountStore
@@ -429,3 +417,4 @@ struct LibrarySectionView: View {
         }
     }
 }
+#endif

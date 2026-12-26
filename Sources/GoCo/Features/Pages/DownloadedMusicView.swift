@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// A music-library page, sharing the liked songs panel on iPad.
@@ -512,3 +513,4 @@ struct DownloadCollectionButton: View {
         }
     }
 }
+#endif

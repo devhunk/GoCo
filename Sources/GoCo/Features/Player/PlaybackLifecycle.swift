@@ -1,3 +1,4 @@
+#if os(iOS)
 import GoCoMusicKit
 import SwiftUI
 
@@ -21,3 +22,4 @@ struct PlaybackLifecycle: ViewModifier {
             #endif
     }
 }
+#endif

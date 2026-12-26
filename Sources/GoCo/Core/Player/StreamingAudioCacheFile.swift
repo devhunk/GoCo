@@ -10,7 +10,7 @@ final class StreamingAudioCacheFile: @unchecked Sendable {
         let contentType: String?
     }
 
-    private let queue = DispatchQueue(label: "goco.streaming-cache.write", qos: .utility)
+    private let queue = DispatchQueue(label: "com.iodevo.goco.streaming-cache.write", qos: .utility)
     private let handle: FileHandle
     private let maximumBytes: Int64
     private let completion: @Sendable (Result<Completed, Error>) -> Void

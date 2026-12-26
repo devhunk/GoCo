@@ -338,7 +338,9 @@ final class AccountStore: ObservableObject {
         guard session == sessionRevision, scope == offlineScope else { return }
         saveSnapshot()
         libraryRevision += 1
+        #if os(iOS)
         NowPlayingManager.shared.refreshLikeState()
+        #endif
     }
 
     /// Revoke by default. A login another device still offers is kept alive
@@ -357,7 +359,9 @@ final class AccountStore: ObservableObject {
             return MusicAccountManager.shared.accounts.first { $0.id == currentID }?.credentials
         }()
         try MusicAccountManager.shared.forgetCurrent()
+        #if os(iOS)
         PlayerService.shared.resetForMusicAccountChange()
+        #endif
         if !provider.isBuiltInNetease {
             if !provider.isBuiltIn {
                 let adapter = PluginManager.shared.adapter(for: provider)
@@ -401,7 +405,9 @@ final class AccountStore: ObservableObject {
               binding == NeteaseClient.shared.authenticationFingerprint else { throw CancellationError() }
         try NeteaseClient.shared.replaceAuthentication(with: candidate.authenticationCookies())
         bootstrapGeneration += 1
+        #if os(iOS)
         PlayerService.shared.suspendForAccountChange()
+        #endif
         UserDefaults.standard.removeObject(forKey: "auth.lastCookieRefresh")
         applyProfile(verified, binding: NeteaseClient.shared.authenticationFingerprint)
         saveSnapshot()
@@ -508,7 +514,9 @@ final class AccountStore: ObservableObject {
                 guard mutation == mutationRevision, pendingPlatformLikes.isEmpty else { return }
                 likedTrackIDs = []
             }
+            #if os(iOS)
             if !provider.isBuiltIn || provider == .qishui || provider == .qq || provider == .bodian { NowPlayingManager.shared.refreshLikeState() }
+            #endif
             let covered = userPlaylists.map(PlatformMusicAPI.shared.applyingLikedCover)
             if covered != userPlaylists { userPlaylists = covered }
             success = true

@@ -23,6 +23,7 @@ final class NowPlayingArtworkStore: ObservableObject {
     private var artworkURL: String?
     private var artworkIsNeeded = false
 
+    #if os(iOS)
     init(
         player: PlayerService?,
         imageLoader: @escaping ImageLoader = { url, onCachedImage in
@@ -42,6 +43,16 @@ final class NowPlayingArtworkStore: ObservableObject {
     convenience init() {
         self.init(player: PlayerService.shared)
     }
+    #else
+    init(
+        player: Any? = nil,
+        imageLoader: @escaping ImageLoader = { url, onCachedImage in
+            await ImageCache.shared.image(for: url, onCachedImage: onCachedImage)
+        }
+    ) {
+        self.imageLoader = imageLoader
+    }
+    #endif
 
     func update(trackID: Int?, artworkURL: String?) {
         guard self.trackID != trackID || self.artworkURL != artworkURL else { return }

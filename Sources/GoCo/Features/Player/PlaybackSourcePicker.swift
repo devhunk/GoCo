@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// 音源优选: the platform's own tiers beside every custom source's answers
@@ -371,3 +372,4 @@ struct PlaybackSourcePicker: View {
         Task { await player.switchSource(to: choice) }
     }
 }
+#endif

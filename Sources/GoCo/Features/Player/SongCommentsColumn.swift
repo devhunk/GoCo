@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if os(iOS)
 struct SongCommentsColumn: View {
     let track: Track
     @ObservedObject private var model: SongCommentsStore
@@ -352,6 +353,7 @@ struct PlayerPanelKeyboardInset: ViewModifier {
     }
     #endif
 }
+#endif
 
 /// Frames are in the hosting window's coordinates, including in Split View.
 /// Floating keyboards should not resize an entire column.

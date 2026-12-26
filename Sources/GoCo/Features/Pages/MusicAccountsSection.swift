@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Presentation state for the account section. Sheets, alerts and dialogs are
@@ -639,3 +640,4 @@ struct PlatformLoginPanel: View {
         }
     }
 }
+#endif

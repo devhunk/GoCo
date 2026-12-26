@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
@@ -328,3 +329,4 @@ struct PluginInterfaceHost: ViewModifier {
         return nil
     }
 }
+#endif

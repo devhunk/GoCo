@@ -35,7 +35,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT"
 
-XCCONFIG="$ROOT/Sources/iOS&iPadOS/Config/Shared.xcconfig"
+XCCONFIG="$ROOT/Sources/iOS/Config/Shared.xcconfig"
 setting() {
   awk -v key="$1" '$1 == key && $2 == "=" { print $3; exit }' "$XCCONFIG"
 }

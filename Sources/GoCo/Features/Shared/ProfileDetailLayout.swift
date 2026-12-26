@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Shared page geometry for artist and account profiles.
@@ -90,3 +91,4 @@ struct ProfileDetailArtistCardBody: View {
         .contentShape(Rectangle())
     }
 }
+#endif

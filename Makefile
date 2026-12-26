@@ -4,6 +4,7 @@
 help:
 	@printf '%s\n' 'project         Regenerate the GoCo Xcode project' \
 	    'test            Run shared unit tests' \
+	    'test-streaming  Run host streaming playback and cache tests' \
 	    'ipa             Build the unsigned iPhone and Apple Watch package' \
 	    'testflight      Archive, export and optionally upload a signed build' \
 	    'ios-test        Run shared iOS tests in the simulator' \

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// The explore page's browse content: every enabled platform's charts, then one
@@ -182,3 +183,4 @@ private enum ExplorePlayback {
         }
     }
 }
+#endif

@@ -59,9 +59,7 @@ module.exports.activate = function (coda) {
 
 DEBUG 构建可以直接加载本机目录中的插件，不用打包：
 
-```bash
-CODA_PLUGIN_DEV_DIR=~/coda-plugins swift run
-```
+在 Xcode 的 DEBUG scheme 环境变量中设置 `GOCO_PLUGIN_DEV_DIR=~/coda-plugins` 后运行，或在宿主测试中通过 `PluginRuntime` 直接加载插件目录。
 
 目录本身或其一级子目录含 `plugin.json` 即会加载，加载后视为已确认并启用。插件的日志显示在「设置 → 插件 → 插件详情」，警告与错误同时写入运行日志的「插件」分类。
 

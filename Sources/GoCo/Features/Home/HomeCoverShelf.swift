@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Stable columns keep cards in place when another page is appended.
@@ -25,3 +26,4 @@ struct HomeCoverShelf<Item: Identifiable, Card: View>: View {
         .compatScrollClipDisabled()
     }
 }
+#endif

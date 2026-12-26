@@ -91,22 +91,12 @@ final class SettingsManager: ObservableObject {
         /// Gray-track unblocking is always on; these settings were removed.
         static let legacyUnblock = ["settings.enableUnblock", "settings.enabledUnblockSources"]
         static let autoCheckUpdates = "settings.autoCheckUpdates"
-        static let desktopLyrics = "settings.showDesktopLyrics"
         /// Empty keeps the built-in Qishui signing-service endpoint.
         static let qishuiSignerURL = "settings.qishuiSignerURL"
-        #if os(macOS)
-        static let automix = "settings.automixEnabled"
-        static let automixTransitions = "settings.automixTransitions"
-        static let automixOrder = "settings.automixOrder"
-        static let loudnessCompensation = "settings.loudnessCompensation"
-        static let audioCacheLimit = "settings.audioCacheLimit"
-        static let outputDevice = "settings.outputDeviceUID"
-        #endif
         #if os(iOS)
         static let keepNowPlayingAwake = "settings.keepNowPlayingAwake"
         static let mixWithOtherApps = "settings.mixWithOtherApps"
         #endif
-        static let desktopLyricsCentered = "settings.desktopLyricsCentered"
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
         static let enableAudioCache = "settings.enableAudioCache"
@@ -277,11 +267,6 @@ final class SettingsManager: ObservableObject {
     /// (yrc) lyrics; falls back to line highlighting when it doesn't.
     @Published private(set) var verbatimLyrics = true
 
-    /// Floating desktop lyrics window (LyricsX-style).
-    @Published var showDesktopLyrics: Bool {
-        didSet { UserDefaults.standard.set(showDesktopLyrics, forKey: Keys.desktopLyrics) }
-    }
-
     /// Endpoint of the service that signs Qishui PC requests. Empty means the
     /// built-in default; an `https://` endpoint keeps the request metadata and
     /// signatures off plain HTTP. `QishuiMusicAPI` reads this one value through
@@ -289,60 +274,6 @@ final class SettingsManager: ObservableObject {
     @Published var qishuiSignerURL: String {
         didSet { UserDefaults.standard.set(qishuiSignerURL, forKey: Keys.qishuiSignerURL) }
     }
-    #if os(macOS)
-
-    /// The AutoMix master switch. Off means no per-track analysis at all, and
-    /// every sub-setting below is inert. Opt-in: AutoMix costs CPU (analysis),
-    /// sometimes network (the order's candidates),
-    /// so it does not turn itself on. macOS-only for now (spec §7).
-    @Published var automixEnabled: Bool {
-        didSet { UserDefaults.standard.set(automixEnabled, forKey: Keys.automix) }
-    }
-
-    /// Beat-matched / crossfaded hand-overs between queue tracks. Off still
-    /// gives gapless playback, and off is *only* a statement about the seam:
-    /// analysis still runs when another sub-setting below wants it.
-    @Published var automixTransitionsEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(automixTransitionsEnabled,
-                                      forKey: Keys.automixTransitions)
-        }
-    }
-
-    /// The `.autoMix` queue order — reorder the queue by how well the seams
-    /// come out. It scores candidates, which means downloading tracks the
-    /// listener has not asked for yet, so it is off by default even under an
-    /// AutoMix that is on.
-    @Published var automixOrderEnabled: Bool {
-        didSet { UserDefaults.standard.set(automixOrderEnabled, forKey: Keys.automixOrder) }
-    }
-
-    /// Even out mastering loudness differences between songs, so the next
-    /// track does not arrive several dB louder. Needs AutoMix's per-track
-    /// analysis, so it is inert while AutoMix is off.
-    @Published var loudnessCompensationEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(loudnessCompensationEnabled,
-                                      forKey: Keys.loudnessCompensation)
-        }
-    }
-
-    /// Audio cache LRU limit in bytes; 0 = unlimited. AudioCache reads the
-    /// same defaults key at startup and receives changes from here.
-    @Published var audioCacheLimit: Int64 {
-        didSet {
-            UserDefaults.standard.set(audioCacheLimit, forKey: Keys.audioCacheLimit)
-            Task { await EngineAudioCache.shared.setLimitBytes(audioCacheLimit) }
-        }
-    }
-
-    /// CoreAudio UID of the chosen output device; "" follows the system
-    /// default. UID rather than the numeric AudioDeviceID, which is not
-    /// stable across launches. Written by `AudioOutputController`.
-    @Published var outputDeviceUID: String {
-        didSet { UserDefaults.standard.set(outputDeviceUID, forKey: Keys.outputDevice) }
-    }
-    #endif
 
     #if os(iOS)
     /// Keep the screen from auto-locking while the now-playing page is shown.
@@ -351,25 +282,13 @@ final class SettingsManager: ObservableObject {
     }
 
     /// Play alongside other apps' audio. The system does not treat a mixable
-    /// app as the Now Playing app, so the lock screen and CarPlay lose the song.
+    /// app as the Now Playing app, so the lock screen loses the song.
     @Published var mixWithOtherApps: Bool {
         didSet { UserDefaults.standard.set(mixWithOtherApps, forKey: Keys.mixWithOtherApps) }
     }
     #endif
 
-    /// Lock the desktop-lyrics capsule to the horizontal centre of the screen
-    /// instead of the free-drag position (#48).
-    @Published var desktopLyricsCentered: Bool {
-        didSet { UserDefaults.standard.set(desktopLyricsCentered, forKey: Keys.desktopLyricsCentered) }
-    }
-
     static let mainWindowAmbientBackgroundIntensityRange = 0.5...1.5
-
-    #if os(macOS)
-    /// Default song-cache ceiling, shared with `AudioCache` so the two cannot
-    /// disagree about what "unset" means.
-    nonisolated static let defaultAudioCacheLimit: Int64 = 2_147_483_648  // 2 GB
-    #endif
 
     /// Retained for compatibility with existing views and older sync records.
     @Published private(set) var showMainWindowAmbientBackground = false
@@ -424,25 +343,12 @@ final class SettingsManager: ObservableObject {
         defaults.set(true, forKey: Keys.verbatimLyrics)
         Keys.legacyUnblock.forEach(defaults.removeObject(forKey:))
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
-        showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         qishuiSignerURL = defaults.string(forKey: Keys.qishuiSignerURL) ?? ""
-        #if os(macOS)
-        automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false
-        automixTransitionsEnabled =
-            defaults.object(forKey: Keys.automixTransitions) as? Bool ?? true
-        automixOrderEnabled = defaults.object(forKey: Keys.automixOrder) as? Bool ?? false
-        loudnessCompensationEnabled =
-            defaults.object(forKey: Keys.loudnessCompensation) as? Bool ?? true
-        audioCacheLimit = (defaults.object(forKey: Keys.audioCacheLimit) as? Int64)
-            ?? Self.defaultAudioCacheLimit
-        outputDeviceUID = defaults.string(forKey: Keys.outputDevice) ?? ""
-        #endif
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
         mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
         defaults.removeObject(forKey: "settings.shakeToRotate")
         #endif
-        desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
         defaults.set(false, forKey: Keys.mainWindowAmbientBackground)
         let storedAmbientBackgroundIntensity = defaults.object(
             forKey: Keys.mainWindowAmbientBackgroundIntensity

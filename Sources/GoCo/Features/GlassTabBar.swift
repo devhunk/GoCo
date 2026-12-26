@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 enum IOSTab: Hashable {
@@ -439,3 +440,4 @@ struct LandscapeChromeBar: View {
         }
     }
 }
+#endif

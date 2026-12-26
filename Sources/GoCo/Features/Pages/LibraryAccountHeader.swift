@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// One signed-in platform's account as the library header shows it.
@@ -250,3 +251,4 @@ private struct LibraryAvatarFlow: View {
         }
     }
 }
+#endif

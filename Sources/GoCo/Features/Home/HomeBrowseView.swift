@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct HomeBrowseView: View {
@@ -109,3 +110,4 @@ struct HomeBrowseView: View {
         }
     }
 }
+#endif

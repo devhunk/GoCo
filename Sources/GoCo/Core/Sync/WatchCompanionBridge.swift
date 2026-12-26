@@ -1395,7 +1395,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             guard FileManager.default.fileExists(atPath: sourceURL.path) else {
                 throw PlaybackSourceResolver.LocalFileError()
             }
-            let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+            let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("goco-watch-xfer", isDirectory: true)
             try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
             let dest = stagingRoot.appendingPathComponent("\(track.id)-\(UUID().uuidString).\(record.format.rawValue)")
             try? FileManager.default.removeItem(at: dest)
@@ -1437,7 +1437,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             sourceURL = fallbackURL
         }
 
-        let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+        let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("goco-watch-xfer", isDirectory: true)
         try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
 
         if sourceURL.isFileURL {
@@ -1470,7 +1470,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// rather than claiming "already on the watch".
     private func prepareTransfer(for track: Track, quality: AudioQuality) async throws -> PreparedTransfer {
         let (sourceURL, format, duration) = try await stageSourceFile(for: track, quality: quality)
-        let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+        let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("goco-watch-xfer", isDirectory: true)
         try? FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
         WatchTransferPreprocessor.cleanUpStaleArtifacts(in: stagingRoot)
         let artworkSource: URL?
@@ -1601,7 +1601,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// so an orphan cover can never make a missing track look ready.
     private func sendArtworkSidecar(_ sidecar: WatchOfflineArtworkSidecar, from url: URL, session: WCSession) {
         let exported = FileManager.default.temporaryDirectory
-            .appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+            .appendingPathComponent("goco-watch-xfer", isDirectory: true)
             .appendingPathComponent("artwork-\(sidecar.trackID)-\(UUID().uuidString).jpg")
         do {
             try FileManager.default.createDirectory(
@@ -2244,7 +2244,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     private func sendPlaylistFile(_ manifest: WatchPlaylistManifest, session: WCSession) {
         let stagingRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("comusic-watch-xfer", isDirectory: true)
+            .appendingPathComponent("goco-watch-xfer", isDirectory: true)
             .appendingPathComponent("playlists", isDirectory: true)
         let envelope = WatchPlaylistFileEnvelope(manifest: manifest)
         do {

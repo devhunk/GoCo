@@ -8,7 +8,7 @@ contract from NeteaseCloudMusicApiEnhanced/api-enhanced, commit
 
 https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced
 
-The upstream utilities credit folltoshe/netease-report-listen-song. Kumone
+The upstream utilities credit folltoshe/netease-report-listen-song. GoCo
 implements the binary protocol in Swift without a JavaScript runtime. Its
 event builder reports actual playback data and omits upstream's fabricated
 UI referral chains and hardcoded fee/membership/audio-effect values.

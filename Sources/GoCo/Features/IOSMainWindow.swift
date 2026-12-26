@@ -1,237 +1,14 @@
 import SwiftUI
 
 #if os(iOS)
-enum IPadChrome {
-    case native
-    case legacy
-}
-
-private struct IPadChromeKey: EnvironmentKey {
-    static let defaultValue: IPadChrome = .legacy
-}
-
-private struct LegacyIPadSystemInsetsKey: EnvironmentKey {
-    static let defaultValue = EdgeInsets()
-}
-
-private struct LegacyIPadKeyboardOverlapKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
 private struct NowPlayingTransitionNamespaceKey: EnvironmentKey {
     static let defaultValue: Namespace.ID? = nil
 }
 
 extension EnvironmentValues {
-    var legacyIPadKeyboardOverlap: CGFloat {
-        get { self[LegacyIPadKeyboardOverlapKey.self] }
-        set { self[LegacyIPadKeyboardOverlapKey.self] = newValue }
-    }
-
-    var legacyIPadSystemInsets: EdgeInsets {
-        get { self[LegacyIPadSystemInsetsKey.self] }
-        set { self[LegacyIPadSystemInsetsKey.self] = newValue }
-    }
-
     var nowPlayingTransitionNamespace: Namespace.ID? {
         get { self[NowPlayingTransitionNamespaceKey.self] }
         set { self[NowPlayingTransitionNamespaceKey.self] = newValue }
-    }
-
-    var iPadChrome: IPadChrome {
-        get { self[IPadChromeKey.self] }
-        set { self[IPadChromeKey.self] = newValue }
-    }
-}
-
-@available(iOS 26.0, *)
-private struct NativeIPadRoot: View {
-    @Binding var path: [Destination]
-
-    var body: some View {
-        MainWindow(path: $path)
-            .environment(\.iPadChrome, .native)
-    }
-}
-
-private struct LegacyIPadRoot: View {
-    @Binding var path: [Destination]
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var lastActiveSystemInsets: EdgeInsets?
-    @State private var keyboardOcclusion: CGFloat = 0
-
-    var body: some View {
-        // Keep one full-window canvas. Keyboard avoidance is applied once,
-        // explicitly, to destinations and chrome rather than to this root.
-        GeometryReader { viewport in
-            let isCompact = viewport.size.width < WindowLayout.compactWidth
-            let insets = scenePhase == .active ? viewport.safeAreaInsets
-                : (lastActiveSystemInsets ?? viewport.safeAreaInsets)
-            MainWindow(path: $path)
-                .environment(\.iPadChrome, .legacy)
-                .environment(\.legacyIPadSystemInsets, insets)
-                .environment(\.legacyIPadKeyboardOverlap,
-                             max(0, keyboardOcclusion - insets.bottom))
-                .ignoresSafeArea(.container, edges: isCompact ? [] : .vertical)
-                .onAppear {
-                    if scenePhase == .active { lastActiveSystemInsets = viewport.safeAreaInsets }
-                }
-                .onChange(of: viewport.safeAreaInsets) { next in
-                    if scenePhase == .active { lastActiveSystemInsets = next }
-                }
-                .onChange(of: scenePhase) { phase in
-                    if phase == .active { lastActiveSystemInsets = viewport.safeAreaInsets }
-                }
-        }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
-        .background(LegacyIPadKeyboardObserver(occlusion: $keyboardOcclusion))
-    }
-}
-
-@MainActor
-private protocol LegacyKeyboardSafeAreaHosting {
-    func configureLegacySafeArea(ownsContainerInsets: Bool, preservesContainerInsets: Bool)
-}
-
-extension UIHostingController: LegacyKeyboardSafeAreaHosting {
-    fileprivate func configureLegacySafeArea(ownsContainerInsets: Bool, preservesContainerInsets: Bool) {
-        if #available(iOS 16.4, *) {
-            let excluded: SafeAreaRegions = ownsContainerInsets ? .all : .keyboard
-            // The wide canvas owns its insets. Compact navigation restores
-            // container regions so UIKit can reserve the real bar and indicators.
-            let next = preservesContainerInsets
-                ? safeAreaRegions.union(.container).subtracting(.keyboard)
-                : safeAreaRegions.subtracting(excluded)
-            if safeAreaRegions != next { safeAreaRegions = next }
-        }
-    }
-}
-
-@MainActor
-private func configureLegacyHostingSafeAreas(_ controller: UIViewController,
-                                            insideNavigation: Bool = false,
-                                            preservesContainerInsets: Bool? = nil) {
-    let preservesContainerInsets = preservesContainerInsets
-        ?? ((controller.viewIfLoaded?.window?.bounds.width ?? .infinity) < WindowLayout.compactWidth)
-    let ownsContainerInsets = insideNavigation || controller is UINavigationController
-    (controller as? LegacyKeyboardSafeAreaHosting)?
-        .configureLegacySafeArea(ownsContainerInsets: ownsContainerInsets,
-                                  preservesContainerInsets: preservesContainerInsets)
-    for child in controller.children {
-        configureLegacyHostingSafeAreas(child, insideNavigation: ownsContainerInsets,
-                                        preservesContainerInsets: preservesContainerInsets)
-    }
-}
-
-/// A pushed destination can get a new hosting controller without resizing the
-/// window. Configure that controller before it accepts text input as well.
-struct LegacyIPadHostingSafeAreaProbe: UIViewRepresentable {
-    func makeUIView(context: Context) -> Probe { Probe() }
-    func updateUIView(_ view: Probe, context: Context) { view.scheduleConfiguration() }
-
-    final class Probe: UIView {
-        private var pending = false
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-            accessibilityElementsHidden = true
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            scheduleConfiguration()
-        }
-        func scheduleConfiguration() {
-            guard window != nil, !pending else { return }
-            pending = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.pending = false
-                if let root = self.window?.rootViewController { configureLegacyHostingSafeAreas(root) }
-            }
-        }
-    }
-}
-
-/// Observe the keyboard in this window's coordinates, independently of
-/// SwiftUI's keyboard-safe-area propagation through NavigationStack on iOS 16.
-private struct LegacyIPadKeyboardObserver: UIViewRepresentable {
-    @Binding var occlusion: CGFloat
-
-    func makeUIView(context: Context) -> Probe { Probe() }
-
-    func updateUIView(_ view: Probe, context: Context) {
-        view.onChange = { height, duration in
-            guard occlusion != height else { return }
-            withAnimation(.easeOut(duration: duration)) { occlusion = height }
-        }
-    }
-
-    static func dismantleUIView(_ view: Probe, coordinator: Void) {
-        view.onChange = nil
-    }
-
-    final class Probe: UIView {
-        var onChange: ((CGFloat, TimeInterval) -> Void)?
-        private var keyboardFrame: CGRect?
-        private var updatePending = false
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-            accessibilityElementsHidden = true
-            for name in [UIResponder.keyboardWillChangeFrameNotification,
-                         UIResponder.keyboardWillHideNotification] {
-                NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)),
-                                                       name: name, object: nil)
-            }
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        deinit { NotificationCenter.default.removeObserver(self) }
-
-        @objc private func keyboardChanged(_ notification: Notification) {
-            if let root = window?.rootViewController { configureLegacyHostingSafeAreas(root) }
-            if notification.name == UIResponder.keyboardWillHideNotification {
-                keyboardFrame = nil
-            } else {
-                keyboardFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-            }
-            publish(duration: notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey]
-                    as? TimeInterval ?? 0.25)
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard !updatePending else { return }
-            updatePending = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.updatePending = false
-                if let root = self.window?.rootViewController {
-                    configureLegacyHostingSafeAreas(root)
-                }
-                self.publish(duration: 0)
-            }
-        }
-
-        private func publish(duration: TimeInterval) {
-            guard let window else { return }
-            guard let keyboardFrame else { onChange?(0, duration); return }
-            let frame = window.convert(keyboardFrame, from: window.screen.coordinateSpace)
-            let covered = window.bounds.intersection(frame)
-            // Floating/split keyboards must not collapse the whole page.
-            let docked = !covered.isNull && covered.width >= window.bounds.width * 0.95
-                && covered.maxY >= window.bounds.maxY - 1
-            onChange?(docked ? covered.height : 0, duration)
-        }
-    }
-}
-
-struct IPadSplitStyle: ViewModifier {
-    func body(content: Content) -> some View {
-        content.navigationSplitViewStyle(.balanced)
     }
 }
 
@@ -835,7 +612,6 @@ public struct IOSMainWindow: View {
     @State private var searchPath: [Destination] = []
     @State private var transferPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
-    @State private var iPadPath: [Destination] = []
 
     public init() {}
 
@@ -858,7 +634,7 @@ public struct IOSMainWindow: View {
             .environmentObject(player)
             .environmentObject(account)
         .onChange(of: account.sessionRevision) { _ in
-            homePath = []; searchPath = []; transferPath = []; libraryPath = []; iPadPath = []
+            homePath = []; searchPath = []; transferPath = []; libraryPath = []
         }
             .environmentObject(settings)
             .environmentObject(toasts)
@@ -1003,14 +779,7 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var appContent: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            if #available(iOS 26.0, *) {
-                NativeIPadRoot(path: $iPadPath)
-            } else {
-                LegacyIPadRoot(path: $iPadPath)
-            }
-        } else {
-            tabInterface
+        tabInterface
                 .overlay {
                     let path = binding(for: selectedTab)
                     Group {
@@ -1055,7 +824,6 @@ public struct IOSMainWindow: View {
                         .ignoresSafeArea()
                     }
                 }
-        }
     }
 
     private func nowPlayingPresentation(
@@ -1333,10 +1101,6 @@ public struct IOSMainWindow: View {
 
     private func openDestination(_ destination: Destination) {
         player.showNowPlaying = false
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            iPadPath.appendIfNotCurrent(destination)
-            return
-        }
 
         let path = binding(for: selectedTab)
         var destinations = path.wrappedValue
@@ -1714,7 +1478,7 @@ extension View {
         } else {
             // Pre-18 the cover zooms out of the mini player by hand (see
             // CoverZoomMotion), so it needs the mini player's frame.
-            modifier(NowPlayingZoomSourceReporter(cornerRadius: Theme.Layout.iPadChromeCornerRadius))
+            modifier(NowPlayingZoomSourceReporter(cornerRadius: 26))
         }
     }
 }
