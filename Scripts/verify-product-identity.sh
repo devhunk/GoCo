@@ -35,6 +35,15 @@ for bundle in "$APP" "$WATCH"; do
   expect "$bundle" GoCoCloudContainerIdentifier iCloud.com.iodevo.goco
   expect "$bundle" GoCoCloudSyncEnabled "$CLOUD_ENABLED"
   expect "$bundle" GoCoWatchBackgroundSessionIdentifier com.iodevo.goco.watch.offline.downloads
+  expect "$bundle" GoCoFeedbackEndpoint https://feedback.goco.iodevo.com/v1/feedback
+  if [[ "${REQUIRE_FEEDBACK_SIGNING_SECRET:-0}" == "1" ]]; then
+    secret="$(/usr/libexec/PlistBuddy -c "Print :GoCoFeedbackSigningSecret" "$bundle/Info.plist" 2>/dev/null || true)"
+    secret="$(printf '%s' "$secret" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    if [[ -z "$secret" || "$secret" == *'$('* ]]; then
+      printf 'Missing or unexpanded GoCoFeedbackSigningSecret in %s/Info.plist\n' "$bundle" >&2
+      exit 1
+    fi
+  fi
 done
 expect "$APP" UIDeviceFamily:0 1
 if /usr/libexec/PlistBuddy -c "Print :UIDeviceFamily:1" "$APP/Info.plist" >/dev/null 2>&1; then

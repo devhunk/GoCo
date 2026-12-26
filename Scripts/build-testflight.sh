@@ -116,7 +116,7 @@ mkdir -p "$(dirname "$ARCHIVE_PATH")" "$EXPORT_DIR"
 xcodebuild archive "${ARCHIVE_ARGS[@]}"
 
 APP_BUNDLE="$ARCHIVE_PATH/Products/Applications/GoCo.app"
-"$SCRIPT_DIR/verify-product-identity.sh" "$APP_BUNDLE" "$PROFILE"
+REQUIRE_FEEDBACK_SIGNING_SECRET=1 "$SCRIPT_DIR/verify-product-identity.sh" "$APP_BUNDLE" "$PROFILE"
 
 EXPORT_OPTIONS="${EXPORT_OPTIONS:-$ROOT/build/GoCo-export-options.plist}"
 mkdir -p "$(dirname "$EXPORT_OPTIONS")"
