@@ -41,6 +41,14 @@ import os.log
     private static let installationDeviceID = loadDeviceID(in: GoCoPaths.applicationSupport)
     private let deviceID: String
 
+    private static let credentialWriteOptions: Data.WritingOptions = {
+        #if os(iOS) || os(watchOS) || os(tvOS)
+        return [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        #else
+        return [.atomic]
+        #endif
+    }()
+
     /// One identity per installation, shared by API requests and playback logs.
      public static func loadDeviceID(in directory: URL?) -> String {
         deviceIDLock.lock(); defer { deviceIDLock.unlock() }
@@ -53,7 +61,7 @@ import os.log
         let id = String((UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").prefix(52))
         if let url {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? Data(id.utf8).write(to: url, options: .atomic)
+            try? Data(id.utf8).write(to: url, options: Self.credentialWriteOptions)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
         return id
@@ -182,7 +190,7 @@ import os.log
         if let cookieFileURL {
             var stored = snapshot
             stored[Self.bindingKey] = binding
-            try JSONEncoder().encode(stored).write(to: cookieFileURL, options: .atomic)
+            try JSONEncoder().encode(stored).write(to: cookieFileURL, options: Self.credentialWriteOptions)
             Self.protectCookieFile(cookieFileURL)
         }
         cookieLock.lock()
@@ -207,7 +215,7 @@ import os.log
         // Protection follows only a successful write: a failed one leaves the
         // previous file (already protected) in place.
         do {
-            try data.write(to: cookieFileURL, options: .atomic)
+            try data.write(to: cookieFileURL, options: Self.credentialWriteOptions)
             Self.protectCookieFile(cookieFileURL)
         } catch {
             // The in-memory jar is authoritative; the disk copy stays as it was.

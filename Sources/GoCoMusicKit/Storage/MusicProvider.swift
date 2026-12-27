@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import Foundation
+import os
 import Security
 
 public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, Identifiable, Sendable, CustomStringConvertible {
@@ -32,7 +33,7 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
 
     public static let builtInSourcesDidChange = Notification.Name("goco.builtInSourcesDidChange")
     private static let removedBuiltInKey = "music.removedBuiltInProviders"
-    private static let removedBuiltInLock = NSLock()
+    private static let removedBuiltInLock = OSAllocatedUnfairLock()
 
     public static var removedBuiltIn: Set<MusicProvider> {
         removedBuiltIn(in: .standard)
@@ -144,32 +145,35 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
 /// Readable by networking code without depending on the UI's executor.
  public final class MusicProviderContext: @unchecked Sendable {
      public static let shared = MusicProviderContext()
-    private let lock = NSLock()
+    private struct State: Sendable {
+        var provider: MusicProvider
+        var revision = UUID()
+        var fmSource: MusicProvider?
+    }
+    private let state: OSAllocatedUnfairLock<State>
     private let defaults: UserDefaults
-    private var provider: MusicProvider
      public init(provider: MusicProvider? = nil, defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let saved = defaults.string(forKey: "music.provider").flatMap(MusicProvider.init(rawValue:))
-        self.provider = provider ?? saved.flatMap { candidate in
+        let initial = provider ?? saved.flatMap { candidate in
             MusicProvider.activeBuiltIn.contains(candidate) || PluginSourceDirectory.shared.descriptor(for: candidate) != nil ? candidate : nil
         } ?? MusicProvider.activeBuiltIn.first ?? .netease
+        self.state = OSAllocatedUnfairLock(initialState: State(provider: initial))
     }
-    private var revision = UUID()
     /// Aggregated loading talks to several platforms at once. Work inside a scope
     /// reads its own platform as `current`; everything else keeps the active one.
     @TaskLocal public static var scoped: MusicProvider?
-     public var current: MusicProvider { Self.scoped ?? lock.withLock { provider } }
+     public var current: MusicProvider { Self.scoped ?? state.withLock { $0.provider } }
 
      public static func scope<T>(_ provider: MusicProvider, isolation: isolated (any Actor)? = #isolation,
                          _ operation: () async throws -> T) async rethrows -> T {
         try await $scoped.withValue(provider, operation: operation, isolation: isolation)
     }
 
-    private var fmSource: MusicProvider?
     /// The platform whose personal FM is playing.
      public var fmProvider: MusicProvider? {
-        get { lock.withLock { fmSource } }
-        set { lock.withLock { fmSource = newValue } }
+        get { state.withLock { $0.fmSource } }
+        set { state.withLock { $0.fmSource = newValue } }
     }
     /// The platform a request for `id` must use, or nil when it is already current.
     public func route(for id: Int?) async -> MusicProvider? {
@@ -180,9 +184,9 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
      public var authenticationKey: String? {
         "\(current.rawValue):\(ticket):\(current.usesNativeNetease ? NeteaseClient.shared.authenticationFingerprint ?? "guest" : "platform")"
     }
-     public var ticket: UUID { lock.withLock { revision } }
+     public var ticket: UUID { state.withLock { $0.revision } }
      public func activate(_ value: MusicProvider) {
-        lock.withLock { provider = value; revision = UUID() }
+        state.withLock { $0.provider = value; $0.revision = UUID() }
         defaults.set(value.rawValue, forKey: "music.provider")
     }
      public func requireNetease() throws {
@@ -218,41 +222,52 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
      public static let shared = ProviderCredentialDefaults()
     private let service = GoCoIdentity.keychainService("music-accounts")
     private var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] }
-     public private(set) var lastError: OSStatus?
-    #if os(macOS)
-    // Providers repeatedly read their defaults during request signing. Ask for
-    // each credential once per process, including after cancelled authorization.
-    // Successful writes replace this cache so a new login takes effect at once.
-    private let credentialLock = NSRecursiveLock()
-    private var cachedCredentials: [String: Data] = [:]
-    private var attemptedReads: Set<String> = []
-    #endif
+    private struct State: Sendable {
+        var lastError: OSStatus?
+        #if os(macOS)
+        // Providers repeatedly read their defaults during request signing. Ask for
+        // each credential once per process, including after cancelled authorization.
+        // Successful writes replace this cache so a new login takes effect at once.
+        var cachedCredentials: [String: Data] = [:]
+        var attemptedReads: Set<String> = []
+        #endif
+    }
+    private let state = OSAllocatedUnfairLock<State>(initialState: State())
+     public var lastError: OSStatus? { state.withLock { $0.lastError } }
+
      public func data(forKey key: String) -> Data? {
         #if os(macOS)
-        credentialLock.lock()
-        defer { credentialLock.unlock() }
-        if attemptedReads.contains(key) { return cachedCredentials[key] }
-        #endif
+        return state.withLock { s in
+            if s.attemptedReads.contains(key) { return s.cachedCredentials[key] }
+            var q = query
+            q[kSecAttrAccount as String] = key
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(q as CFDictionary, &result)
+            s.lastError = status == errSecSuccess ? nil : status
+            let data = status == errSecSuccess ? result as? Data : nil
+            // Only a definitive answer may be cached. A transient failure — a locked
+            // or unresponsive keychain, user-denied access — says nothing about
+            // whether the credential exists, so it must not be remembered as "no
+            // credential" for the rest of the process (which would report every
+            // account as signed out until something writes). Let the next read retry.
+            if status == errSecSuccess || status == errSecItemNotFound {
+                s.attemptedReads.insert(key)
+                s.cachedCredentials[key] = data
+            }
+            return data
+        }
+        #else
         var q = query
         q[kSecAttrAccount as String] = key
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &result)
-        lastError = status == errSecSuccess ? nil : status
-        let data = status == errSecSuccess ? result as? Data : nil
-        #if os(macOS)
-        // Only a definitive answer may be cached. A transient failure — a locked
-        // or unresponsive keychain, user-denied access — says nothing about
-        // whether the credential exists, so it must not be remembered as "no
-        // credential" for the rest of the process (which would report every
-        // account as signed out until something writes). Let the next read retry.
-        if status == errSecSuccess || status == errSecItemNotFound {
-            attemptedReads.insert(key)
-            cachedCredentials[key] = data
-        }
+        state.withLock { $0.lastError = status == errSecSuccess ? nil : status }
+        return status == errSecSuccess ? result as? Data : nil
         #endif
-        return data
     }
      public func dictionary(forKey key: String) -> [String: Any]? {
         guard let data = data(forKey: key) else { return nil }
@@ -260,47 +275,43 @@ public struct MusicProvider: RawRepresentable, Hashable, Codable, CaseIterable, 
     }
      public func string(forKey key: String) -> String? { data(forKey: key).flatMap { String(data: $0, encoding: .utf8) } }
     @discardableResult public func set(_ value: Any, forKey key: String) -> Bool {
-        #if os(macOS)
-        credentialLock.lock()
-        defer { credentialLock.unlock() }
-        #endif
         let data: Data?
         if let bytes = value as? Data { data = bytes }
         else if let text = value as? String { data = Data(text.utf8) }
         else { data = try? JSONSerialization.data(withJSONObject: value) }
         guard let data else { return false }
-        var q = query
-        q[kSecAttrAccount as String] = key
-        let attributes = [kSecValueData as String: data]
-        var status = SecItemUpdate(q as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            q[kSecValueData as String] = data
-            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(q as CFDictionary, nil)
+        return state.withLock { s in
+            var q = query
+            q[kSecAttrAccount as String] = key
+            let attributes = [kSecValueData as String: data]
+            var status = SecItemUpdate(q as CFDictionary, attributes as CFDictionary)
+            if status == errSecItemNotFound {
+                q[kSecValueData as String] = data
+                q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                status = SecItemAdd(q as CFDictionary, nil)
+            }
+            s.lastError = status == errSecSuccess ? nil : status
+            #if os(macOS)
+            if status == errSecSuccess {
+                s.attemptedReads.insert(key)
+                s.cachedCredentials[key] = data
+            }
+            #endif
+            return status == errSecSuccess
         }
-        lastError = status == errSecSuccess ? nil : status
-        #if os(macOS)
-        if status == errSecSuccess {
-            attemptedReads.insert(key)
-            cachedCredentials[key] = data
-        }
-        #endif
-        return status == errSecSuccess
     }
      public func removeObject(forKey key: String) {
-        #if os(macOS)
-        credentialLock.lock()
-        defer { credentialLock.unlock() }
-        #endif
-        var q = query; q[kSecAttrAccount as String] = key
-        let status = SecItemDelete(q as CFDictionary)
-        lastError = status == errSecSuccess || status == errSecItemNotFound ? nil : status
-        #if os(macOS)
-        if status == errSecSuccess || status == errSecItemNotFound {
-            attemptedReads.insert(key)
-            cachedCredentials[key] = nil
+        state.withLock { s in
+            var q = query; q[kSecAttrAccount as String] = key
+            let status = SecItemDelete(q as CFDictionary)
+            s.lastError = status == errSecSuccess || status == errSecItemNotFound ? nil : status
+            #if os(macOS)
+            if status == errSecSuccess || status == errSecItemNotFound {
+                s.attemptedReads.insert(key)
+                s.cachedCredentials[key] = nil
+            }
+            #endif
         }
-        #endif
     }
 }
 

@@ -430,6 +430,25 @@ public final class CloudSyncEngine: ObservableObject {
         return created
     }
 
+    private static let legacyPayloadKey = "payload"
+    private static let encryptedPayloadKey = "encryptedPayload"
+
+    /// Writes sensitive payload data to `encryptedValues["encryptedPayload"]` and
+    /// clears the legacy plaintext `"payload"` key. CloudKit forbids reusing the same
+    /// key across `record[key]` and `record.encryptedValues[key]`.
+    static func writeEncryptedPayload(_ payload: Data, to record: CKRecord) {
+        record.encryptedValues[encryptedPayloadKey] = payload as CKRecordValue
+        record[legacyPayloadKey] = nil
+    }
+
+    /// Reads encrypted payload when present, falling back to legacy plaintext `"payload"`.
+    static func readPayload(from record: CKRecord) -> Data? {
+        if let encrypted = record.encryptedValues[encryptedPayloadKey] as? Data {
+            return encrypted
+        }
+        return record[legacyPayloadKey] as? Data
+    }
+
     private func savePrivateRecord(type: String, name: String, payload: Data, updatedAt: Date) async throws {
         guard let container = resolvedContainer() else { throw CloudSyncError.unavailable }
         let db = container.privateCloudDatabase
@@ -440,7 +459,7 @@ public final class CloudSyncEngine: ObservableObject {
         } else {
             record = CKRecord(recordType: type, recordID: recordID)
         }
-        record["payload"] = payload as CKRecordValue
+        Self.writeEncryptedPayload(payload, to: record)
         record["updatedAt"] = updatedAt as CKRecordValue
         record["schemaVersion"] = NSNumber(value: 1)
         let startedAt = Date()
@@ -461,7 +480,7 @@ public final class CloudSyncEngine: ObservableObject {
         do {
             let record = try await db.record(for: recordID)
             guard record.recordType == type else { return nil }
-            let data = record["payload"] as? Data
+            let data = Self.readPayload(from: record)
             GoCoRunLog.debug(.sync, "cloudkit-fetch-ok type=\(type) name=\(name) bytes=\(data?.count ?? 0) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             return data
         } catch let ckError as CKError where ckError.code == .unknownItem {

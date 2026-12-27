@@ -2427,7 +2427,7 @@ import CommonCrypto
         guard !authorization.isEmpty else { throw ProviderRequestError.unknown("酷狗云盘上传失败：获取上传授权") }
 
         try Task.checkCancellation()
-        let initiate = try await request("/v2/multipart/initiate/music", baseURL: "http://bssulbig.kugou.com", method: "POST",
+        let initiate = try await request("/v2/multipart/initiate/music", baseURL: "https://bssulbig.kugou.com", method: "POST",
             params: signed(["bucket": bucket, "filename": filename, "ssl": "1", "extendname": file.ext, "authorization": authorization]),
             body: nil, headers: headers(["Authorization": authorization]))
         let initData = try stageData(initiate, "初始化上传")
@@ -2435,8 +2435,9 @@ import CommonCrypto
         let uploadID = Self.string(initData["upload_id"])
         if !uploadID.isEmpty {
             let host = Self.string(initData["external_host"])
-            guard !host.isEmpty else { throw ProviderRequestError.unknown("酷狗云盘上传失败：缺少上传地址") }
-            let base = host.lowercased().hasPrefix("http") ? host : "http://\(host)"
+            guard let base = Self.validatedUploadBaseURL(host) else {
+                throw ProviderRequestError.unknown("酷狗云盘上传失败：上传地址无效")
+            }
             let handle = try FileHandle(forReadingFrom: file.url)
             defer { try? handle.close() }
             var part = 0
@@ -2472,6 +2473,50 @@ import CommonCrypto
             "size": file.size, "timelen": file.durationMS]
         let json = try await cloudServiceRequest("/v1/add_files", payload: ["data": [entry], "list_ver": 0], uid: identity.uid, identity: identity)
         try Self.validateCloudChange(json, action: "上传")
+    }
+
+    /// Validates and normalizes a Kugou cloud upload host returned by the initiate API.
+    /// Forces HTTPS, rejects userinfo/query/fragment/non-root paths, and restricts
+    /// hosts to `*.kugou.com` or `*.kgimg.com`.
+    public static func validatedUploadBaseURL(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("//") else { return nil }
+        let lower = trimmed.lowercased()
+        let candidate: String
+        if lower.hasPrefix("https://") {
+            candidate = trimmed
+        } else if lower.hasPrefix("http://") {
+            candidate = "https://" + trimmed.dropFirst("http://".count)
+        } else if trimmed.contains("://") {
+            return nil
+        } else {
+            candidate = "https://" + trimmed
+        }
+        guard let components = URLComponents(string: candidate),
+              components.scheme?.lowercased() == "https",
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              components.path.isEmpty || components.path == "/",
+              let host = components.host?.lowercased(), !host.isEmpty else {
+            return nil
+        }
+        let normalizedHost = host.hasSuffix(".") ? String(host.dropLast()) : host
+        let labels = normalizedHost.split(separator: ".", omittingEmptySubsequences: false)
+        guard !labels.isEmpty, !labels.contains(where: \.isEmpty) else { return nil }
+        let allowed = normalizedHost == "kugou.com"
+            || normalizedHost.hasSuffix(".kugou.com")
+            || normalizedHost == "kgimg.com"
+            || normalizedHost.hasSuffix(".kgimg.com")
+        guard allowed else { return nil }
+        var base = URLComponents()
+        base.scheme = "https"
+        base.host = normalizedHost
+        if let port = components.port, port != 80 && port != 443 {
+            base.port = port
+        }
+        return base.url?.absoluteString
     }
 
      public static func mapAccountSong(_ raw: [String: Any]) -> ProviderSong? {

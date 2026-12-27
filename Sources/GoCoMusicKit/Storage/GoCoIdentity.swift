@@ -76,17 +76,35 @@ public enum GoCoIdentity {
 
     public static let defaultFeedbackEndpointURL = URL(string: "https://feedback.goco.iodevo.com/v1/feedback")!
 
+    /// Validates a configured feedback endpoint URL. Only HTTPS is allowed;
+    /// under DEBUG builds HTTP is also permitted for `127.0.0.1` and `localhost`.
+    public static func validatedFeedbackEndpointURL(_ raw: String?) -> URL? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.contains("$("),
+              let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil,
+              components.password == nil,
+              let url = components.url else {
+            return nil
+        }
+        if scheme == "https" {
+            return url
+        }
+        #if DEBUG
+        if scheme == "http", host == "127.0.0.1" || host == "localhost" {
+            return url
+        }
+        #endif
+        return nil
+    }
+
     /// Endpoint for submitting user feedback directly over HTTPS.
     public static var feedbackEndpointURL: URL {
-        guard let raw = configuredString("GoCoFeedbackEndpoint"),
-              !raw.contains("$("),
-              let url = URL(string: raw),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
-              url.host != nil else {
-            return defaultFeedbackEndpointURL
-        }
-        return url
+        validatedFeedbackEndpointURL(configuredString("GoCoFeedbackEndpoint"))
+            ?? defaultFeedbackEndpointURL
     }
 
     /// Optional build-time HMAC signing secret for feedback requests.

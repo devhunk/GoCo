@@ -1,6 +1,7 @@
 // Adapted from XIaodou0416/Beans-Music (MIT); see ThirdPartyNotices/Beans-Music.md.
 import Foundation
 import Combine
+import os
 
 /// QQ 音乐扫码登录（逆向自 wp_MusicApi util/login_qq_scan.js，仅供学习交流）
 /// 流程：ptqrshow 生成二维码 -> ptqrlogin 轮询扫码状态 -> check_sig 拿 skey/p_skey
@@ -9,13 +10,20 @@ import Combine
  public final class QQMusicAuth: ObservableObject {
      public static let shared = QQMusicAuth()
 
-    @Published public private(set) var isLoggedIn = false
-    @Published public private(set) var nickname = ""
+    public var isLoggedIn: Bool { state.withLock { $0.isLoggedIn } }
+    public var nickname: String { state.withLock { $0.nickname } }
 
-    private var cookies: [String: String] = [:]
-    private var qrsig = ""
-    private var qrGeneration = UUID()
-    private var handshakeCookies: [HTTPCookie] = []
+    private struct State: @unchecked Sendable {
+        var cookies: [String: String] = [:]
+        var isLoggedIn = false
+        var nickname = ""
+        var qrsig = ""
+        var qrGeneration = UUID()
+        var handshakeCookies: [HTTPCookie] = []
+        var renewalRetryAt: Date?
+    }
+
+    private let state = OSAllocatedUnfairLock<State>(initialState: State())
     @MainActor private var refreshTask: Task<Bool, Never>?
 
     private let defaults = ProviderCredentialDefaults.shared
@@ -38,40 +46,50 @@ import Combine
         session = URLSession(configuration: config, delegate: redirectBlocker, delegateQueue: nil)
         if persistsSession { defaults.removeObject(forKey: legacyVIPKey) }
         if persistsSession, let saved = defaults.dictionary(forKey: cookieKey) as? [String: String], !saved.isEmpty {
-            cookies = saved
-            // Set directly: nothing can observe the object before init returns, and
-            // hopping to the main thread here deadlocks when `shared` is first touched
-            // off the main thread while the main thread waits on the same lazy init.
-            isLoggedIn = true
-            nickname = defaults.string(forKey: nickKey) ?? ""
+            let savedNick = defaults.string(forKey: nickKey) ?? ""
+            state.withLock { s in
+                s.cookies = saved
+                s.isLoggedIn = true
+                s.nickname = savedNick
+            }
         }
     }
 
-     public var exportedCredentials: [String: String] { cookies }
+    private func cookiesSnapshot() -> [String: String] { state.withLock { $0.cookies } }
+
+     public var exportedCredentials: [String: String] { cookiesSnapshot() }
 
     // MARK: - 登录状态
 
     /// 登录账号 ID。QQ 登录通常使用 uin，微信登录通常使用 wxuin。
      public var uin: String {
-        Self.normalizedUIN(Self.accountID(from: cookies))
+        Self.normalizedUIN(Self.accountID(from: cookiesSnapshot()))
     }
 
      public var isWeChatLogin: Bool {
-        Self.hasUsableAccountID(cookies["wxuin"]) || !(cookies["wxopenid"] ?? "").isEmpty
+        Self.isWeChatLogin(cookiesSnapshot())
+    }
+
+    private static func isWeChatLogin(_ cookies: [String: String]) -> Bool {
+        hasUsableAccountID(cookies["wxuin"]) || !(cookies["wxopenid"] ?? "").isEmpty
     }
 
     /// QQ 歌单接口使用的 QQ 账号 ID。微信登录通常没有可用的 QQ uin，
     /// 此时返回 0，让官方接口根据 wxuin / wxopenid Cookie 识别账号。
      public var playlistUin: String {
-        if isWeChatLogin,
-           !Self.hasUsableAccountID(cookies["p_uin"]),
-           !Self.hasUsableAccountID(cookies["pt2gguin"]) {
-            return Self.normalizedUIN(cookies["wxuin"] ?? "0")
+        Self.playlistUin(from: cookiesSnapshot())
+    }
+
+    private static func playlistUin(from cookies: [String: String]) -> String {
+        if isWeChatLogin(cookies),
+           !hasUsableAccountID(cookies["p_uin"]),
+           !hasUsableAccountID(cookies["pt2gguin"]) {
+            return normalizedUIN(cookies["wxuin"] ?? "0")
         }
         for key in ["uin", "p_uin", "pt2gguin"] {
             guard let value = cookies[key],
-                  Self.hasUsableAccountID(value) else { continue }
-            return Self.normalizedUIN(value)
+                  hasUsableAccountID(value) else { continue }
+            return normalizedUIN(value)
         }
         return "0"
     }
@@ -79,12 +97,13 @@ import Combine
     /// QQ/微信登录态可用于歌单接口的身份候选。微信登录时 wxuin 也必须尝试；
     /// 部分账号的歌单/喜欢接口不会仅凭 uin=0 + Cookie 返回数据。
      public var playlistIdentityCandidates: [String] {
+        let current = cookiesSnapshot()
         let rawValues = [
-            cookies["p_uin"],
-            cookies["pt2gguin"],
-            cookies["uin"],
-            cookies["wxuin"],
-            playlistUin,
+            current["p_uin"],
+            current["pt2gguin"],
+            current["uin"],
+            current["wxuin"],
+            Self.playlistUin(from: current),
             "0",
         ]
         return rawValues.compactMap { value -> String? in
@@ -97,30 +116,36 @@ import Combine
 
     /// g_tk（写操作接口签名；QQ/微信登录均优先使用音乐域凭证）。
      public var gtk: Int {
-        let key = cookies["qqmusic_key"]
-            ?? cookies["qm_keyst"]
-            ?? cookies["wxskey"]
-            ?? cookies["p_skey"]
-            ?? cookies["skey"]
+        let current = cookiesSnapshot()
+        let key = current["qqmusic_key"]
+            ?? current["qm_keyst"]
+            ?? current["wxskey"]
+            ?? current["p_skey"]
+            ?? current["skey"]
             ?? ""
         return key.isEmpty ? 5381 : Self.hash5381(key)
     }
 
     /// 播放接口 authst。QQ vkey 优先识别音乐域凭证，p_skey 仅作旧登录态兜底。
      public var loginKey: String {
-        cookies["qm_keyst"] ?? cookies["qqmusic_key"] ?? cookies["music_key"]
-            ?? cookies["wxskey"] ?? cookies["musickey"] ?? cookies["p_skey"] ?? ""
+        let current = cookiesSnapshot()
+        return current["qm_keyst"] ?? current["qqmusic_key"] ?? current["music_key"]
+            ?? current["wxskey"] ?? current["musickey"] ?? current["p_skey"] ?? ""
     }
 
      public var collectionCredential: QQMusicCollectionCredential? {
+        Self.collectionCredential(from: cookiesSnapshot())
+    }
+
+    private static func collectionCredential(from cookies: [String: String]) -> QQMusicCollectionCredential? {
         let rawID = ["str_musicid", "qqmusic_uin", "uin", "wxuin", "pt2gguin"]
-            .compactMap { cookies[$0] }.map(Self.normalizedUIN)
+            .compactMap { cookies[$0] }.map(normalizedUIN)
             .first { $0.utf8.count <= 19 && $0.utf8.allSatisfy { (48...57).contains($0) } && $0.contains { $0 != "0" } }
         let key = ["musickey", "qqmusic_key", "qm_keyst", "music_key", "wxskey", "wx_skey"]
             .compactMap { cookies[$0] }.first { !$0.isEmpty }
         guard let rawID, let key else { return nil }
         let id = String(rawID.drop(while: { $0 == "0" }))
-        let loginType = (cookies["music_login_type"] ?? cookies["tmeLoginType"]).flatMap(Int.init) ?? (isWeChatLogin || cookies["login_type"] == "2" ? 1 : 2)
+        let loginType = (cookies["music_login_type"] ?? cookies["tmeLoginType"]).flatMap(Int.init) ?? (isWeChatLogin(cookies) || cookies["login_type"] == "2" ? 1 : 2)
         let encryptedID = cookies["encryptUin"] ?? cookies["encrypt_uin"] ?? ""
         return QQMusicCollectionCredential(id: id, key: key, loginType: loginType, encryptedID: encryptedID)
     }
@@ -137,19 +162,20 @@ import Combine
     }
 
     private func makeCookieHeader(includeCompatibilityUIN: Bool) -> String {
+        let current = cookiesSnapshot()
         let order = [
             "uin", "wxuin", "p_uin", "wxopenid",
             "qm_keyst", "qqmusic_key", "music_key", "wxskey", "wx_skey",
             "musickey", "p_skey", "skey", "pt4_token"
         ]
         var pairs: [String] = order.compactMap { key in
-            guard let value = cookies[key], !value.isEmpty else { return nil }
+            guard let value = current[key], !value.isEmpty else { return nil }
             return "\(key)=\(value)"
         }
         // 旧版保存的微信登录态可能只有 wxuin；部分 QQ 接口仍只读取 uin。
         if includeCompatibilityUIN,
-           !Self.hasUsableAccountID(cookies["uin"]),
-           let wxuin = cookies["wxuin"],
+           !Self.hasUsableAccountID(current["uin"]),
+           let wxuin = current["wxuin"],
            !wxuin.isEmpty {
             pairs.insert("uin=\(wxuin)", at: 0)
         }
@@ -157,16 +183,20 @@ import Combine
     }
 
      public func logout() {
-        renewalRetryAt = nil
-        qrGeneration = UUID()
-        handshakeCookies = []
-        cookies = [:]
-        qrsig = ""
+        if Thread.isMainThread { objectWillChange.send() }
+        state.withLock { s in
+            s.renewalRetryAt = nil
+            s.qrGeneration = UUID()
+            s.handshakeCookies = []
+            s.cookies = [:]
+            s.qrsig = ""
+            s.isLoggedIn = false
+            s.nickname = ""
+        }
         if persistsSession { defaults.removeObject(forKey: cookieKey) }
         if persistsSession { defaults.removeObject(forKey: nickKey) }
-        updatePublishedState {
-            self.isLoggedIn = false
-            self.nickname = ""
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() }
         }
     }
 
@@ -175,18 +205,27 @@ import Combine
     /// 网页登录（WKWebView 读取）或手动粘贴 Cookie 导入登录态
      public func importCookies(_ dict: [String: String], nickname: String?) {
         guard !dict.isEmpty else { return }
-        cookies = dict
-        renewalRetryAt = nil
         let resolvedNickname = nickname ?? Self.fallbackNickname(dict)
-        updatePublishedState {
-            self.isLoggedIn = true
-            self.nickname = resolvedNickname
+        if Thread.isMainThread { objectWillChange.send() }
+        state.withLock { s in
+            s.cookies = dict
+            s.renewalRetryAt = nil
+            s.isLoggedIn = true
+            s.nickname = resolvedNickname
         }
-        if persistsSession { defaults.set(cookies, forKey: cookieKey) }
+        if persistsSession { defaults.set(dict, forKey: cookieKey) }
         if persistsSession { defaults.set(resolvedNickname, forKey: nickKey) }
-        if persistsSession {
-            updatePublishedState {
+        if Thread.isMainThread {
+            if persistsSession {
                 NotificationCenter.default.post(name: .qqLoginDidUpdate, object: nil)
+            }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.objectWillChange.send()
+                if self.persistsSession {
+                    NotificationCenter.default.post(name: .qqLoginDidUpdate, object: nil)
+                }
             }
         }
     }
@@ -270,11 +309,14 @@ import Combine
 
     /// 获取二维码图片（PNG），并保存 qrsig 供轮询使用
      public func fetchQRCode() async throws -> Data {
-        qrsig = ""
-        cookies = [:]
-        handshakeCookies = []
-        qrGeneration = UUID()
-        let generation = qrGeneration
+        let generation = state.withLock { s -> UUID in
+            s.qrsig = ""
+            s.cookies = [:]
+            s.handshakeCookies = []
+            let next = UUID()
+            s.qrGeneration = next
+            return next
+        }
         // The login page hands out pt_login_sig, which ptqrlogin must echo
         // back as login_sig; without it QQ can report a code scanned and
         // confirmed on the same device as expired or never confirmed.
@@ -304,21 +346,27 @@ import Combine
         let (data, response) = try await session.data(for: request)
         try checkQR(generation)
         collectCookies(from: response)
-        guard let qr = cookies["qrsig"], !qr.isEmpty else {
+        guard let qr = state.withLock({ s -> String? in
+            guard let qr = s.cookies["qrsig"], !qr.isEmpty else { return nil }
+            s.qrsig = qr
+            return qr
+        }), !qr.isEmpty else {
             throw ProviderRequestError.unknown("获取 QQ 二维码失败，请检查网络后重试")
         }
-        qrsig = qr
         return data
     }
 
     /// 单次轮询扫码状态（调用方以 3 秒间隔重复调用）
      public func poll() async throws -> ScanState {
-        guard !qrsig.isEmpty else { return .expired }
-        let generation = qrGeneration
+        let snapshot = state.withLock { s in
+            (qrsig: s.qrsig, generation: s.qrGeneration, loginSig: s.cookies["pt_login_sig"] ?? "")
+        }
+        guard !snapshot.qrsig.isEmpty else { return .expired }
+        let generation = snapshot.generation
         var comps = URLComponents(string: "https://ssl.ptlogin2.qq.com/ptqrlogin")!
         comps.queryItems = [
             URLQueryItem(name: "u1", value: "https://graph.qq.com/oauth2.0/login_jump"),
-            URLQueryItem(name: "ptqrtoken", value: "\(Self.hash33(qrsig))"),
+            URLQueryItem(name: "ptqrtoken", value: "\(Self.hash33(snapshot.qrsig))"),
             URLQueryItem(name: "ptredirect", value: "0"),
             URLQueryItem(name: "h", value: "1"),
             URLQueryItem(name: "t", value: "1"),
@@ -328,7 +376,7 @@ import Combine
             URLQueryItem(name: "action", value: "0-0-\(Int64(Date().timeIntervalSince1970 * 1000))"),
             URLQueryItem(name: "js_ver", value: "22080914"),
             URLQueryItem(name: "js_type", value: "1"),
-            URLQueryItem(name: "login_sig", value: cookies["pt_login_sig"] ?? ""),
+            URLQueryItem(name: "login_sig", value: snapshot.loginSig),
             URLQueryItem(name: "pt_uistyle", value: "40"),
             URLQueryItem(name: "aid", value: "716027609"),
             URLQueryItem(name: "daid", value: "383"),
@@ -338,8 +386,8 @@ import Combine
         var request = URLRequest(url: comps.url!)
         request.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         request.setValue("https://xui.ptlogin2.qq.com/", forHTTPHeaderField: "Referer")
-        var pollCookie = "qrsig=\(qrsig)"
-        if let sig = cookies["pt_login_sig"], !sig.isEmpty { pollCookie += "; pt_login_sig=\(sig)" }
+        var pollCookie = "qrsig=\(snapshot.qrsig)"
+        if !snapshot.loginSig.isEmpty { pollCookie += "; pt_login_sig=\(snapshot.loginSig)" }
         request.setValue(pollCookie, forHTTPHeaderField: "Cookie")
         let (data, response) = try await session.data(for: request)
         try checkQR(generation)
@@ -359,12 +407,16 @@ import Combine
                 return .error(error.localizedDescription)
             }
             try checkQR(generation)
-            let resolvedNickname = Self.usableNickname(parsed.nickname) ?? Self.fallbackNickname(cookies)
-            updatePublishedState {
-                self.nickname = resolvedNickname
-                self.isLoggedIn = true
+            let savedCookies = cookiesSnapshot()
+            let resolvedNickname = Self.usableNickname(parsed.nickname) ?? Self.fallbackNickname(savedCookies)
+            await MainActor.run {
+                self.objectWillChange.send()
+                self.state.withLock { s in
+                    s.nickname = resolvedNickname
+                    s.isLoggedIn = true
+                }
             }
-            if persistsSession { defaults.set(cookies, forKey: cookieKey) }
+            if persistsSession { defaults.set(savedCookies, forKey: cookieKey) }
             if persistsSession { defaults.set(resolvedNickname, forKey: nickKey) }
 
 
@@ -384,7 +436,7 @@ import Combine
 
     private func checkQR(_ generation: UUID) throws {
         try Task.checkCancellation()
-        guard generation == qrGeneration else { throw CancellationError() }
+        guard state.withLock({ $0.qrGeneration == generation }) else { throw CancellationError() }
     }
 
     private func completeOAuth(redirectURL: String, generation: UUID) async throws {
@@ -476,35 +528,38 @@ import Combine
             throw ProviderRequestError.unknown("QQ 音乐凭证换取失败（\(code)），请重新扫码")
         }
         collectCookies(from: loginResponse)
-        if let data = req?["data"] as? [String: Any] {
-            if let musicKey = data["musickey"] as? String, !musicKey.isEmpty {
-                cookies["musickey"] = musicKey
-                cookies["qm_keyst"] = musicKey
-                cookies["qqmusic_key"] = musicKey
+        let currentCookies = state.withLock { s -> [String: String] in
+            if let data = req?["data"] as? [String: Any] {
+                if let musicKey = data["musickey"] as? String, !musicKey.isEmpty {
+                    s.cookies["musickey"] = musicKey
+                    s.cookies["qm_keyst"] = musicKey
+                    s.cookies["qqmusic_key"] = musicKey
+                }
+                let exactID = data["str_musicid"] as? String
+                if Self.hasUsableAccountID(exactID) {
+                    s.cookies["str_musicid"] = exactID
+                    s.cookies["uin"] = exactID
+                } else if let musicID = data["musicid"] as? NSNumber, musicID.int64Value > 0 {
+                    s.cookies["uin"] = musicID.stringValue
+                } else if let musicID = data["musicid"] as? String, Self.hasUsableAccountID(musicID) {
+                    s.cookies["uin"] = musicID
+                }
+                if let encryptedID = data["encryptUin"] as? String, !encryptedID.isEmpty {
+                    s.cookies["encryptUin"] = encryptedID
+                }
+                if let loginType = data["loginType"] as? Int, (1...2).contains(loginType) {
+                    s.cookies["music_login_type"] = String(loginType)
+                }
+                // Keep what QQ needs to renew musickey; without these the session dies when the key expires.
+                for key in ["openid", "unionid", "refresh_token", "refresh_key", "musickeyCreateTime", "keyExpiresIn"] {
+                    let value = (data[key] as? String) ?? (data[key] as? NSNumber)?.stringValue ?? ""
+                    if !value.isEmpty { s.cookies[key] = value }
+                }
             }
-            let exactID = data["str_musicid"] as? String
-            if Self.hasUsableAccountID(exactID) {
-                cookies["str_musicid"] = exactID
-                cookies["uin"] = exactID
-            } else if let musicID = data["musicid"] as? NSNumber, musicID.int64Value > 0 {
-                cookies["uin"] = musicID.stringValue
-            } else if let musicID = data["musicid"] as? String, Self.hasUsableAccountID(musicID) {
-                cookies["uin"] = musicID
-            }
-            if let encryptedID = data["encryptUin"] as? String, !encryptedID.isEmpty {
-                cookies["encryptUin"] = encryptedID
-            }
-            if let loginType = data["loginType"] as? Int, (1...2).contains(loginType) {
-                cookies["music_login_type"] = String(loginType)
-            }
-            // Keep what QQ needs to renew musickey; without these the session dies when the key expires.
-            for key in ["openid", "unionid", "refresh_token", "refresh_key", "musickeyCreateTime", "keyExpiresIn"] {
-                let value = (data[key] as? String) ?? (data[key] as? NSNumber)?.stringValue ?? ""
-                if !value.isEmpty { cookies[key] = value }
-            }
+            return s.cookies
         }
-        let hasMusicKey = ["musickey", "qqmusic_key", "qm_keyst", "music_key"].contains { !(cookies[$0] ?? "").isEmpty }
-        guard Self.hasUsableAccountID(Self.accountID(from: cookies)), hasMusicKey else {
+        let hasMusicKey = ["musickey", "qqmusic_key", "qm_keyst", "music_key"].contains { !(currentCookies[$0] ?? "").isEmpty }
+        guard Self.hasUsableAccountID(Self.accountID(from: currentCookies)), hasMusicKey else {
             throw ProviderRequestError.unknown("QQ 已授权，但未取得 QQ 音乐登录凭证，请重新扫码")
         }
     }
@@ -547,11 +602,12 @@ import Combine
     /// After a failed renewal, wait this long instead of retrying on every request.
      public static let renewalRetryDelay: TimeInterval = 5 * 60
 
-    /// Main-thread only, like the published login state.
-    private var renewalRetryAt: Date?
-
     /// When the saved musickey expires, from QQ's `musickeyCreateTime` + `keyExpiresIn`.
      public var credentialExpiry: Date? {
+        Self.credentialExpiry(from: cookiesSnapshot())
+    }
+
+    private static func credentialExpiry(from cookies: [String: String]) -> Date? {
         guard let created = cookies["musickeyCreateTime"].flatMap(Double.init), created > 0,
               let lifetime = cookies["keyExpiresIn"].flatMap(Double.init), lifetime > 0 else { return nil }
         return Date(timeIntervalSince1970: created + lifetime)
@@ -560,27 +616,33 @@ import Combine
     /// QQ (ptlogin) scans return an empty `refresh_key` and renew with `openid` + `refresh_token`;
     /// WeChat / QQ Music App logins carry `refresh_key`. Web-imported cookies have neither.
      public var canRenewCredential: Bool {
-        collectionCredential != nil
+        Self.canRenewCredential(from: cookiesSnapshot())
+    }
+
+    private static func canRenewCredential(from cookies: [String: String]) -> Bool {
+        collectionCredential(from: cookies) != nil
             && !((cookies["refresh_token"] ?? "").isEmpty && (cookies["refresh_key"] ?? "").isEmpty)
     }
 
     /// Seconds until the next renewal check is worthwhile, or nil when this login cannot renew.
     @MainActor
      public func nextRenewalCheckDelay(now: Date = Date()) -> TimeInterval? {
-        guard isLoggedIn, canRenewCredential else { return nil }
-        var due = credentialExpiry.map { $0.addingTimeInterval(-Self.renewalLeadTime) } ?? now.addingTimeInterval(3600)
-        if let retry = renewalRetryAt, retry > due { due = retry }
+        let snapshot = state.withLock { (cookies: $0.cookies, retryAt: $0.renewalRetryAt) }
+        guard isLoggedIn, Self.canRenewCredential(from: snapshot.cookies) else { return nil }
+        var due = Self.credentialExpiry(from: snapshot.cookies).map { $0.addingTimeInterval(-Self.renewalLeadTime) } ?? now.addingTimeInterval(3600)
+        if let retry = snapshot.retryAt, retry > due { due = retry }
         return min(max(due.timeIntervalSince(now), 60), 3600)
     }
 
     @MainActor
     private func renewCredential(force: Bool, api: QQMusicAPI) async -> Bool {
-        let saved = cookies
-        guard let credential = collectionCredential, canRenewCredential else { return false }
+        let snapshot = state.withLock { (cookies: $0.cookies, retryAt: $0.renewalRetryAt) }
+        let saved = snapshot.cookies
+        guard let credential = Self.collectionCredential(from: saved), Self.canRenewCredential(from: saved) else { return false }
         let now = Date()
-        if let retry = renewalRetryAt, retry > now { return false }
+        if let retry = snapshot.retryAt, retry > now { return false }
         if !force {
-            guard let expiry = credentialExpiry,
+            guard let expiry = Self.credentialExpiry(from: saved),
                   expiry.addingTimeInterval(-Self.renewalLeadTime) <= now else { return false }
         }
         let fields: [String: Any] = ["openid": saved["openid"] ?? "", "refresh_token": saved["refresh_token"] ?? "",
@@ -592,16 +654,20 @@ import Combine
         } catch is CancellationError {
             return false
         } catch {
-            if cookies == saved { renewalRetryAt = Date().addingTimeInterval(Self.renewalRetryDelay) }
+            state.withLock { s in
+                if s.cookies == saved { s.renewalRetryAt = Date().addingTimeInterval(Self.renewalRetryDelay) }
+            }
             return false
         }
-        guard !Task.isCancelled, cookies == saved else { return false }
+        guard !Task.isCancelled, state.withLock({ $0.cookies == saved }) else { return false }
         guard let renewed = try? QQMusicAdditionalLogin.credentials(data, defaultLoginType: credential.loginType),
               renewed.credentials["str_musicid"] == credential.id else {
-            renewalRetryAt = Date().addingTimeInterval(Self.renewalRetryDelay)
+            state.withLock { s in
+                if s.cookies == saved { s.renewalRetryAt = Date().addingTimeInterval(Self.renewalRetryDelay) }
+            }
             return false
         }
-        renewalRetryAt = nil
+        state.withLock { $0.renewalRetryAt = nil }
         var next = saved.merging(renewed.credentials) { _, new in new }
         // A renewal that omits the new key's age would look expiring forever; date it from now.
         if renewed.credentials["musickeyCreateTime"] == nil, next["keyExpiresIn"] != nil {
@@ -625,12 +691,12 @@ import Combine
     @MainActor
      public func fetchProfile() async {
         guard isLoggedIn, !uin.isEmpty, uin != "0" else { return }
-        let snapshot = cookies
+        let snapshot = cookiesSnapshot()
         var nick: String?
         var logo: String?
 
         // This login's own credential: the instance may be a saved account other than the active session.
-        if let credential = collectionCredential,
+        if let credential = Self.collectionCredential(from: snapshot),
            let header = try? await QQMusicAPI.shared.loginProfileHeader(credential: credential) {
             nick = Self.usableNickname(header.name)
             logo = header.avatar.flatMap { Self.avatarURL(in: ["logo": $0]) }
@@ -650,30 +716,44 @@ import Combine
             logo = logo ?? home.logo
         }
 
-        guard cookies == snapshot, isLoggedIn else { return }
+        guard isLoggedIn else { return }
 
         // 资料接口拿不到昵称时，用 ptlogin 下发的 ptnick_* Cookie 兜底
         // A blank-looking QQ nickname is unusable, so show the account ID instead.
-        if nick == nil { nick = Self.fallbackNickname(cookies) }
+        let resolvedNick = nick ?? Self.fallbackNickname(snapshot)
+        let snapshotUIN = Self.normalizedUIN(Self.accountID(from: snapshot))
         // QQ 号登录的公开头像兜底（微信登录没有 QQ 号，不能使用）
-        if logo == nil, (cookies["logo"] ?? "").isEmpty, !isWeChatLogin,
-           uin.utf8.allSatisfy({ (48...57).contains($0) }) {
-            logo = "https://q.qlogo.cn/headimg_dl?dst_uin=\(uin)&spec=640"
+        let resolvedLogo: String?
+        if let logo {
+            resolvedLogo = logo
+        } else if (snapshot["logo"] ?? "").isEmpty, !Self.isWeChatLogin(snapshot),
+                  snapshotUIN.utf8.allSatisfy({ (48...57).contains($0) }) {
+            resolvedLogo = "https://q.qlogo.cn/headimg_dl?dst_uin=\(snapshotUIN)&spec=640"
+        } else {
+            resolvedLogo = nil
         }
 
-        var credentialsChanged = false
-        if let logo, cookies["logo"] != logo {
-            cookies["logo"] = logo
-            credentialsChanged = true
-        }
-        if let nick {
-            if cookies["nick"] != nick { cookies["nick"] = nick; credentialsChanged = true }
-            if nick != nickname {
-                nickname = nick
-                if persistsSession { defaults.set(nick, forKey: nickKey) }
+        let updatedCookies: [String: String]? = state.withLock { s in
+            guard s.cookies == snapshot else { return nil }
+            var changed = false
+            if let resolvedLogo, s.cookies["logo"] != resolvedLogo {
+                s.cookies["logo"] = resolvedLogo
+                changed = true
             }
+            if s.cookies["nick"] != resolvedNick {
+                s.cookies["nick"] = resolvedNick
+                changed = true
+            }
+            return changed ? s.cookies : nil
         }
-        if credentialsChanged, persistsSession { defaults.set(cookies, forKey: cookieKey) }
+        guard state.withLock({ $0.cookies == (updatedCookies ?? snapshot) }) else { return }
+
+        if resolvedNick != nickname {
+            objectWillChange.send()
+            state.withLock { $0.nickname = resolvedNick }
+            if persistsSession { defaults.set(resolvedNick, forKey: nickKey) }
+        }
+        if let updatedCookies, persistsSession { defaults.set(updatedCookies, forKey: cookieKey) }
     }
 
     /// 个人主页接口（data.creator.nick / headpic）
@@ -782,21 +862,33 @@ import Combine
     private func handshakeCookies(for url: URL) -> [HTTPCookie] {
         guard let host = url.host?.lowercased() else { return [] }
         let path = url.path.isEmpty ? "/" : url.path
-        return handshakeCookies.filter { cookie in
+        return state.withLock { s in
+            Self.filterHandshakeCookies(s.handshakeCookies, host: host, path: path, isHTTPS: url.scheme == "https")
+        }
+    }
+
+    private static func filterHandshakeCookies(_ cookies: [HTTPCookie], host: String, path: String, isHTTPS: Bool) -> [HTTPCookie] {
+        let now = Date()
+        return cookies.filter { cookie in
             let domain = cookie.domain.lowercased()
             let bare = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
             let matchesHost = host == bare || (domain.hasPrefix(".") && host.hasSuffix("." + bare))
             let matchesPath = path == cookie.path || (path.hasPrefix(cookie.path) && (cookie.path.hasSuffix("/") || path.dropFirst(cookie.path.count).hasPrefix("/")))
-            return matchesHost && matchesPath && (!cookie.isSecure || url.scheme == "https")
-                && (cookie.expiresDate.map { $0 > Date() } ?? true)
+            return matchesHost && matchesPath && (!cookie.isSecure || isHTTPS)
+                && (cookie.expiresDate.map { $0 > now } ?? true)
         }.sorted { $0.path.count > $1.path.count }
     }
 
     private func handshakeCookieHeader(for url: URL, includeQRSignature: Bool = false) -> String {
-        var pairs = handshakeCookies(for: url).filter { !includeQRSignature || $0.name != "qrsig" }
-            .map { "\($0.name)=\($0.value)" }
-        if includeQRSignature, !qrsig.isEmpty { pairs.append("qrsig=\(qrsig)") }
-        return pairs.joined(separator: "; ")
+        guard let host = url.host?.lowercased() else { return "" }
+        let path = url.path.isEmpty ? "/" : url.path
+        return state.withLock { s in
+            var pairs = Self.filterHandshakeCookies(s.handshakeCookies, host: host, path: path, isHTTPS: url.scheme == "https")
+                .filter { !includeQRSignature || $0.name != "qrsig" }
+                .map { "\($0.name)=\($0.value)" }
+            if includeQRSignature, !s.qrsig.isEmpty { pairs.append("qrsig=\(s.qrsig)") }
+            return pairs.joined(separator: "; ")
+        }
     }
 
     private func collectCookies(from response: URLResponse) {
@@ -805,11 +897,16 @@ import Combine
         for (key, value) in http.allHeaderFields {
             headers[String(describing: key)] = (value as? [String])?.joined(separator: ", ") ?? String(describing: value)
         }
-        for cookie in HTTPCookie.cookies(withResponseHeaderFields: headers, for: url) where !cookie.name.isEmpty {
-            handshakeCookies.removeAll { $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path }
-            if let expires = cookie.expiresDate, expires <= Date() { continue }
-            handshakeCookies.append(cookie)
-            cookies[cookie.name] = cookie.value
+        let parsed = HTTPCookie.cookies(withResponseHeaderFields: headers, for: url).filter { !$0.name.isEmpty }
+        guard !parsed.isEmpty else { return }
+        let now = Date()
+        state.withLock { s in
+            for cookie in parsed {
+                s.handshakeCookies.removeAll { $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path }
+                if let expires = cookie.expiresDate, expires <= now { continue }
+                s.handshakeCookies.append(cookie)
+                s.cookies[cookie.name] = cookie.value
+            }
         }
     }
 
@@ -885,16 +982,6 @@ import Combine
         var r = d.truncatingRemainder(dividingBy: 4294967296.0)
         if r < 0 { r += 4294967296.0 }
         return UInt32(r)
-    }
-
-    /// URLSession and cookie callbacks are not guaranteed to run on the main
-    /// thread. Keep Combine/SwiftUI-visible state changes on the main thread.
-    private func updatePublishedState(_ update: @escaping () -> Void) {
-        if Thread.isMainThread {
-            update()
-        } else {
-            DispatchQueue.main.sync(execute: update)
-        }
     }
 
 }

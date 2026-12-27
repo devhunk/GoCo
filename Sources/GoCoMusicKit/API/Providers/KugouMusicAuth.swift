@@ -2,53 +2,69 @@
 import Foundation
 import Combine
 import CommonCrypto
+import os
 
  public final class KugouMusicAuth: ObservableObject {
      public static let shared = KugouMusicAuth()
 
-    @Published public private(set) var isLoggedIn = false
-    @Published public private(set) var userId = ""
-    @Published public private(set) var nickname = ""
-    @Published public private(set) var avatarURL: URL?
-    @Published public private(set) var vipBadge: String?
+    public var isLoggedIn: Bool { state.withLock { $0.isLoggedIn } }
+    public var userId: String { state.withLock { $0.userId } }
+    public var nickname: String { state.withLock { $0.nickname } }
+    public var avatarURL: URL? { state.withLock { $0.avatarURL } }
+    public var vipBadge: String? { state.withLock { $0.vipBadge } }
+
+    private struct State: Sendable {
+        var auth: [String: String] = [:]
+        var isLoggedIn = false
+        var userId = ""
+        var nickname = ""
+        var avatarURL: URL?
+        var vipBadge: String?
+        #if DEBUG
+        var persistenceDisabled = false
+        #endif
+    }
 
     private let defaults = ProviderCredentialDefaults.shared
     private let key = "beans.kugou.auth.v2"
-    private var auth: [String: String] = [:]
+    private let state = OSAllocatedUnfairLock<State>(initialState: State())
     private let persistsSession: Bool
-    /// True only while `init` runs: nothing can observe the object yet, and hopping
-    /// to the main thread then deadlocks when `shared` is first touched off the main
-    /// thread while the main thread waits on the same lazy initialization.
-    private var isInitializing = true
 
      public init(credentials: [String: String]? = nil) {
         persistsSession = credentials == nil
         if let saved = credentials ?? (defaults.dictionary(forKey: key) as? [String: String]) {
-            auth = saved
-            apply(saved)
+            state.withLock { s in
+                s.auth = saved
+                Self.applySnapshot(saved, to: &s)
+            }
         }
-        isInitializing = false
     }
 
-     public var exportedCredentials: [String: String] { auth }
-     public func restore(_ value: [String: String]) { auth = value; save(value) }
+     public var exportedCredentials: [String: String] { state.withLock { $0.auth } }
+     public func restore(_ value: [String: String]) { save(value) }
 
-     public var token: String { auth["token"] ?? "" }
-     public var mid: String { auth["KUGOU_API_MID"] ?? auth["mid"] ?? Self.defaultMid }
-     public var dfid: String { auth["dfid"] ?? auth["DFID"] ?? "-" }
-     public var guid: String { auth["KUGOU_API_GUID"] ?? "" }
-     public var vipType: Int { Int(auth["vipType"] ?? auth["vip_type"] ?? "0") ?? 0 }
+     public var token: String { state.withLock { $0.auth["token"] ?? "" } }
+     public var mid: String { state.withLock { $0.auth["KUGOU_API_MID"] ?? $0.auth["mid"] ?? Self.defaultMid } }
+     public var dfid: String { state.withLock { $0.auth["dfid"] ?? $0.auth["DFID"] ?? "-" } }
+     public var guid: String { state.withLock { $0.auth["KUGOU_API_GUID"] ?? "" } }
+     public var vipType: Int { state.withLock { Int($0.auth["vipType"] ?? $0.auth["vip_type"] ?? "0") ?? 0 } }
 
      public var cookieHeader: String {
+        let current = state.withLock { $0.auth }
+        let uid = (current["userid"] ?? current["user_id"] ?? "").filter(\.isNumber)
+        let currentToken = current["token"] ?? ""
+        let currentMid = current["KUGOU_API_MID"] ?? current["mid"] ?? Self.defaultMid
+        let currentDFID = current["dfid"] ?? current["DFID"] ?? "-"
+        let currentVIP = Int(current["vipType"] ?? current["vip_type"] ?? "0") ?? 0
         var items = [
-            ("userid", userId),
-            ("token", token),
-            ("KUGOU_API_MID", mid),
-            ("dfid", dfid),
+            ("userid", uid),
+            ("token", currentToken),
+            ("KUGOU_API_MID", currentMid),
+            ("dfid", currentDFID),
         ]
-        if vipType > 0 {
-            items.append(("vipType", "\(vipType)"))
-            items.append(("viptype", "\(vipType)"))
+        if currentVIP > 0 {
+            items.append(("vipType", "\(currentVIP)"))
+            items.append(("viptype", "\(currentVIP)"))
         }
         return items
             .filter { !$0.1.isEmpty }
@@ -57,59 +73,93 @@ import CommonCrypto
     }
 
      public func prepareDevice() {
-        var next = auth
-        _ = Self.ensureDevice(&next)
-        guard next != auth else { return }
-        save(next)
+        let update: (auth: [String: String], shouldPersist: Bool)? = state.withLock { s in
+            var next = s.auth
+            _ = Self.ensureDevice(&next)
+            guard next != s.auth else { return nil }
+            s.auth = next
+            return (next, shouldPersistLocked(s))
+        }
+        guard let update else { return }
+        persistAndNotify(update.auth, shouldPersist: update.shouldPersist)
     }
 
      public func saveDeviceDFID(_ dfid: String) {
         guard !dfid.isEmpty else { return }
-        guard auth["dfid"] != dfid else { return }
-        var next = auth
-        next["dfid"] = dfid
-        save(next)
+        let update: (auth: [String: String], shouldPersist: Bool)? = state.withLock { s in
+            guard s.auth["dfid"] != dfid else { return nil }
+            s.auth["dfid"] = dfid
+            return (s.auth, shouldPersistLocked(s))
+        }
+        guard let update else { return }
+        persistAndNotify(update.auth, shouldPersist: update.shouldPersist)
     }
 
      public func logout() {
-        auth = [:]
-        if persistsSession { defaults.removeObject(forKey: key) }
-        updatePublishedState {
-            self.isLoggedIn = false
-            self.userId = ""
-            self.nickname = ""
-            self.avatarURL = nil
-            self.vipBadge = nil
-            if self.persistsSession { NotificationCenter.default.post(name: .kugouLoginDidUpdate, object: nil) }
+        if Thread.isMainThread { objectWillChange.send() }
+        state.withLock { s in
+            s.auth = [:]
+            s.isLoggedIn = false
+            s.userId = ""
+            s.nickname = ""
+            s.avatarURL = nil
+            s.vipBadge = nil
         }
+        if persistsSession { defaults.removeObject(forKey: key) }
+        notifyMain(postUpdate: persistsSession)
     }
 
     #if DEBUG
-    private var persistenceDisabled = false
     /// 仅供联网测试：在内存中使用给定账号，之后的任何更新都不写入钥匙串。
      public func useInMemoryForTesting(_ value: [String: String]) {
-        persistenceDisabled = true
-        auth = value
-        apply(value)
+        if Thread.isMainThread { objectWillChange.send() }
+        state.withLock { s in
+            s.persistenceDisabled = true
+            s.auth = value
+            Self.applySnapshot(value, to: &s)
+        }
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.objectWillChange.send() }
+        }
     }
     #endif
 
-    private func save(_ value: [String: String]) {
-        auth = value
+    private func shouldPersistLocked(_ s: State) -> Bool {
         #if DEBUG
-        if persistsSession, !persistenceDisabled { defaults.set(value, forKey: key) }
+        return persistsSession && !s.persistenceDisabled
         #else
-        if persistsSession { defaults.set(value, forKey: key) }
+        return persistsSession
         #endif
-        apply(value)
-        if persistsSession {
-            updatePublishedState {
-                NotificationCenter.default.post(name: .kugouLoginDidUpdate, object: nil)
+    }
+
+    private func save(_ value: [String: String]) {
+        if Thread.isMainThread { objectWillChange.send() }
+        let shouldPersist = state.withLock { s -> Bool in
+            s.auth = value
+            Self.applySnapshot(value, to: &s)
+            return shouldPersistLocked(s)
+        }
+        persistAndNotify(value, shouldPersist: shouldPersist)
+    }
+
+    private func persistAndNotify(_ value: [String: String], shouldPersist: Bool) {
+        if shouldPersist { defaults.set(value, forKey: key) }
+        notifyMain(postUpdate: persistsSession)
+    }
+
+    private func notifyMain(postUpdate: Bool) {
+        if Thread.isMainThread {
+            if postUpdate { NotificationCenter.default.post(name: .kugouLoginDidUpdate, object: nil) }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.objectWillChange.send()
+                if postUpdate { NotificationCenter.default.post(name: .kugouLoginDidUpdate, object: nil) }
             }
         }
     }
 
-    private func apply(_ value: [String: String]) {
+    private static func applySnapshot(_ value: [String: String], to s: inout State) {
         let nextUserId = (value["userid"] ?? value["user_id"] ?? "").filter(\.isNumber)
         let token = value["token"] ?? ""
         let nextIsLoggedIn = !nextUserId.isEmpty && !token.isEmpty
@@ -117,28 +167,12 @@ import CommonCrypto
         let nextAvatarURL = URL(string: value["avatar"] ?? "")
         let vip = Int(value["vipType"] ?? value["vip_type"] ?? "0") ?? 0
 
-        // URLSession completion handlers may resume on a non-main executor. SwiftUI
-        // observes these properties, so publish the complete auth snapshot on the
-        // main thread as one transaction instead of mutating @Published directly.
-        updatePublishedState {
-            if self.userId != nextUserId { self.userId = nextUserId }
-            if self.isLoggedIn != nextIsLoggedIn { self.isLoggedIn = nextIsLoggedIn }
-            if self.nickname != nextNickname { self.nickname = nextNickname }
-            if self.avatarURL != nextAvatarURL { self.avatarURL = nextAvatarURL }
-            let nextBadge = vip > 0 ? "VIP" : nil
-            if self.vipBadge != nextBadge { self.vipBadge = nextBadge }
-        }
-    }
-
-    /// Keep authentication/network code synchronous while making every observable
-    /// state change main-thread-only. `sync` is intentional here: callers such as
-    /// `pollQR` must see the new login state before they build the next request.
-    private func updatePublishedState(_ update: @escaping () -> Void) {
-        if Thread.isMainThread || isInitializing {
-            update()
-        } else {
-            DispatchQueue.main.sync(execute: update)
-        }
+        if s.userId != nextUserId { s.userId = nextUserId }
+        if s.isLoggedIn != nextIsLoggedIn { s.isLoggedIn = nextIsLoggedIn }
+        if s.nickname != nextNickname { s.nickname = nextNickname }
+        if s.avatarURL != nextAvatarURL { s.avatarURL = nextAvatarURL }
+        let nextBadge = vip > 0 ? "VIP" : nil
+        if s.vipBadge != nextBadge { s.vipBadge = nextBadge }
     }
 
     @discardableResult
