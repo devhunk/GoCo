@@ -208,7 +208,8 @@ final class AudioPlayerRenderProcessor: NSObject {
         currentPlayingEntry.framesState.played += framesPlayedForCurrent
         extraFramesPlayedNotAssigned = Int(totalFramesCopied) - framesPlayedForCurrent
 
-        let lastFramePlayed = currentPlayingEntry.framesState.lastFrameQueued >= 0
+        let lastFramePlayed = !discardedDueToReset
+            && currentPlayingEntry.framesState.lastFrameQueued >= 0
             && currentPlayingEntry.framesState.played == currentPlayingEntry.framesState.lastFrameQueued
 
         currentPlayingEntry.lock.unlock()

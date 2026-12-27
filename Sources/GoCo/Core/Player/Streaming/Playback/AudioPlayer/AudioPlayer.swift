@@ -884,11 +884,10 @@ open class AudioPlayer {
                 }
                 if isStillCurrent {
                     playerContext.setInternalState(to: .waitingForData)
-                }
-
-                asyncOnMain { [weak self] in
-                    guard let self = self else { return }
-                    self.delegate?.audioPlayerDidStartPlaying(player: self, with: playingQueueEntryId)
+                    asyncOnMain { [weak self] in
+                        guard let self = self else { return }
+                        self.delegate?.audioPlayerDidStartPlaying(player: self, with: playingQueueEntryId)
+                    }
                 }
             }
             sourceQueue.async { [weak self] in
