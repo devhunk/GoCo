@@ -1,10 +1,12 @@
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_CONTACT_LENGTH = 120;
+const MAX_DIAG_FIELD_LENGTH = 128;
 const MAX_LOG_EXCERPT_LENGTH = 36000;
 const MAX_ISSUE_BODY_LENGTH = 60000;
 const MAX_TITLE_SUMMARY_LENGTH = 60;
 const SIGNATURE_TOLERANCE_SECONDS = 600;
+const SIGNATURE_REPLAY_TTL_SECONDS = SIGNATURE_TOLERANCE_SECONDS * 2;
 
 const RATE_LIMIT_IP_HOURLY = 5;
 const RATE_LIMIT_IP_DAILY = 15;
@@ -14,10 +16,6 @@ const DAY_SECONDS = 86400;
 const DEDUP_TTL_SECONDS = 300;
 
 const DEFAULT_GITHUB_REPO = "devhunk/GoCo-feedback";
-
-const CORS_ALLOW_METHODS = "POST, GET, OPTIONS";
-const CORS_ALLOW_HEADERS =
-  "Content-Type, Accept, X-GoCo-Platform, X-GoCo-Bundle, X-GoCo-Timestamp, X-GoCo-Signature";
 
 export const CATEGORY_MAP = Object.freeze({
   playback: Object.freeze({ title: "播放异常", label: "playback" }),
@@ -43,20 +41,7 @@ function jsonResponse(payload, status = 200, extraHeaders = {}) {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
-      "access-control-allow-origin": "*",
       ...extraHeaders,
-    },
-  });
-}
-
-function preflightResponse() {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "access-control-allow-origin": "*",
-      "access-control-allow-methods": CORS_ALLOW_METHODS,
-      "access-control-allow-headers": CORS_ALLOW_HEADERS,
-      "access-control-max-age": "86400",
     },
   });
 }
@@ -86,14 +71,62 @@ function truncateChars(str, maxChars) {
   return `${chars.slice(0, maxChars - 1).join("")}…`;
 }
 
-function escapeTableCell(value) {
+function sanitizeControlChars(str) {
+  return String(str).replace(/[\u0000-\u001F\u007F]/g, "");
+}
+
+function sanitizeDiagField(value, fallback = "", maxChars = MAX_DIAG_FIELD_LENGTH) {
+  if (typeof value !== "string") return fallback;
+  const cleaned = sanitizeControlChars(value).trim();
+  if (!cleaned) return fallback;
+  return truncateChars(cleaned, maxChars);
+}
+
+function neutralizeIssueDirectives(text) {
+  return text
+    .replace(/!\[/g, "&#33;[")
+    .replace(/\]\(/g, "]\u200b(")
+    .replace(
+      /(^|[^A-Za-z0-9._%+-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/g,
+      "$1@\u200b$2",
+    )
+    .replace(
+      /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s+)((?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#\d+|GH-\d+)/gi,
+      "$1\u200b$2$3",
+    )
+    .replace(/^(\s*)\/([a-z]+)/gim, "$1\u200b/$2");
+}
+
+export function escapeTableCell(value) {
   if (value === null || value === undefined) return "-";
-  const text = String(value).replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+  const text = String(value)
+    .replace(/\r?\n/g, " ")
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/`/g, "\\`")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .trim();
   return text || "-";
 }
 
+function sanitizeIssueProse(value) {
+  const normalized = String(value)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/```+/g, "'''")
+    .replace(/~~~+/g, "'''")
+    .replace(/^(\s*)(#{1,6}\s)/gm, "$1\\$2");
+  return neutralizeIssueDirectives(normalized);
+}
+
 function sanitizeLogFence(logText) {
-  return String(logText).replace(/```+/g, "'''");
+  return String(logText)
+    .replace(/```+/g, "'''")
+    .replace(/~~~+/g, "'''");
 }
 
 function hexToBytes(hex) {
@@ -219,7 +252,9 @@ export async function verifyRequestSignature(headers, rawBodyBytes, secret, nowS
   if (!valid) {
     return { ok: false, error: "请求签名校验失败" };
   }
-  return { ok: true };
+
+  const sigHash = await sha256Hex(`${timestampHeader}.${signatureHeader}`, 64);
+  return { ok: true, sigHash };
 }
 
 export function extractClientIP(headers) {
@@ -293,7 +328,7 @@ export function validateFeedbackPayload(raw) {
     if (typeof raw.clientID !== "string") {
       return { ok: false, error: "客户端标识格式无效" };
     }
-    clientID = raw.clientID.trim();
+    clientID = sanitizeDiagField(raw.clientID, "", MAX_DIAG_FIELD_LENGTH);
   }
 
   if (!isPlainObject(raw.diagnostics)) {
@@ -318,7 +353,7 @@ export function validateFeedbackPayload(raw) {
     }
   }
 
-  const submittedAt = typeof raw.submittedAt === "string" ? raw.submittedAt.trim() : "";
+  const submittedAt = sanitizeDiagField(raw.submittedAt, "", MAX_DIAG_FIELD_LENGTH);
 
   return {
     ok: true,
@@ -335,13 +370,11 @@ export function validateFeedbackPayload(raw) {
       diagnostics: {
         platform,
         platformTag,
-        deviceModel: typeof raw.diagnostics.deviceModel === "string" ? raw.diagnostics.deviceModel : "unknown",
-        osVersion: typeof raw.diagnostics.osVersion === "string" ? raw.diagnostics.osVersion : "unknown",
-        appVersion: typeof raw.diagnostics.appVersion === "string" ? raw.diagnostics.appVersion : "unknown",
-        appBuild: typeof raw.diagnostics.appBuild === "string" ? raw.diagnostics.appBuild : "unknown",
-        gitCommit: typeof raw.diagnostics.gitCommit === "string" && raw.diagnostics.gitCommit.trim()
-          ? raw.diagnostics.gitCommit.trim()
-          : null,
+        deviceModel: sanitizeDiagField(raw.diagnostics.deviceModel, "unknown", MAX_DIAG_FIELD_LENGTH),
+        osVersion: sanitizeDiagField(raw.diagnostics.osVersion, "unknown", MAX_DIAG_FIELD_LENGTH),
+        appVersion: sanitizeDiagField(raw.diagnostics.appVersion, "unknown", MAX_DIAG_FIELD_LENGTH),
+        appBuild: sanitizeDiagField(raw.diagnostics.appBuild, "unknown", MAX_DIAG_FIELD_LENGTH),
+        gitCommit: sanitizeDiagField(raw.diagnostics.gitCommit, null, MAX_DIAG_FIELD_LENGTH),
         verboseLoggingEnabled: raw.diagnostics.verboseLoggingEnabled === true,
         extra,
       },
@@ -355,35 +388,457 @@ function parseCounter(raw) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
+function makeLimiterKeys(context) {
+  const { ipHash, cidHash, dedupHash, sigHash, nowSeconds } = context;
+  const hourBucket = Math.floor(nowSeconds / HOUR_SECONDS);
+  const dayBucket = Math.floor(nowSeconds / DAY_SECONDS);
+  return {
+    ipHourKey: `rl:ip:h:${ipHash}:${hourBucket}`,
+    ipDayKey: `rl:ip:d:${ipHash}:${dayBucket}`,
+    cidHourKey: cidHash ? `rl:cid:h:${cidHash}:${hourBucket}` : null,
+    dedupKey: `dedup:${dedupHash}`,
+    replayKey: sigHash ? `replay:${sigHash}` : null,
+    ipHourExpiry: (hourBucket + 1) * HOUR_SECONDS,
+    ipDayExpiry: (dayBucket + 1) * DAY_SECONDS,
+    dedupExpiry: nowSeconds + DEDUP_TTL_SECONDS,
+    replayExpiry: nowSeconds + SIGNATURE_REPLAY_TTL_SECONDS,
+  };
+}
+
+export class FeedbackRateLimiter {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.schemaReady = false;
+  }
+
+  _hasSql() {
+    return typeof this.ctx?.storage?.sql?.exec === "function";
+  }
+
+  _ensureSchema() {
+    if (this.schemaReady || !this._hasSql()) return;
+    const sql = this.ctx.storage.sql;
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS replay (sig_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS dedup (dedup_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
+    );
+    this.schemaReady = true;
+  }
+
+  _withConcurrencyLock(fn) {
+    if (typeof this.ctx?.storage?.blockConcurrencyWhile === "function") {
+      return this.ctx.storage.blockConcurrencyWhile(fn);
+    }
+    return fn();
+  }
+
+  _sqlReadSingle(query, ...params) {
+    const cursor = this.ctx.storage.sql.exec(query, ...params);
+    if (typeof cursor?.toArray === "function") {
+      const rows = cursor.toArray();
+      return rows.length > 0 ? rows[0] : null;
+    }
+    for (const row of cursor) {
+      return row;
+    }
+    return null;
+  }
+
+  _reserveWithSql(input) {
+    this._ensureSchema();
+    const sql = this.ctx.storage.sql;
+    const nowSeconds = input.nowSeconds;
+    const keys = makeLimiterKeys(input);
+
+    sql.exec("DELETE FROM replay WHERE expires_at <= ?", nowSeconds);
+    sql.exec("DELETE FROM dedup WHERE expires_at <= ?", nowSeconds);
+    sql.exec("DELETE FROM counters WHERE expires_at <= ?", nowSeconds);
+
+    if (input.sigHash) {
+      const replayRow = this._sqlReadSingle(
+        "SELECT expires_at FROM replay WHERE sig_hash = ?",
+        input.sigHash,
+      );
+      if (replayRow && Number(replayRow.expires_at) > nowSeconds) {
+        return {
+          status: 409,
+          body: {
+            ok: false,
+            reason: "replay",
+            error: "请求签名已被使用，请勿重放请求",
+          },
+        };
+      }
+      sql.exec(
+        "INSERT OR REPLACE INTO replay (sig_hash, expires_at) VALUES (?, ?)",
+        input.sigHash,
+        keys.replayExpiry,
+      );
+    }
+
+    const dedupRow = this._sqlReadSingle(
+      "SELECT expires_at FROM dedup WHERE dedup_hash = ?",
+      input.dedupHash,
+    );
+    if (dedupRow && Number(dedupRow.expires_at) > nowSeconds) {
+      const expiry = Number(dedupRow.expires_at);
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "dedup",
+          retryAfter: Math.max(1, expiry - nowSeconds),
+          error: "5 分钟内已提交过相同反馈，请勿重复提交",
+        },
+      };
+    }
+
+    const ipHourRow = this._sqlReadSingle(
+      "SELECT count FROM counters WHERE key = ?",
+      keys.ipHourKey,
+    );
+    const ipDayRow = this._sqlReadSingle(
+      "SELECT count FROM counters WHERE key = ?",
+      keys.ipDayKey,
+    );
+    const cidHourRow = keys.cidHourKey
+      ? this._sqlReadSingle("SELECT count FROM counters WHERE key = ?", keys.cidHourKey)
+      : null;
+
+    const ipHourCount = parseCounter(ipHourRow?.count);
+    const ipDayCount = parseCounter(ipDayRow?.count);
+    const cidHourCount = parseCounter(cidHourRow?.count);
+
+    if (ipHourCount >= RATE_LIMIT_IP_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, HOUR_SECONDS - (nowSeconds % HOUR_SECONDS)),
+          error: "提交过于频繁，请稍后再试",
+        },
+      };
+    }
+
+    if (ipDayCount >= RATE_LIMIT_IP_DAILY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, DAY_SECONDS - (nowSeconds % DAY_SECONDS)),
+          error: "今日反馈次数已达上限，请明天再试",
+        },
+      };
+    }
+
+    if (keys.cidHourKey && cidHourCount >= RATE_LIMIT_CLIENT_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, HOUR_SECONDS - (nowSeconds % HOUR_SECONDS)),
+          error: "提交过于频繁，请稍后再试",
+        },
+      };
+    }
+
+    sql.exec(
+      "INSERT OR REPLACE INTO dedup (dedup_hash, expires_at) VALUES (?, ?)",
+      input.dedupHash,
+      keys.dedupExpiry,
+    );
+    sql.exec(
+      "INSERT OR REPLACE INTO counters (key, count, expires_at) VALUES (?, ?, ?)",
+      keys.ipHourKey,
+      ipHourCount + 1,
+      keys.ipHourExpiry,
+    );
+    sql.exec(
+      "INSERT OR REPLACE INTO counters (key, count, expires_at) VALUES (?, ?, ?)",
+      keys.ipDayKey,
+      ipDayCount + 1,
+      keys.ipDayExpiry,
+    );
+    if (keys.cidHourKey) {
+      sql.exec(
+        "INSERT OR REPLACE INTO counters (key, count, expires_at) VALUES (?, ?, ?)",
+        keys.cidHourKey,
+        cidHourCount + 1,
+        keys.ipHourExpiry,
+      );
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        reserved: {
+          ipHourKey: keys.ipHourKey,
+          ipDayKey: keys.ipDayKey,
+          cidHourKey: keys.cidHourKey,
+          dedupHash: input.dedupHash,
+          dedupKey: keys.dedupKey,
+        },
+      },
+    };
+  }
+
+  _rollbackWithSql(reserved) {
+    this._ensureSchema();
+    const sql = this.ctx.storage.sql;
+    if (reserved.dedupHash) {
+      sql.exec("DELETE FROM dedup WHERE dedup_hash = ?", reserved.dedupHash);
+    }
+    const counterKeys = [reserved.ipHourKey, reserved.ipDayKey, reserved.cidHourKey].filter(Boolean);
+    for (const key of counterKeys) {
+      const row = this._sqlReadSingle("SELECT count, expires_at FROM counters WHERE key = ?", key);
+      if (!row) continue;
+      const next = parseCounter(row.count) - 1;
+      if (next <= 0) {
+        sql.exec("DELETE FROM counters WHERE key = ?", key);
+      } else {
+        sql.exec("UPDATE counters SET count = ? WHERE key = ?", next, key);
+      }
+    }
+    return { status: 200, body: { ok: true } };
+  }
+
+  async _getActiveEntry(storage, key, nowSeconds) {
+    const entry = await storage.get(key);
+    if (!entry || typeof entry !== "object") return null;
+    if (Number(entry.expiresAt) <= nowSeconds) {
+      if (typeof storage.delete === "function") {
+        await storage.delete(key);
+      }
+      return null;
+    }
+    return entry;
+  }
+
+  async _reserveWithStorage(input) {
+    const storage = this.ctx.storage;
+    const nowSeconds = input.nowSeconds;
+    const keys = makeLimiterKeys(input);
+
+    if (keys.replayKey) {
+      const replayEntry = await this._getActiveEntry(storage, keys.replayKey, nowSeconds);
+      if (replayEntry) {
+        return {
+          status: 409,
+          body: {
+            ok: false,
+            reason: "replay",
+            error: "请求签名已被使用，请勿重放请求",
+          },
+        };
+      }
+      await storage.put(keys.replayKey, { expiresAt: keys.replayExpiry });
+    }
+
+    const dedupEntry = await this._getActiveEntry(storage, keys.dedupKey, nowSeconds);
+    if (dedupEntry) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "dedup",
+          retryAfter: Math.max(1, Number(dedupEntry.expiresAt) - nowSeconds),
+          error: "5 分钟内已提交过相同反馈，请勿重复提交",
+        },
+      };
+    }
+
+    const ipHourEntry = await this._getActiveEntry(storage, keys.ipHourKey, nowSeconds);
+    const ipDayEntry = await this._getActiveEntry(storage, keys.ipDayKey, nowSeconds);
+    const cidHourEntry = keys.cidHourKey
+      ? await this._getActiveEntry(storage, keys.cidHourKey, nowSeconds)
+      : null;
+
+    const ipHourCount = parseCounter(ipHourEntry?.count);
+    const ipDayCount = parseCounter(ipDayEntry?.count);
+    const cidHourCount = parseCounter(cidHourEntry?.count);
+
+    if (ipHourCount >= RATE_LIMIT_IP_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, HOUR_SECONDS - (nowSeconds % HOUR_SECONDS)),
+          error: "提交过于频繁，请稍后再试",
+        },
+      };
+    }
+
+    if (ipDayCount >= RATE_LIMIT_IP_DAILY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, DAY_SECONDS - (nowSeconds % DAY_SECONDS)),
+          error: "今日反馈次数已达上限，请明天再试",
+        },
+      };
+    }
+
+    if (keys.cidHourKey && cidHourCount >= RATE_LIMIT_CLIENT_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, HOUR_SECONDS - (nowSeconds % HOUR_SECONDS)),
+          error: "提交过于频繁，请稍后再试",
+        },
+      };
+    }
+
+    const writes = [
+      storage.put(keys.dedupKey, { expiresAt: keys.dedupExpiry }),
+      storage.put(keys.ipHourKey, { count: ipHourCount + 1, expiresAt: keys.ipHourExpiry }),
+      storage.put(keys.ipDayKey, { count: ipDayCount + 1, expiresAt: keys.ipDayExpiry }),
+    ];
+    if (keys.cidHourKey) {
+      writes.push(
+        storage.put(keys.cidHourKey, { count: cidHourCount + 1, expiresAt: keys.ipHourExpiry }),
+      );
+    }
+    await Promise.all(writes);
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        reserved: {
+          ipHourKey: keys.ipHourKey,
+          ipDayKey: keys.ipDayKey,
+          cidHourKey: keys.cidHourKey,
+          dedupHash: input.dedupHash,
+          dedupKey: keys.dedupKey,
+        },
+      },
+    };
+  }
+
+  async _rollbackWithStorage(reserved) {
+    const storage = this.ctx.storage;
+    if (reserved.dedupKey && typeof storage.delete === "function") {
+      await storage.delete(reserved.dedupKey);
+    }
+    const counterKeys = [reserved.ipHourKey, reserved.ipDayKey, reserved.cidHourKey].filter(Boolean);
+    for (const key of counterKeys) {
+      const entry = await storage.get(key);
+      if (!entry || typeof entry !== "object") continue;
+      const next = parseCounter(entry.count) - 1;
+      if (next <= 0) {
+        if (typeof storage.delete === "function") {
+          await storage.delete(key);
+        } else {
+          await storage.put(key, { count: 0, expiresAt: entry.expiresAt });
+        }
+      } else {
+        await storage.put(key, { count: next, expiresAt: entry.expiresAt });
+      }
+    }
+    return { status: 200, body: { ok: true } };
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method !== "POST") {
+      return jsonResponse({ ok: false, error: "method not allowed" }, 405);
+    }
+
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "invalid json" }, 400);
+    }
+
+    if (url.pathname === "/reserve") {
+      if (!isPlainObject(payload) || typeof payload.ipHash !== "string" || typeof payload.dedupHash !== "string") {
+        return jsonResponse({ ok: false, error: "invalid reserve payload" }, 400);
+      }
+      const input = {
+        ipHash: payload.ipHash,
+        cidHash: typeof payload.cidHash === "string" && payload.cidHash ? payload.cidHash : null,
+        dedupHash: payload.dedupHash,
+        sigHash: typeof payload.sigHash === "string" && payload.sigHash ? payload.sigHash : null,
+        nowSeconds: Number.isFinite(payload.nowSeconds) ? Math.floor(payload.nowSeconds) : Math.floor(Date.now() / 1000),
+      };
+      const result = await this._withConcurrencyLock(() =>
+        this._hasSql() ? this._reserveWithSql(input) : this._reserveWithStorage(input),
+      );
+      return jsonResponse(result.body, result.status);
+    }
+
+    if (url.pathname === "/rollback") {
+      if (!isPlainObject(payload)) {
+        return jsonResponse({ ok: false, error: "invalid rollback payload" }, 400);
+      }
+      const result = await this._withConcurrencyLock(() =>
+        this._hasSql() ? this._rollbackWithSql(payload) : this._rollbackWithStorage(payload),
+      );
+      return jsonResponse(result.body, result.status);
+    }
+
+    return jsonResponse({ ok: false, error: "not found" }, 404);
+  }
+}
+
 export async function checkRateLimit(kv, context) {
   if (!kv) return { ok: true };
 
-  const { ipHash, cidHash, dedupHash, nowSeconds } = context;
-  const hourBucket = Math.floor(nowSeconds / HOUR_SECONDS);
-  const dayBucket = Math.floor(nowSeconds / DAY_SECONDS);
+  const { sigHash, nowSeconds } = context;
+  const keys = makeLimiterKeys(context);
 
-  const ipHourKey = `rl:ip:h:${ipHash}:${hourBucket}`;
-  const ipDayKey = `rl:ip:d:${ipHash}:${dayBucket}`;
-  const cidHourKey = cidHash ? `rl:cid:h:${cidHash}:${hourBucket}` : null;
-  const dedupKey = `dedup:${dedupHash}`;
-
-  const [dedupVal, ipHourVal, ipDayVal, cidHourVal] = await Promise.all([
-    kv.get(dedupKey),
-    kv.get(ipHourKey),
-    kv.get(ipDayKey),
-    cidHourKey ? kv.get(cidHourKey) : Promise.resolve(null),
+  const [replayVal, dedupVal, ipHourVal, ipDayVal, cidHourVal] = await Promise.all([
+    keys.replayKey ? kv.get(keys.replayKey) : Promise.resolve(null),
+    kv.get(keys.dedupKey),
+    kv.get(keys.ipHourKey),
+    kv.get(keys.ipDayKey),
+    keys.cidHourKey ? kv.get(keys.cidHourKey) : Promise.resolve(null),
   ]);
+
+  if (keys.replayKey && replayVal !== null) {
+    const expiry = Number.parseInt(String(replayVal), 10);
+    if (!Number.isFinite(expiry) || expiry > nowSeconds) {
+      return {
+        ok: false,
+        status: 409,
+        reason: "replay",
+        error: "请求签名已被使用，请勿重放请求",
+      };
+    }
+  }
 
   if (dedupVal !== null) {
     const expiry = Number.parseInt(String(dedupVal), 10);
-    const retryAfter = Number.isFinite(expiry) && expiry > nowSeconds
-      ? expiry - nowSeconds
-      : DEDUP_TTL_SECONDS;
-    return {
-      ok: false,
-      retryAfter,
-      error: "5 分钟内已提交过相同反馈，请勿重复提交",
-    };
+    if (!Number.isFinite(expiry) || expiry > nowSeconds) {
+      const retryAfter = Number.isFinite(expiry) && expiry > nowSeconds
+        ? expiry - nowSeconds
+        : DEDUP_TTL_SECONDS;
+      return {
+        ok: false,
+        status: 429,
+        reason: "dedup",
+        retryAfter,
+        replayKey: keys.replayKey,
+        replayExpiry: sigHash ? keys.replayExpiry : null,
+        error: "5 分钟内已提交过相同反馈，请勿重复提交",
+      };
+    }
   }
 
   const ipHourCount = parseCounter(ipHourVal);
@@ -393,7 +848,11 @@ export async function checkRateLimit(kv, context) {
   if (ipHourCount >= RATE_LIMIT_IP_HOURLY) {
     return {
       ok: false,
+      status: 429,
+      reason: "rate_limit",
       retryAfter: Math.max(1, HOUR_SECONDS - (nowSeconds % HOUR_SECONDS)),
+      replayKey: keys.replayKey,
+      replayExpiry: sigHash ? keys.replayExpiry : null,
       error: "提交过于频繁，请稍后再试",
     };
   }
@@ -401,15 +860,23 @@ export async function checkRateLimit(kv, context) {
   if (ipDayCount >= RATE_LIMIT_IP_DAILY) {
     return {
       ok: false,
+      status: 429,
+      reason: "rate_limit",
       retryAfter: Math.max(1, DAY_SECONDS - (nowSeconds % DAY_SECONDS)),
+      replayKey: keys.replayKey,
+      replayExpiry: sigHash ? keys.replayExpiry : null,
       error: "今日反馈次数已达上限，请明天再试",
     };
   }
 
-  if (cidHourKey && cidHourCount >= RATE_LIMIT_CLIENT_HOURLY) {
+  if (keys.cidHourKey && cidHourCount >= RATE_LIMIT_CLIENT_HOURLY) {
     return {
       ok: false,
+      status: 429,
+      reason: "rate_limit",
       retryAfter: Math.max(1, HOUR_SECONDS - (nowSeconds % HOUR_SECONDS)),
+      replayKey: keys.replayKey,
+      replayExpiry: sigHash ? keys.replayExpiry : null,
       error: "提交过于频繁，请稍后再试",
     };
   }
@@ -417,14 +884,16 @@ export async function checkRateLimit(kv, context) {
   return {
     ok: true,
     record: {
-      ipHourKey,
+      ipHourKey: keys.ipHourKey,
       ipHourNext: ipHourCount + 1,
-      ipDayKey,
+      ipDayKey: keys.ipDayKey,
       ipDayNext: ipDayCount + 1,
-      cidHourKey,
+      cidHourKey: keys.cidHourKey,
       cidHourNext: cidHourCount + 1,
-      dedupKey,
-      dedupExpiry: nowSeconds + DEDUP_TTL_SECONDS,
+      dedupKey: keys.dedupKey,
+      dedupExpiry: keys.dedupExpiry,
+      replayKey: keys.replayKey,
+      replayExpiry: keys.replayExpiry,
     },
   };
 }
@@ -441,15 +910,56 @@ export async function recordRateLimit(kv, record) {
       kv.put(record.cidHourKey, String(record.cidHourNext), { expirationTtl: HOUR_SECONDS }),
     );
   }
+  if (record.replayKey) {
+    writes.push(
+      kv.put(record.replayKey, String(record.replayExpiry), {
+        expirationTtl: SIGNATURE_REPLAY_TTL_SECONDS,
+      }),
+    );
+  }
   await Promise.all(writes);
 }
 
+export async function rollbackRateLimit(kv, record) {
+  if (!kv || !record) return;
+  // Intentionally keep replayKey consumed.
+  const ops = [];
+  if (record.dedupKey && typeof kv.delete === "function") {
+    ops.push(kv.delete(record.dedupKey));
+  }
+  const counterEntries = [
+    [record.ipHourKey, HOUR_SECONDS],
+    [record.ipDayKey, DAY_SECONDS],
+    record.cidHourKey ? [record.cidHourKey, HOUR_SECONDS] : null,
+  ].filter(Boolean);
+  for (const [key, ttl] of counterEntries) {
+    ops.push(
+      (async () => {
+        const current = parseCounter(await kv.get(key));
+        const next = current - 1;
+        if (next <= 0) {
+          if (typeof kv.delete === "function") {
+            await kv.delete(key);
+          } else {
+            await kv.put(key, "0", { expirationTtl: ttl });
+          }
+        } else {
+          await kv.put(key, String(next), { expirationTtl: ttl });
+        }
+      })(),
+    );
+  }
+  await Promise.all(ops);
+}
+
 export function buildIssueTitle(feedback) {
-  const firstLine = feedback.message
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0) || "";
-  const normalized = firstLine.replace(/\s+/g, " ");
+  const firstLine = sanitizeControlChars(
+    feedback.message
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) || "",
+  );
+  const normalized = firstLine.replace(/\s+/g, " ").trim();
   const summary = truncateChars(normalized, MAX_TITLE_SUMMARY_LENGTH);
   return `[${feedback.diagnostics.platformTag}][${feedback.categoryTitle}] ${summary}`;
 }
@@ -463,11 +973,11 @@ export function buildIssueBody(feedback, receivedAt) {
   const lines = [
     "## 反馈内容",
     "",
-    feedback.message,
+    sanitizeIssueProse(feedback.message),
   ];
 
   if (feedback.contact) {
-    lines.push("", "## 联系方式", "", escapeTableCell(feedback.contact));
+    lines.push("", "## 联系方式", "", neutralizeIssueDirectives(escapeTableCell(feedback.contact)));
   }
 
   lines.push(
@@ -524,30 +1034,20 @@ function logEvent(fields) {
 }
 
 export default {
-  async fetch(request, env = {}, ctx = undefined) {
+  async fetch(request, env = {}) {
     const startedAt = Date.now();
     const url = new URL(request.url);
     const repo = getRepo(env);
-
-    if (request.method === "OPTIONS") {
-      return preflightResponse();
-    }
 
     if (url.pathname === "/" || url.pathname === "/health") {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return jsonResponse(
           { ok: false, error: "不支持的请求方法" },
           405,
-          { allow: "GET, HEAD, OPTIONS" },
+          { allow: "GET, HEAD" },
         );
       }
-      const response = jsonResponse({
-        ok: true,
-        service: "goco-feedback",
-        repo,
-        configured: Boolean(getSecret(env.GITHUB_TOKEN)),
-        signingRequired: Boolean(getSecret(env.FEEDBACK_SIGNING_SECRET)),
-      });
+      const response = jsonResponse({ ok: true });
       return request.method === "HEAD" ? new Response(null, response) : response;
     }
 
@@ -559,7 +1059,7 @@ export default {
       return jsonResponse(
         { ok: false, error: "不支持的请求方法" },
         405,
-        { allow: "POST, OPTIONS" },
+        { allow: "POST" },
       );
     }
 
@@ -586,7 +1086,24 @@ export default {
     const rawBodyBytes = bodyResult.bytes;
 
     const signingSecret = getSecret(env.FEEDBACK_SIGNING_SECRET);
-    if (signingSecret) {
+    const allowUnsigned = env.ALLOW_UNSIGNED_FEEDBACK === "true";
+    let sigHash = null;
+    if (!signingSecret) {
+      if (!allowUnsigned) {
+        logEvent({
+          event: "feedback_signing_unconfigured",
+          status: 503,
+          platform: null,
+          category: null,
+          issueNumber: null,
+          elapsedMs: Date.now() - startedAt,
+        });
+        return jsonResponse(
+          { ok: false, error: "反馈服务尚未配置签名密钥，请稍后再试" },
+          503,
+        );
+      }
+    } else {
       const sigResult = await verifyRequestSignature(
         request.headers,
         rawBodyBytes,
@@ -604,6 +1121,7 @@ export default {
         });
         return jsonResponse({ ok: false, error: sigResult.error }, 401);
       }
+      sigHash = sigResult.sigHash;
     }
 
     let parsedJSON;
@@ -652,38 +1170,110 @@ export default {
       );
     }
 
-    let rateLimitRecord = null;
-    if (env.RATE_LIMIT_KV) {
+    let rateLimiterStub = null;
+    let doReserved = null;
+    let kvReserved = null;
+
+    if (env.RATE_LIMITER || env.RATE_LIMIT_KV) {
       const clientIP = extractClientIP(request.headers);
       const ipHash = await sha256Hex(clientIP, 32);
       const cidHash = feedback.clientID ? await sha256Hex(feedback.clientID, 32) : null;
       const dedupHash = await sha256Hex(`${ipHash}:${feedback.category}:${feedback.message}`, 64);
 
-      const rlResult = await checkRateLimit(env.RATE_LIMIT_KV, {
-        ipHash,
-        cidHash,
-        dedupHash,
-        nowSeconds,
-      });
-
-      if (!rlResult.ok) {
-        logEvent({
-          event: "feedback_rate_limited",
-          status: 429,
-          platform: feedback.diagnostics.platform,
-          category: feedback.category,
-          issueNumber: null,
-          elapsedMs: Date.now() - startedAt,
+      if (env.RATE_LIMITER) {
+        const id = env.RATE_LIMITER.idFromName("global");
+        rateLimiterStub = env.RATE_LIMITER.get(id);
+        const reserveRes = await rateLimiterStub.fetch("https://rate-limiter/reserve", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            ipHash,
+            cidHash,
+            dedupHash,
+            sigHash,
+            nowSeconds,
+          }),
         });
-        return jsonResponse(
-          { ok: false, error: rlResult.error },
-          429,
-          { "retry-after": String(rlResult.retryAfter) },
-        );
-      }
+        const reserveData = await reserveRes.json();
+        if (!reserveRes.ok || !reserveData?.ok) {
+          const status = reserveRes.status === 409 ? 409 : 429;
+          const extraHeaders = status === 429 && reserveData?.retryAfter
+            ? { "retry-after": String(reserveData.retryAfter) }
+            : {};
+          logEvent({
+            event: status === 409 ? "feedback_rejected_replay" : "feedback_rate_limited",
+            status,
+            platform: feedback.diagnostics.platform,
+            category: feedback.category,
+            issueNumber: null,
+            elapsedMs: Date.now() - startedAt,
+          });
+          return jsonResponse(
+            { ok: false, error: reserveData?.error || "请求受限，请稍后再试" },
+            status,
+            extraHeaders,
+          );
+        }
+        doReserved = reserveData.reserved;
+      } else {
+        const rlResult = await checkRateLimit(env.RATE_LIMIT_KV, {
+          ipHash,
+          cidHash,
+          dedupHash,
+          sigHash,
+          nowSeconds,
+        });
 
-      rateLimitRecord = rlResult.record;
+        if (!rlResult.ok) {
+          if (rlResult.replayKey && rlResult.replayExpiry) {
+            await env.RATE_LIMIT_KV.put(rlResult.replayKey, String(rlResult.replayExpiry), {
+              expirationTtl: SIGNATURE_REPLAY_TTL_SECONDS,
+            });
+          }
+          const status = rlResult.status || 429;
+          const extraHeaders = status === 429 && rlResult.retryAfter
+            ? { "retry-after": String(rlResult.retryAfter) }
+            : {};
+          logEvent({
+            event: status === 409 ? "feedback_rejected_replay" : "feedback_rate_limited",
+            status,
+            platform: feedback.diagnostics.platform,
+            category: feedback.category,
+            issueNumber: null,
+            elapsedMs: Date.now() - startedAt,
+          });
+          return jsonResponse(
+            { ok: false, error: rlResult.error },
+            status,
+            extraHeaders,
+          );
+        }
+
+        // Reserve replay key, dedup key, and rate-limit counters BEFORE calling GitHub.
+        await recordRateLimit(env.RATE_LIMIT_KV, rlResult.record);
+        kvReserved = rlResult.record;
+      }
     }
+
+    const rollbackReservation = async () => {
+      if (rateLimiterStub && doReserved) {
+        try {
+          await rateLimiterStub.fetch("https://rate-limiter/rollback", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(doReserved),
+          });
+        } catch {
+          // Best effort rollback; replay key stays consumed.
+        }
+      } else if (env.RATE_LIMIT_KV && kvReserved) {
+        try {
+          await rollbackRateLimit(env.RATE_LIMIT_KV, kvReserved);
+        } catch {
+          // Best effort rollback; replay key stays consumed.
+        }
+      }
+    };
 
     const issuePayload = {
       title: buildIssueTitle(feedback),
@@ -705,6 +1295,7 @@ export default {
         body: JSON.stringify(issuePayload),
       });
     } catch {
+      await rollbackReservation();
       logEvent({
         event: "feedback_github_network_error",
         status: 503,
@@ -720,6 +1311,7 @@ export default {
     }
 
     if (!ghResponse.ok) {
+      await rollbackReservation();
       logEvent({
         event: "feedback_github_error",
         status: ghResponse.status,
@@ -738,6 +1330,7 @@ export default {
     try {
       ghData = await ghResponse.json();
     } catch {
+      await rollbackReservation();
       logEvent({
         event: "feedback_github_invalid_json",
         status: 502,
@@ -754,6 +1347,7 @@ export default {
 
     const issueNumber = ghData?.number;
     if (typeof issueNumber !== "number" || !Number.isInteger(issueNumber) || issueNumber <= 0) {
+      await rollbackReservation();
       logEvent({
         event: "feedback_github_missing_issue_number",
         status: 502,
@@ -766,17 +1360,6 @@ export default {
         { ok: false, error: "反馈服务返回了异常结果，请稍后再试" },
         502,
       );
-    }
-
-    if (env.RATE_LIMIT_KV && rateLimitRecord) {
-      const writePromise = recordRateLimit(env.RATE_LIMIT_KV, rateLimitRecord).catch(() => {
-        // Do not fail a committed feedback issue if KV write fails
-      });
-      if (ctx && typeof ctx.waitUntil === "function") {
-        ctx.waitUntil(writePromise);
-      } else {
-        await writePromise;
-      }
     }
 
     logEvent({

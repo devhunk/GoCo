@@ -1,6 +1,20 @@
 const UPSTREAM_URL = "https://coda-plugins-bot.2849846457.workers.dev/index.json";
 const DEFAULT_PUBLIC_BASE_URL = "https://plugins.iodevo.com";
 
+const MAX_REDIRECT_HOPS = 5;
+const MAX_PACKAGE_BYTES = 20 * 1024 * 1024;
+const PLUGIN_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+export const DEFAULT_ALLOWED_UPSTREAM_HOSTS = Object.freeze([
+  "raw.githubusercontent.com",
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "codeload.github.com",
+]);
+
 const PERSONAL_INDEX = {
   name: "GoCo插件源",
   plugins: [],
@@ -10,6 +24,43 @@ function getPublicBaseURL(env) {
   const raw = typeof env?.PUBLIC_BASE_URL === "string" ? env.PUBLIC_BASE_URL.trim() : "";
   const candidate = raw || DEFAULT_PUBLIC_BASE_URL;
   return candidate.replace(/\/+$/, "");
+}
+
+function normalizeHost(hostname) {
+  return String(hostname || "").trim().toLowerCase().replace(/\.+$/, "");
+}
+
+function isDisallowedHost(host) {
+  if (!host) return true;
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+    return true;
+  }
+  // Reject IPv6 literals (URL.hostname wraps them in brackets or contains ':')
+  if (host.startsWith("[") || host.includes(":")) {
+    return true;
+  }
+  // Reject IPv4 literals (dotted quad and numeric/hex/octal single- or multi-label forms)
+  if (/^(?:\d+|0x[0-9a-f]+)(?:\.(?:\d+|0x[0-9a-f]+))*$/i.test(host)) {
+    return true;
+  }
+  return false;
+}
+
+function getAllowedUpstreamHosts(env) {
+  const allowed = new Set(DEFAULT_ALLOWED_UPSTREAM_HOSTS);
+  const extra = env?.ALLOWED_UPSTREAM_HOSTS;
+  const items = Array.isArray(extra)
+    ? extra
+    : typeof extra === "string"
+      ? extra.split(",")
+      : [];
+  for (const raw of items) {
+    const host = normalizeHost(raw);
+    if (!isDisallowedHost(host)) {
+      allowed.add(host);
+    }
+  }
+  return allowed;
 }
 
 function json(value, status = 200, cacheControl = "no-store") {
@@ -23,19 +74,46 @@ function json(value, status = 200, cacheControl = "no-store") {
   });
 }
 
-export function isSafeHttpsUrl(value) {
-  if (typeof value !== "string" || !value.trim()) return false;
-  try {
-    const parsed = new URL(value.trim());
-    return parsed.protocol === "https:" && Boolean(parsed.hostname);
-  } catch {
-    return false;
+function bytesToHex(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, "0");
   }
+  return out;
 }
 
-export function proxyPackageUrl(publicBase, plugin) {
-  if (!plugin || typeof plugin.id !== "string" || !plugin.id.trim()) return plugin?.url;
-  if (!isSafeHttpsUrl(plugin.url)) return plugin.url;
+function parseSafeHttpsUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let parsed;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port !== "" && parsed.port !== "443") return null;
+  const host = normalizeHost(parsed.hostname);
+  if (isDisallowedHost(host)) return null;
+  return { parsed, host };
+}
+
+export function isSafeHttpsUrl(value) {
+  return parseSafeHttpsUrl(value) !== null;
+}
+
+export function isAllowedUpstreamPackageUrl(value, env = {}) {
+  const result = parseSafeHttpsUrl(value);
+  if (!result) return false;
+  return getAllowedUpstreamHosts(env).has(result.host);
+}
+
+export function proxyPackageUrl(publicBase, plugin, env = {}) {
+  if (!plugin || typeof plugin.id !== "string" || !PLUGIN_ID_RE.test(plugin.id.trim())) {
+    return plugin?.url;
+  }
+  if (!isAllowedUpstreamPackageUrl(plugin.url, env)) return plugin.url;
   const base = String(publicBase || DEFAULT_PUBLIC_BASE_URL).replace(/\/+$/, "");
   const encodedID = encodeURIComponent(plugin.id.trim());
   const version = typeof plugin.version === "string" ? plugin.version.trim() : "";
@@ -45,13 +123,13 @@ export function proxyPackageUrl(publicBase, plugin) {
   return `${base}/pkg/${encodedID}.codaplugin`;
 }
 
-export function rewritePlugins(plugins, publicBase) {
+export function rewritePlugins(plugins, publicBase, env = {}) {
   if (!Array.isArray(plugins)) return [];
   return plugins.map((plugin) => {
     if (!plugin || typeof plugin !== "object") return plugin;
     return {
       ...plugin,
-      url: proxyPackageUrl(publicBase, plugin),
+      url: proxyPackageUrl(publicBase, plugin, env),
     };
   });
 }
@@ -90,6 +168,122 @@ export function parsePackagePath(pathname) {
   return null;
 }
 
+async function cancelBodySafely(response) {
+  if (response?.body) {
+    try {
+      await response.body.cancel();
+    } catch {
+      // ignore cancel errors
+    }
+  }
+}
+
+async function readResponseWithLimit(response, maxBytes = MAX_PACKAGE_BYTES) {
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader.trim())) {
+    const declared = Number.parseInt(contentLengthHeader.trim(), 10);
+    if (declared > maxBytes) {
+      await cancelBodySafely(response);
+      return { ok: false, reason: "too_large" };
+    }
+  }
+
+  if (!response.body) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore cancel errors
+        }
+        return { ok: false, reason: "too_large" };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore if already released/cancelled
+    }
+  }
+
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, bytes: merged };
+}
+
+async function fetchPackageWithRedirects(initialUrl, method, env) {
+  let currentUrl = initialUrl.trim();
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    if (!isAllowedUpstreamPackageUrl(currentUrl, env)) {
+      return { ok: false, error: "upstream url not allowed" };
+    }
+
+    let response;
+    try {
+      response = await fetch(currentUrl, {
+        method,
+        redirect: "manual",
+        cf: { cacheTtl: 3600, cacheEverything: true },
+        headers: {
+          "user-agent": "GoCo-Plugin-Feed/1.0",
+        },
+      });
+    } catch {
+      return { ok: false, error: "upstream download failed" };
+    }
+
+    if (REDIRECT_STATUSES.has(response.status)) {
+      await cancelBodySafely(response);
+      if (hop >= MAX_REDIRECT_HOPS) {
+        return { ok: false, error: "too many upstream redirects" };
+      }
+      const location = response.headers.get("location");
+      if (!location) {
+        return { ok: false, error: "invalid upstream redirect" };
+      }
+      let nextUrl;
+      try {
+        nextUrl = new URL(location, currentUrl).toString();
+      } catch {
+        return { ok: false, error: "invalid upstream redirect" };
+      }
+      if (!isAllowedUpstreamPackageUrl(nextUrl, env)) {
+        return { ok: false, error: "upstream redirect target not allowed" };
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    if (response.url && !isAllowedUpstreamPackageUrl(response.url, env)) {
+      await cancelBodySafely(response);
+      return { ok: false, error: "upstream redirect target not allowed" };
+    }
+
+    return { ok: true, response };
+  }
+
+  return { ok: false, error: "too many upstream redirects" };
+}
+
 async function upstreamIndex() {
   const response = await fetch(UPSTREAM_URL, {
     cf: { cacheTtl: 300, cacheEverything: true },
@@ -100,25 +294,45 @@ async function upstreamIndex() {
   return document;
 }
 
-async function handlePackageProxy(request, pathname) {
+async function handlePackageProxy(request, pathname, env) {
   const parsed = parsePackagePath(pathname);
   if (!parsed) return json({ error: "not found" }, 404, "no-store");
   if (parsed.error === "invalid_encoding") {
     return json({ error: "invalid package path encoding" }, 400, "no-store");
+  }
+  if (!PLUGIN_ID_RE.test(parsed.id)) {
+    return json({ error: "invalid plugin id" }, 400, "no-store");
   }
 
   let upstreamPlugins = [];
   try {
     const doc = await upstreamIndex();
     upstreamPlugins = doc.plugins;
-  } catch (error) {
-    return json({ error: `failed to load plugin index: ${String(error)}` }, 502, "no-store");
+  } catch {
+    return json({ error: "failed to load plugin index" }, 502, "no-store");
   }
 
   const allPlugins = [...PERSONAL_INDEX.plugins, ...upstreamPlugins];
   const entry = allPlugins.find((item) => item && typeof item.id === "string" && item.id.trim() === parsed.id);
-  if (!entry || !isSafeHttpsUrl(entry.url)) {
+  if (!entry) {
     return json({ error: "plugin not found" }, 404, "no-store");
+  }
+
+  const entryID = typeof entry.id === "string" ? entry.id.trim() : "";
+  if (!PLUGIN_ID_RE.test(entryID)) {
+    return json({ error: "invalid plugin id" }, 502, "no-store");
+  }
+
+  if (!isAllowedUpstreamPackageUrl(entry.url, env)) {
+    return json({ error: "plugin upstream url not allowed" }, 404, "no-store");
+  }
+
+  let expectedSha256 = null;
+  if (entry.sha256 !== undefined && entry.sha256 !== null && entry.sha256 !== "") {
+    if (typeof entry.sha256 !== "string" || !SHA256_RE.test(entry.sha256.trim())) {
+      return json({ error: "invalid plugin digest metadata" }, 502, "no-store");
+    }
+    expectedSha256 = entry.sha256.trim().toLowerCase();
   }
 
   const entryVersion = typeof entry.version === "string" ? entry.version.trim() : "";
@@ -126,55 +340,74 @@ async function handlePackageProxy(request, pathname) {
     return json({ error: "plugin version outdated, please refresh index" }, 404, "no-store");
   }
 
-  let upstreamResponse;
-  try {
-    upstreamResponse = await fetch(entry.url.trim(), {
-      method: request.method === "HEAD" ? "HEAD" : "GET",
-      redirect: "follow",
-      cf: { cacheTtl: 3600, cacheEverything: true },
-      headers: {
-        "user-agent": "GoCo-Plugin-Feed/1.0",
-      },
-    });
-  } catch (error) {
-    return json({ error: `upstream download failed: ${String(error)}` }, 502, "no-store");
+  const isHead = request.method === "HEAD";
+  const fetchResult = await fetchPackageWithRedirects(
+    entry.url,
+    isHead ? "HEAD" : "GET",
+    env,
+  );
+  if (!fetchResult.ok) {
+    return json({ error: fetchResult.error }, 502, "no-store");
   }
+  const upstreamResponse = fetchResult.response;
 
   if (!upstreamResponse.ok) {
+    await cancelBodySafely(upstreamResponse);
     return json({ error: `upstream HTTP ${upstreamResponse.status}` }, 502, "no-store");
   }
 
-  if (upstreamResponse.url && !isSafeHttpsUrl(upstreamResponse.url)) {
-    return json({ error: "upstream redirected to non-https url" }, 502, "no-store");
+  const declaredLength = upstreamResponse.headers.get("content-length");
+  if (declaredLength !== null && /^\d+$/.test(declaredLength.trim())) {
+    const parsedLength = Number.parseInt(declaredLength.trim(), 10);
+    if (parsedLength > MAX_PACKAGE_BYTES) {
+      await cancelBodySafely(upstreamResponse);
+      return json({ error: "upstream package exceeds maximum size" }, 502, "no-store");
+    }
   }
 
   const headers = new Headers();
-  headers.set(
-    "content-type",
-    upstreamResponse.headers.get("content-type") || "application/octet-stream",
-  );
-  const contentLength = upstreamResponse.headers.get("content-length");
-  if (contentLength) {
-    headers.set("content-length", contentLength);
-  }
-  const sha256 = typeof entry.sha256 === "string" ? entry.sha256.trim() : "";
-  if (sha256) {
-    headers.set("etag", `"${sha256}"`);
-  } else {
-    const upstreamEtag = upstreamResponse.headers.get("etag");
-    if (upstreamEtag) headers.set("etag", upstreamEtag);
-  }
+  headers.set("content-type", "application/octet-stream");
+  headers.set("content-disposition", `attachment; filename="${entryID}.codaplugin"`);
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("content-security-policy", "default-src 'none'; sandbox");
+  headers.set("access-control-allow-origin", "*");
+  headers.set("x-goco-plugin-id", entryID);
   headers.set(
     "cache-control",
     parsed.version !== null ? "public, max-age=604800, immutable" : "public, max-age=3600",
   );
-  headers.set("access-control-allow-origin", "*");
-  headers.set("x-goco-plugin-id", entry.id.trim());
 
-  return new Response(request.method === "HEAD" ? null : upstreamResponse.body, {
-    status: 200,
-    headers,
-  });
+  if (expectedSha256) {
+    headers.set("etag", `"${expectedSha256}"`);
+  } else {
+    const upstreamEtag = upstreamResponse.headers.get("etag");
+    if (upstreamEtag && !/[\r\n]/.test(upstreamEtag)) {
+      headers.set("etag", upstreamEtag);
+    }
+  }
+
+  if (isHead) {
+    if (declaredLength !== null && /^\d+$/.test(declaredLength.trim())) {
+      headers.set("content-length", declaredLength.trim());
+    }
+    return new Response(null, { status: 200, headers });
+  }
+
+  const bodyResult = await readResponseWithLimit(upstreamResponse, MAX_PACKAGE_BYTES);
+  if (!bodyResult.ok) {
+    return json({ error: "upstream package exceeds maximum size" }, 502, "no-store");
+  }
+
+  const pkgBytes = bodyResult.bytes;
+  if (expectedSha256) {
+    const actualSha256 = bytesToHex(await crypto.subtle.digest("SHA-256", pkgBytes));
+    if (actualSha256 !== expectedSha256) {
+      return json({ error: "plugin digest mismatch" }, 502, "no-store");
+    }
+  }
+
+  headers.set("content-length", String(pkgBytes.byteLength));
+  return new Response(pkgBytes, { status: 200, headers });
 }
 
 export default {
@@ -187,7 +420,7 @@ export default {
     const publicBase = getPublicBaseURL(env);
 
     if (url.pathname.startsWith("/pkg/")) {
-      return handlePackageProxy(request, url.pathname);
+      return handlePackageProxy(request, url.pathname, env);
     }
 
     if (url.pathname === "/index.json" || url.pathname === "/mirror/index.json") {
@@ -196,14 +429,14 @@ export default {
         const response = json(
           {
             name: "GoCo插件源",
-            plugins: rewritePlugins(document.plugins, publicBase),
+            plugins: rewritePlugins(document.plugins, publicBase, env),
           },
           200,
           "public, max-age=300",
         );
         return request.method === "HEAD" ? new Response(null, response) : response;
-      } catch (error) {
-        return json({ name: "GoCo插件源", plugins: [], error: String(error) }, 200, "no-store");
+      } catch {
+        return json({ error: "failed to load plugin index" }, 502, "no-store");
       }
     }
 
@@ -219,8 +452,8 @@ export default {
           "public, max-age=300",
         );
         return request.method === "HEAD" ? new Response(null, response) : response;
-      } catch (error) {
-        return json({ name: "GoCo插件源", plugins: [], error: String(error) }, 200, "no-store");
+      } catch {
+        return json({ error: "failed to load plugin index" }, 502, "no-store");
       }
     }
 
@@ -228,7 +461,7 @@ export default {
       const response = json(
         {
           name: PERSONAL_INDEX.name,
-          plugins: rewritePlugins(PERSONAL_INDEX.plugins, publicBase),
+          plugins: rewritePlugins(PERSONAL_INDEX.plugins, publicBase, env),
         },
         200,
         "public, max-age=60",
