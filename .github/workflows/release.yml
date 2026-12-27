@@ -51,8 +51,10 @@ jobs:
           MARKETING_VERSION: ${{ steps.metadata.outputs.version }}
           GOCO_FEEDBACK_SIGNING_SECRET: ${{ secrets.GOCO_FEEDBACK_SIGNING_SECRET }}
         run: |
-          if [[ -n "${GOCO_FEEDBACK_SIGNING_SECRET:-}" ]]; then
-            secret="$GOCO_FEEDBACK_SIGNING_SECRET"
+          secret="${GOCO_FEEDBACK_SIGNING_SECRET:-}"
+          secret="${secret#"${secret%%[![:space:]]*}"}"
+          secret="${secret%"${secret##*[![:space:]]}"}"
+          if [[ -n "$secret" ]]; then
             if [[ "$secret" == *'$('* || "$secret" =~ [[:space:]] ]]; then
               echo "ERROR: GOCO_FEEDBACK_SIGNING_SECRET must not contain '\$(', whitespace, or newlines." >&2
               exit 1

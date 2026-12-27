@@ -6,12 +6,19 @@ set -euo pipefail
 repo_root="${CI_PRIMARY_REPOSITORY_PATH:-${0:A:h:h:h}}"
 secrets_file="${repo_root}/Config/LocalSecrets.xcconfig"
 
+trim_edges() {
+  REPLY="$1"
+  REPLY="${REPLY#"${REPLY%%[![:space:]]*}"}"
+  REPLY="${REPLY%"${REPLY##*[![:space:]]}"}"
+}
+
 raw_secret="${GOCO_FEEDBACK_SIGNING_SECRET:-${FEEDBACK_SIGNING_SECRET:-}}"
 raw_endpoint="${GOCO_FEEDBACK_ENDPOINT:-}"
-endpoint="$(print -r -- "$raw_endpoint" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+trim_edges "$raw_secret"; secret="$REPLY"
+trim_edges "$raw_endpoint"; endpoint="$REPLY"
 
-if [[ -n "$raw_secret" ]]; then
-  if [[ "$raw_secret" == *'$('* || "$raw_secret" == *[[:space:]]* ]]; then
+if [[ -n "$secret" ]]; then
+  if [[ "$secret" == *'$('* || "$secret" == *[[:space:]]* ]]; then
     print -u2 -r -- "ERROR: GOCO_FEEDBACK_SIGNING_SECRET must not contain '\$(', whitespace, or newlines."
     exit 1
   fi
@@ -19,7 +26,7 @@ if [[ -n "$raw_secret" ]]; then
     print -u2 -r -- "ERROR: GOCO_FEEDBACK_ENDPOINT must not contain '\$(', whitespace, or newlines."
     exit 1
   fi
-  escaped_secret="$raw_secret"
+  escaped_secret="$secret"
   while [[ "$escaped_secret" == *'//'* ]]; do
     escaped_secret="$(print -r -- "$escaped_secret" | sed 's|//|/$()/|g')"
   done
@@ -39,7 +46,7 @@ if [[ -n "$raw_secret" ]]; then
     } > "$secrets_file"
   )
   chmod 600 "$secrets_file"
-  print -r -- "Configured Config/LocalSecrets.xcconfig (GOCO_FEEDBACK_SIGNING_SECRET length=${#raw_secret})"
+  print -r -- "Configured Config/LocalSecrets.xcconfig (GOCO_FEEDBACK_SIGNING_SECRET length=${#secret})"
   exit 0
 fi
 
