@@ -18,6 +18,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         GoCoRunLog.recordLaunch()
         LocalAudioTagBootstrap.install()
+        PluginInterfaceBootstrap.install()
         WatchCompanionBridge.shared.activate()
         PlaybackLiveActivityController.shared.activate()
         return true

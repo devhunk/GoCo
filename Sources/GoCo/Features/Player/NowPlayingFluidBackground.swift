@@ -255,8 +255,9 @@ final class ArtworkFlowRenderer: @unchecked Sendable {
     /// Returns the command buffer so host checks can read the real rendered pixels.
     @discardableResult
     func render(target: MTLTexture, current: MTLTexture, previous: MTLTexture?,
-                uniforms: Uniforms, drawable: CAMetalDrawable? = nil) -> MTLCommandBuffer? {
-        guard let pipeline, let queue, slots.wait(timeout: .now()) == .success else { return nil }
+                uniforms: Uniforms, drawable: CAMetalDrawable? = nil,
+                shouldCommit: @Sendable () -> Bool = { true }) -> MTLCommandBuffer? {
+        guard shouldCommit(), let pipeline, let queue, slots.wait(timeout: .now()) == .success else { return nil }
         guard let command = queue.makeCommandBuffer() else { slots.signal(); return nil }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -273,6 +274,10 @@ final class ArtworkFlowRenderer: @unchecked Sendable {
         encoder.setFragmentTexture(previous ?? current, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
+        guard shouldCommit() else {
+            slots.signal()
+            return nil
+        }
         if let drawable { command.present(drawable) }
         let slots = slots
         command.addCompletedHandler { _ in slots.signal() }
@@ -531,23 +536,58 @@ final class ArtworkFlowFrameProducer: @unchecked Sendable {
         let previous: MTLTexture?
         let uniforms: ArtworkFlowRenderer.Uniforms
 
-        func draw() {
-            guard let drawable = surface.nextDrawable() else { return }
+        func draw(canSubmit: @Sendable () -> Bool = { true }) {
+            guard canSubmit(), let drawable = surface.nextDrawable() else { return }
+            guard canSubmit() else { return }
             renderer.render(target: drawable.texture, current: current, previous: previous,
-                            uniforms: uniforms, drawable: drawable)
+                            uniforms: uniforms, drawable: drawable, shouldCommit: canSubmit)
         }
+    }
+
+    private struct State {
+        var isSuspended = false
+        var generation: UInt64 = 0
     }
 
     private let queue = DispatchQueue(label: "com.iodevo.goco.artwork-flow", qos: .userInitiated,
                                       autoreleaseFrequency: .workItem)
     private let available = DispatchSemaphore(value: 1)
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    var isSuspended: Bool { state.withLock { $0.isSuspended } }
+
+    func setSuspended(_ suspended: Bool, drain: Bool) {
+        state.withLock {
+            if suspended { $0.generation &+= 1 }
+            $0.isSuspended = suspended
+        }
+        if suspended && drain {
+            queue.sync {}
+        }
+    }
 
     @discardableResult
     func submit(_ frame: @escaping @Sendable () -> Void) -> Bool {
+        submitChecked { _ in frame() }
+    }
+
+    @discardableResult
+    func submitChecked(_ frame: @escaping @Sendable (_ canSubmit: @Sendable () -> Bool) -> Void) -> Bool {
+        guard let generation = state.withLock({ $0.isSuspended ? nil : $0.generation }) else {
+            return false
+        }
         guard available.wait(timeout: .now()) == .success else { return false }
+        let canSubmit: @Sendable () -> Bool = { [self] in
+            state.withLock { !$0.isSuspended && $0.generation == generation }
+        }
+        guard canSubmit() else {
+            available.signal()
+            return false
+        }
         queue.async { [self] in
             defer { available.signal() }
-            frame()
+            guard canSubmit() else { return }
+            frame(canSubmit)
         }
         return true
     }
@@ -593,6 +633,8 @@ final class FluidBackgroundNativeView: PlatformView {
         backgroundColor = .black
         isUserInteractionEnabled = false
         layer.addSublayer(fallback)
+        NotificationCenter.default.addObserver(self, selector: #selector(pauseRendering),
+            name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(suspendRendering),
             name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(resumeRendering),
@@ -632,16 +674,26 @@ final class FluidBackgroundNativeView: PlatformView {
         link?.invalidate()
         initialization?.cancel()
         preparation?.cancel()
+        producer.setSuspended(true, drain: false)
     }
 
     #if os(iOS)
+    @objc private func pauseRendering() {
+        link?.invalidate()
+        link = nil
+        lastTime = nil
+        producer.setSuspended(true, drain: false)
+    }
+
     @objc private func suspendRendering() {
         link?.invalidate()
         link = nil
         lastTime = nil
+        producer.setSuspended(true, drain: true)
     }
 
     @objc private func resumeRendering() {
+        producer.setSuspended(false, drain: false)
         lastTime = nil
         updateLink()
         drawFrame()
@@ -735,6 +787,12 @@ final class FluidBackgroundNativeView: PlatformView {
             suspendRendering()
             return
         }
+        guard !producer.isSuspended else {
+            link?.invalidate()
+            link = nil
+            lastTime = nil
+            return
+        }
         #endif
         guard window != nil, surface != nil, current != nil,
               running || needsFrame || previous != nil || abs(dark - targetDark) > 0.001
@@ -778,7 +836,7 @@ final class FluidBackgroundNativeView: PlatformView {
 
     private func drawFrame() {
         #if os(iOS)
-        guard UIApplication.shared.applicationState != .background else { return }
+        guard UIApplication.shared.applicationState != .background, !producer.isSuspended else { return }
         #endif
         guard window != nil, let renderer, let surface, let current,
               bounds.width > 0, bounds.height > 0 else { return }
@@ -799,7 +857,7 @@ final class FluidBackgroundNativeView: PlatformView {
         }
         let frame = ArtworkFlowFrameProducer.Frame(surface: surface, renderer: renderer,
             current: current, previous: previous, uniforms: uniforms)
-        needsFrame = !producer.submit { frame.draw() }
+        needsFrame = !producer.submitChecked { canSubmit in frame.draw(canSubmit: canSubmit) }
         // A paused/reduced-motion cover change still retries if the worker was
         // occupied. No old frame is queued, and a static update cannot be lost.
         if needsFrame { updateLink() }

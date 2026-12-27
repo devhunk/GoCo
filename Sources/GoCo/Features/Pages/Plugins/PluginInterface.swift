@@ -8,6 +8,15 @@ import AppKit
 import UIKit
 #endif
 
+/// Idempotent bootstrapper that installs `PluginInterface.shared` into
+/// `PluginServices.interface` before plugins bootstrap on iOS.
+@MainActor
+public enum PluginInterfaceBootstrap {
+    public static func install() {
+        PluginInterface.shared.install()
+    }
+}
+
 /// What plugins may show: a web page for signing in, a file picker, a toast,
 /// and an external link (`coda.ui`, `coda.files.pick`). Each is shown with the
 /// plugin's name, so the user knows who asked.

@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import MetalKit
+import os
 import SwiftUI
 import Testing
 @testable import GoCoCore
@@ -48,6 +49,65 @@ import Testing
         // The main actor reaches here even while the worker is still waiting.
         // Another frame must be dropped immediately, rather than accumulate.
         #expect(!producer.submit { })
+    }
+
+    @Test func suspendedProducerRejectsNewWorkUntilResumed() async {
+        let producer = ArtworkFlowFrameProducer()
+        let ran = OSAllocatedUnfairLock(initialState: 0)
+        producer.setSuspended(true, drain: false)
+        #expect(producer.isSuspended)
+        #expect(!producer.submit { ran.withLock { $0 += 1 } })
+        producer.setSuspended(true, drain: true)
+        #expect(ran.withLock { $0 } == 0)
+
+        producer.setSuspended(false, drain: false)
+        #expect(!producer.isSuspended)
+        let resumed = await withCheckedContinuation { continuation in
+            let accepted = producer.submit {
+                ran.withLock { $0 += 1 }
+                continuation.resume(returning: true)
+            }
+            if !accepted { continuation.resume(returning: false) }
+        }
+        #expect(resumed)
+        #expect(ran.withLock { $0 } == 1)
+    }
+
+    @Test func suspendWithDrainWaitsForInFlightFrameAndInvalidatesCanSubmit() {
+        let producer = ArtworkFlowFrameProducer()
+        let started = DispatchSemaphore(value: 0)
+        let finishGate = DispatchSemaphore(value: 0)
+        let timeline = OSAllocatedUnfairLock(initialState: (finished: false, canSubmitAfterSuspend: true))
+
+        let submitted = producer.submitChecked { canSubmit in
+            started.signal()
+            finishGate.wait()
+            let stillAllowed = canSubmit()
+            timeline.withLock {
+                $0.canSubmitAfterSuspend = stillAllowed
+                $0.finished = true
+            }
+        }
+        #expect(submitted)
+        started.wait()
+
+        let drained = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            producer.setSuspended(true, drain: true)
+            drained.signal()
+        }
+
+        // Wait briefly to confirm drain is blocked on the in-flight frame.
+        #expect(drained.wait(timeout: .now() + .milliseconds(80)) == .timedOut)
+        // New frames submitted while suspending/draining must be rejected immediately.
+        #expect(!producer.submit { })
+
+        finishGate.signal()
+        #expect(drained.wait(timeout: .now() + .seconds(2)) == .success)
+
+        let state = timeline.withLock { $0 }
+        #expect(state.finished)
+        #expect(!state.canSubmitAfterSuspend)
     }
 
     @Test func repeatedArtworkRequestsReuseThePreparedTexture() async throws {

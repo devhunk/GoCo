@@ -654,6 +654,7 @@ public struct IOSMainWindow: View {
                 _ = await ArtworkFlowRenderer.prepared()
             }
             .task {
+                PluginInterface.shared.install()
                 await PluginManager.shared.bootstrap()
                 await DownloadManager.shared.start()
                 await account.bootstrap()
@@ -673,6 +674,7 @@ public struct IOSMainWindow: View {
                     .environmentObject(toasts)
             }
             .modifier(FirstLaunchOnboarding())
+            .modifier(PluginInterfaceHost())
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
                     if !player.showNowPlaying, let toast = toasts.current {
