@@ -1,7 +1,110 @@
+import Foundation
+import GoCoMusicKit
+
+/// Tracks files whose `WCSessionFileTransfer` system handover completed
+/// (`didFinish(error: nil)`) while awaiting the Watch's validation receipt
+/// (`.stored` / `.failed`) or a post-handover inventory confirmation.
+///
+/// Keeping this separate from `persistedStoredState` preserves the invariant
+/// that only a Watch receipt or inventory reconciliation marks a track stored,
+/// while preventing `drainTransferQueue()` from immediately re-sending the
+/// same handed-off version in a loop.
+struct WatchAwaitingReceiptTracker {
+    struct Entry: Equatable, Sendable {
+        let assetHash: String?
+        let handedOffAt: Date
+        let task: WatchPendingTransfer?
+    }
+
+    private(set) var entries: [Int: Entry] = [:]
+
+    var trackIDs: Set<Int> { Set(entries.keys) }
+
+    func entry(for trackID: Int) -> Entry? {
+        entries[trackID]
+    }
+
+    func isAwaiting(trackID: Int) -> Bool {
+        entries[trackID] != nil
+    }
+
+    mutating func recordHandover(
+        trackID: Int,
+        assetHash: String?,
+        task: WatchPendingTransfer?,
+        handedOffAt: Date = Date()
+    ) {
+        entries[trackID] = Entry(
+            assetHash: assetHash,
+            handedOffAt: handedOffAt,
+            task: task
+        )
+    }
+
+    @discardableResult
+    mutating func remove(trackID: Int) -> Entry? {
+        entries.removeValue(forKey: trackID)
+    }
+
+    mutating func remove(trackIDs: Set<Int>) {
+        guard !trackIDs.isEmpty else { return }
+        for trackID in trackIDs {
+            entries.removeValue(forKey: trackID)
+        }
+    }
+
+    mutating func removeAll() {
+        entries.removeAll()
+    }
+
+    /// Whether a queued transfer should be skipped because the same version
+    /// has already been handed off and is awaiting Watch confirmation.
+    func shouldSkip(trackID: Int, assetHash: String?, sentVersion: String?) -> Bool {
+        guard let entry = entries[trackID] else { return false }
+        if let queuedHash = assetHash {
+            return entry.assetHash == queuedHash
+        }
+        if let awaitingHash = entry.assetHash {
+            if let sentVersion {
+                return sentVersion == awaitingHash
+            }
+            return true
+        }
+        return true
+    }
+
+    /// Whether a Watch receipt applies to the awaiting handover (matching
+    /// version, or unversioned on either side).
+    func matchesReceipt(trackID: Int, assetHash: String?) -> Bool {
+        guard let entry = entries[trackID] else { return false }
+        guard let receiptHash = assetHash, let awaitingHash = entry.assetHash else {
+            return true
+        }
+        return receiptHash == awaitingHash
+    }
+
+    /// Whether a Watch inventory snapshot confirms the awaiting handover.
+    /// Snapshots older than or concurrent with `handedOffAt` are ignored so
+    /// an in-progress import on the Watch cannot prematurely clear tracking.
+    func isConfirmedByInventory(
+        trackID: Int,
+        storedHash: String,
+        inventoryUpdatedAt: Date
+    ) -> Bool {
+        guard !storedHash.isEmpty,
+              let entry = entries[trackID],
+              inventoryUpdatedAt > entry.handedOffAt else {
+            return false
+        }
+        if let awaitingHash = entry.assetHash {
+            return awaitingHash == storedHash
+        }
+        return true
+    }
+}
+
 #if os(iOS)
 import Combine
-import GoCoMusicKit
-import Foundation
 import WatchConnectivity
 
 /// Tracks an in-flight or recently completed `WCSessionFileTransfer` of an offline track to Apple Watch.
@@ -170,6 +273,11 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// Tasks the system is currently carrying, by track id, so a
     /// system-level failure can put the exact request back into the queue.
     private var inFlightTasks: [Int: WatchPendingTransfer] = [:]
+    /// Tasks whose system file handover finished (`didFinish(error: nil)`)
+    /// and are awaiting a Watch receipt or post-handover inventory snapshot.
+    /// Prevents `drainTransferQueue()` from immediately re-sending the same
+    /// version while keeping `persistedStoredState` untouched until confirmed.
+    private var awaitingReceiptTasks = WatchAwaitingReceiptTracker()
     /// True from the moment a drain task starts until it returns. A task
     /// cancelled while an await was suspended still has to notice; new starts
     /// wait for it so two drains never pass the in-flight check together.
@@ -454,7 +562,11 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         if progress != nil || inFlightTasks[trackID] != nil {
             return readiness(.transferring)
         }
-        if transferTasks.tasks.contains(where: { $0.trackID == trackID }) {
+        if awaitingReceiptTasks.shouldSkip(
+            trackID: trackID,
+            assetHash: expectedVersion,
+            sentVersion: sentTrackVersions[trackID]
+        ) || transferTasks.tasks.contains(where: { $0.trackID == trackID }) {
             return readiness(.awaitingConfirmation)
         }
         if isLocal && persistedStoredState[trackID] != nil {
@@ -497,6 +609,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             activeFileTransfers[transfer.file.fileURL.lastPathComponent]?.cancel()
             activeFileTransfers[transfer.file.fileURL.lastPathComponent] = nil
             inFlightTasks.removeValue(forKey: trackID)
+            if confirmed || (manifest.assetHash != nil && awaitingReceiptTasks.entry(for: trackID)?.assetHash == manifest.assetHash) {
+                awaitingReceiptTasks.remove(trackID: trackID)
+            }
         }
     }
 
@@ -657,6 +772,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         transfers.removeAll { $0.id == id }
         if let trackID {
             inFlightTasks.removeValue(forKey: trackID)
+            awaitingReceiptTasks.remove(trackID: trackID)
             transferTasks.remove(trackIDs: [trackID])
             watchFailures[trackID] = nil
             persistTransferTasks()
@@ -677,6 +793,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             transfers.removeAll { $0.id == id }
         }
         inFlightTasks = inFlightTasks.filter { !trackIDs.contains($0.key) }
+        awaitingReceiptTasks.remove(trackIDs: trackIDs)
         transferTasks.remove(trackIDs: trackIDs)
         for trackID in trackIDs { watchFailures[trackID] = nil }
         persistTransferTasks()
@@ -778,12 +895,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         localPushTask?.cancel()
         cancelledTrackIDs.formUnion(transferTasks.tasks.map(\.trackID))
         cancelledTrackIDs.formUnion(inFlightTasks.keys)
+        cancelledTrackIDs.formUnion(awaitingReceiptTasks.trackIDs)
         transferTasks.removeAll()
         persistTransferTasks()
         for (_, transfer) in activeFileTransfers {
             transfer.cancel()
         }
         inFlightTasks.removeAll()
+        awaitingReceiptTasks.removeAll()
         for (_, obs) in progressObservations {
             obs.invalidate()
         }
@@ -811,6 +930,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         let ids = Set(selected.map(\.trackID))
         for trackID in ids {
             watchFailures[trackID] = nil
+            awaitingReceiptTasks.remove(trackID: trackID)
         }
         transferTasks.requeueFailures(only: ids)
         GoCoRunLog.info(.transfer, "retry count=\(ids.count)")
@@ -872,6 +992,16 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // A fresh request overrides an earlier cancellation: "传到手表"
             // tapped after a cancel must send again, not be skipped.
             cancelledTrackIDs.remove(task.trackID)
+            // Explicit user re-enqueue or a version change clears any prior
+            // handover wait so the requested transfer can proceed.
+            if stamped.priority >= WatchPendingTransfer.Priority.userRequest
+                || !awaitingReceiptTasks.shouldSkip(
+                    trackID: task.trackID,
+                    assetHash: stamped.assetHash,
+                    sentVersion: sentTrackVersions[task.trackID]
+                ) {
+                awaitingReceiptTasks.remove(trackID: task.trackID)
+            }
             transferTasks.upsert(stamped)
             watchFailures[task.trackID] = nil
             // An already-confirmed version does not need another send.
@@ -1150,26 +1280,28 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             let watchTrack = canonicalTrack.projectedForWatch(localContentHash: localRecord?.identityHash)
             let trackID = watchTrack.id
 
+            let queuedTask = transferTasks.tasks.first { $0.trackID == trackID }
             if cancelledTrackIDs.contains(trackID) {
-                let queued = transferTasks.tasks.first { $0.trackID == trackID }
-                let superseded = queued?.assetHash != nil
-                    && queued?.assetHash != sentTrackVersions[trackID]
+                let superseded = queuedTask?.assetHash != nil
+                    && queuedTask?.assetHash != sentTrackVersions[trackID]
                 if superseded {
                     cancelledTrackIDs.remove(trackID)
                 } else {
                     continue
                 }
             }
-            if !transferTasks.tasks.contains(where: { $0.trackID == trackID }),
+            if queuedTask == nil,
                inFlightTasks[trackID] == nil, sentTrackVersions[trackID] == nil {
                 continue
             }
-            // One file per track in flight at a time: check BEFORE mutating
-            // transferTasks so a concurrent re-drain never erases an in-flight
-            // persisted task needed for crash recovery.
-            if hasTransferInFlight(for: trackID, session: session) {
+            // One file per track in flight (or handed off awaiting receipt) at
+            // a time: check BEFORE mutating transferTasks so a concurrent
+            // re-drain never erases an in-flight persisted task needed for
+            // crash recovery or re-sends a handed-off file.
+            if hasTransferInFlight(for: trackID, assetHash: queuedTask?.assetHash, session: session) {
                 continue
             }
+            awaitingReceiptTasks.remove(trackID: trackID)
             transferTasks.remove(trackIDs: [trackID])
             persistTransferTasks()
             do {
@@ -1256,10 +1388,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     priority: entry.priority
                 ), failure: .transferring) {
                     sent.byteCount = size
+                    sent.assetHash = hash
                     inFlightTasks[trackID] = sent
-                    var queued = sent
-                    queued.assetHash = hash
-                    transferTasks.upsert(queued)
+                    transferTasks.upsert(sent)
                     persistTransferTasks()
                 }
                 persistWatchState()
@@ -1615,9 +1746,20 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
     }
 
-    /// Whether the system is already carrying (or the bridge already started)
-    /// a transfer for this track, with or without a matching manifest.
-    private func hasTransferInFlight(for trackID: Int, session: WCSession) -> Bool {
+    /// Whether the system is already carrying (or the bridge already started /
+    /// handed off awaiting Watch receipt) a transfer for this track.
+    private func hasTransferInFlight(
+        for trackID: Int,
+        assetHash: String? = nil,
+        session: WCSession
+    ) -> Bool {
+        if awaitingReceiptTasks.shouldSkip(
+            trackID: trackID,
+            assetHash: assetHash,
+            sentVersion: sentTrackVersions[trackID]
+        ) {
+            return true
+        }
         if transfers.contains(where: { $0.trackID == trackID && !$0.isFinished && $0.errorMessage == nil }) {
             return true
         }
@@ -1638,7 +1780,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// serial, so one drain at a time is enough; a drain requested while one
     /// of the same queue is still working is a no-op.
     private func drainTransferQueue() {
-        let ordered = transferTasks.ordered.filter { inFlightTasks[$0.trackID] == nil }
+        let ordered = transferTasks.ordered.filter { task in
+            inFlightTasks[task.trackID] == nil
+                && !awaitingReceiptTasks.shouldSkip(
+                    trackID: task.trackID,
+                    assetHash: task.assetHash,
+                    sentVersion: sentTrackVersions[task.trackID]
+                )
+        }
         // Every task left is waiting for room the inventory we hold says it
         // does not have. Re-running it now would only fail it again; the next
         // inventory (the watch's reply after a cleanup or an import) clears
@@ -2280,6 +2429,13 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     if transferTasks.tasks.contains(where: { $0.trackID == member.trackID && $0.assetHash == hash }) {
                         return nil
                     }
+                    if awaitingReceiptTasks.shouldSkip(
+                        trackID: member.trackID,
+                        assetHash: hash,
+                        sentVersion: sentTrackVersions[member.trackID]
+                    ) {
+                        return nil
+                    }
                     if let wanted = playlistIntent[member.trackID]?[playlist.id],
                        !wanted.audioNeeded, wanted.version == hash {
                         return nil
@@ -2297,6 +2453,13 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             let watchID = member.trackID
             if catchUp {
                 if transferTasks.tasks.contains(where: { $0.trackID == watchID }) {
+                    return nil
+                }
+                if awaitingReceiptTasks.shouldSkip(
+                    trackID: watchID,
+                    assetHash: member.assetHash,
+                    sentVersion: sentTrackVersions[watchID]
+                ) {
                     return nil
                 }
                 if isStoredOnWatch(trackID: watchID, assetHash: member.assetHash) || watchStoredTrackIDs.contains(watchID) {
@@ -2365,7 +2528,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // hash-less receipt (an older watch build) cannot vouch for a
             // version this sender named: adopting it would mark a newer
             // transfer as stored without any evidence.
-            if receipt.assetHash == nil, inFlightTasks[trackID] != nil || sentTrackVersions[trackID] != nil {
+            if receipt.assetHash == nil,
+               inFlightTasks[trackID] != nil
+                || awaitingReceiptTasks.isAwaiting(trackID: trackID)
+                || sentTrackVersions[trackID] != nil {
                 GoCoRunLog.debug(.receipt, "skipped trackID=\(trackID) reason=missing-hash")
                 return
             }
@@ -2383,6 +2549,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 transfers[index].isFinished = true
             }
             inFlightTasks.removeValue(forKey: trackID)
+            if awaitingReceiptTasks.matchesReceipt(trackID: trackID, assetHash: receipt.assetHash) {
+                awaitingReceiptTasks.remove(trackID: trackID)
+            }
             transferTasks.remove(trackIDs: [trackID])
             persistedStoredState[trackID] = receipt.assetHash
             watchStoredTrackIDs.insert(trackID)
@@ -2403,7 +2572,11 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 "failed trackID=\(trackID) kind=\(receipt.failureKind?.rawValue ?? "unknown") reason=\(receipt.failureReason ?? "unknown")"
             )
             watchFailures[trackID] = receipt.failureReason ?? String(localized: "手表未能保存")
-            if var failed = inFlightTasks.removeValue(forKey: trackID) ?? transferTasks.tasks.first(where: { $0.trackID == trackID }) {
+            let matchedAwaiting = awaitingReceiptTasks.matchesReceipt(trackID: trackID, assetHash: receipt.assetHash)
+            let awaitingTask = matchedAwaiting ? awaitingReceiptTasks.remove(trackID: trackID)?.task : nil
+            if var failed = inFlightTasks.removeValue(forKey: trackID)
+                ?? awaitingTask
+                ?? transferTasks.tasks.first(where: { $0.trackID == trackID }) {
                 failed.assetHash = receipt.assetHash ?? failed.assetHash
                 failed.failureReason = Self.readinessReason(forFailureKind: receipt.failureKind)
                 failed.failureDetail = receipt.failureReason
@@ -2489,11 +2662,19 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         var confirmedIDs: [Int] = []
         var intentUpdated = false
         for (trackID, storedHash) in stored where !storedHash.isEmpty {
+            let isAwaiting = awaitingReceiptTasks.isAwaiting(trackID: trackID)
+            let matchesAwaiting = awaitingReceiptTasks.isConfirmedByInventory(
+                trackID: trackID,
+                storedHash: storedHash,
+                inventoryUpdatedAt: summary.updatedAt
+            )
             let matchesQueued = transferTasks.tasks.first(where: { $0.trackID == trackID })?.assetHash == storedHash
             let matchesSent = sentTrackVersions[trackID] == storedHash
             let isPlatformWithoutVersion = transferTasks.tasks.first(where: { $0.trackID == trackID })?.assetHash == nil
                 && inFlightTasks[trackID] == nil
-            if matchesQueued || matchesSent || isPlatformWithoutVersion {
+                && !isAwaiting
+            if matchesAwaiting || (!isAwaiting && (matchesQueued || matchesSent || isPlatformWithoutVersion)) {
+                awaitingReceiptTasks.remove(trackID: trackID)
                 inFlightTasks.removeValue(forKey: trackID)
                 watchFailures[trackID] = nil
                 confirmedIDs.append(trackID)
@@ -2895,9 +3076,26 @@ extension WatchCompanionBridge: WCSessionDelegate {
                 }
                 self.inFlightTasks.removeValue(forKey: trackID)
             } else if error == nil, let manifest {
-                // System handover finished; waiting on Watch validation receipt
-                // (`awaitingConfirmation`), no longer actively transferring.
-                self.inFlightTasks.removeValue(forKey: manifest.track.id)
+                // System handover finished; keep awaiting Watch validation receipt
+                // (`awaitingConfirmation`) so `drainTransferQueue()` does not
+                // immediately re-send the same version in a loop.
+                let trackID = manifest.track.id
+                let currentHash = self.inFlightTasks[trackID]?.assetHash ?? self.sentTrackVersions[trackID]
+                let isSuperseded = manifest.assetHash != nil
+                    && currentHash != nil
+                    && manifest.assetHash != currentHash
+                if !isSuperseded {
+                    let handedOff = self.inFlightTasks.removeValue(forKey: trackID)
+                        ?? self.transferTasks.tasks.first(where: { $0.trackID == trackID })
+                    if !self.cancelledTrackIDs.contains(trackID) {
+                        self.awaitingReceiptTasks.recordHandover(
+                            trackID: trackID,
+                            assetHash: manifest.assetHash ?? handedOff?.assetHash,
+                            task: handedOff,
+                            handedOffAt: Date()
+                        )
+                    }
+                }
             }
             self.drainTransferQueue()
         }

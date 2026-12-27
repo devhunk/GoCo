@@ -512,4 +512,114 @@ struct WatchTransferQueueAndSweepTests {
         let withoutFirst = WatchCapacityPrecheck.pendingBytes(tasks: queued, inFlight: inFlight, excluding: 1)
         #expect(withoutFirst == 20_000 + 40_000)
     }
+
+    // MARK: - Post-Handover Awaiting Receipt Tracking
+
+    @Test("Handover awaiting receipt blocks re-send for same version until receipt, retry, or upgrade")
+    func awaitingReceiptBlocksSameVersionResend() {
+        var tracker = WatchAwaitingReceiptTracker()
+        let handedOffAt = Date(timeIntervalSince1970: 1_000)
+        let task = makeTask(id: 101)
+        let sameHash = task.assetHash
+
+        tracker.recordHandover(
+            trackID: task.trackID,
+            assetHash: sameHash,
+            task: task,
+            handedOffAt: handedOffAt
+        )
+
+        // Same version queued right after didFinish(error: nil) must be skipped.
+        #expect(tracker.shouldSkip(trackID: task.trackID, assetHash: sameHash, sentVersion: sameHash))
+        // Unversioned platform task matching sentTrackVersions must also be skipped.
+        #expect(tracker.shouldSkip(trackID: task.trackID, assetHash: nil, sentVersion: sameHash))
+        // A different track is unaffected and still drains.
+        #expect(!tracker.shouldSkip(trackID: 102, assetHash: "aac256-hash-102", sentVersion: nil))
+
+        // Version upgrade supersedes the handed-off entry and allows re-sending.
+        #expect(!tracker.shouldSkip(trackID: task.trackID, assetHash: "aac128-hash-101", sentVersion: sameHash))
+        // A newer sentTrackVersions value also prevents skipping an unversioned task.
+        #expect(!tracker.shouldSkip(trackID: task.trackID, assetHash: nil, sentVersion: "aac128-hash-101"))
+
+        // Receipt matching: stale receipt for another hash must not clear it;
+        // matching (or unversioned) receipt clears it so retry/re-send works.
+        #expect(!tracker.matchesReceipt(trackID: task.trackID, assetHash: "aac128-hash-101"))
+        #expect(tracker.matchesReceipt(trackID: task.trackID, assetHash: sameHash))
+        #expect(tracker.matchesReceipt(trackID: task.trackID, assetHash: nil))
+
+        // After clearing (e.g. on .failed receipt or explicit manual retry), drain proceeds.
+        tracker.remove(trackID: task.trackID)
+        #expect(!tracker.shouldSkip(trackID: task.trackID, assetHash: sameHash, sentVersion: sameHash))
+    }
+
+    @Test("Awaiting receipt ignores stale/concurrent inventory and unversioned handovers match properly")
+    func awaitingReceiptInventoryAndUnversionedSemantics() {
+        var tracker = WatchAwaitingReceiptTracker()
+        let handedOffAt = Date(timeIntervalSince1970: 2_000)
+
+        tracker.recordHandover(
+            trackID: 201,
+            assetHash: "aac256-hash-201",
+            task: makeTask(id: 201),
+            handedOffAt: handedOffAt
+        )
+
+        // Older or concurrent inventory snapshots must not prematurely clear awaiting state.
+        #expect(!tracker.isConfirmedByInventory(
+            trackID: 201,
+            storedHash: "aac256-hash-201",
+            inventoryUpdatedAt: handedOffAt.addingTimeInterval(-1)
+        ))
+        #expect(!tracker.isConfirmedByInventory(
+            trackID: 201,
+            storedHash: "aac256-hash-201",
+            inventoryUpdatedAt: handedOffAt
+        ))
+        // Post-handover snapshot with a different (older) hash must not clear awaiting state.
+        #expect(!tracker.isConfirmedByInventory(
+            trackID: 201,
+            storedHash: "aac256-old-201",
+            inventoryUpdatedAt: handedOffAt.addingTimeInterval(5)
+        ))
+        // Post-handover snapshot with an empty hash must not clear awaiting state.
+        #expect(!tracker.isConfirmedByInventory(
+            trackID: 201,
+            storedHash: "",
+            inventoryUpdatedAt: handedOffAt.addingTimeInterval(5)
+        ))
+        // Post-handover snapshot confirming the exact hash clears awaiting state.
+        #expect(tracker.isConfirmedByInventory(
+            trackID: 201,
+            storedHash: "aac256-hash-201",
+            inventoryUpdatedAt: handedOffAt.addingTimeInterval(5)
+        ))
+
+        // Unversioned handover skips unversioned queued task, yields to a versioned one,
+        // and only clears on a strictly newer inventory snapshot.
+        tracker.recordHandover(
+            trackID: 202,
+            assetHash: nil,
+            task: nil,
+            handedOffAt: handedOffAt
+        )
+        #expect(tracker.shouldSkip(trackID: 202, assetHash: nil, sentVersion: nil))
+        #expect(!tracker.shouldSkip(trackID: 202, assetHash: "aac256-hash-202", sentVersion: nil))
+        #expect(!tracker.isConfirmedByInventory(
+            trackID: 202,
+            storedHash: "aac256-hash-202",
+            inventoryUpdatedAt: handedOffAt
+        ))
+        #expect(tracker.isConfirmedByInventory(
+            trackID: 202,
+            storedHash: "aac256-hash-202",
+            inventoryUpdatedAt: handedOffAt.addingTimeInterval(1)
+        ))
+
+        // Cancellation removes tracked entries.
+        tracker.remove(trackIDs: [201])
+        #expect(!tracker.isAwaiting(trackID: 201))
+        #expect(tracker.isAwaiting(trackID: 202))
+        tracker.removeAll()
+        #expect(tracker.trackIDs.isEmpty)
+    }
 }
