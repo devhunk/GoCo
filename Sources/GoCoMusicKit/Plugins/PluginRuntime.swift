@@ -353,6 +353,39 @@ final class PluginRuntime: @unchecked Sendable {
         init(_ code: String, _ message: String) { error = .host(code, message) }
     }
 
+    private static let maxBridgeArgs = 256
+    private static let maxCollectionCount = 1024
+    private static let maxConcatBytes = 64 * 1024 * 1024
+
+    static func extractElements(_ value: JSValue?, maxCount: Int) throws -> [JSValue] {
+        guard let value, !value.isUndefined, !value.isNull else { return [] }
+        guard value.isObject else {
+            throw HostFailure("invalid-argument", "Expected array-like object")
+        }
+        guard let lengthValue = value.objectForKeyedSubscript("length"),
+              !lengthValue.isUndefined, !lengthValue.isNull else {
+            return []
+        }
+        guard lengthValue.isNumber else {
+            throw HostFailure("invalid-argument", "Invalid array length")
+        }
+        let rawNumber = lengthValue.toDouble()
+        guard rawNumber.isFinite, rawNumber >= 0, rawNumber <= Double(maxCount),
+              rawNumber.rounded(.towardZero) == rawNumber else {
+            throw HostFailure("invalid-argument", "Invalid array length")
+        }
+        let count = Int(rawNumber)
+        var items: [JSValue] = []
+        items.reserveCapacity(count)
+        for index in 0..<count {
+            guard let item = value.atIndex(index) else {
+                throw HostFailure("invalid-argument", "Missing array element at index \(index)")
+            }
+            items.append(item)
+        }
+        return items
+    }
+
     private func installNative(in context: JSContext) {
         let native = JSValue(newObjectIn: context)!
         native.setObject(setupObject(in: context), forKeyedSubscript: "setup" as NSString)
@@ -360,8 +393,8 @@ final class PluginRuntime: @unchecked Sendable {
         let sync: @convention(block) (String, JSValue) -> JSValue = { [weak self] name, arguments in
             let context = JSContext.current()!
             guard let self else { return JSValue(undefinedIn: context) }
-            let args = (0..<Int(arguments.objectForKeyedSubscript("length")?.toInt32() ?? 0)).map { arguments.atIndex($0)! }
             do {
+                let args = try Self.extractElements(arguments, maxCount: Self.maxBridgeArgs)
                 return try self.handleSync(name, args, context)
             } catch let failure as HostFailure {
                 context.exception = self.errorValue(failure.error, in: context)
@@ -372,7 +405,16 @@ final class PluginRuntime: @unchecked Sendable {
         }
         let async: @convention(block) (String, Int, JSValue) -> Void = { [weak self] name, id, arguments in
             guard let self, let context = JSContext.current() else { return }
-            let args = (0..<Int(arguments.objectForKeyedSubscript("length")?.toInt32() ?? 0)).map { arguments.atIndex($0)! }
+            let args: [JSValue]
+            do {
+                args = try Self.extractElements(arguments, maxCount: Self.maxBridgeArgs)
+            } catch let failure as HostFailure {
+                context.exception = self.errorValue(failure.error, in: context)
+                return
+            } catch {
+                context.exception = self.errorValue(.host("invalid-argument", error.localizedDescription), in: context)
+                return
+            }
             self.handleAsync(name, id, args, context)
         }
         let settle: @convention(block) (Int, Bool, JSValue) -> Void = { [weak self] id, ok, value in
@@ -473,10 +515,20 @@ final class PluginRuntime: @unchecked Sendable {
             guard let id = string(0), let object = JSONValue(any: arg(1)?.toObject())?.object else {
                 throw HostFailure("invalid-source", "bad registration")
             }
+            guard let declaredSource = manifest.sources.first(where: { $0.id == id }) else {
+                throw HostFailure("invalid-source", "Source \(id) is not declared in plugin.json")
+            }
+            let allowed = Set(declaredSource.requires)
             var capabilities: [String: PluginSourceRegistration.Capability] = [:]
             for (capability, entry) in object["capabilities"]?.object ?? [:] {
+                if !capability.hasPrefix("x.") && !allowed.contains(capability) {
+                    throw HostFailure("invalid-source", "Capability \(capability) is not listed in requires")
+                }
                 let members = Set(entry["members"]?.array?.compactMap(\.string) ?? [])
                 capabilities[capability] = .init(members: members, values: entry.object?["values"]?.object ?? [:])
+            }
+            guard !capabilities.isEmpty else {
+                throw HostFailure("invalid-source", "Source \(id) has no capabilities")
             }
             let registration = PluginSourceRegistration(capabilities: capabilities,
                                                         hasAvailability: object["hasAvailability"] == .bool(true))
@@ -524,10 +576,11 @@ final class PluginRuntime: @unchecked Sendable {
         case "zlib.deflate": return out(try PluginCrypto.deflate(try bytes(0), format: string(1) ?? "zlib"))
         case "bytes.concat":
             var data = Data()
-            let list = arg(0)
-            let count = Int(list?.objectForKeyedSubscript("length")?.toInt32() ?? 0)
-            for index in 0..<count {
-                guard let item = list?.atIndex(index), let part = JSBytes.data(item) else { throw HostFailure("invalid-argument", "concat needs bytes") }
+            for item in try Self.extractElements(arg(0), maxCount: Self.maxCollectionCount) {
+                guard let part = JSBytes.data(item) else { throw HostFailure("invalid-argument", "concat needs bytes") }
+                guard part.count <= Self.maxConcatBytes - data.count else {
+                    throw HostFailure("invalid-argument", "concat exceeds maximum size")
+                }
                 data.append(part)
             }
             return out(data)
@@ -565,7 +618,12 @@ final class PluginRuntime: @unchecked Sendable {
             do { return out(try PluginCrypto.rsa(try bytes(0), publicKey: string(1) ?? "", padding: string(2) ?? "pkcs1")) } catch {
                 throw HostFailure("crypto", error.localizedDescription)
             }
-        case "random": return out(PluginCrypto.randomBytes(Int(arg(0)?.toInt32() ?? 0)))
+        case "random":
+            let rawCount = arg(0)?.toDouble() ?? 0
+            let count = rawCount.isFinite ? Int(max(0, min(rawCount, Double(1 << 16)))) : 0
+            do { return out(try PluginCrypto.randomBytes(count)) } catch {
+                throw HostFailure("crypto", error.localizedDescription)
+            }
         case "uuid": return value(UUID().uuidString.lowercased())
 
         // decrypt
@@ -1015,26 +1073,37 @@ final class PluginRuntime: @unchecked Sendable {
     static func multipart(_ fields: JSValue?) throws -> (Data, String) {
         let boundary = "----GoCoBoundary" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         var body = Data()
-        let count = Int(fields?.objectForKeyedSubscript("length")?.toInt32() ?? 0)
-        for index in 0..<count {
-            guard let field = fields?.atIndex(index), let name = field.objectForKeyedSubscript("name")?.toString(),
+        for field in try extractElements(fields, maxCount: maxCollectionCount) {
+            guard let name = field.objectForKeyedSubscript("name")?.toString(),
                   let value = field.objectForKeyedSubscript("value"), let data = JSBytes.data(value) else {
                 throw HostFailure("invalid-argument", "multipart field needs name and value")
             }
-            body.append(Data("--\(boundary)\r\n".utf8))
+            var part = Data("--\(boundary)\r\n".utf8)
             var disposition = "Content-Disposition: form-data; name=\"\(name)\""
             if let filename = field.objectForKeyedSubscript("filename"), !filename.isUndefined, !filename.isNull {
                 disposition += "; filename=\"\(filename.toString() ?? "file")\""
             }
-            body.append(Data((disposition + "\r\n").utf8))
+            part.append(Data((disposition + "\r\n").utf8))
             if let type = field.objectForKeyedSubscript("contentType"), !type.isUndefined, !type.isNull {
-                body.append(Data("Content-Type: \(type.toString() ?? "application/octet-stream")\r\n".utf8))
+                part.append(Data("Content-Type: \(type.toString() ?? "application/octet-stream")\r\n".utf8))
             }
-            body.append(Data("\r\n".utf8))
-            body.append(data)
-            body.append(Data("\r\n".utf8))
+            part.append(Data("\r\n".utf8))
+            guard data.count <= maxConcatBytes - part.count,
+                  body.count <= maxConcatBytes - (part.count + data.count) else {
+                throw HostFailure("invalid-argument", "multipart body exceeds maximum size")
+            }
+            part.append(data)
+            part.append(Data("\r\n".utf8))
+            guard body.count <= maxConcatBytes - part.count else {
+                throw HostFailure("invalid-argument", "multipart body exceeds maximum size")
+            }
+            body.append(part)
         }
-        body.append(Data("--\(boundary)--\r\n".utf8))
+        let closing = Data("--\(boundary)--\r\n".utf8)
+        guard body.count <= maxConcatBytes - closing.count else {
+            throw HostFailure("invalid-argument", "multipart body exceeds maximum size")
+        }
+        body.append(closing)
         return (body, "multipart/form-data; boundary=\(boundary)")
     }
 }

@@ -113,14 +113,16 @@ enum PluginCrypto {
         var output = Data(count: CCCryptorGetOutputLength(cryptor, data.count, true))
         var moved = 0, finalMoved = 0
         let capacity = output.count
+        guard capacity > 0 else { return Data() }
         let update = output.withUnsafeMutableBytes { out in
             data.withUnsafeBytes { input in
                 CCCryptorUpdate(cryptor, input.baseAddress, data.count, out.baseAddress, capacity, &moved)
             }
         }
         guard update == kCCSuccess else { throw Failure.failed("cipher \(update)") }
-        let final = output.withUnsafeMutableBytes { out in
-            CCCryptorFinal(cryptor, out.baseAddress! + moved, capacity - moved, &finalMoved)
+        let final = output.withUnsafeMutableBytes { out -> CCCryptorStatus in
+            guard let outBase = out.baseAddress else { return CCCryptorStatus(kCCMemoryFailure) }
+            return CCCryptorFinal(cryptor, outBase + moved, capacity - moved, &finalMoved)
         }
         guard final == kCCSuccess else { throw Failure.failed("cipher final \(final)") }
         return output.prefix(moved + finalMoved)
@@ -228,10 +230,15 @@ enum PluginCrypto {
         return index < bytes.count ? Data(bytes[index...]) : der
     }
 
-    static func randomBytes(_ count: Int) -> Data {
-        var data = Data(count: max(0, min(count, 1 << 16)))
-        let size = data.count
-        _ = data.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, size, $0.baseAddress!) }
+    static func randomBytes(_ count: Int) throws -> Data {
+        let size = max(0, min(count, 1 << 16))
+        guard size > 0 else { return Data() }
+        var data = Data(count: size)
+        let status = data.withUnsafeMutableBytes { buffer -> OSStatus in
+            guard let base = buffer.baseAddress else { return errSecAllocate }
+            return SecRandomCopyBytes(kSecRandomDefault, size, base)
+        }
+        guard status == errSecSuccess else { throw Failure.failed("random bytes \(status)") }
         return data
     }
 

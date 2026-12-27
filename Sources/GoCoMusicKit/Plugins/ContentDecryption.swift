@@ -58,14 +58,16 @@ public enum ContentDecryption {
     }
 
     private static func decodeKRC(_ content: String) -> String? {
-        guard let data = Data(base64Encoded: content), data.starts(with: [0x6b, 0x72, 0x63, 0x31]) else { return nil }
+        guard let data = Data(base64Encoded: content), data.count > 4,
+              data.starts(with: [0x6b, 0x72, 0x63, 0x31]) else { return nil }
         let key: [UInt8] = [0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74, 0x47, 0x51, 0x36, 0x31, 0x2d, 0xce, 0xd2, 0x6e, 0x69]
         let compressed = data.dropFirst(4).enumerated().map { $0.element ^ key[$0.offset % key.count] }
         var output = [UInt8](repeating: 0, count: 4 * 1024 * 1024)
         var size = uLongf(output.count)
         let status = compressed.withUnsafeBufferPointer { input in
-            output.withUnsafeMutableBufferPointer { out in
-                uncompress(out.baseAddress!, &size, input.baseAddress!, uLong(compressed.count))
+            output.withUnsafeMutableBufferPointer { out -> Int32 in
+                guard let outBase = out.baseAddress, let inBase = input.baseAddress else { return Z_DATA_ERROR }
+                return uncompress(outBase, &size, inBase, uLong(compressed.count))
             }
         }
         guard status == Z_OK else { return nil }

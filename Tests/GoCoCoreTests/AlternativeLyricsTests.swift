@@ -117,6 +117,7 @@ import Testing
 
     @Test func rejectsInvalidAndUntimedPayloads() {
         #expect(throws: (any Error).self) { try AlternativeLyricsAPI.decodeKRC("bm90LWtyYw==") }
+        #expect(throws: (any Error).self) { try AlternativeLyricsAPI.decodeKRC("a3JjMQ==") }
         #expect(throws: (any Error).self) { try AlternativeLyricsAPI.response(lrc: "没有时间戳") }
     }
 }

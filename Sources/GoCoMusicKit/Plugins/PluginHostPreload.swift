@@ -12,8 +12,34 @@ enum PluginHostPreload {
   'use strict';
   const N = globalThis.__coda_native__;
   delete globalThis.__coda_native__;
+  const nativeSync = N.sync;
+  const nativeAsync = N.async;
+  const nativeSettle = N.settle;
   const setup = N.setup;
   const freeze = Object.freeze;
+  const arrayIndexOf = Array.prototype.indexOf;
+  const arraySlice = Array.prototype.slice;
+  const arrayMap = Array.prototype.map;
+  const objectKeys = Object.keys;
+  const objectCreate = Object.create;
+  const objectGetOwnPropertyNames = Object.getOwnPropertyNames;
+  const objectGetPrototypeOf = Object.getPrototypeOf;
+  const objectPrototype = Object.prototype;
+  const hasOwn = Object.prototype.hasOwnProperty;
+  const SetCtor = Set;
+  const setHas = Set.prototype.has;
+  const setAdd = Set.prototype.add;
+  const MapCtor = Map;
+  const mapGet = Map.prototype.get;
+  const mapSet = Map.prototype.set;
+  const mapHas = Map.prototype.has;
+  const mapDelete = Map.prototype.delete;
+  const mapClear = Map.prototype.clear;
+  const stringIndexOf = String.prototype.indexOf;
+  const functionApply = Function.prototype.apply;
+  const PromiseCtor = Promise;
+  const promiseResolve = Promise.resolve.bind(Promise);
+  const promiseThen = Promise.prototype.then;
 
   // ---------- errors ----------
   class CodaSourceError extends Error {
@@ -40,48 +66,48 @@ enum PluginHostPreload {
   }
 
   // ---------- async bridge ----------
-  const pending = new Map();
+  const pending = new MapCtor();
   let nextCall = 1;
   function host(name, args, onProgress) {
-    return new Promise(function (resolve, reject) {
+    return new PromiseCtor(function (resolve, reject) {
       const id = nextCall++;
-      pending.set(id, { resolve: resolve, reject: reject, onProgress: onProgress });
-      N.async(name, id, args || []);
+      mapSet.call(pending, id, { resolve: resolve, reject: reject, onProgress: onProgress });
+      nativeAsync(name, id, args || []);
     });
   }
   globalThis.__coda_settle__ = function (id, ok, value) {
-    const entry = pending.get(id);
+    const entry = mapGet.call(pending, id);
     if (!entry) return;
-    pending.delete(id);
+    mapDelete.call(pending, id);
     if (ok) entry.resolve(value);
     else entry.reject(new CodaSourceError(value && value.code || 'network', value && value.message, value && value.details));
   };
   globalThis.__coda_progress__ = function (id, done, total) {
-    const entry = pending.get(id);
+    const entry = mapGet.call(pending, id);
     if (entry && entry.onProgress) { try { entry.onProgress(done, total); } catch (_) {} }
   };
-  const sync = function (name) { return N.sync(name, Array.prototype.slice.call(arguments, 1)); };
+  const sync = function (name) { return nativeSync(name, arraySlice.call(arguments, 1)); };
 
   // ---------- timers ----------
-  const timers = new Map();
+  const timers = new MapCtor();
   let nextTimer = 1;
   function schedule(fn, delay, args, repeat) {
     if (typeof fn !== 'function') throw new TypeError('callback must be a function');
     const id = nextTimer++;
-    timers.set(id, { fn: fn, args: args, delay: Math.max(0, Number(delay) || 0), repeat: repeat });
-    N.sync('timer', [id, Math.max(0, Number(delay) || 0)]);
+    mapSet.call(timers, id, { fn: fn, args: args, delay: Math.max(0, Number(delay) || 0), repeat: repeat });
+    nativeSync('timer', [id, Math.max(0, Number(delay) || 0)]);
     return id;
   }
   globalThis.__coda_timer__ = function (id) {
-    const timer = timers.get(id);
+    const timer = mapGet.call(timers, id);
     if (!timer) return;
-    if (timer.repeat) N.sync('timer', [id, Math.max(10, timer.delay)]); else timers.delete(id);
-    try { timer.fn.apply(undefined, timer.args); } catch (error) { N.sync('log', ['error', 'timer: ' + describeError(error).message]); }
+    if (timer.repeat) nativeSync('timer', [id, Math.max(10, timer.delay)]); else mapDelete.call(timers, id);
+    try { functionApply.call(timer.fn, undefined, timer.args); } catch (error) { nativeSync('log', ['error', 'timer: ' + describeError(error).message]); }
   };
-  globalThis.setTimeout = function (fn, delay) { return schedule(fn, delay, Array.prototype.slice.call(arguments, 2), false); };
-  globalThis.setInterval = function (fn, delay) { return schedule(fn, delay, Array.prototype.slice.call(arguments, 2), true); };
-  globalThis.clearTimeout = globalThis.clearInterval = function (id) { timers.delete(id); };
-  globalThis.queueMicrotask = function (fn) { Promise.resolve().then(fn); };
+  globalThis.setTimeout = function (fn, delay) { return schedule(fn, delay, arraySlice.call(arguments, 2), false); };
+  globalThis.setInterval = function (fn, delay) { return schedule(fn, delay, arraySlice.call(arguments, 2), true); };
+  globalThis.clearTimeout = globalThis.clearInterval = function (id) { mapDelete.call(timers, id); };
+  globalThis.queueMicrotask = function (fn) { promiseThen.call(promiseResolve(), fn); };
 
   // ---------- text, base64 ----------
   globalThis.TextEncoder = class TextEncoder {
@@ -202,17 +228,17 @@ enum PluginHostPreload {
 
   // ---------- console ----------
   function format(args) {
-    return Array.prototype.map.call(args, function (item) {
+    return arrayMap.call(args, function (item) {
       if (typeof item === 'string') return item;
       if (item instanceof Error) return item.name + ': ' + item.message;
       try { return JSON.stringify(item); } catch (_) { return String(item); }
     }).join(' ');
   }
   const log = freeze({
-    debug: function () { N.sync('log', ['debug', format(arguments)]); },
-    info: function () { N.sync('log', ['info', format(arguments)]); },
-    warn: function () { N.sync('log', ['warn', format(arguments)]); },
-    error: function () { N.sync('log', ['error', format(arguments)]); },
+    debug: function () { nativeSync('log', ['debug', format(arguments)]); },
+    info: function () { nativeSync('log', ['info', format(arguments)]); },
+    warn: function () { nativeSync('log', ['warn', format(arguments)]); },
+    error: function () { nativeSync('log', ['error', format(arguments)]); },
   });
   globalThis.console = freeze({ log: log.info, info: log.info, debug: log.debug, warn: log.warn, error: log.error, trace: log.debug });
 
@@ -242,7 +268,7 @@ enum PluginHostPreload {
       decompress: function (bytes) { return sync('zlib.inflate', bytes, 'gzip'); },
       compress: function (bytes) { return sync('zlib.deflate', bytes, 'gzip'); },
     }),
-    concat: function () { return sync('bytes.concat', Array.prototype.slice.call(arguments)); },
+    concat: function () { return nativeSync('bytes.concat', [arraySlice.call(arguments)]); },
   });
 
   // ---------- coda.crypto ----------
@@ -449,26 +475,31 @@ enum PluginHostPreload {
 
   // ---------- coda.sources ----------
   const declared = setup.sources;
-  const registered = new Map();
-  function describeSource(def) {
-    const capabilities = {};
-    const caps = def.capabilities || {};
-    for (const id of Object.keys(caps)) {
-      const cap = caps[id];
+  const registered = new MapCtor();
+  function describeSource(def, caps) {
+    const capabilities = objectCreate(null);
+    const sourceCaps = caps || {};
+    const capIDs = objectKeys(sourceCaps);
+    for (let i = 0; i < capIDs.length; i++) {
+      const id = capIDs[i];
+      if (!hasOwn.call(sourceCaps, id)) continue;
+      const cap = sourceCaps[id];
       if (!cap || typeof cap !== 'object') continue;
       const members = [];
-      const values = {};
+      const values = objectCreate(null);
       let proto = cap;
-      const seen = new Set();
-      while (proto && proto !== Object.prototype) {
-        for (const name of Object.getOwnPropertyNames(proto)) {
-          if (seen.has(name) || name === 'constructor') continue;
-          seen.add(name);
+      const seen = new SetCtor();
+      while (proto && proto !== objectPrototype) {
+        const names = objectGetOwnPropertyNames(proto);
+        for (let j = 0; j < names.length; j++) {
+          const name = names[j];
+          if (setHas.call(seen, name) || name === 'constructor') continue;
+          setAdd.call(seen, name);
           const value = cap[name];
-          if (typeof value === 'function') members.push(name);
+          if (typeof value === 'function') members[members.length] = name;
           else if (value !== undefined) values[name] = safeJSON(value);
         }
-        proto = Object.getPrototypeOf(proto);
+        proto = objectGetPrototypeOf(proto);
       }
       capabilities[id] = { members: members, values: values };
     }
@@ -483,53 +514,56 @@ enum PluginHostPreload {
     register: function (def) {
       if (!def || typeof def !== 'object') throw new TypeError('register needs a source definition');
       const id = String(def.id);
-      const manifest = declared[id];
+      const manifest = hasOwn.call(declared, id) ? declared[id] : undefined;
       if (!manifest) throw new CodaSourceError('invalid-source', 'Source ' + id + ' is not declared in plugin.json');
-      if (registered.has(id)) throw new CodaSourceError('invalid-source', 'Source ' + id + ' is already registered');
+      if (mapHas.call(registered, id)) throw new CodaSourceError('invalid-source', 'Source ' + id + ' is already registered');
       const caps = def.capabilities || {};
-      const ids = Object.keys(caps);
+      const ids = objectKeys(caps);
       if (!ids.length) throw new CodaSourceError('invalid-source', 'Source ' + id + ' has no capabilities');
-      for (const cap of ids) {
-        if (cap.indexOf('x.') === 0) continue;
-        if (manifest.requires.indexOf(cap) < 0) throw new CodaSourceError('invalid-source', 'Capability ' + cap + ' is not listed in requires');
+      const required = manifest.requires;
+      for (let i = 0; i < ids.length; i++) {
+        const cap = ids[i];
+        if (stringIndexOf.call(cap, 'x.') === 0) continue;
+        if (arrayIndexOf.call(required, cap) < 0) throw new CodaSourceError('invalid-source', 'Capability ' + cap + ' is not listed in requires');
       }
-      registered.set(id, def);
-      N.sync('sources.register', [id, describeSource(def)]);
+      nativeSync('sources.register', [id, describeSource(def, caps)]);
+      mapSet.call(registered, id, def);
       return freeze({
         id: id,
-        changed: function () { N.sync('sources.register', [id, describeSource(def)]); },
+        changed: function () { nativeSync('sources.register', [id, describeSource(def, def.capabilities)]); },
       });
     },
   });
 
   // ---------- host → plugin ----------
   function settleCall(id, promise) {
-    Promise.resolve(promise).then(function (value) {
+    promiseThen.call(promiseResolve(promise), function (value) {
       let json;
       try { json = value === undefined ? 'null' : JSON.stringify(value); } catch (error) {
-        N.settle(id, false, describeError(new CodaSourceError('script', 'Result is not JSON: ' + error.message)));
+        nativeSettle(id, false, describeError(new CodaSourceError('script', 'Result is not JSON: ' + error.message)));
         return;
       }
-      N.settle(id, true, json === undefined ? 'null' : json);
-    }, function (error) { N.settle(id, false, describeError(error)); });
+      nativeSettle(id, true, json === undefined ? 'null' : json);
+    }, function (error) { nativeSettle(id, false, describeError(error)); });
   }
   globalThis.__coda_invoke__ = function (id, sourceID, capability, member, argsJSON) {
     let result;
     try {
-      const def = registered.get(sourceID);
+      const def = mapGet.call(registered, sourceID);
       if (!def) throw new CodaSourceError('not-registered', 'Source ' + sourceID + ' is not registered');
       let target, fn;
       if (capability === '') {
         target = def; fn = def[member];
       } else {
-        target = (def.capabilities || {})[capability];
+        const caps = def.capabilities || {};
+        target = hasOwn.call(caps, capability) ? caps[capability] : undefined;
         if (!target) throw new CodaSourceError('unsupported', 'Capability ' + capability + ' is not registered');
         fn = target[member];
       }
       if (typeof fn !== 'function') throw new CodaSourceError('unsupported', capability + '.' + member + ' is not a function');
-      result = fn.apply(target, JSON.parse(argsJSON));
+      result = functionApply.call(fn, target, JSON.parse(argsJSON));
     } catch (error) {
-      result = Promise.reject(error);
+      result = PromiseCtor.reject(error);
     }
     settleCall(id, result);
   };
@@ -542,19 +576,19 @@ enum PluginHostPreload {
       const activate = (module.exports && (module.exports.activate || (module.exports.default && module.exports.default.activate)))
         || globalThis.activate;
       if (typeof activate !== 'function') throw new CodaSourceError('script', 'Plugin does not export activate(coda)');
-      result = Promise.resolve(activate(coda)).then(function (value) {
+      result = promiseThen.call(promiseResolve(activate(coda)), function (value) {
         if (typeof value === 'function') dispose = value;
         return null;
       });
     } catch (error) {
-      result = Promise.reject(error);
+      result = PromiseCtor.reject(error);
     }
     settleCall(id, result);
   };
   globalThis.__coda_deactivate__ = function () {
     if (typeof dispose === 'function') { try { dispose(); } catch (_) {} }
     dispose = null;
-    timers.clear();
+    mapClear.call(timers);
   };
 
   const coda = freeze({
