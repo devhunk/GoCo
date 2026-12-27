@@ -1,10 +1,128 @@
 #if canImport(JavaScriptCore)
 import CommonCrypto
 import CryptoKit
+import Darwin
 import Foundation
 import JavaScriptCore
 import os.log
 import Security
+
+enum ExternalURLGuard {
+    static let defaultAllowedSchemes: Set<String> = ["http", "https"]
+
+    static func isAllowed(_ url: URL, allowedSchemes: Set<String> = defaultAllowedSchemes) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), allowedSchemes.contains(scheme),
+              let rawHost = url.host, !rawHost.isEmpty else {
+            return false
+        }
+        return !isBlockedHost(rawHost)
+    }
+
+    static func isBlockedHost(_ rawHost: String) -> Bool {
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("[") && host.hasSuffix("]"), host.count >= 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        if let zoneIndex = host.firstIndex(of: "%") {
+            host = String(host[..<zoneIndex])
+        }
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        guard !host.isEmpty else { return true }
+        if host == "localhost" || host.hasSuffix(".localhost") { return true }
+        if host == "local" || host.hasSuffix(".local") { return true }
+
+        if let octets = parseIPv4(host) {
+            return isBlockedIPv4(octets)
+        }
+        if let bytes = parseIPv6(host) {
+            return isBlockedIPv6(bytes)
+        }
+        return false
+    }
+
+    static func sanitizedRedirect(
+        originalURL: URL?,
+        newRequest: URLRequest,
+        allowedSchemes: Set<String> = defaultAllowedSchemes
+    ) -> URLRequest? {
+        guard let targetURL = newRequest.url, isAllowed(targetURL, allowedSchemes: allowedSchemes) else {
+            return nil
+        }
+        var redirected = newRequest
+        let hostChanged = originalURL?.host?.lowercased() != targetURL.host?.lowercased()
+        let schemeChanged = originalURL?.scheme?.lowercased() != targetURL.scheme?.lowercased()
+        if hostChanged || schemeChanged {
+            redirected.setValue(nil, forHTTPHeaderField: "Cookie")
+            redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        return redirected
+    }
+
+    final class RedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let allowedSchemes: Set<String>
+
+        init(allowedSchemes: Set<String> = ExternalURLGuard.defaultAllowedSchemes) {
+            self.allowedSchemes = allowedSchemes
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            let origin = response.url ?? task.currentRequest?.url ?? task.originalRequest?.url
+            let next = ExternalURLGuard.sanitizedRedirect(
+                originalURL: origin,
+                newRequest: request,
+                allowedSchemes: allowedSchemes
+            )
+            completionHandler(next)
+        }
+    }
+
+    private static func parseIPv4(_ host: String) -> (UInt8, UInt8, UInt8, UInt8)? {
+        var addr = in_addr()
+        if inet_pton(AF_INET, host, &addr) == 1 {
+            return withUnsafeBytes(of: &addr) { ($0[0], $0[1], $0[2], $0[3]) }
+        }
+        var atonAddr = in_addr()
+        if inet_aton(host, &atonAddr) == 1 {
+            return withUnsafeBytes(of: &atonAddr) { ($0[0], $0[1], $0[2], $0[3]) }
+        }
+        return nil
+    }
+
+    private static func parseIPv6(_ host: String) -> [UInt8]? {
+        var addr = in6_addr()
+        guard inet_pton(AF_INET6, host, &addr) == 1 else { return nil }
+        return withUnsafeBytes(of: &addr) { Array($0) }
+    }
+
+    private static func isBlockedIPv4(_ o: (UInt8, UInt8, UInt8, UInt8)) -> Bool {
+        if o.0 == 0 { return true }
+        if o.0 == 10 { return true }
+        if o.0 == 127 { return true }
+        if o.0 == 169 && o.1 == 254 { return true }
+        if o.0 == 172 && (16...31).contains(o.1) { return true }
+        if o.0 == 192 && o.1 == 168 { return true }
+        return false
+    }
+
+    private static func isBlockedIPv6(_ b: [UInt8]) -> Bool {
+        guard b.count == 16 else { return true }
+        if b[0..<15].allSatisfy({ $0 == 0 }) && (b[15] == 0 || b[15] == 1) { return true }
+        if (b[0] & 0xfe) == 0xfc { return true }
+        if b[0] == 0xfe && (b[1] & 0xc0) == 0x80 { return true }
+        if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xff && b[11] == 0xff {
+            return isBlockedIPv4((b[12], b[13], b[14], b[15]))
+        }
+        return false
+    }
+}
 
 /// Runs one imported LX Music custom-source script in its own JavaScript
 /// context. The script only sees `globalThis.lx` from `LXHostPreload`; network
@@ -66,7 +184,11 @@ import Security
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 30
-        session = URLSession(configuration: configuration)
+        session = URLSession(
+            configuration: configuration,
+            delegate: ExternalURLGuard.RedirectDelegate(allowedSchemes: ["http", "https"]),
+            delegateQueue: nil
+        )
     }
 
     deinit {
@@ -257,7 +379,7 @@ import Security
     private func perform(_ data: [String: Any]) {
         guard let id = data["id"] as? String else { return }
         guard let address = data["url"] as? String, let url = Self.url(address),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+              ExternalURLGuard.isAllowed(url, allowedSchemes: ["http", "https"]) else {
             callJS("response", ["id": id, "error": "Invalid URL"])
             return
         }

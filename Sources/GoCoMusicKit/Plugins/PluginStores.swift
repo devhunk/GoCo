@@ -246,14 +246,18 @@ final class PluginCookieJar: @unchecked Sendable {
     private let cookieWriteQueue = DispatchQueue(label: "com.iodevo.goco.plugin.cookies.write", qos: .utility)
     private var cookieSaveGeneration: UInt64 = 0
 
-    private static func matches(_ cookie: HTTPCookie, _ url: URL) -> Bool {
+    static func matches(_ cookie: HTTPCookie, _ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         let domain = cookie.domain.lowercased()
         let bare = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
         guard host == bare || host.hasSuffix("." + bare) else { return false }
         if cookie.isSecure, url.scheme?.lowercased() != "https" { return false }
-        let path = url.path.isEmpty ? "/" : url.path
-        return path.hasPrefix(cookie.path)
+        let rawPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? url.path
+        let path = rawPath.isEmpty ? "/" : rawPath
+        let cookiePath = cookie.path.isEmpty ? "/" : cookie.path
+        if path == cookiePath { return true }
+        if cookiePath.hasSuffix("/"), path.hasPrefix(cookiePath) { return true }
+        return path.hasPrefix(cookiePath + "/")
     }
 
     private func save() {

@@ -935,13 +935,40 @@ public final class PluginPlatformAdapter {
         return playable
     }
 
+    private nonisolated static let qishuiMaxDownloadBytes: Int64 = 128 * 1024 * 1024
+    private nonisolated static let qishuiSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 120
+        return URLSession(
+            configuration: configuration,
+            delegate: ExternalURLGuard.RedirectDelegate(allowedSchemes: ["https"]),
+            delegateQueue: nil
+        )
+    }()
+
     private nonisolated static func decryptQishui(_ remote: URL, playAuth: String) async throws -> URL {
+        guard ExternalURLGuard.isAllowed(remote, allowedSchemes: ["https"]) else {
+            throw ContentDecryption.Failure.invalidPayload("qishui")
+        }
         let key = try QishuiAudio.key(from: playAuth)
-        let (download, response) = try await URLSession.shared.download(from: remote)
+        let (download, response) = try await qishuiSession.download(from: remote)
         defer { try? FileManager.default.removeItem(at: download) }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw ProviderRequestError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0, "")
+        }
+        if http.expectedContentLength > qishuiMaxDownloadBytes {
+            throw ContentDecryption.Failure.invalidPayload("qishui")
+        }
+        let fileSize = (try? download.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        guard fileSize > 0, fileSize <= qishuiMaxDownloadBytes else {
+            throw ContentDecryption.Failure.invalidPayload("qishui")
         }
         try FileManager.default.createDirectory(at: QishuiAudio.directory, withIntermediateDirectories: true)
         let identifier = SHA256.hash(data: Data((remote.absoluteString + playAuth).utf8))
@@ -951,7 +978,32 @@ public final class PluginPlatformAdapter {
         try FileManager.default.moveItem(at: download, to: source)
         defer { try? FileManager.default.removeItem(at: source) }
         try QishuiAudio.decryptFile(source, to: destination, key: key)
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: destination.path)
+        pruneQishuiCache(keeping: destination)
         return destination
+    }
+
+    nonisolated static func pruneQishuiCache(in directory: URL = QishuiAudio.directory, keeping current: URL, maxOthers: Int = 2) {
+        let fm = FileManager.default
+        let base = directory.standardizedFileURL
+        guard let urls = try? fm.contentsOfDirectory(
+            at: base,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        ) else { return }
+        let currentURL = current.standardizedFileURL
+        let others = urls.compactMap { url -> (URL, Date)? in
+            let standardized = url.standardizedFileURL
+            guard standardized != currentURL,
+                  standardized.pathExtension.lowercased() == "m4a",
+                  let values = try? standardized.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true,
+                  values.isSymbolicLink != true,
+                  let date = values.contentModificationDate else { return nil }
+            return (standardized, date)
+        }.sorted { $0.1 > $1.1 }
+        for (url, _) in others.dropFirst(max(0, maxOthers)) {
+            try? fm.removeItem(at: url)
+        }
     }
 
     private static let featureMap: [(String, String, [MusicServiceFeature])] = [

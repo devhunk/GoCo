@@ -28,6 +28,15 @@ public enum PluginArchive {
         }
     }
 
+    static func isSafeRelativePath(_ relative: String) -> Bool {
+        let forbidden: Set<Unicode.Scalar> = ["\\", "\0", "\r", "\n"]
+        guard !relative.isEmpty,
+              !relative.hasPrefix("/"),
+              !relative.unicodeScalars.contains(where: forbidden.contains) else { return false }
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        return !parts.isEmpty && parts.allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") }
+    }
+
     /// Unpacks `data` into `directory`. A package whose files sit in one top
     /// folder (`bodian/plugin.json`) is unpacked from inside that folder.
     static func extract(_ data: Data, to directory: URL) throws {
@@ -44,13 +53,13 @@ public enum PluginArchive {
         for entry in entries {
             guard !entry.name.hasSuffix("/"), !entry.name.hasPrefix("__MACOSX/"), entry.name.hasPrefix(prefix) else { continue }
             let relative = String(entry.name.dropFirst(prefix.count))
-            let parts = relative.split(separator: "/")
-            guard !relative.hasPrefix("/"), !parts.contains(".."), !parts.isEmpty, !relative.contains("\\") else {
+            guard isSafeRelativePath(entry.name), isSafeRelativePath(relative) else {
                 throw Failure.unsafePath(entry.name)
             }
+            guard entry.size >= 0, entry.size <= sizeLimit else { throw Failure.tooLarge }
             let content = try contents(of: entry, in: data)
+            guard content.count <= sizeLimit * 2 - total else { throw Failure.tooLarge }
             total += content.count
-            guard total <= sizeLimit * 2 else { throw Failure.tooLarge }
             let target = directory.appendingPathComponent(relative)
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try content.write(to: target)
@@ -101,9 +110,7 @@ public enum PluginArchive {
     static func write(_ files: [String: Data], to directory: URL) throws {
         guard files.count <= 65534, files.values.reduce(0, { $0 + $1.count }) <= sizeLimit * 2 else { throw Failure.tooLarge }
         for (relative, content) in files {
-            let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
-            guard parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }), !relative.contains("\\"),
-                  !relative.contains("\0"), !relative.contains("\n") else {
+            guard isSafeRelativePath(relative) else {
                 throw Failure.unsafePath(relative)
             }
             let target = directory.appendingPathComponent(relative)
@@ -178,6 +185,8 @@ public enum PluginArchive {
     }
 
     static func contents(of entry: Entry, in data: Data) throws -> Data {
+        guard entry.size >= 0, entry.size <= sizeLimit else { throw Failure.tooLarge }
+        guard entry.compressedSize >= 0, entry.localOffset >= 0 else { throw Failure.corrupt(entry.name) }
         let bytes = data
         let start = data.startIndex + entry.localOffset
         guard entry.localOffset + 30 <= data.count,
@@ -191,9 +200,11 @@ public enum PluginArchive {
         let raw = data.subdata(in: (data.startIndex + body)..<(data.startIndex + body + entry.compressedSize))
         let content: Data
         switch entry.method {
-        case 0: content = raw
+        case 0:
+            guard raw.count == entry.size else { throw Failure.corrupt(entry.name) }
+            content = raw
         case 8:
-            do { content = try PluginCrypto.inflate(raw, format: "raw") } catch { throw Failure.corrupt(entry.name) }
+            do { content = try PluginCrypto.inflate(raw, format: "raw", maxOutputBytes: entry.size) } catch { throw Failure.corrupt(entry.name) }
         default: throw Failure.unsupported("method \(entry.method)")
         }
         guard content.count == entry.size, crc32(content) == entry.crc else { throw Failure.corrupt(entry.name) }

@@ -52,7 +52,7 @@ import os.log
             case .empty: return String(localized: "文件为空")
             case .tooLarge: return String(localized: "脚本超过 5 MB")
             case .notScript: return String(localized: "不是有效的音源脚本")
-            case .invalidURL: return String(localized: "请输入 http 或 https 链接")
+            case .invalidURL: return String(localized: "请输入 https 链接")
             case .download(let status): return String(localized: "下载失败（HTTP \(status)）")
             }
         }
@@ -192,7 +192,8 @@ import os.log
 
      public func importOnline(_ address: String) async throws -> CustomSource {
         guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw ImportError.invalidURL }
+              url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty else { throw ImportError.invalidURL }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)

@@ -22,7 +22,10 @@ import zlib
         return source.first == "[" ? source : nil
     }
 
-    private static func decompressZlib(_ data: Data) -> Data? {
+    private static let maxDecompressedBytes = 4 * 1_024 * 1_024
+
+    static func decompressZlib(_ data: Data, maxOutputBytes: Int = maxDecompressedBytes) -> Data? {
+        guard maxOutputBytes >= 0, data.count <= Int(uInt.max) else { return nil }
         var stream = z_stream()
         let initialization = zlib.inflateInit_(
             &stream,
@@ -50,6 +53,7 @@ import zlib
                     status = zlib.inflate(&stream, Z_NO_FLUSH)
                     return bufferSize - Int(stream.avail_out)
                 }
+                guard written <= maxOutputBytes - result.count else { return nil }
                 result.append(contentsOf: buffer.prefix(written))
             } while status == Z_OK
 

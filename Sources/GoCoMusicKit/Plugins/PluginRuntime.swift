@@ -161,8 +161,12 @@ final class PluginRuntime: @unchecked Sendable {
     private var calls: [Int: (Result<JSONValue, PluginError>) -> Void] = [:]
     private var nextCall = 1
     private let registrationsLock = OSAllocatedUnfairLock<[String: PluginSourceRegistration]>(initialState: [:])
-    private var files: [String: URL] = [:]
-    private var pages: [String: any PluginPage] = [:]
+    private struct HandleState<Value> {
+        var closed = false
+        var items: [String: Value] = [:]
+    }
+    private let filesState = OSAllocatedUnfairLock<HandleState<URL>>(initialState: HandleState())
+    private let pagesState = OSAllocatedUnfairLock<HandleState<any PluginPage>>(initialState: HandleState())
     private var isClosed = false
 
     /// `protocolClasses` replaces the network in tests (recorded responses).
@@ -191,16 +195,14 @@ final class PluginRuntime: @unchecked Sendable {
 
     /// A file the app picked, as a `coda.files` handle (cloud uploads).
     func registerFile(_ url: URL) -> String {
-        queue.sync {
-            let handle = UUID().uuidString
-            _ = url.startAccessingSecurityScopedResource()
-            files[handle] = url
-            return handle
-        }
+        let handle = UUID().uuidString
+        _ = url.startAccessingSecurityScopedResource()
+        filesState.withLock { $0.items[handle] = url }
+        return handle
     }
 
     func releaseFile(_ handle: String) {
-        queue.sync { files.removeValue(forKey: handle)?.stopAccessingSecurityScopedResource() }
+        filesState.withLock { $0.items.removeValue(forKey: handle) }?.stopAccessingSecurityScopedResource()
     }
 
     // MARK: - Lifecycle
@@ -250,10 +252,19 @@ final class PluginRuntime: @unchecked Sendable {
             calls.removeAll()
             for (_, finish) in pending { finish(.failure(.notRunning)) }
             context = nil
-            for url in files.values { url.stopAccessingSecurityScopedResource() }
-            files.removeAll()
-            let open = Array(pages.values)
-            pages.removeAll()
+            let openFiles = filesState.withLock { state -> [URL] in
+                state.closed = true
+                let urls = Array(state.items.values)
+                state.items.removeAll()
+                return urls
+            }
+            for url in openFiles { url.stopAccessingSecurityScopedResource() }
+            let open = pagesState.withLock { state -> [any PluginPage] in
+                state.closed = true
+                let pages = Array(state.items.values)
+                state.items.removeAll()
+                return pages
+            }
             if !open.isEmpty { Task { @MainActor in open.forEach { $0.close() } } }
         }
     }
@@ -570,7 +581,9 @@ final class PluginRuntime: @unchecked Sendable {
             guard let data = Data(hex: string(0) ?? "") else { throw HostFailure("invalid-argument", "invalid hex") }
             return out(data)
         case "zlib.inflate":
-            do { return out(try PluginCrypto.inflate(try bytes(0), format: string(1) ?? "zlib")) } catch let error as PluginCrypto.Failure {
+            do {
+                return out(try PluginCrypto.inflate(try bytes(0), format: string(1) ?? "zlib", maxOutputBytes: Self.maxConcatBytes))
+            } catch let error as PluginCrypto.Failure {
                 throw HostFailure("invalid-argument", error.localizedDescription)
             }
         case "zlib.deflate": return out(try PluginCrypto.deflate(try bytes(0), format: string(1) ?? "zlib"))
@@ -739,7 +752,7 @@ final class PluginRuntime: @unchecked Sendable {
                 try requirePermission("net")
                 var request = try netRequest(args.first)
                 let options = args.first?.toDictionary() as? [String: Any] ?? [:]
-                guard let handle = options["file"] as? String, let file = files[handle] else {
+                guard let handle = options["file"] as? String, let file = filesState.withLock({ $0.items[handle] }) else {
                     throw HostFailure("invalid-argument", "Unknown file handle")
                 }
                 let offset = (options["offset"] as? NSNumber)?.uint64Value ?? 0
@@ -759,24 +772,34 @@ final class PluginRuntime: @unchecked Sendable {
                     do {
                         guard let url = try await services.pickFile(types: types, plugin: manifest) else { settle(.success(NSNull())); return }
                         guard let self else { return }
-                        let handle = self.queue.sync { () -> String in
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        let handle = self.filesState.withLock { state -> String? in
+                            guard !state.closed else { return nil }
                             let handle = UUID().uuidString
-                            _ = url.startAccessingSecurityScopedResource()
-                            self.files[handle] = url
+                            state.items[handle] = url
                             return handle
+                        }
+                        guard let handle else {
+                            if accessed { url.stopAccessingSecurityScopedResource() }
+                            settle(.failure(.notRunning))
+                            return
                         }
                         settle(.success(handle))
                     } catch { settle(.failure(.host("cancelled", error.localizedDescription))) }
                 }
             case "files.describe":
-                guard let handle = args.first?.toString(), let file = files[handle] else { throw HostFailure("invalid-argument", "Unknown file handle") }
+                guard let handle = args.first?.toString(), let file = filesState.withLock({ $0.items[handle] }) else {
+                    throw HostFailure("invalid-argument", "Unknown file handle")
+                }
                 Task.detached {
                     do { settle(.success(try await PluginFileInfo.describe(file))) } catch {
                         settle(.failure(.host("file", error.localizedDescription)))
                     }
                 }
             case "files.read":
-                guard let handle = args.first?.toString(), let file = files[handle] else { throw HostFailure("invalid-argument", "Unknown file handle") }
+                guard let handle = args.first?.toString(), let file = filesState.withLock({ $0.items[handle] }) else {
+                    throw HostFailure("invalid-argument", "Unknown file handle")
+                }
                 let offset = UInt64(max(0, args.count > 1 ? args[1].toDouble() : 0))
                 let requested = args.count > 2 ? args[2].toDouble() : -1
                 let length = requested < 0 ? 4 * 1024 * 1024 : min(Int(requested), 16 * 1024 * 1024)
@@ -795,14 +818,16 @@ final class PluginRuntime: @unchecked Sendable {
             case "ui.webSession":
                 try requirePermission("ui.web")
                 let options = args.first?.toDictionary() as? [String: Any] ?? [:]
-                guard let address = options["url"] as? String, let url = URL(string: address), url.scheme?.hasPrefix("http") == true else {
-                    throw HostFailure("invalid-argument", "openWebSession needs an http(s) url")
+                guard let address = options["url"] as? String, let url = URL(string: address) else {
+                    throw HostFailure("invalid-argument", "openWebSession needs an https url")
                 }
                 let finish = options["finish"] as? [String: Any] ?? options["finishWhen"] as? [String: Any] ?? [:]
                 func list(_ value: Any?) -> [String] { (value as? [String]) ?? (value as? String).map { [$0] } ?? [] }
+                let finishURLPrefixes = list(finish["urlPrefix"])
+                try Self.validateWebSession(url: url, finishURLPrefixes: finishURLPrefixes, manifest: manifest)
                 let request = PluginWebSessionRequest(
                     url: url, userAgent: options["userAgent"] as? String, title: options["title"] as? String,
-                    finishCookies: list(finish["cookie"]), finishURLPrefixes: list(finish["urlPrefix"]),
+                    finishCookies: list(finish["cookie"]), finishURLPrefixes: finishURLPrefixes,
                     cookies: (options["cookies"] as? [[String: Any]] ?? []).map { $0.mapValues { "\($0)" } },
                     finishButton: finish["button"] as? String)
                 let manifest = manifest
@@ -838,8 +863,12 @@ final class PluginRuntime: @unchecked Sendable {
                     }
                 }
             case "page.load", "page.evaluate", "page.runScript", "page.cookies", "page.show", "page.hide", "page.close":
-                guard let handle = args.first?.toString(), let page = pages[handle] else { throw HostFailure("cancelled", "The page is closed") }
-                if name == "page.close" { pages[handle] = nil }
+                guard let handle = args.first?.toString(),
+                      let page = pagesState.withLock({ state -> (any PluginPage)? in
+                          let page = state.items[handle]
+                          if name == "page.close" { state.items[handle] = nil }
+                          return page
+                      }) else { throw HostFailure("cancelled", "The page is closed") }
                 let text = args.count > 1 && args[1].isString ? args[1].toString() : nil
                 var arguments: [String: JSONValue] = [:]
                 if name == "page.evaluate", args.count > 2, case .object(let object) = JSONValue(any: args[2].toObject()) { arguments = object }
@@ -879,17 +908,42 @@ final class PluginRuntime: @unchecked Sendable {
 
     /// Keeps an opened page for later calls; nil when the plugin has stopped.
     private func register(_ page: any PluginPage) -> String? {
-        queue.sync {
-            guard !isClosed else { return nil }
+        pagesState.withLock { state in
+            guard !state.closed else { return nil }
             let handle = UUID().uuidString
-            pages[handle] = page
+            state.items[handle] = page
             return handle
         }
     }
 
+    static func validateWebSession(url: URL, finishURLPrefixes: [String], manifest: PluginManifest) throws {
+        guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else {
+            throw HostFailure("invalid-argument", "openWebSession needs an https url")
+        }
+        guard manifest.allows(host: host) else {
+            throw HostFailure("permission-denied", "Host \(host) is not listed in plugin.json hosts")
+        }
+        let blockedSchemes: Set<String> = ["http", "javascript", "data", "file", "about", "blob", "vbscript"]
+        for prefix in finishURLPrefixes {
+            guard let prefixURL = URL(string: prefix), let scheme = prefixURL.scheme?.lowercased(), !scheme.isEmpty else {
+                throw HostFailure("invalid-argument", "Invalid finish urlPrefix")
+            }
+            if scheme == "https" {
+                guard let prefixHost = prefixURL.host, !prefixHost.isEmpty else {
+                    throw HostFailure("invalid-argument", "Invalid finish urlPrefix")
+                }
+                guard manifest.allows(host: prefixHost) else {
+                    throw HostFailure("permission-denied", "Host \(prefixHost) is not listed in plugin.json hosts")
+                }
+            } else if blockedSchemes.contains(scheme) {
+                throw HostFailure("invalid-argument", "finishURLPrefixes must use https or a custom callback scheme")
+            }
+        }
+    }
+
     /// A JavaScript file of the plugin's own package.
-    private func packageScript(_ path: String) throws -> String {
-        guard !path.isEmpty, !path.hasPrefix("/"), path.hasSuffix(".js"), !path.split(separator: "/").contains("..") else {
+    func packageScript(_ path: String) throws -> String {
+        guard PluginArchive.isSafeRelativePath(path), path.hasSuffix(".js") else {
             throw HostFailure("invalid-argument", "Bad script path")
         }
         guard let text = try? String(contentsOf: directory.appendingPathComponent(path), encoding: .utf8) else {
@@ -941,23 +995,58 @@ final class PluginRuntime: @unchecked Sendable {
         return request
     }
 
-    private final class RedirectControl: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static func sanitizedRedirectRequest(
+        originalURL: URL?,
+        newRequest: URLRequest,
+        allows: (URL) -> Bool,
+        cookieHeader: ((URL) -> String?)?
+    ) -> URLRequest? {
+        guard let targetURL = newRequest.url,
+              let scheme = targetURL.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = targetURL.host, !host.isEmpty,
+              allows(targetURL) else {
+            return nil
+        }
+        var redirected = newRequest
+        let hostChanged = originalURL?.host?.lowercased() != host.lowercased()
+        let schemeChanged = originalURL?.scheme?.lowercased() != scheme
+        if hostChanged || schemeChanged {
+            redirected.setValue(nil, forHTTPHeaderField: "Cookie")
+            redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+            if let cookieHeader, let header = cookieHeader(targetURL) {
+                redirected.setValue(header, forHTTPHeaderField: "Cookie")
+            }
+        }
+        return redirected
+    }
+
+    final class RedirectControl: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         enum Mode: String { case follow, manual, error }
         let mode: Mode
         let allows: (URL) -> Bool
+        let cookieHeader: ((URL) -> String?)?
         var redirected = false
         /// A redirect met in `error` mode, which fails the request.
         var refused = false
-        init(mode: Mode, allows: @escaping (URL) -> Bool) {
+        init(mode: Mode, allows: @escaping (URL) -> Bool, cookieHeader: ((URL) -> String?)? = nil) {
             self.mode = mode
             self.allows = allows
+            self.cookieHeader = cookieHeader
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
             if mode == .error { refused = true }
-            guard mode == .follow, let url = request.url, allows(url) else { return nil }
+            guard mode == .follow else { return nil }
+            let origin = response.url ?? task.currentRequest?.url ?? task.originalRequest?.url
+            guard let next = PluginRuntime.sanitizedRedirectRequest(
+                originalURL: origin,
+                newRequest: request,
+                allows: allows,
+                cookieHeader: cookieHeader
+            ) else { return nil }
             redirected = true
-            return request
+            return next
         }
     }
 
@@ -968,7 +1057,12 @@ final class PluginRuntime: @unchecked Sendable {
             request.setValue(header, forHTTPHeaderField: "Cookie")
         }
         let manifest = manifest
-        let control = RedirectControl(mode: redirect) { url in url.host.map(manifest.allows(host:)) ?? false }
+        let cookieJar = cookies
+        let control = RedirectControl(
+            mode: redirect,
+            allows: { url in url.host.map(manifest.allows(host:)) ?? false },
+            cookieHeader: useCookies ? { url in cookieJar.header(for: url) } : nil
+        )
         do {
             let (data, received) = try await session.data(for: request, delegate: control)
             if control.refused { return .failure(.host("network", "Unexpected redirect")) }
@@ -986,7 +1080,12 @@ final class PluginRuntime: @unchecked Sendable {
         }
         do {
             let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            let progress = UploadProgress { [weak self] sent, total in
+            let manifest = manifest
+            let cookieJar = cookies
+            let progress = UploadProgress(
+                allows: { url in url.host.map(manifest.allows(host:)) ?? false },
+                cookieHeader: useCookies ? { url in cookieJar.header(for: url) } : nil
+            ) { [weak self] sent, total in
                 self?.queue.async { [weak self] in
                     self?.context?.objectForKeyedSubscript("__coda_progress__")?.call(withArguments: [progressID, sent, total])
                 }
@@ -1008,15 +1107,40 @@ final class PluginRuntime: @unchecked Sendable {
         }
     }
 
-    private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let allows: (URL) -> Bool
+        let cookieHeader: ((URL) -> String?)?
         let report: (Int64, Int64) -> Void
-        private var last = Date.distantPast
-        init(report: @escaping (Int64, Int64) -> Void) { self.report = report }
+        private let lastLock = OSAllocatedUnfairLock<Date>(initialState: .distantPast)
+        init(
+            allows: @escaping (URL) -> Bool = { _ in false },
+            cookieHeader: ((URL) -> String?)? = nil,
+            report: @escaping (Int64, Int64) -> Void
+        ) {
+            self.allows = allows
+            self.cookieHeader = cookieHeader
+            self.report = report
+        }
         func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                         totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-            guard Date().timeIntervalSince(last) > 0.2 || totalBytesSent == totalBytesExpectedToSend else { return }
-            last = Date()
+            let shouldReport = lastLock.withLock { last in
+                guard Date().timeIntervalSince(last) > 0.2 || totalBytesSent == totalBytesExpectedToSend else { return false }
+                last = Date()
+                return true
+            }
+            guard shouldReport else { return }
             report(totalBytesSent, totalBytesExpectedToSend)
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            let origin = response.url ?? task.currentRequest?.url ?? task.originalRequest?.url
+            let next = PluginRuntime.sanitizedRedirectRequest(
+                originalURL: origin,
+                newRequest: request,
+                allows: allows,
+                cookieHeader: cookieHeader
+            )
+            completionHandler(next)
         }
     }
 
@@ -1070,22 +1194,35 @@ final class PluginRuntime: @unchecked Sendable {
         ]
     }
 
+    static func sanitizeMultipartToken(_ value: String) -> String {
+        let forbidden: Set<Unicode.Scalar> = ["\r", "\n", "\"", "\\", "\0"]
+        return String(String.UnicodeScalarView(value.unicodeScalars.filter { !forbidden.contains($0) }))
+    }
+
     static func multipart(_ fields: JSValue?) throws -> (Data, String) {
         let boundary = "----GoCoBoundary" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         var body = Data()
         for field in try extractElements(fields, maxCount: maxCollectionCount) {
-            guard let name = field.objectForKeyedSubscript("name")?.toString(),
+            guard let rawName = field.objectForKeyedSubscript("name")?.toString(),
                   let value = field.objectForKeyedSubscript("value"), let data = JSBytes.data(value) else {
+                throw HostFailure("invalid-argument", "multipart field needs name and value")
+            }
+            let name = sanitizeMultipartToken(rawName)
+            guard !name.isEmpty else {
                 throw HostFailure("invalid-argument", "multipart field needs name and value")
             }
             var part = Data("--\(boundary)\r\n".utf8)
             var disposition = "Content-Disposition: form-data; name=\"\(name)\""
             if let filename = field.objectForKeyedSubscript("filename"), !filename.isUndefined, !filename.isNull {
-                disposition += "; filename=\"\(filename.toString() ?? "file")\""
+                let sanitized = sanitizeMultipartToken(filename.toString() ?? "file")
+                disposition += "; filename=\"\(sanitized.isEmpty ? "file" : sanitized)\""
             }
             part.append(Data((disposition + "\r\n").utf8))
             if let type = field.objectForKeyedSubscript("contentType"), !type.isUndefined, !type.isNull {
-                part.append(Data("Content-Type: \(type.toString() ?? "application/octet-stream")\r\n".utf8))
+                let rawType = type.toString() ?? "application/octet-stream"
+                let forbiddenType: Set<Unicode.Scalar> = ["\r", "\n", "\0"]
+                let sanitizedType = String(String.UnicodeScalarView(rawType.unicodeScalars.filter { !forbiddenType.contains($0) }))
+                part.append(Data("Content-Type: \(sanitizedType.isEmpty ? "application/octet-stream" : sanitizedType)\r\n".utf8))
             }
             part.append(Data("\r\n".utf8))
             guard data.count <= maxConcatBytes - part.count,

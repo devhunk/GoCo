@@ -245,15 +245,18 @@ enum PluginCrypto {
     // MARK: Compression
 
     /// zlib (`zlib`), gzip (`gzip`) or headerless deflate (`raw`).
-    static func inflate(_ data: Data, format: String = "zlib") throws -> Data {
-        try stream(data, format: format, compress: false)
+    static let defaultMaxInflateBytes = 64 * 1024 * 1024
+
+    static func inflate(_ data: Data, format: String = "zlib", maxOutputBytes: Int = defaultMaxInflateBytes) throws -> Data {
+        guard maxOutputBytes >= 0 else { throw Failure.invalidArgument("maxOutputBytes") }
+        return try stream(data, format: format, compress: false, maxOutputBytes: maxOutputBytes)
     }
 
     static func deflate(_ data: Data, format: String = "zlib") throws -> Data {
-        try stream(data, format: format, compress: true)
+        try stream(data, format: format, compress: true, maxOutputBytes: 256 * 1024 * 1024)
     }
 
-    private static func stream(_ data: Data, format: String, compress: Bool) throws -> Data {
+    private static func stream(_ data: Data, format: String, compress: Bool, maxOutputBytes: Int) throws -> Data {
         let windowBits: Int32 = switch format.lowercased() {
         case "gzip": 15 + 16
         case "raw", "deflate": -15
@@ -271,7 +274,6 @@ enum PluginCrypto {
         var output = Data()
         let chunk = 64 * 1024
         var buffer = [UInt8](repeating: 0, count: chunk)
-        let limit = 256 * 1024 * 1024
         var status: Int32 = Z_OK
         try data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
             stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: Bytef.self).baseAddress)
@@ -284,9 +286,12 @@ enum PluginCrypto {
                     guard status == Z_OK || status == Z_STREAM_END || (status == Z_BUF_ERROR && stream.avail_out == 0) else {
                         throw Failure.failed("zlib \(status)")
                     }
-                    output.append(out.baseAddress!, count: chunk - Int(stream.avail_out))
+                    let written = chunk - Int(stream.avail_out)
+                    guard written <= maxOutputBytes - output.count else {
+                        throw Failure.failed("zlib output too large")
+                    }
+                    output.append(out.baseAddress!, count: written)
                 }
-                if output.count > limit { throw Failure.failed("zlib output too large") }
                 if !compress, status == Z_OK, stream.avail_in == 0, stream.avail_out != 0 { break }
             } while status != Z_STREAM_END
         }
