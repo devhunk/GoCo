@@ -31,16 +31,21 @@ for bundle in "$APP" "$WATCH" "$IOS_WIDGET" "$WATCH_WIDGET"; do
   expect "$bundle" GoCoWatchWidgetKindPrefix com.iodevo.goco.watch
   expect "$bundle" GoCoWatchURLScheme gocowatch
 done
+EXPECTED_FEEDBACK_ENDPOINT="${EXPECTED_FEEDBACK_ENDPOINT:-https://feedback.goco.iodevo.com/v1/feedback}"
 for bundle in "$APP" "$WATCH"; do
   expect "$bundle" GoCoCloudContainerIdentifier iCloud.com.iodevo.goco
   expect "$bundle" GoCoCloudSyncEnabled "$CLOUD_ENABLED"
   expect "$bundle" GoCoWatchBackgroundSessionIdentifier com.iodevo.goco.watch.offline.downloads
-  expect "$bundle" GoCoFeedbackEndpoint https://feedback.goco.iodevo.com/v1/feedback
+  expect "$bundle" GoCoFeedbackEndpoint "$EXPECTED_FEEDBACK_ENDPOINT"
+  raw_secret="$(/usr/libexec/PlistBuddy -c "Print :GoCoFeedbackSigningSecret" "$bundle/Info.plist" 2>/dev/null || true)"
+  if [[ "$raw_secret" == *'$('* ]]; then
+    printf 'Unexpanded GoCoFeedbackSigningSecret in %s/Info.plist\n' "$bundle" >&2
+    exit 1
+  fi
   if [[ "${REQUIRE_FEEDBACK_SIGNING_SECRET:-0}" == "1" ]]; then
-    secret="$(/usr/libexec/PlistBuddy -c "Print :GoCoFeedbackSigningSecret" "$bundle/Info.plist" 2>/dev/null || true)"
-    secret="$(printf '%s' "$secret" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-    if [[ -z "$secret" || "$secret" == *'$('* ]]; then
-      printf 'Missing or unexpanded GoCoFeedbackSigningSecret in %s/Info.plist\n' "$bundle" >&2
+    secret="$(printf '%s' "$raw_secret" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    if [[ -z "$secret" ]]; then
+      printf 'Missing GoCoFeedbackSigningSecret in %s/Info.plist\n' "$bundle" >&2
       exit 1
     fi
   fi

@@ -2,8 +2,9 @@
 # Exercise iOS streaming playback and caching on the Mac host with muted output.
 set -euo pipefail
 TASK_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TASK_HARNESS="$(mktemp -d /tmp/goco-audio-deck.XXXXXX)"
-trap 'rm -rf "$TASK_HARNESS"' EXIT
+TASK_HARNESS="$(mktemp -d "${TMPDIR:-/tmp}/goco-audio-deck.XXXXXX")"
+TASK_BUILD="$(mktemp -d "${TMPDIR:-/tmp}/goco-audio-deck-build.XXXXXX")"
+trap 'rm -rf "$TASK_HARNESS" "$TASK_BUILD"' EXIT
 export TASK_ROOT TASK_HARNESS
 python3 - <<'PY'
 import os, pathlib, shutil
@@ -23,4 +24,4 @@ let package = Package(name: "DeckHarness", platforms: [.macOS(.v15)], targets: [
 ])
 ''')
 PY
-swift test --package-path "$TASK_HARNESS" --scratch-path /tmp/goco-audio-deck-build
+swift test --package-path "$TASK_HARNESS" --scratch-path "$TASK_BUILD"

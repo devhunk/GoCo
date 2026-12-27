@@ -17,13 +17,48 @@ func fail(_ message: String) -> Never {
 
 func hex(_ data: some Sequence<UInt8>) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
+func isValidPluginID(_ id: String) -> Bool {
+    guard !id.isEmpty, id != ".", id != ".." else { return false }
+    return id.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
+}
+
+func isValidPluginVersion(_ version: String) -> Bool {
+    !version.isEmpty
+        && !version.contains("/")
+        && !version.contains("\\")
+        && !version.contains("..")
+        && !version.contains("\0")
+}
+
+func rejectIfSymlink(_ url: URL, label: String) {
+    if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+       attrs[.type] as? FileAttributeType == .typeSymbolicLink {
+        fail("symlink not allowed: \(label) (\(url.path))")
+    }
+}
+
+func rejectSymlinks(in folder: URL) {
+    rejectIfSymlink(folder, label: "folder")
+    guard let enumerator = FileManager.default.enumerator(
+        at: folder,
+        includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey]
+    ) else {
+        fail("cannot read \(folder.path)")
+    }
+    for case let url as URL in enumerator {
+        rejectIfSymlink(url, label: "entry")
+    }
+}
+
 func digest(of folder: URL) throws -> String {
+    rejectSymlinks(in: folder)
     let base = folder.standardizedFileURL.path
     guard let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey]) else {
         fail("cannot read \(folder.path)")
     }
     var lines: [String] = []
     for case let url as URL in enumerator {
+        rejectIfSymlink(url, label: "entry")
         guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
         var relative = url.standardizedFileURL.path
         if relative.hasPrefix(base) { relative = String(relative.dropFirst(base.count)) }
@@ -47,15 +82,21 @@ case "keygen":
     guard let path = rest.first else { fail("usage: keygen <private-key-file>") }
     guard !FileManager.default.fileExists(atPath: path) else { fail("\(path) exists") }
     let key = Curve25519.Signing.PrivateKey()
-    try Data(key.rawRepresentation.base64EncodedString().utf8).write(to: URL(fileURLWithPath: path))
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    let keyData = Data(key.rawRepresentation.base64EncodedString().utf8)
+    let previousUmask = umask(0o077)
+    defer { umask(previousUmask) }
+    guard FileManager.default.createFile(atPath: path, contents: keyData, attributes: [.posixPermissions: 0o600]) else {
+        fail("cannot create \(path)")
+    }
     print("public key: \(key.publicKey.rawRepresentation.base64EncodedString())")
     print("Keep \(path) private; users pin this key at their first install.")
 
 case "sign":
     guard rest.count == 2 else { fail("usage: sign <folder> <private-key-file>") }
     let folder = URL(fileURLWithPath: rest[0])
-    let encoded = try String(contentsOfFile: rest[1], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    let keyURL = URL(fileURLWithPath: rest[1])
+    rejectIfSymlink(keyURL, label: "private key")
+    let encoded = try String(contentsOf: keyURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     guard let raw = Data(base64Encoded: encoded) else { fail("bad key file") }
     let key = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
     let value = try digest(of: folder)
@@ -63,16 +104,24 @@ case "sign":
     let json: [String: String] = ["publicKey": key.publicKey.rawRepresentation.base64EncodedString(),
                                   "signature": signature.base64EncodedString()]
     let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
-    try data.write(to: folder.appendingPathComponent("coda.sig.json"))
+    let sigURL = folder.appendingPathComponent("coda.sig.json")
+    rejectIfSymlink(sigURL, label: "signature")
+    try data.write(to: sigURL)
     print("signed \(value)")
 
 case "pack":
     guard let path = rest.first else { fail("usage: pack <folder> [output]") }
     let folder = URL(fileURLWithPath: path).standardizedFileURL
-    let manifestData = try Data(contentsOf: folder.appendingPathComponent("plugin.json"))
+    rejectSymlinks(in: folder)
+    let manifestURL = folder.appendingPathComponent("plugin.json")
+    rejectIfSymlink(manifestURL, label: "plugin.json")
+    let manifestData = try Data(contentsOf: manifestURL)
     guard let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
           let id = manifest["id"] as? String, let version = manifest["version"] as? String else { fail("plugin.json needs id and version") }
+    guard isValidPluginID(id) else { fail("invalid plugin id: \(id)") }
+    guard isValidPluginVersion(version) else { fail("invalid plugin version: \(version)") }
     let output = URL(fileURLWithPath: rest.count > 1 ? rest[1] : "\(id)-\(version).codaplugin").standardizedFileURL
+    rejectIfSymlink(output, label: "output")
     try? FileManager.default.removeItem(at: output)
     let zip = Process()
     zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")

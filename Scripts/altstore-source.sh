@@ -62,66 +62,78 @@ TINT="#141416"
 SIZE="$(wc -c < "$IPA" | tr -d '[:space:]')"
 DATE="$(date -u +%Y-%m-%d)"
 
-# Escape the release notes into a one-line JSON string. This walks the string
-# instead of using gsub(): in a gsub() replacement a backslash is an escape in
-# its own right, so the very character we are trying to emit needs a different
-# number of source backslashes depending on the awk implementation.
-NOTES_JSON="$(
-  LC_ALL=C awk '
-    function esc(s,   out, i, c) {
-      out = ""
-      for (i = 1; i <= length(s); i++) {
-        c = substr(s, i, 1)
-        if      (c == "\\") out = out "\\\\"
-        else if (c == "\"") out = out "\\\""
-        else if (c == "\t") out = out "\\t"
-        else if (c == "\r") out = out "\\r"
-        else                out = out c
-      }
-      return out
-    }
-    BEGIN { printf "\"" }
-    { printf "%s%s", (NR > 1 ? "\\n" : ""), esc($0) }
-    END { printf "\"" }
-  ' "$NOTES"
-)"
+IPA_NAME="$(basename "$IPA")"
 
-cat <<JSON
-{
-  "name": "$APP_NAME",
-  "subtitle": "iPhone 备歌，Apple Watch 听歌",
-  "description": "GoCo 支持在 iPhone 选歌、编单和传表，在 Apple Watch 独立听歌。IPA 安装前需要相应的 iPhone 与 Apple Watch 签名。",
-  "iconURL": "$ICON_URL",
-  "website": "$WEBSITE_URL",
-  "tintColor": "$TINT",
-  "featuredApps": ["$BUNDLE_ID"],
-  "apps": [
-    {
-      "name": "$APP_NAME",
-      "bundleIdentifier": "$BUNDLE_ID",
-      "developerName": "$DEVELOPER_NAME",
-      "subtitle": "iPhone 备歌，Apple Watch 听歌",
-      "localizedDescription": "原生播放、歌词、歌单与多平台账号管理，各音乐服务支持的功能不同。安装前需对 IPA 签名。\n\nNative playback, lyrics, playlists and multi-provider account management. Sign the IPA with an applicable sideloading tool before installation.",
-      "iconURL": "$ICON_URL",
-      "tintColor": "$TINT",
-      "category": "entertainment",
-      "versions": [
+APP_NAME="$APP_NAME" \
+BUNDLE_ID="$BUNDLE_ID" \
+DEVELOPER_NAME="$DEVELOPER_NAME" \
+ICON_URL="$ICON_URL" \
+WEBSITE_URL="$WEBSITE_URL" \
+TINT="$TINT" \
+VERSION="$VERSION" \
+BUILD_NUMBER="$BUILD_NUMBER" \
+DATE="$DATE" \
+NOTES="$NOTES" \
+RELEASE_BASE="$RELEASE_BASE" \
+IPA_NAME="$IPA_NAME" \
+SIZE="$SIZE" \
+MIN_OS="$MIN_OS" \
+python3 - <<'PY'
+import json
+import os
+import pathlib
+
+notes = pathlib.Path(os.environ["NOTES"]).read_text(encoding="utf-8")
+notes = "\n".join(notes.splitlines())
+version = os.environ["VERSION"]
+icon_url = os.environ["ICON_URL"]
+tint = os.environ["TINT"]
+app_name = os.environ["APP_NAME"]
+bundle_id = os.environ["BUNDLE_ID"]
+release_base = os.environ["RELEASE_BASE"]
+ipa_name = os.environ["IPA_NAME"]
+
+source = {
+    "name": app_name,
+    "subtitle": "iPhone 备歌，Apple Watch 听歌",
+    "description": "GoCo 支持在 iPhone 选歌、编单和传表，在 Apple Watch 独立听歌。IPA 安装前需要相应的 iPhone 与 Apple Watch 签名。",
+    "iconURL": icon_url,
+    "website": os.environ["WEBSITE_URL"],
+    "tintColor": tint,
+    "featuredApps": [bundle_id],
+    "apps": [
         {
-          "version": "$VERSION",
-          "buildVersion": "$BUILD_NUMBER",
-          "marketingVersion": "$VERSION",
-          "date": "$DATE",
-          "localizedDescription": $NOTES_JSON,
-          "downloadURL": "$RELEASE_BASE/$(basename "$IPA")",
-          "size": $SIZE,
-          "minOSVersion": "$MIN_OS"
+            "name": app_name,
+            "bundleIdentifier": bundle_id,
+            "developerName": os.environ["DEVELOPER_NAME"],
+            "subtitle": "iPhone 备歌，Apple Watch 听歌",
+            "localizedDescription": (
+                "原生播放、歌词、歌单与多平台账号管理，各音乐服务支持的功能不同。安装前需对 IPA 签名。\n\n"
+                "Native playback, lyrics, playlists and multi-provider account management. "
+                "Sign the IPA with an applicable sideloading tool before installation."
+            ),
+            "iconURL": icon_url,
+            "tintColor": tint,
+            "category": "entertainment",
+            "versions": [
+                {
+                    "version": version,
+                    "buildVersion": os.environ["BUILD_NUMBER"],
+                    "marketingVersion": version,
+                    "date": os.environ["DATE"],
+                    "localizedDescription": notes,
+                    "downloadURL": f"{release_base}/{ipa_name}",
+                    "size": int(os.environ["SIZE"]),
+                    "minOSVersion": os.environ["MIN_OS"],
+                }
+            ],
+            "appPermissions": {
+                "entitlements": [],
+                "privacy": {},
+            },
         }
-      ],
-      "appPermissions": {
-        "entitlements": [],
-        "privacy": {}
-      }
-    }
-  ]
+    ],
 }
-JSON
+
+print(json.dumps(source, ensure_ascii=False, indent=2))
+PY

@@ -85,7 +85,7 @@ auth_args() {
 ARCHIVE_ARGS=()
 while IFS= read -r arg; do ARCHIVE_ARGS+=("$arg"); done < <(auth_args)
 
-ARCHIVE_ARGS=(
+ARCHIVE_ARGS+=(
   -workspace "$ROOT/ios/GoCo.xcworkspace"
   -scheme GoCo -configuration Release
   -destination 'generic/platform=iOS'
@@ -121,36 +121,49 @@ REQUIRE_FEEDBACK_SIGNING_SECRET=1 "$SCRIPT_DIR/verify-product-identity.sh" "$APP
 EXPORT_OPTIONS="${EXPORT_OPTIONS:-$ROOT/build/GoCo-export-options.plist}"
 mkdir -p "$(dirname "$EXPORT_OPTIONS")"
 
-{
-  printf '<?xml version="1.0" encoding="UTF-8"?>\n'
-  printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-  printf '<plist version="1.0">\n<dict>\n'
-  printf '\t<key>method</key>\n\t<string>app-store-connect</string>\n'
-  printf '\t<key>destination</key>\n\t<string>export</string>\n'
-  printf '\t<key>teamID</key>\n\t<string>%s</string>\n' "$TEAM"
-  printf '\t<key>signingStyle</key>\n\t<string>%s</string>\n' "$SIGNING_STYLE"
-  # Keep the build number this script asked for; Xcode must not silently
-  # renumber the upload.
-  printf '\t<key>manageAppVersionAndBuildNumber</key>\n\t<false/>\n'
-  printf '\t<key>uploadSymbols</key>\n\t<true/>\n'
-  if [[ "$PROFILE" == Cloud ]]; then
-    printf '\t<key>iCloudContainerEnvironment</key>\n\t<string>Production</string>\n'
-  fi
-  if [[ "$SIGNING_STYLE" == manual ]]; then
-    printf '\t<key>signingCertificate</key>\n\t<string>Apple Distribution</string>\n'
-    : "${PROFILE_IOS:?manual signing needs PROFILE_IOS (com.iodevo.goco)}"
-    : "${PROFILE_WATCH:?manual signing needs PROFILE_WATCH (com.iodevo.goco.watchkitapp)}"
-    : "${PROFILE_IOS_WIDGETS:?manual signing needs PROFILE_IOS_WIDGETS (com.iodevo.goco.widgets)}"
-    : "${PROFILE_WATCH_WIDGETS:?manual signing needs PROFILE_WATCH_WIDGETS (com.iodevo.goco.watchkitapp.widgets)}"
-    printf '\t<key>provisioningProfiles</key>\n\t<dict>\n'
-    printf '\t\t<key>com.iodevo.goco</key>\n\t\t<string>%s</string>\n' "$PROFILE_IOS"
-    printf '\t\t<key>com.iodevo.goco.watchkitapp</key>\n\t\t<string>%s</string>\n' "$PROFILE_WATCH"
-    printf '\t\t<key>com.iodevo.goco.widgets</key>\n\t\t<string>%s</string>\n' "$PROFILE_IOS_WIDGETS"
-    printf '\t\t<key>com.iodevo.goco.watchkitapp.widgets</key>\n\t\t<string>%s</string>\n' "$PROFILE_WATCH_WIDGETS"
-    printf '\t</dict>\n'
-  fi
-  printf '</dict>\n</plist>\n'
-} > "$EXPORT_OPTIONS"
+if [[ "$SIGNING_STYLE" == manual ]]; then
+  : "${PROFILE_IOS:?manual signing needs PROFILE_IOS (com.iodevo.goco)}"
+  : "${PROFILE_WATCH:?manual signing needs PROFILE_WATCH (com.iodevo.goco.watchkitapp)}"
+  : "${PROFILE_IOS_WIDGETS:?manual signing needs PROFILE_IOS_WIDGETS (com.iodevo.goco.widgets)}"
+  : "${PROFILE_WATCH_WIDGETS:?manual signing needs PROFILE_WATCH_WIDGETS (com.iodevo.goco.watchkitapp.widgets)}"
+fi
+
+EXPORT_OPTIONS="$EXPORT_OPTIONS" \
+TEAM="$TEAM" \
+SIGNING_STYLE="$SIGNING_STYLE" \
+PROFILE="$PROFILE" \
+PROFILE_IOS="${PROFILE_IOS:-}" \
+PROFILE_WATCH="${PROFILE_WATCH:-}" \
+PROFILE_IOS_WIDGETS="${PROFILE_IOS_WIDGETS:-}" \
+PROFILE_WATCH_WIDGETS="${PROFILE_WATCH_WIDGETS:-}" \
+python3 - <<'PY'
+import os
+import pathlib
+import plistlib
+
+options = {
+    "method": "app-store-connect",
+    "destination": "export",
+    "teamID": os.environ["TEAM"],
+    "signingStyle": os.environ["SIGNING_STYLE"],
+    # Keep the build number this script asked for; Xcode must not silently
+    # renumber the upload.
+    "manageAppVersionAndBuildNumber": False,
+    "uploadSymbols": True,
+}
+if os.environ["PROFILE"] == "Cloud":
+    options["iCloudContainerEnvironment"] = "Production"
+if os.environ["SIGNING_STYLE"] == "manual":
+    options["signingCertificate"] = "Apple Distribution"
+    options["provisioningProfiles"] = {
+        "com.iodevo.goco": os.environ["PROFILE_IOS"],
+        "com.iodevo.goco.watchkitapp": os.environ["PROFILE_WATCH"],
+        "com.iodevo.goco.widgets": os.environ["PROFILE_IOS_WIDGETS"],
+        "com.iodevo.goco.watchkitapp.widgets": os.environ["PROFILE_WATCH_WIDGETS"],
+    }
+
+pathlib.Path(os.environ["EXPORT_OPTIONS"]).write_bytes(plistlib.dumps(options))
+PY
 
 xcodebuild -exportArchive \
   -archivePath "$ARCHIVE_PATH" \

@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
@@ -22,6 +25,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Run worker tests
+        run: node --test services/feedback/worker.test.mjs services/plugin-feed/worker.test.mjs
+
+      - name: Run Swift tests
+        run: swift test
 
       - name: Build unsigned IPA
         run: make ipa
