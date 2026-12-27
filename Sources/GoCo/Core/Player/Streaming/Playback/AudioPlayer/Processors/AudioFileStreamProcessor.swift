@@ -457,8 +457,9 @@ final class AudioFileStreamProcessor {
             var used = bufferContext.frameUsedCount
             var start = bufferContext.frameStartIndex
             var end = (bufferContext.frameStartIndex + bufferContext.frameUsedCount) % bufferContext.totalFrameCount
+            var generation = bufferContext.resetGeneration
 
-            var framesLeftInBuffer = bufferContext.totalFrameCount - used
+            var framesLeftInBuffer = bufferContext.totalFrameCount > used ? bufferContext.totalFrameCount - used : 0
             rendererContext.lock.unlock()
 
             if framesLeftInBuffer == 0 {
@@ -468,7 +469,8 @@ final class AudioFileStreamProcessor {
                     used = bufferContext.frameUsedCount
                     start = bufferContext.frameStartIndex
                     end = (bufferContext.frameStartIndex + bufferContext.frameUsedCount) % bufferContext.totalFrameCount
-                    framesLeftInBuffer = bufferContext.totalFrameCount - used
+                    generation = bufferContext.resetGeneration
+                    framesLeftInBuffer = bufferContext.totalFrameCount > used ? bufferContext.totalFrameCount - used : 0
                     rendererContext.lock.unlock()
                     if framesLeftInBuffer > 0 {
                         break
@@ -522,7 +524,7 @@ final class AudioFileStreamProcessor {
                 framesAdded = framesToDecode
 
                 if status == AudioConvertStatus.done.rawValue {
-                    fillUsedFrames(framesCount: framesAdded)
+                    fillUsedFrames(framesCount: framesAdded, generation: generation)
                     return
                 } else if status != 0 {
                     fileStreamCallback?(.raiseError(.codecError))
@@ -531,7 +533,7 @@ final class AudioFileStreamProcessor {
 
                 framesToDecode = start
                 if framesToDecode == 0 {
-                    fillUsedFrames(framesCount: framesAdded)
+                    fillUsedFrames(framesCount: framesAdded, generation: generation)
                     continue packetProcess
                 }
                 prefillLocalBufferList(
@@ -552,10 +554,10 @@ final class AudioFileStreamProcessor {
                 framesAdded += framesToDecode
 
                 if status == AudioConvertStatus.done.rawValue {
-                    fillUsedFrames(framesCount: framesAdded)
+                    fillUsedFrames(framesCount: framesAdded, generation: generation)
                     return
                 } else if status == AudioConvertStatus.processed.rawValue {
-                    fillUsedFrames(framesCount: framesAdded)
+                    fillUsedFrames(framesCount: framesAdded, generation: generation)
                     continue packetProcess
                 } else if status != 0 {
                     fileStreamCallback?(.raiseError(.codecError))
@@ -583,10 +585,10 @@ final class AudioFileStreamProcessor {
 
                 framesAdded = framesToDecode
                 if status == AudioConvertStatus.done.rawValue {
-                    fillUsedFrames(framesCount: framesAdded)
+                    fillUsedFrames(framesCount: framesAdded, generation: generation)
                     return
                 } else if status == AudioConvertStatus.processed.rawValue {
-                    fillUsedFrames(framesCount: framesAdded)
+                    fillUsedFrames(framesCount: framesAdded, generation: generation)
                     continue packetProcess
                 } else if status != 0 {
                     fileStreamCallback?(.raiseError(.codecError))
@@ -616,12 +618,25 @@ final class AudioFileStreamProcessor {
 
     /// Advances the processed frames for buffer and reading entry
     ///
-    /// - parameter frameCount: An `UInt32` value to be added to the used count of the buffers.
+    /// - parameter framesCount: An `UInt32` value to be added to the used count of the buffers.
+    /// - parameter generation: The `BufferContext.resetGeneration` captured before decoding.
     @inline(__always)
-    private func fillUsedFrames(framesCount: UInt32) {
+    private func fillUsedFrames(framesCount: UInt32, generation: UInt64) {
+        guard framesCount > 0 else { return }
         guard let entry = playerContext.audioReadingEntry else { return }
+        // Keep lock order consistent with AudioPlayerRenderProcessor.inRender:
+        // rendererContext.lock -> entry.lock.
+        rendererContext.lock.lock()
+        let bufferContext = rendererContext.bufferContext
+        guard bufferContext.resetGeneration == generation else {
+            rendererContext.lock.unlock()
+            return
+        }
+        let available = bufferContext.totalFrameCount > bufferContext.frameUsedCount
+            ? bufferContext.totalFrameCount - bufferContext.frameUsedCount
+            : 0
+        var validFrames = min(framesCount, available)
         entry.lock.lock()
-        var validFrames = framesCount
         if let table = entry.audioStreamState.packetTableInfo, table.mNumberValidFrames > 0 {
             let duration = Double(table.mNumberValidFrames) / entry.audioStreamFormat.mSampleRate
             let remaining = max(Int(((duration - entry.seekTime) * outputAudioFormat.mSampleRate).rounded()) - entry.framesState.queued, 0)
@@ -629,8 +644,7 @@ final class AudioFileStreamProcessor {
         }
         entry.framesState.queued += Int(validFrames)
         entry.lock.unlock()
-        rendererContext.lock.lock()
-        rendererContext.bufferContext.frameUsedCount += validFrames
+        bufferContext.frameUsedCount += validFrames
         rendererContext.lock.unlock()
     }
 

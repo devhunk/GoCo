@@ -12,6 +12,7 @@ final class BufferContext {
 
     var frameStartIndex: UInt32 = 0
     var frameUsedCount: UInt32 = 0
+    var resetGeneration: UInt64 = 0
 
     var end: UInt32 {
         (frameStartIndex + frameUsedCount) % totalFrameCount
@@ -25,6 +26,7 @@ final class BufferContext {
     func reset() {
         frameStartIndex = 0
         frameUsedCount = 0
+        resetGeneration &+= 1
     }
 }
 #endif

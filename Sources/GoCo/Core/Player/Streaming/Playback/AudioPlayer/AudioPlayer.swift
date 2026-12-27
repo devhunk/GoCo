@@ -583,14 +583,7 @@ open class AudioPlayer {
         }
 
         playerRenderProcessor.audioFinishedPlaying = { [weak self] entry in
-            guard let self = self else { return }
-            self.serializationQueue.sync {
-                let nextEntry = self.entriesQueue.dequeue(type: .buffering)
-                self.processFinishPlaying(entry: entry, with: nextEntry)
-            }
-            self.sourceQueue.async {
-                self.processSource()
-            }
+            self?.handleAudioFinishedPlaying(entry: entry)
         }
 
         fileStreamProcessor.fileStreamCallback = { [weak self] effect in
@@ -796,19 +789,68 @@ open class AudioPlayer {
             if shouldClearQueue {
                 clearQueue()
             }
-            processFinishPlaying(entry: playerContext.audioPlayingEntry, with: entry)
+            processFinishPlaying(entry: nil, with: entry, forceTransition: true)
             startPlayer(resetBuffers: true)
         } else {
             entriesQueue.enqueue(item: entry, type: .buffering)
         }
     }
 
-    private func processFinishPlaying(entry: AudioEntry?, with nextEntry: AudioEntry?) {
-        let playingEntry = playerContext.entriesLock.withLock { playerContext.audioPlayingEntry }
-        guard entry == playingEntry else { return }
+    /// Real-time-safe entry transition invoked from CoreAudio render callback.
+    /// Never acquires `serializationQueue` to avoid AB-BA deadlock with engine stop/pause.
+    private func handleAudioFinishedPlaying(entry: AudioEntry?) {
+        guard let entry else { return }
+        var transitioned = false
+        var nextEntry: AudioEntry?
 
-        let isPlayingSameItemProbablySeek = playerContext.audioPlayingEntry === nextEntry
+        playerContext.entriesLock.lock()
+        if playerContext.audioPlayingEntry === entry {
+            nextEntry = entriesQueue.dequeue(type: .buffering)
+            playerContext.audioPlayingEntry = nextEntry
+            transitioned = true
+        }
+        playerContext.entriesLock.unlock()
 
+        guard transitioned else { return }
+
+        serializationQueue.async { [weak self] in
+            guard let self else { return }
+            self.completeFinishPlayingTransition(entry: entry, with: nextEntry, isPlayingSameItemProbablySeek: false)
+        }
+    }
+
+    private func processFinishPlaying(entry: AudioEntry?, with nextEntry: AudioEntry?, forceTransition: Bool = false) {
+        let displacedEntry: AudioEntry?
+        let isPlayingSameItemProbablySeek: Bool
+
+        playerContext.entriesLock.lock()
+        let currentPlayingEntry = playerContext.audioPlayingEntry
+        if forceTransition {
+            displacedEntry = currentPlayingEntry
+            isPlayingSameItemProbablySeek = currentPlayingEntry === nextEntry
+            playerContext.audioPlayingEntry = nextEntry
+        } else if entry === currentPlayingEntry {
+            displacedEntry = currentPlayingEntry
+            isPlayingSameItemProbablySeek = currentPlayingEntry === nextEntry
+            playerContext.audioPlayingEntry = nextEntry
+        } else {
+            playerContext.entriesLock.unlock()
+            return
+        }
+        playerContext.entriesLock.unlock()
+
+        completeFinishPlayingTransition(
+            entry: displacedEntry,
+            with: nextEntry,
+            isPlayingSameItemProbablySeek: isPlayingSameItemProbablySeek
+        )
+    }
+
+    private func completeFinishPlayingTransition(
+        entry: AudioEntry?,
+        with nextEntry: AudioEntry?,
+        isPlayingSameItemProbablySeek: Bool
+    ) {
         if let nextEntry = nextEntry {
             if !isPlayingSameItemProbablySeek {
                 nextEntry.lock.withLock {
@@ -818,10 +860,7 @@ open class AudioPlayer {
                     nextEntry.seekRequest.requested = false
                 }
             }
-            playerContext.entriesLock.lock()
-            playerContext.audioPlayingEntry = nextEntry
-            let playingQueueEntryId = playerContext.audioPlayingEntry?.id ?? AudioEntryId(id: "")
-            playerContext.entriesLock.unlock()
+            let playingQueueEntryId = nextEntry.id
 
             if let entry = entry, !isPlayingSameItemProbablySeek {
                 let entryId = entry.id
@@ -840,17 +879,22 @@ open class AudioPlayer {
                 }
             }
             if !isPlayingSameItemProbablySeek {
-                playerContext.setInternalState(to: .waitingForData)
+                let isStillCurrent = playerContext.entriesLock.withLock {
+                    playerContext.audioPlayingEntry === nextEntry
+                }
+                if isStillCurrent {
+                    playerContext.setInternalState(to: .waitingForData)
+                }
 
                 asyncOnMain { [weak self] in
                     guard let self = self else { return }
                     self.delegate?.audioPlayerDidStartPlaying(player: self, with: playingQueueEntryId)
                 }
             }
+            sourceQueue.async { [weak self] in
+                self?.processSource()
+            }
         } else {
-            playerContext.entriesLock.lock()
-            playerContext.audioPlayingEntry = nil
-            playerContext.entriesLock.unlock()
             if let entry = entry, !isPlayingSameItemProbablySeek {
                 let entryId = entry.id
                 let progressInFrames = entry.progressInFrames()
@@ -870,10 +914,11 @@ open class AudioPlayer {
                         )
                     }
                 }
+            } else {
+                sourceQueue.async { [weak self] in
+                    self?.processSource()
+                }
             }
-        }
-        sourceQueue.async { [weak self] in
-            self?.processSource()
         }
         checkRenderWaitingAndNotifyIfNeeded()
     }

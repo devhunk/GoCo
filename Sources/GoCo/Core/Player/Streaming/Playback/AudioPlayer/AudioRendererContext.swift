@@ -73,8 +73,7 @@ final class AudioRendererContext {
     /// Resets the `BufferContext`
     func resetBuffers() {
         lock.lock(); defer { lock.unlock() }
-        bufferContext.frameStartIndex = 0
-        bufferContext.frameUsedCount = 0
+        bufferContext.reset()
     }
 }
 

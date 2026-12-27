@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct CompletedDownload: Codable {
     let token: String
@@ -32,12 +33,21 @@ protocol DownloadTransport: AnyObject {
 /// receipt lets the manager recover a completion even if the app dies before
 /// importing the audio or saving its final job state.
 final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private struct State: Sendable {
+        var progressDates: [String: Date] = [:]
+        var backgroundUnavailable: (@Sendable (_ token: String, _ request: URLRequest?) -> Void)?
+    }
+
     let inbox: URL
     let continuation: AsyncStream<DownloadTransportEvent>.Continuation
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
     /// Called instead of reporting a failure when the system refuses the
     /// background session itself, so the transfer can move to a foreground one.
-    var backgroundUnavailable: (@Sendable (_ token: String, _ request: URLRequest?) -> Void)?
-    private var progressDates: [String: Date] = [:]
+    var backgroundUnavailable: (@Sendable (_ token: String, _ request: URLRequest?) -> Void)? {
+        get { state.withLock { $0.backgroundUnavailable } }
+        set { state.withLock { $0.backgroundUnavailable = newValue } }
+    }
 
     init(inbox: URL, continuation: AsyncStream<DownloadTransportEvent>.Continuation) {
         self.inbox = inbox
@@ -72,8 +82,14 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let token = downloadTask.taskDescription else { return }
         let now = Date()
-        guard now.timeIntervalSince(progressDates[token] ?? .distantPast) >= 0.25 || totalBytesWritten == totalBytesExpectedToWrite else { return }
-        progressDates[token] = now
+        let shouldEmit = state.withLock { state in
+            guard now.timeIntervalSince(state.progressDates[token] ?? .distantPast) >= 0.25 || totalBytesWritten == totalBytesExpectedToWrite else {
+                return false
+            }
+            state.progressDates[token] = now
+            return true
+        }
+        guard shouldEmit else { return }
         continuation.yield(.progress(token: token, received: totalBytesWritten, expected: totalBytesExpectedToWrite))
     }
 
@@ -83,11 +99,14 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let token = task.taskDescription else { return }
-        progressDates[token] = nil
+        let fallback = state.withLock { state -> (@Sendable (_ token: String, _ request: URLRequest?) -> Void)? in
+            state.progressDates[token] = nil
+            return state.backgroundUnavailable
+        }
         if let url = task.response?.url { NeteaseCDNHost.markReachable(url) }
         guard let error = error as NSError? else { return }
         if session.configuration.identifier != nil, error.domain == NSURLErrorDomain,
-           Self.backgroundSessionUnavailableCodes.contains(error.code), let fallback = backgroundUnavailable {
+           Self.backgroundSessionUnavailableCodes.contains(error.code), let fallback {
             fallback(token, task.originalRequest)
             return
         }
@@ -125,8 +144,9 @@ final class BackgroundDownloadTransport: DownloadTransport {
     nonisolated static let identifier = GoCoIdentity.namespace + ".offline-downloads.v1"
     let events: AsyncStream<DownloadTransportEvent>
     let inbox: URL
-    private let session: URLSession
-    private let delegate: DownloadSessionDelegate
+    private var session: URLSession?
+    let delegate: DownloadSessionDelegate
+    let delegateQueue: OperationQueue
     private var tasks: [String: URLSessionDownloadTask] = [:]
     /// Used once the system refuses the background session; transfers then
     /// only progress while the app runs.
@@ -137,6 +157,10 @@ final class BackgroundDownloadTransport: DownloadTransport {
         let stream = AsyncStream<DownloadTransportEvent>.makeStream()
         events = stream.stream
         delegate = DownloadSessionDelegate(inbox: inbox, continuation: stream.continuation)
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        delegateQueue = queue
+        session = nil
         let config = backgroundIdentifier.map(URLSessionConfiguration.background(withIdentifier:)) ?? .ephemeral
         config.waitsForConnectivity = true
         config.isDiscretionary = false
@@ -145,14 +169,12 @@ final class BackgroundDownloadTransport: DownloadTransport {
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 30
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
-        session = URLSession(configuration: config, delegate: delegate, delegateQueue: queue)
         if backgroundIdentifier != nil {
             delegate.backgroundUnavailable = { [weak self] token, request in
                 Task { @MainActor in self?.moveToForeground(token: token, request: request) }
             }
         }
+        session = URLSession(configuration: config, delegate: delegate, delegateQueue: queue)
     }
 
     private func makeForegroundSession() -> URLSession {
@@ -164,9 +186,7 @@ final class BackgroundDownloadTransport: DownloadTransport {
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 30
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
-        let created = URLSession(configuration: config, delegate: delegate, delegateQueue: queue)
+        let created = URLSession(configuration: config, delegate: delegate, delegateQueue: delegateQueue)
         foregroundSession = created
         return created
     }
@@ -187,6 +207,7 @@ final class BackgroundDownloadTransport: DownloadTransport {
     }
 
     func restoreTasks() async -> [String: Int64] {
+        guard let session else { return [:] }
         let existing = await session.allTasks
         var received: [String: Int64] = [:]
         for task in existing {
@@ -210,14 +231,14 @@ final class BackgroundDownloadTransport: DownloadTransport {
     }
 
     func start(resource: OfflineAudioResource, token: String, allowsMetered: Bool, resumeData: Data?) {
+        guard let activeSession = foregroundSession ?? session else { return }
         let preferred = NeteaseCDNHost.preferred(for: resource.url)
         var request = URLRequest(url: preferred)
         request.allowsCellularAccess = allowsMetered
         request.allowsExpensiveNetworkAccess = allowsMetered
         request.allowsConstrainedNetworkAccess = allowsMetered
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let session = foregroundSession ?? session
-        let task = resumeData.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: request)
+        let task = resumeData.map { activeSession.downloadTask(withResumeData: $0) } ?? activeSession.downloadTask(with: request)
         task.taskDescription = token
         tasks[token] = task
         task.resume()
@@ -239,7 +260,7 @@ final class BackgroundDownloadTransport: DownloadTransport {
     }
 
     func shutdown() {
-        session.invalidateAndCancel()
+        session?.invalidateAndCancel()
         foregroundSession?.invalidateAndCancel()
         delegate.continuation.finish()
     }

@@ -67,6 +67,7 @@ final class AudioPlayerRenderProcessor: NSObject {
         let used = bufferContext.frameUsedCount
         let start = bufferContext.frameStartIndex
         let end = (bufferContext.frameStartIndex + bufferContext.frameUsedCount) % bufferContext.totalFrameCount
+        let generation = bufferContext.resetGeneration
         let signal = rendererContext.waiting.value && used < bufferContext.totalFrameCount / 2
 
         if let playingEntry = playingEntry {
@@ -77,7 +78,7 @@ final class AudioPlayerRenderProcessor: NSObject {
             if state == .waitingForData {
                 var requiredFramesToStart = rendererContext.framesRequiredToStartPlaying
                 if framesState.lastFrameQueued >= 0 {
-                    requiredFramesToStart = min(requiredFramesToStart, Double(playingEntry.framesState.lastFrameQueued))
+                    requiredFramesToStart = min(requiredFramesToStart, Double(framesState.lastFrameQueued))
                 }
 
                 if readingEntry === playingEntry, framesState.queued < Int(requiredFramesToStart)
@@ -105,6 +106,7 @@ final class AudioPlayerRenderProcessor: NSObject {
         rendererContext.lock.unlock()
 
         var totalFramesCopied: UInt32 = 0
+        var discardedDueToReset = false
         if used > 0 && !waitForBuffer && playingEntry != nil && state.contains(.running) && state != .paused {
             if end > start {
                 let framesToCopy = min(inNumberFrames, used)
@@ -121,12 +123,6 @@ final class AudioPlayerRenderProcessor: NSObject {
                     }
                 }
                 totalFramesCopied = framesToCopy
-
-                rendererContext.lock.lock()
-                bufferContext.frameStartIndex = (bufferContext.frameStartIndex + totalFramesCopied) % bufferContext.totalFrameCount
-                bufferContext.frameUsedCount -= totalFramesCopied
-                rendererContext.lock.unlock()
-
             } else {
                 let frameToCopy = min(inNumberFrames, bufferContext.totalFrameCount - start)
                 bufferList.mBuffers.mNumberChannels = outputAudioFormat.mChannelsPerFrame
@@ -159,14 +155,21 @@ final class AudioPlayerRenderProcessor: NSObject {
                     }
                 }
                 totalFramesCopied = frameToCopy + moreFramesToCopy
-
-                rendererContext.lock.lock()
-                bufferContext.frameStartIndex = (bufferContext.frameStartIndex + totalFramesCopied) % bufferContext.totalFrameCount
-                bufferContext.frameUsedCount -= totalFramesCopied
-                rendererContext.lock.unlock()
             }
 
-            if playerContext.internalState != .playing {
+            rendererContext.lock.lock()
+            if bufferContext.resetGeneration == generation {
+                let framesToConsume = min(totalFramesCopied, bufferContext.frameUsedCount)
+                bufferContext.frameStartIndex = (bufferContext.frameStartIndex + framesToConsume) % bufferContext.totalFrameCount
+                bufferContext.frameUsedCount -= framesToConsume
+            } else {
+                discardedDueToReset = true
+            }
+            rendererContext.lock.unlock()
+
+            if discardedDueToReset {
+                totalFramesCopied = 0
+            } else if playerContext.internalState != .playing {
                 playerContext.setInternalState(to: .playing, when: { state -> Bool in
                     state.contains(.running) && state != .paused
                 })
@@ -180,7 +183,7 @@ final class AudioPlayerRenderProcessor: NSObject {
             }
             bufferList.mBuffers.mDataByteSize = inNumberFrames * frameSizeInBytes
 
-            if !(playingEntry == nil || state == .waitingForDataAfterSeek || state == .waitingForData || state == .rebuffering) {
+            if !discardedDueToReset, !(playingEntry == nil || state == .waitingForDataAfterSeek || state == .waitingForData || state == .rebuffering) {
                 if playerContext.internalState != .rebuffering {
                     playerContext.setInternalState(to: .rebuffering, when: { state -> Bool in
                         state.contains(.running) && state != .paused
@@ -198,14 +201,15 @@ final class AudioPlayerRenderProcessor: NSObject {
         var framesPlayedForCurrent = Int(totalFramesCopied)
 
         if currentPlayingEntry.framesState.lastFrameQueued >= 0 {
-            let playedFrames = currentPlayingEntry.framesState.lastFrameQueued - currentPlayingEntry.framesState.played
+            let playedFrames = max(0, currentPlayingEntry.framesState.lastFrameQueued - currentPlayingEntry.framesState.played)
             framesPlayedForCurrent = min(playedFrames, framesPlayedForCurrent)
         }
 
-        currentPlayingEntry.framesState.played += Int(framesPlayedForCurrent)
+        currentPlayingEntry.framesState.played += framesPlayedForCurrent
         extraFramesPlayedNotAssigned = Int(totalFramesCopied) - framesPlayedForCurrent
 
-        let lastFramePlayed = currentPlayingEntry.framesState.played == currentPlayingEntry.framesState.lastFrameQueued
+        let lastFramePlayed = currentPlayingEntry.framesState.lastFrameQueued >= 0
+            && currentPlayingEntry.framesState.played == currentPlayingEntry.framesState.lastFrameQueued
 
         currentPlayingEntry.lock.unlock()
         if signal || lastFramePlayed {
@@ -215,32 +219,37 @@ final class AudioPlayerRenderProcessor: NSObject {
             if lastFramePlayed, playingEntry === entry {
                 audioFinishedPlaying?(playingEntry)
 
+                var previousEntry = playingEntry
                 while extraFramesPlayedNotAssigned > 0 {
                     playerContext.entriesLock.lock()
                     let newEntry = playerContext.audioPlayingEntry
                     playerContext.entriesLock.unlock()
-                    if let newEntry = newEntry {
-                        var framesPlayedForCurrent = extraFramesPlayedNotAssigned
-
-                        newEntry.lock.lock()
-                        let framesState = newEntry.framesState
-                        if newEntry.framesState.lastFrameQueued > 0 {
-                            framesPlayedForCurrent = min(framesState.lastFrameQueued - framesState.played, framesPlayedForCurrent)
-                        }
-
-                        newEntry.framesState.played += framesPlayedForCurrent
-
-                        if framesState.played == framesState.lastFrameQueued {
-                            newEntry.lock.unlock()
-                            audioFinishedPlaying?(newEntry)
-                        } else {
-                            newEntry.lock.unlock()
-                        }
-
-                        extraFramesPlayedNotAssigned -= framesPlayedForCurrent
-
-                    } else {
+                    guard let newEntry = newEntry, newEntry !== previousEntry else {
                         break
+                    }
+                    var framesPlayedForCurrent = extraFramesPlayedNotAssigned
+
+                    newEntry.lock.lock()
+                    if newEntry.framesState.lastFrameQueued >= 0 {
+                        let remaining = max(0, newEntry.framesState.lastFrameQueued - newEntry.framesState.played)
+                        framesPlayedForCurrent = min(remaining, framesPlayedForCurrent)
+                    }
+
+                    guard framesPlayedForCurrent > 0 else {
+                        newEntry.lock.unlock()
+                        break
+                    }
+
+                    newEntry.framesState.played += framesPlayedForCurrent
+                    let newLastFramePlayed = newEntry.framesState.lastFrameQueued >= 0
+                        && newEntry.framesState.played == newEntry.framesState.lastFrameQueued
+                    newEntry.lock.unlock()
+
+                    extraFramesPlayedNotAssigned -= framesPlayedForCurrent
+                    previousEntry = newEntry
+
+                    if newLastFramePlayed {
+                        audioFinishedPlaying?(newEntry)
                     }
                 }
             }
