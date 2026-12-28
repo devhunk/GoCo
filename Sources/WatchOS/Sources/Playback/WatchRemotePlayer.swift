@@ -109,8 +109,10 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
     }
 
     func togglePlayback() {
+        let position = interpolatedElapsed
+        elapsed = position
         wantsPlayback.toggle()
-        resetInterpolationAnchor(elapsed: interpolatedElapsed)
+        resetInterpolationAnchor(elapsed: position)
         updateInterpolationTimer()
         send(.togglePlayPause)
     }

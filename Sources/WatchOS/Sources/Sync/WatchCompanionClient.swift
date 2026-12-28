@@ -4,6 +4,31 @@ import Foundation
 import WatchConnectivity
 import WatchKit
 
+/// Thread-safe counter for inbound work whose completion must be awaited
+/// before a watchOS background task is allowed to finish.
+final class WatchPendingWorkTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func begin() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+
+    func end() {
+        lock.lock()
+        count = max(0, count - 1)
+        lock.unlock()
+    }
+
+    var isIdle: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return count == 0
+    }
+}
+
 /// Watch-side `WCSessionDelegate` handling bidirectional RPC (`sendMessageData`),
 /// `applicationContext`, `userInfo`, and incoming offline file transfers (`didReceiveFile`).
 @MainActor
@@ -74,7 +99,9 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     private var activationStartedAt: Date?
     private var activationTimeoutTask: Task<Void, Never>?
     private var pendingBackgroundTasks: [WKWatchConnectivityRefreshBackgroundTask] = []
+    nonisolated private let inboundWorkTracker = WatchPendingWorkTracker()
     private var contentPendingObservation: NSKeyValueObservation?
+    private var hasContentPending = false
     private var pendingOutgoing: [Data] = []
 
     private override init() {
@@ -130,17 +157,14 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             contentPendingObservation = session.observe(\.hasContentPending, options: [.initial, .new]) { [weak self] observed, _ in
                 let pending = observed.hasContentPending
                 Task { @MainActor [weak self] in
-                    if !pending {
-                        self?.completePendingBackgroundTasks()
-                    }
+                    guard let self else { return }
+                    self.hasContentPending = pending
+                    self.completePendingBackgroundTasksIfIdle()
                 }
             }
         }
-        // Safety deadline so watchOS never kills the process for holding a background task too long.
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            self?.completePendingBackgroundTasks()
-        }
+        hasContentPending = session.hasContentPending
+        completePendingBackgroundTasksIfIdle()
     }
 
     private func scheduleActivationTimeout() {
@@ -184,9 +208,13 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 Task { await reportOfflineSnapshot() }
             }
         }
-        if !session.hasContentPending {
-            completePendingBackgroundTasks()
-        }
+        hasContentPending = session.hasContentPending
+        completePendingBackgroundTasksIfIdle()
+    }
+
+    private func completePendingBackgroundTasksIfIdle() {
+        guard !hasContentPending, inboundWorkTracker.isIdle else { return }
+        completePendingBackgroundTasks()
     }
 
     private func completePendingBackgroundTasks() {
@@ -197,6 +225,18 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         contentPendingObservation = nil
         for task in tasks {
             task.setTaskCompletedWithSnapshot(false)
+        }
+    }
+
+    private func enqueueInboundWork(_ operation: @escaping @MainActor () async -> Void) {
+        let tracker = inboundWorkTracker
+        tracker.begin()
+        Task { @MainActor [weak self] in
+            defer {
+                tracker.end()
+                self?.completePendingBackgroundTasksIfIdle()
+            }
+            await operation()
         }
     }
 
@@ -510,7 +550,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             return (nil, false)
 
         case .offlineSyncConfig(let config):
-            Task {
+            enqueueInboundWork {
                 await WatchOfflineManager.shared.applySyncConfig(config)
             }
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
@@ -519,7 +559,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             // The write is versioned and idempotent, so a reply can be sent
             // before it finishes. Applying it again from the launch-time
             // application context is harmless: an older version is ignored.
-            Task { @MainActor in
+            enqueueInboundWork {
                 await WatchOfflineManager.shared.applyPlaylistManifest(manifest)
             }
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
@@ -533,7 +573,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         case .offlineCleanupRequest(let request):
             // The iPhone asked the watch to make room now; the cleanup sends
             // its own fresh inventory, so no reply is needed here.
-            Task { @MainActor in
+            enqueueInboundWork {
                 await WatchOfflineManager.shared.runCleanupRequest(request)
             }
             return (nil, false)
@@ -542,7 +582,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             // The playlist is gone on the iPhone: drop its membership here
             // too. Its audio stays until a sweep or quota pass reclaims it,
             // so a resume point's current track is never yanked mid-launch.
-            Task { @MainActor in
+            enqueueInboundWork {
                 await WatchOfflineManager.shared.dropPlaylistFromIPhone(deletion)
             }
             return (nil, false)
@@ -783,7 +823,14 @@ extension WatchCompanionClient: WCSessionDelegate {
 
     nonisolated public func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
         GoCoRunLog.debug(.watch, "recv channel=message bytes=\(messageData.count)")
-        Task { @MainActor in
+        let tracker = inboundWorkTracker
+        tracker.begin()
+        Task { @MainActor [weak self] in
+            defer {
+                tracker.end()
+                self?.completePendingBackgroundTasksIfIdle()
+            }
+            guard let self else { return }
             _ = self.handleIncomingData(messageData, isLiveMessage: true)
         }
     }
@@ -795,7 +842,14 @@ extension WatchCompanionClient: WCSessionDelegate {
     ) {
         GoCoRunLog.debug(.watch, "recv channel=message-reply bytes=\(messageData.count)")
         let isLegacyTransfer = (try? WatchAccountTransfer.decode(messageData)) != nil
-        Task { @MainActor in
+        let tracker = inboundWorkTracker
+        tracker.begin()
+        Task { @MainActor [weak self] in
+            defer {
+                tracker.end()
+                self?.completePendingBackgroundTasksIfIdle()
+            }
+            guard let self else { return }
             let reply = self.handleIncomingData(messageData, expectsLegacyReply: isLegacyTransfer, isLiveMessage: true).reply ?? Data()
             replyHandler(reply)
         }
@@ -807,11 +861,17 @@ extension WatchCompanionClient: WCSessionDelegate {
         let bytes = payloads.reduce(0) { $0 + $1.count }
         GoCoRunLog.debug(.watch, "recv channel=context payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
-        Task { @MainActor in
-            _ = self.processPayloads(payloads)
-            if !hasContentPending {
-                self.completePendingBackgroundTasks()
+        let tracker = inboundWorkTracker
+        tracker.begin()
+        Task { @MainActor [weak self] in
+            defer {
+                tracker.end()
+                self?.completePendingBackgroundTasksIfIdle()
             }
+            guard let self else { return }
+            _ = self.processPayloads(payloads)
+            self.hasContentPending = hasContentPending
+            self.completePendingBackgroundTasksIfIdle()
         }
     }
 
@@ -821,11 +881,17 @@ extension WatchCompanionClient: WCSessionDelegate {
         let bytes = payloads.reduce(0) { $0 + $1.count }
         GoCoRunLog.debug(.watch, "recv channel=userInfo payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
-        Task { @MainActor in
-            _ = self.processPayloads(payloads)
-            if !hasContentPending {
-                self.completePendingBackgroundTasks()
+        let tracker = inboundWorkTracker
+        tracker.begin()
+        Task { @MainActor [weak self] in
+            defer {
+                tracker.end()
+                self?.completePendingBackgroundTasksIfIdle()
             }
+            guard let self else { return }
+            _ = self.processPayloads(payloads)
+            self.hasContentPending = hasContentPending
+            self.completePendingBackgroundTasksIfIdle()
         }
     }
 
@@ -836,8 +902,14 @@ extension WatchCompanionClient: WCSessionDelegate {
         // send, so both must agree before anything is applied.
         if let envelope = WatchPlaylistFileEnvelope.fromTransferMetadata(file.metadata),
            let stagedURL = Self.stageReceivedFile(file) {
-            Task { @MainActor in
-                defer { try? FileManager.default.removeItem(at: stagedURL) }
+            let tracker = inboundWorkTracker
+            tracker.begin()
+            Task { @MainActor [weak self] in
+                defer {
+                    try? FileManager.default.removeItem(at: stagedURL)
+                    tracker.end()
+                    self?.completePendingBackgroundTasksIfIdle()
+                }
                 guard let manifest = WatchPlaylistFileEnvelope.readManifest(from: stagedURL, matching: envelope) else {
                     return
                 }
@@ -853,8 +925,14 @@ extension WatchCompanionClient: WCSessionDelegate {
         // toward readiness.
         if let sidecar = WatchOfflineArtworkSidecar.fromTransferMetadata(file.metadata) {
             guard let stagedURL = Self.stageReceivedFile(file) else { return }
-            Task { @MainActor in
-                defer { try? FileManager.default.removeItem(at: stagedURL) }
+            let tracker = inboundWorkTracker
+            tracker.begin()
+            Task { @MainActor [weak self] in
+                defer {
+                    try? FileManager.default.removeItem(at: stagedURL)
+                    tracker.end()
+                    self?.completePendingBackgroundTasksIfIdle()
+                }
                 await WatchOfflineManager.shared.storeArtworkSidecar(sidecar, at: stagedURL)
             }
             return
@@ -888,8 +966,14 @@ extension WatchCompanionClient: WCSessionDelegate {
             }
             return
         }
-        Task { @MainActor in
-            defer { try? FileManager.default.removeItem(at: stagedURL) }
+        let tracker = inboundWorkTracker
+        tracker.begin()
+        Task { @MainActor [weak self] in
+            defer {
+                try? FileManager.default.removeItem(at: stagedURL)
+                tracker.end()
+                self?.completePendingBackgroundTasksIfIdle()
+            }
             do {
                 GoCoRunLog.info(
                     .watch,

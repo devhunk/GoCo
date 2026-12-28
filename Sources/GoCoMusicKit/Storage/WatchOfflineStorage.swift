@@ -268,6 +268,7 @@ public actor WatchOfflineStore {
         isPinned: Bool = true,
         copySource: Bool = true,
         storageLimit: WatchStorageLimit = .twoGB,
+        protectedTrackIDs: Set<Int> = [],
         now: Date = Date()
     ) async throws -> WatchOfflineItem {
         let db = try preparedDatabase()
@@ -414,7 +415,7 @@ public actor WatchOfflineStore {
             artworkFileName: artworkName
         )
         try db.save(item)
-        try enforceQuota(limit: storageLimit)
+        try enforceQuota(limit: storageLimit, protectedTrackIDs: protectedTrackIDs)
         return item
     }
 
@@ -699,10 +700,11 @@ public actor WatchOfflineStore {
     }
 
     @discardableResult
-    public func clearUnpinned() throws -> Int {
+    public func clearUnpinned(protectedTrackIDs: Set<Int> = []) throws -> Int {
         let db = try preparedDatabase()
         var removed = 0
-        for item in try db.allItems() where !item.isPinned {
+        for item in try db.allItems()
+        where !item.isPinned && !protectedTrackIDs.contains(item.id) {
             guard !activeLeases.values.contains(item.id) else { continue }
             try deleteFilesAndRecord(trackID: item.id)
             removed += 1
@@ -720,14 +722,20 @@ public actor WatchOfflineStore {
     /// Evicts the least-recently-played unpinned tracks until total used bytes fit within `limit`.
     /// Pinned tracks and tracks with active playback leases are never evicted.
     @discardableResult
-    public func enforceQuota(limit: WatchStorageLimit) throws -> [Int] {
+    public func enforceQuota(
+        limit: WatchStorageLimit,
+        protectedTrackIDs: Set<Int> = []
+    ) throws -> [Int] {
         guard let maxBytes = limit.maxBytes else { return [] }
-        return try enforceQuota(maxBytes: maxBytes)
+        return try enforceQuota(maxBytes: maxBytes, protectedTrackIDs: protectedTrackIDs)
     }
 
     /// Evicts the least-recently-played unpinned tracks until total used bytes <= `maxBytes`.
     @discardableResult
-    public func enforceQuota(maxBytes: Int64) throws -> [Int] {
+    public func enforceQuota(
+        maxBytes: Int64,
+        protectedTrackIDs: Set<Int> = []
+    ) throws -> [Int] {
         guard maxBytes >= 0 else { return [] }
         let db = try preparedDatabase()
         let items = try db.allItems().filter { !pendingDeletion.contains($0.id) }
@@ -735,7 +743,11 @@ public actor WatchOfflineStore {
         guard total > maxBytes else { return [] }
 
         let evictable = items
-            .filter { !$0.isPinned && !activeLeases.values.contains($0.id) }
+            .filter {
+                !$0.isPinned
+                    && !protectedTrackIDs.contains($0.id)
+                    && !activeLeases.values.contains($0.id)
+            }
             .sorted { lhs, rhs in
                 let lhsDate = lhs.lastPlayedAt ?? lhs.addedAt
                 let rhsDate = rhs.lastPlayedAt ?? rhs.addedAt

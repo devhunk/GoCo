@@ -541,11 +541,16 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         if newRoute == .remoteIPhone && !isIPhoneReachable && remotePlayer.currentTrack == nil {
             remotePlayer.refreshState()
         }
+        switch route {
+        case .local:
+            localPlayer.pause()
+        case .remoteIPhone:
+            remotePlayer.pause()
+        }
         route = newRoute
         localPlayer.managesNowPlayingInfo = (newRoute == .local)
-        if newRoute == .local {
-            localPlayer.refreshNowPlayingInfo()
-        } else {
+        localPlayer.refreshNowPlayingInfo()
+        if newRoute == .remoteIPhone {
             remotePlayer.refreshState()
         }
         syncMirroredState(forceWidgetCheck: true)
@@ -646,6 +651,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             }
             route = .remoteIPhone
             localPlayer.managesNowPlayingInfo = false
+            localPlayer.refreshNowPlayingInfo()
             syncMirroredState(forceWidgetCheck: true)
             await saveCloudCheckpoint()
         } catch {

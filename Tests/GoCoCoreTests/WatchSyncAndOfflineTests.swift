@@ -541,6 +541,54 @@ struct WatchSyncAndOfflineTests {
         #expect(try await store.item(trackID: 1) == nil)
     }
 
+    @Test("Transient resume protection survives quota and unpinned cleanup without becoming a permanent pin")
+    func offlineStoreTransientProtection() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goco-watch-protection-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = WatchOfflineStore(
+            directory: root,
+            minimumFreeBytes: 0,
+            validateAudio: { _, _ in }
+        )
+
+        func seed(id: Int, addedAt: Date) async throws {
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("seed-\(UUID().uuidString).m4a")
+            try Data(repeating: 0xCD, count: 400).write(to: temp)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            _ = try await store.importAudio(
+                from: temp,
+                track: makeTrack(id: id, name: "Song \(id)"),
+                provider: .netease,
+                quality: AudioQuality.standard.rawValue,
+                format: .m4a,
+                duration: 180,
+                isPinned: false,
+                copySource: false,
+                storageLimit: .unlimited,
+                now: addedAt
+            )
+        }
+
+        let t0 = Date(timeIntervalSince1970: 2_000)
+        try await seed(id: 1, addedAt: t0)
+        try await seed(id: 2, addedAt: t0.addingTimeInterval(10))
+        try await seed(id: 3, addedAt: t0.addingTimeInterval(20))
+
+        let evicted = try await store.enforceQuota(maxBytes: 800, protectedTrackIDs: [1])
+        #expect(evicted == [2])
+        #expect(try await store.item(trackID: 1) != nil)
+        #expect(try await store.item(trackID: 2) == nil)
+
+        let cleared = try await store.clearUnpinned(protectedTrackIDs: [1])
+        #expect(cleared == 1)
+        #expect(try await store.item(trackID: 1) != nil)
+        #expect(try await store.item(trackID: 3) == nil)
+        #expect(try await store.item(trackID: 1)?.isPinned == false)
+    }
+
     // MARK: - CloudSyncEngine Graceful Fallback
 
     @Test("CloudSyncEngine degrades gracefully when CloudKit and KVS are unavailable")

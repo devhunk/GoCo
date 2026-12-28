@@ -406,6 +406,11 @@ struct WatchPluginsManagementView: View {
     private var builtInFeedSection: some View {
         let feed = companionClient.builtInPluginFeed
         return Section {
+            Text(feed.name)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(WatchTheme.primaryText)
+                .listRowBackground(Color.clear)
+
             if companionClient.isRefreshingPluginFeed && feed.entries.isEmpty {
                 ProgressView("正在加载插件源…")
             } else if let error = companionClient.pluginFeedError, feed.entries.isEmpty {
@@ -441,8 +446,6 @@ struct WatchPluginsManagementView: View {
                 }
             }
             .disabled(companionClient.isRefreshingPluginFeed || installingPluginID != nil)
-        } header: {
-            Text(feed.name)
         } footer: {
             Text(PluginIndex.builtInURLString)
                 .font(.caption2)

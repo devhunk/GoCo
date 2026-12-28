@@ -1477,7 +1477,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
     private func updateNowPlaying() {
         updateRemoteCommands()
-        guard managesNowPlayingInfo else { return }
+        guard managesNowPlayingInfo else {
+            nowPlaying.nowPlayingInfo = nil
+            nowPlaying.playbackState = .stopped
+            return
+        }
         guard let track = currentTrack else {
             nowPlaying.nowPlayingInfo = nil
             nowPlaying.playbackState = .stopped

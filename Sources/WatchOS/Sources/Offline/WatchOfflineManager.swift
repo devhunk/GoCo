@@ -58,6 +58,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     private var deletedPlaylists: [Int: Date] = [:]
     private var refreshRevision = 0
     private var backgroundSession: URLSession!
+    nonisolated private let downloadImportTracker = WatchPendingWorkTracker()
     #if os(watchOS)
     private var pendingRefreshTasks: [WKURLSessionRefreshBackgroundTask] = []
     #endif
@@ -314,7 +315,8 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             playlistID: manifest.playlistID,
             isPinned: manifest.isPinned,
             copySource: false,
-            storageLimit: config.storageLimit
+            storageLimit: config.storageLimit,
+            protectedTrackIDs: resumeProtectionTrackIDs()
         )
         GoCoRunLog.info(
             .watch,
@@ -449,7 +451,8 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             playlistID: playlistID,
             isPinned: isPinned,
             copySource: true,
-            storageLimit: config.storageLimit
+            storageLimit: config.storageLimit,
+            protectedTrackIDs: resumeProtectionTrackIDs()
         )
         await refreshState()
         reportInventory()
@@ -504,8 +507,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     public func clearUnpinnedCache() async {
         guard (try? await validateOfflineStorage()) != nil else { return }
-        await pinResumeTracks(currentCheckpointTrackIDs?() ?? [])
-        _ = try? await store.clearUnpinned()
+        _ = try? await store.clearUnpinned(protectedTrackIDs: resumeProtectionTrackIDs())
         await refreshState()
         reportInventory()
         reportPlaylistStatuses()
@@ -524,20 +526,21 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         }
     }
 
-    /// Tracks this launch's cleanup must never reclaim. Written through to the
-    /// store's `isPinned` so `clearUnpinned` and the quota pass both honor it.
+    /// Tracks this launch's cleanup must never reclaim. Kept in memory and
+    /// passed to the store as a transient protection set, never persisted as
+    /// `isPinned`.
     private var resumePins: Set<Int> = []
 
-    /// Pins the resume point's tracks (never unpins, so concurrent callers
-    /// cannot undo each other). Only newly seen tracks are written, so the
-    /// 15-second checkpoint tick does not rewrite the whole queue.
+    private func resumeProtectionTrackIDs() -> Set<Int> {
+        var ids = currentCheckpointTrackIDs?() ?? []
+        ids.formUnion(resumePins)
+        return ids
+    }
+
+    /// Remembers the resume point's tracks for this launch. Protection is
+    /// transient; it must not permanently pin the whole playback queue.
     public func pinResumeTracks(_ trackIDs: Set<Int>) async {
-        let added = trackIDs.subtracting(resumePins)
-        guard !added.isEmpty else { return }
-        resumePins.formUnion(added)
-        for trackID in added {
-            try? await store.setPinned(true, for: trackID)
-        }
+        resumePins.formUnion(trackIDs)
     }
 
     /// Deletions and the storage-limit check can remove files without the
@@ -566,7 +569,10 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     public func enforceStorageQuota() async {
         guard (try? await validateOfflineStorage()) != nil else { return }
-        let evicted = (try? await store.enforceQuota(limit: config.storageLimit)) ?? []
+        let evicted = (try? await store.enforceQuota(
+            limit: config.storageLimit,
+            protectedTrackIDs: resumeProtectionTrackIDs()
+        )) ?? []
         await refreshState()
         // Eviction is a real deletion: the iPhone must stop claiming those
         // tracks are still on the watch.
@@ -656,13 +662,18 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
             }
             return
         }
-        Task { @MainActor in
+        let tracker = downloadImportTracker
+        tracker.begin()
+        Task { @MainActor [weak self] in
             defer {
                 try? FileManager.default.removeItem(at: staged)
-                self.activeDownloads[trackID] = nil
-                self.pendingDownloads[trackID] = nil
-                self.savePendingDownloads()
+                self?.activeDownloads[trackID] = nil
+                self?.pendingDownloads[trackID] = nil
+                self?.savePendingDownloads()
+                tracker.end()
+                self?.completePendingRefreshTasksIfIdle()
             }
+            guard let self else { return }
             guard (try? await self.validateOfflineStorage()) != nil,
                   let meta = self.pendingDownloads[trackID] else { return }
             _ = try? await self.store.importAudio(
@@ -676,7 +687,8 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
                 playlistID: meta.playlistID,
                 isPinned: meta.isPinned,
                 copySource: false,
-                storageLimit: self.config.storageLimit
+                storageLimit: self.config.storageLimit,
+                protectedTrackIDs: self.resumeProtectionTrackIDs()
             )
             await self.refreshState()
             self.reportInventory()
@@ -699,11 +711,18 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
     nonisolated public func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         #if os(watchOS)
         Task { @MainActor in
-            let tasks = self.pendingRefreshTasks
-            self.pendingRefreshTasks.removeAll()
-            for task in tasks {
-                task.setTaskCompletedWithSnapshot(false)
-            }
+            self.completePendingRefreshTasksIfIdle()
+        }
+        #endif
+    }
+
+    private func completePendingRefreshTasksIfIdle() {
+        #if os(watchOS)
+        guard downloadImportTracker.isIdle else { return }
+        let tasks = pendingRefreshTasks
+        pendingRefreshTasks.removeAll()
+        for task in tasks {
+            task.setTaskCompletedWithSnapshot(false)
         }
         #endif
     }

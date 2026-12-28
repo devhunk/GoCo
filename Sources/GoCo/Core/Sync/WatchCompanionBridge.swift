@@ -1359,7 +1359,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     artworkName: prepared.artworkURL?.lastPathComponent,
                     playlistID: entry.playlistID.map { PlatformMusicAPI.watchPlaylistIdentifier(Int64($0)) },
                     playlistName: entry.playlistName,
-                    isPinned: true
+                    isPinned: entry.priority >= WatchPendingTransfer.Priority.userRequest
                 )
                 let metadata = try manifest.toTransferMetadata()
                 let transfer = session.transferFile(fileURL, metadata: metadata)

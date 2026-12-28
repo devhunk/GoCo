@@ -473,6 +473,30 @@ private struct WatchNowPlayingControlsPage: View {
                     }
                 }
 
+                if let reference = track?.platformSong?.bilibili {
+                    Button {
+                        showMoreSheet = false
+                        coordinator.pause()
+                        let presentation = WatchBilibiliVideoPresentation(
+                            reference: reference,
+                            title: track?.name ?? ""
+                        )
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(250))
+                            bilibiliVideo = presentation
+                        }
+                    } label: {
+                        HStack {
+                            Text("播放视频")
+                                .font(.headline)
+                            Spacer(minLength: 6)
+                            Image(systemName: "play.rectangle")
+                                .font(.system(size: 17, weight: .semibold))
+                        }
+                    }
+                    .accessibilityHint("在手表上播放这个视频")
+                }
+
                 Button {
                     playPauseHapticTrigger += 1
                     coordinator.cycleRepeatMode()
