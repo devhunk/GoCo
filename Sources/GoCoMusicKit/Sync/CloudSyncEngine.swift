@@ -288,6 +288,15 @@ public final class CloudSyncEngine: ObservableObject {
         }
     }
 
+    public func clearPlaybackCheckpoint() async {
+        guard isEnabled else { return }
+        kvs?.removeObject(forKey: KVSKey.playbackCheckpoint)
+        kvs?.synchronize()
+        if await checkAvailability() {
+            await deletePrivateRecord(name: RecordName.playbackCheckpoint)
+        }
+    }
+
     public func pullPlaybackCheckpoint() async throws -> WatchPlaybackCheckpoint? {
         guard isEnabled else { return nil }
         var candidates: [WatchPlaybackCheckpoint] = []

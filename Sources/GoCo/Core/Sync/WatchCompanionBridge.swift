@@ -2754,6 +2754,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             if currentlyLiked != desired {
                 await AccountStore.shared.toggleLike(trackID: trackID)
             }
+        case .setFavorite(let track, let desired):
+            let canonical = track.resolvedForCurrentDevice()
+            let currentlyLiked = AccountStore.shared.isLiked(canonical.id)
+            if currentlyLiked != desired {
+                await AccountStore.shared.toggleLike(trackID: canonical.id)
+            }
         case .jumpToQueueIndex(let index):
             let activeQueue = player.shuffleEnabled && !player.shuffledQueue.isEmpty ? player.shuffledQueue : player.queue
             if activeQueue.indices.contains(index) {

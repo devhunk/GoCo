@@ -173,6 +173,8 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         return queue[currentIndex]
     }
 
+    var didFinishPlayback: Bool { isFinished }
+
     var canAdvance: Bool {
         nextTrackIndex(after: currentIndex, automatic: false) != nil
     }
@@ -220,6 +222,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private var retainedLeases: [ObjectIdentifier: TrackLease] = [:]
     private var itemMetadata: [ObjectIdentifier: (isOffline: Bool, quality: AudioQuality?, sourceName: String?)] = [:]
     private var qishuiPreparing: [QishuiPrepKey: Int] = [:]
+    private var pendingSeekPosition: TimeInterval?
 
     private var loadTask: Task<Void, Never>?
     private var preloadTask: Task<Void, Never>?
@@ -471,9 +474,12 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             return
         }
         guard let item = selectedItem, player.currentItem === item else {
+            pendingSeekPosition = position
             elapsed = position
+            updateNowPlaying()
             return
         }
+        pendingSeekPosition = nil
         elapsed = position
         localHistoryRecorder.discontinuity()
         player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
@@ -849,6 +855,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         currentIndex = index
         let track = queue[index]
         elapsed = position
+        pendingSeekPosition = position > 0 ? position : nil
         duration = track.duration > 0 ? track.duration : 0
         currentTrackIsOffline = WatchOfflineManager.shared.isOffline(track)
         resolvedQuality = nil
@@ -888,7 +895,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
 
                 self.player.insert(item, after: nil)
                 self.observeStatus(of: item)
-                if position > 0 { self.seek(to: position) }
+                let startPosition = self.pendingSeekPosition ?? 0
+                self.pendingSeekPosition = nil
+                if startPosition > 0 {
+                    self.seek(to: startPosition)
+                }
 
                 self.beginReporting(for: track, resolved: resolved)
 
@@ -1411,6 +1422,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private func discardItems() {
         preloadTask?.cancel()
         preloadTask = nil
+        pendingSeekPosition = nil
         player.pause()
         selectedItem = nil
         preloadedItem = nil

@@ -84,6 +84,7 @@ struct WatchLibraryView: View {
     @State private var library: WatchLibraryPlaylists = .empty
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var loadedAccountSignature: String?
     @State private var refreshNonce = 0
     @State private var hapticTrigger = 0
 
@@ -146,6 +147,11 @@ struct WatchLibraryView: View {
 
             if let warning = catalog.lastWarning {
                 Text(warning)
+                    .font(.footnote)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
+            if let errorMessage, !library.isEmpty {
+                Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
             }
@@ -216,6 +222,11 @@ struct WatchLibraryView: View {
     }
 
     private func loadPlaylists() async {
+        let signature = accountSignature
+        if loadedAccountSignature != signature {
+            library = .empty
+            loadedAccountSignature = signature
+        }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -391,6 +402,7 @@ struct WatchPlaylistsDirectoryView: View {
     @State private var library: WatchLibraryPlaylists = .empty
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var loadedAccountSignature: String?
     @State private var refreshNonce = 0
 
     private var accountSignature: String {
@@ -472,6 +484,11 @@ struct WatchPlaylistsDirectoryView: View {
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             }
+            if let errorMessage, !library.isEmpty {
+                Text(errorMessage)
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+            }
         }
         .watchLibraryBackground()
         .navigationTitle("播放列表")
@@ -495,6 +512,11 @@ struct WatchPlaylistsDirectoryView: View {
     }
 
     private func loadPlaylists() async {
+        let signature = accountSignature
+        if loadedAccountSignature != signature {
+            library = .empty
+            loadedAccountSignature = signature
+        }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }

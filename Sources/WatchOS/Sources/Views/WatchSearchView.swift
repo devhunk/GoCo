@@ -184,11 +184,19 @@ struct WatchAggregatedSearchView: View {
 
     private func performSearch() async {
         let query = submittedQuery
-        guard !query.isEmpty else { return }
+        guard !query.isEmpty else {
+            results = []
+            errorMessage = nil
+            isSearching = false
+            return
+        }
 
         isSearching = true
         errorMessage = nil
-        defer { isSearching = false }
+        results = []
+        defer {
+            if !Task.isCancelled { isSearching = false }
+        }
 
         do {
             let tracks = try await catalog.search(query: query, provider: provider)

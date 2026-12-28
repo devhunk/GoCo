@@ -744,6 +744,27 @@ struct WatchSyncAndOfflineTests {
         #expect(decodedEnv.playlistID == expectedWatchID)
     }
 
+    @Test("Remote favorite carries the projected track identity so iPhone can resolve the canonical ID")
+    func remoteFavoriteCarriesCanonicalIdentity() throws {
+        let canonical = makeTrack(id: 42, name: "QQ Song", provider: .qq)
+        let projected = canonical.projectedForWatch()
+        let command = WatchRemoteCommand.setFavorite(track: projected, desired: true)
+
+        let data = try JSONEncoder().encode(command)
+        guard case .setFavorite(let sent, let desired) =
+            try JSONDecoder().decode(WatchRemoteCommand.self, from: data) else {
+            Issue.record("not a favorite command")
+            return
+        }
+        #expect(desired)
+        #expect(sent.id != canonical.id)
+        #expect(sent.watchIdentityKey == canonical.platformIdentityKey)
+        #expect(sent.resolvedForCurrentDevice().id == PlatformMusicAPI.deviceIdentifier(
+            key: try #require(sent.platformIdentityKey)
+        ))
+        #expect(sent.resolvedForCurrentDevice().provider == .qq)
+    }
+
     @Test("Track.projectedForWatch trims pluginData and projects ProviderSong.id while keeping native handles")
     func trackProjectedForWatchPreservesNativeHandles() {
         let song = ProviderSong(

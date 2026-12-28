@@ -535,7 +535,9 @@ final class WatchMusicCatalogService: ObservableObject {
         if MusicProvider.hasLiveSession(provider) {
             do {
                 let lists = try await fetchNativePlaylists(for: provider)
-                if !lists.isEmpty { return lists }
+                if !lists.isEmpty || PluginSourceDirectory.shared.descriptor(for: provider) == nil {
+                    return lists
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

@@ -177,7 +177,7 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
     func setFavorite(_ desired: Bool) {
         guard let track = currentTrack else { return }
         isFavorite = desired
-        send(.toggleFavorite(trackID: track.id, desired: desired))
+        send(.setFavorite(track: track, desired: desired))
     }
 
     func setRepeatMode(_ mode: RepeatMode) {

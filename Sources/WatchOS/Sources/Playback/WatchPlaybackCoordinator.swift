@@ -372,6 +372,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
 
     func stop() {
         activeEngine.stop()
+        clearCheckpoint()
         clearWidgetNowPlaying()
     }
 
@@ -635,12 +636,17 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         let exactProgress = localPlayer.elapsed
         let currentRepeat = localPlayer.repeatMode
         let currentShuffle = localPlayer.isShuffleEnabled
+        let wasPlaying = localPlayer.wantsPlayback
 
         // Pause local Watch audio immediately.
         localPlayer.pause()
 
         let capped = WatchRemotePlaybackState.cappedWindow(queue: watchQueue, currentIndex: watchIndex)
-        guard capped.tracks.indices.contains(capped.relativeIndex) else { return }
+        guard capped.tracks.indices.contains(capped.relativeIndex) else {
+            if wasPlaying { localPlayer.resume() }
+            errorMessage = "接力到 iPhone 失败：播放队列为空"
+            return
+        }
 
         do {
             _ = try await remotePlayer.sendAndAwait(.setRepeatMode(currentRepeat))
@@ -655,6 +661,8 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             syncMirroredState(forceWidgetCheck: true)
             await saveCloudCheckpoint()
         } catch {
+            remotePlayer.pause()
+            if wasPlaying { localPlayer.resume() }
             errorMessage = "接力到 iPhone 失败：\(error.localizedDescription)"
         }
     }
@@ -821,6 +829,26 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         syncMirroredState(forceWidgetCheck: true)
     }
 
+    private func clearCheckpoint() {
+        checkpointTask?.cancel()
+        checkpointTask = nil
+        restorableCheckpoint = nil
+        if let url = localCheckpointURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        lastCheckpointSavedAt = .distantPast
+        Task {
+            await WatchOfflineManager.shared.reportOfflineTransferState(checkpointTrackIDs: [])
+            await CloudSyncEngine.shared.clearPlaybackCheckpoint()
+        }
+    }
+
+    private func clearCheckpointIfPresent() {
+        let hasFile = localCheckpointURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        guard restorableCheckpoint != nil || hasFile else { return }
+        clearCheckpoint()
+    }
+
     // MARK: - App Group Snapshots & Coalesced Widget Reloads
 
     func refreshQuickPlaySnapshot(pinnedPlaylists: [WatchPinnedPlaylist]? = nil) {
@@ -936,12 +964,14 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     private func scheduleCheckpointSave(immediate: Bool) {
         guard currentTrack != nil else { return }
         if !immediate, Date().timeIntervalSince(lastCheckpointSavedAt) < 15 { return }
+        if !immediate, checkpointTask != nil { return }
         checkpointTask?.cancel()
         checkpointTask = Task { [weak self] in
             if !immediate {
                 try? await Task.sleep(for: .seconds(1))
             }
             guard let self, !Task.isCancelled else { return }
+            self.checkpointTask = nil
             await self.saveCloudCheckpoint()
         }
     }
@@ -1066,6 +1096,9 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             resolvedQuality = localPlayer.resolvedQuality
             resolvedSourceName = localPlayer.resolvedSourceName
             activeAudioSessionPolicy = localPlayer.activeAudioSessionPolicy
+            if localPlayer.didFinishPlayback, !wantsPlayback {
+                clearCheckpointIfPresent()
+            }
         case .remoteIPhone:
             queue = remotePlayer.queue
             currentIndex = remotePlayer.currentIndex

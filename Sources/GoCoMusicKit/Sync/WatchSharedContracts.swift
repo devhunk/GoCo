@@ -345,6 +345,7 @@ public enum WatchRemoteCommand: Codable, Equatable, Sendable {
     case seek(TimeInterval)
     case setVolume(Float)
     case toggleFavorite(trackID: Int, desired: Bool)
+    case setFavorite(track: Track, desired: Bool)
     case jumpToQueueIndex(Int)
     case playTracks([Track], startIndex: Int)
     case setRepeatMode(RepeatMode)
