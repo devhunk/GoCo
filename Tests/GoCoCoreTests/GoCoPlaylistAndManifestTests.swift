@@ -499,6 +499,18 @@ struct GoCoPlaylistAndManifestTests {
         #expect(decoded.storedTracks?.first?.title == "Song")
     }
 
+    @Test("Negative watch free space is clamped to zero")
+    func inventorySummaryClampsNegativeAvailableBytes() throws {
+        let negativeJSON = #"{"storedHashes":{},"usedBytes":0,"availableBytes":-146165760,"updatedAt":0}"#
+        let decoded = try JSONDecoder().decode(WatchOfflineInventorySummary.self, from: Data(negativeJSON.utf8))
+        #expect(decoded.availableBytes == 0)
+
+        let constructed = WatchOfflineInventorySummary(
+            storedHashes: [:], usedBytes: 0, availableBytes: -146165760)
+        #expect(constructed.availableBytes == 0)
+        #expect(!WatchCapacityPrecheck.fits(10_000_000, in: constructed.availableBytes))
+    }
+
     @Test("Fresh-path file write before isExcludedFromBackup succeeds")
     func freshPathExcludeFromBackupWriteOrder() throws {
         let root = FileManager.default.temporaryDirectory

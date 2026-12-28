@@ -346,12 +346,18 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// answers the real question, and a receipt naming insufficient space is
     /// what makes the row offer clean-up instead of a silent queue.
     public func canStore(bytes: Int64) -> Bool {
-        guard bytes > 0,
-              let values = try? URL(fileURLWithPath: NSHomeDirectory())
-                  .resourceValues(forKeys: [.volumeAvailableCapacityKey]),
-              let available = values.volumeAvailableCapacity.map(Int64.init)
-        else { return true }
+        guard bytes > 0, let available = Self.availableStorageBytes() else { return true }
         return available - bytes >= WatchOfflineStore.defaultMinimumFreeBytes
+    }
+
+    /// Free bytes the system reports for the watch volume. watchOS can make
+    /// `volumeAvailableCapacity` negative, so use the same file-system free
+    /// size the offline store admits downloads against.
+    private static func availableStorageBytes() -> Int64? {
+        guard let values = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()),
+              let free = values[.systemFreeSize] as? NSNumber
+        else { return nil }
+        return max(free.int64Value, 0)
     }
 
     /// The cold-start Mark-and-Sweep. `keepingTrackIDs` are the tracks a
@@ -384,11 +390,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             (item.id, item.assetHash ?? "")
         })
         let used = items.reduce(Int64(0)) { $0 + $1.byteCount }
-        // `volumeAvailableCapacityForImportantUsage` is not available on
-        // watchOS; report the plain free size instead.
-        let values = try? URL(fileURLWithPath: NSHomeDirectory())
-            .resourceValues(forKeys: [.volumeAvailableCapacityKey])
-        let available = values?.volumeAvailableCapacity.map(Int64.init)
+        let available = Self.availableStorageBytes()
         let summaries = items.map { item in
             WatchStoredTrackSummary(
                 trackID: item.id,

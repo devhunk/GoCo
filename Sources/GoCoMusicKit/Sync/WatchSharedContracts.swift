@@ -844,7 +844,9 @@ public struct WatchOfflineInventorySummary: Codable, Equatable, Sendable {
     /// absence always means "not on the watch" rather than "unknown".
     public let storedHashes: [Int: String]
     public let usedBytes: Int64
-    /// From `volumeAvailableCapacityForImportantUsage`, when available.
+    /// Free bytes reported by the watch. watchOS can report a negative
+    /// `volumeAvailableCapacity` when the app is over quota; it is clamped to
+    /// zero here so no device shows or pre-checks against a negative size.
     public let availableBytes: Int64?
     public let updatedAt: Date
     /// Optional metadata summaries for tracks currently stored on the watch.
@@ -859,7 +861,7 @@ public struct WatchOfflineInventorySummary: Codable, Equatable, Sendable {
     ) {
         self.storedHashes = storedHashes
         self.usedBytes = usedBytes
-        self.availableBytes = availableBytes
+        self.availableBytes = availableBytes.map { max($0, 0) }
         self.updatedAt = updatedAt
         self.storedTracks = storedTracks
     }
@@ -872,7 +874,7 @@ public struct WatchOfflineInventorySummary: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         storedHashes = try c.decode([Int: String].self, forKey: .storedHashes)
         usedBytes = try c.decode(Int64.self, forKey: .usedBytes)
-        availableBytes = try c.decodeIfPresent(Int64.self, forKey: .availableBytes)
+        availableBytes = try c.decodeIfPresent(Int64.self, forKey: .availableBytes).map { max($0, 0) }
         updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         storedTracks = try c.decodeIfPresent([WatchStoredTrackSummary].self, forKey: .storedTracks)
     }
