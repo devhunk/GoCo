@@ -290,7 +290,7 @@ describe("GoCo Feedback Worker", () => {
     assert.equal(resAllowed.status, 201);
   });
 
-  it("rejects validation errors with 400 and >64KB body with 413", async () => {
+  it("rejects validation errors with 400 and >128KB body with 413", async () => {
     const env = { GITHUB_TOKEN: "ghp_test", ALLOW_UNSIGNED_FEEDBACK: "true" };
 
     const missingMsg = await worker.fetch(
@@ -322,7 +322,7 @@ describe("GoCo Feedback Worker", () => {
     );
     assert.equal(invalidPlatform.status, 400);
 
-    const oversized = "x".repeat(65 * 1024);
+    const oversized = "x".repeat(129 * 1024);
     const res413 = await worker.fetch(
       makeRequest("/v1/feedback", { body: oversized }),
       env,
@@ -331,11 +331,11 @@ describe("GoCo Feedback Worker", () => {
     assert.equal((await res413.json()).ok, false);
   });
 
-  it("enforces streaming 64KB cap even without content-length header", async () => {
+  it("enforces streaming 128KB cap even without content-length header", async () => {
     let cancelled = false;
     const stream = new ReadableStream({
       pull(controller) {
-        controller.enqueue(new Uint8Array(32 * 1024));
+        controller.enqueue(new Uint8Array(64 * 1024));
       },
       cancel() {
         cancelled = true;
@@ -772,7 +772,7 @@ describe("GoCo Feedback Worker", () => {
     assert.equal(ghBody.title, "[watchOS][播放异常] 切歌时偶尔没有声音");
     assert.deepEqual(ghBody.labels, ["watchos", "playback", "in-app-feedback"]);
     assert.match(ghBody.body, /\| audioRoute \| Bluetooth \\\| AirPods Pro \|/);
-    assert.match(ghBody.body, /<details>\n<summary>运行日志（脱敏，尾部摘录）（已截断）<\/summary>/);
+    assert.match(ghBody.body, /<details>\n<summary>运行日志（已截断）<\/summary>/);
     assert.equal(ghBody.body.includes("'''json"), true);
     assert.equal(ghBody.body.includes("```json"), false);
 

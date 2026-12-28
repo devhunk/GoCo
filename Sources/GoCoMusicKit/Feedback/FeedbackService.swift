@@ -22,8 +22,8 @@ public struct URLSessionFeedbackTransport: FeedbackTransport {
 }
 
 public enum FeedbackLogExcerpt {
-    public static let defaultMaxBytes = 32_768
-    public static let defaultMaxLines = 260
+    public static let defaultMaxBytes = 49_152
+    public static let defaultMaxLines = 600
 
     public static func extract(
         from rawLog: String,
@@ -308,11 +308,13 @@ public final class FeedbackService: @unchecked Sendable {
         }
         logs = Array(logs.filter {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }.prefix(50)).map {
+        }.prefix(700)).map {
             FeedbackTextSanitizer.redact(String($0.prefix(2_000)))
         }
 
         let snapshot = FeedbackEnvironmentCollector.collectSnapshot(bundle: bundle)
+        let submittedAtFormatter = ISO8601DateFormatter()
+        submittedAtFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let payload = SubmitIssuePayloadV2(
             deviceID: identity.deviceID,
             type: prepared.submissionType,
@@ -324,6 +326,7 @@ public final class FeedbackService: @unchecked Sendable {
             actualBehavior: redactedOptional(prepared.actualBehavior),
             extraContext: redactedOptional(prepared.extraContext),
             environment: snapshot,
+            submittedAt: submittedAtFormatter.string(from: now()),
             logs: logs
         )
         let body = try FeedbackDateCodec.makeJSONEncoder().encode(payload)
@@ -819,6 +822,7 @@ private struct SubmitIssuePayloadV2: Encodable {
     let actualBehavior: String?
     let extraContext: String?
     let environment: FeedbackEnvironmentSnapshot
+    let submittedAt: String
     let logs: [String]
 
     private enum CodingKeys: String, CodingKey {
@@ -832,6 +836,7 @@ private struct SubmitIssuePayloadV2: Encodable {
         case actualBehavior = "actual_behavior"
         case extraContext = "extra_context"
         case environment
+        case submittedAt = "submitted_at"
         case logs
     }
 }

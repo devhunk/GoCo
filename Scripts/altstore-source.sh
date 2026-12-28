@@ -95,7 +95,7 @@ ipa_name = os.environ["IPA_NAME"]
 
 source = {
     "name": app_name,
-    "subtitle": "iPhone 备歌，Apple Watch 听歌",
+    "subtitle": "iPhone Apple Watch 听歌",
     "description": "GoCo 支持在 iPhone 选歌、编单和传表，在 Apple Watch 独立听歌。IPA 安装前需要相应的 iPhone 与 Apple Watch 签名。",
     "iconURL": icon_url,
     "website": os.environ["WEBSITE_URL"],
@@ -106,7 +106,7 @@ source = {
             "name": app_name,
             "bundleIdentifier": bundle_id,
             "developerName": os.environ["DEVELOPER_NAME"],
-            "subtitle": "iPhone 备歌，Apple Watch 听歌",
+            "subtitle": "iPhone Apple Watch 听歌",
             "localizedDescription": (
                 "原生播放、歌词、歌单与多平台账号管理，各音乐服务支持的功能不同。安装前需对 IPA 签名。\n\n"
                 "Native playback, lyrics, playlists and multi-provider account management. "

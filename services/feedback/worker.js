@@ -1,10 +1,10 @@
 import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
 
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 128 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_CONTACT_LENGTH = 120;
 const MAX_DIAG_FIELD_LENGTH = 128;
-const MAX_LOG_EXCERPT_LENGTH = 36000;
+const MAX_LOG_EXCERPT_LENGTH = 60000;
 const MAX_ISSUE_BODY_LENGTH = 60000;
 const MAX_TITLE_SUMMARY_LENGTH = 60;
 const SIGNATURE_TOLERANCE_SECONDS = 600;
@@ -17,7 +17,7 @@ const HOUR_SECONDS = 3600;
 const DAY_SECONDS = 86400;
 const DEDUP_TTL_SECONDS = 300;
 
-const DEFAULT_GITHUB_REPO = "devhunk/GoCo-feedback";
+const DEFAULT_GITHUB_REPO = "devhunk/GoCo";
 
 export const CATEGORY_MAP = Object.freeze({
   playback: Object.freeze({ title: "播放异常", label: "playback" }),
@@ -1013,7 +1013,7 @@ export function buildIssueBody(feedback, receivedAt) {
 
   const sanitizedLog = sanitizeLogFence(feedback.runLogExcerpt);
   const summaryNote = feedback.runLogTruncated ? "（已截断）" : "";
-  const logHeader = `\n\n<details>\n<summary>运行日志（脱敏，尾部摘录）${summaryNote}</summary>\n\n\`\`\`text\n`;
+  const logHeader = `\n\n<details>\n<summary>运行日志${summaryNote}</summary>\n\n\`\`\`text\n`;
   const logFooter = "\n```\n\n</details>";
 
   const remainingForLog = MAX_ISSUE_BODY_LENGTH - baseBody.length - logHeader.length - logFooter.length;

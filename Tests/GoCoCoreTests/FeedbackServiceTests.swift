@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import GoCoMusicKit
 
 private final class MockFeedbackTransport: FeedbackTransport, @unchecked Sendable {
@@ -88,10 +89,10 @@ struct FeedbackServiceTests {
 
     @Test func logExcerptAppliesRedaction() {
         let raw = """
-        Authorization: Bearer secret123
-        https://cdn.example.test/audio/song.flac?token=query-secret
-        /Users/hunk/Music/song.flac search=周杰伦
-        """
+            Authorization: Bearer secret123
+            https://cdn.example.test/audio/song.flac?token=query-secret
+            /Users/hunk/Music/song.flac search=周杰伦
+            """
         let result = FeedbackLogExcerpt.extract(from: raw, maxBytes: 1024, maxLines: 10)
 
         #expect(result.truncated == false)
@@ -108,8 +109,10 @@ struct FeedbackServiceTests {
 
     @Test func signerMatchesDeterministicHMACSHA256Vector() {
         let body = Data(#"{"message":"hello"}"#.utf8)
-        let signature = FeedbackSigner.sign(body: body, timestamp: 1_700_000_000, secret: "test-secret")
-        #expect(signature == "sha256=543eae34d92c82da22df2744e174c470175e5d72cec71947502699d5cb85672a")
+        let signature = FeedbackSigner.sign(
+            body: body, timestamp: 1_700_000_000, secret: "test-secret")
+        #expect(
+            signature == "sha256=543eae34d92c82da22df2744e174c470175e5d72cec71947502699d5cb85672a")
     }
 
     @Test func submitRejectsEmptyAndOversizedMessages() async {
@@ -138,7 +141,9 @@ struct FeedbackServiceTests {
         }
 
         let tooLong = String(repeating: "a", count: FeedbackService.maxMessageLength + 1)
-        await #expect(throws: FeedbackSubmissionError.messageTooLong(limit: FeedbackService.maxMessageLength)) {
+        await #expect(
+            throws: FeedbackSubmissionError.messageTooLong(limit: FeedbackService.maxMessageLength)
+        ) {
             try await service.submit(
                 category: .playback,
                 message: tooLong,
@@ -154,7 +159,8 @@ struct FeedbackServiceTests {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let responseBody = Data(#"{"ok":true,"issueNumber":42,"receivedAt":"2023-11-14T22:13:20Z"}"#.utf8)
+        let responseBody = Data(
+            #"{"ok":true,"issueNumber":42,"receivedAt":"2023-11-14T22:13:20Z"}"#.utf8)
         let url = endpointURL
         let transport = MockFeedbackTransport { _ in
             (responseBody, makeHTTPResponse(url: url, statusCode: 201))
@@ -280,7 +286,7 @@ struct FeedbackServiceTests {
                 orderedPrompts: ordered,
                 selectedPrompts: ["外放中断"],
                 note: "  熄屏约 2 分钟后停止  "
-            ) == "常见现象：外放中断\n\n熄屏约 2 分钟后停止"
+            ) == "外放中断\n\n熄屏约 2 分钟后停止"
         )
 
         #expect(
@@ -352,7 +358,10 @@ struct FeedbackServiceTests {
             userDefaults: defaults,
             now: { self.fixedDate }
         )
-        await #expect(throws: FeedbackSubmissionError.serverRejected(statusCode: 500, message: "Upstream failed")) {
+        await #expect(
+            throws: FeedbackSubmissionError.serverRejected(
+                statusCode: 500, message: "Upstream failed")
+        ) {
             try await serverErrorService.submit(
                 category: .playback,
                 message: "服务端错误测试",

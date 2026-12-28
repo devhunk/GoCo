@@ -261,6 +261,7 @@ describe("GoCo ticket feedback protocol", () => {
         appVersion: "1.0.1",
         appBuild: "2",
       },
+      submitted_at: "2026-12-28T05:00:00.000Z",
       logs: ["token=secret"],
     };
     const submitted = await worker.fetch(
@@ -274,6 +275,10 @@ describe("GoCo ticket feedback protocol", () => {
     const postedIssue = JSON.parse(githubCalls.find((call) => call.target.endsWith("/issues")).init.body);
     assert.ok(postedIssue.labels.includes("status/triage"));
     assert.ok(postedIssue.body.includes("goco-feedback:device-id"));
+    assert.ok(postedIssue.body.includes("<details>"));
+    assert.ok(postedIssue.body.includes("<summary>运行日志</summary>"));
+    assert.ok(postedIssue.body.includes("| 客户端提交时间 | 2026-12-28T05:00:00.000Z |"));
+    assert.ok(postedIssue.body.includes("| 服务端接收时间 |"));
 
     const query = `?ticket_token=${submitData.ticket_token}`;
     const status = await worker.fetch(

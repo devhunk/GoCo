@@ -106,8 +106,8 @@ struct WatchFeedbackComposeView: View {
             }
 
             Section {
-                Toggle("附带脱敏日志", isOn: $includeRunLog)
-                    .accessibilityHint("开启后将附带已脱敏的尾部运行日志")
+                Toggle("附带运行日志", isOn: $includeRunLog)
+                    .accessibilityHint("开启后将附带运行日志")
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2)

@@ -56,6 +56,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         case notActivated
         case activationTimedOut
         case unreachable
+        case companionAppNotInstalled
         case invalidReply
         case emptyIPhoneAccounts
         case transport(String)
@@ -66,6 +67,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             case .notActivated: return "正在连接 iPhone，请稍后重试。"
             case .activationTimedOut: return "手表通信初始化超时，请重启手表应用后重试。"
             case .unreachable: return "请确保 iPhone 在附近并已打开 GoCo。"
+            case .companionAppNotInstalled: return "未检测到配对 iPhone 上的 GoCo。请确认已安装并打开 GoCo，然后重试。"
             case .invalidReply: return "收到无效的 iPhone 响应数据。"
             case .emptyIPhoneAccounts: return "iPhone 端暂无已登录账号，请先在 iPhone 登录。"
             case .transport(let message): return message
@@ -75,6 +77,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
     @Published public private(set) var isActivated = false
     @Published public private(set) var isReachable = false
+    @Published public private(set) var isCompanionAppInstalled = false
     @Published public private(set) var remotePlaybackState: WatchRemotePlaybackState?
     @Published public private(set) var pluginCatalog = WatchPluginCatalog(updatedAt: .distantPast)
     @Published public private(set) var builtInPluginFeed: PluginIndex = {
@@ -144,6 +147,9 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         let session = WCSession.default
         session.delegate = self
         if session.activationState == .activated {
+            if !session.isCompanionAppInstalled {
+                scheduleCompanionInstallRefresh()
+            }
             completeActivationState(from: session, error: nil)
         } else {
             activate()
@@ -190,6 +196,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         isActivationInFlight = false
         isActivated = session.activationState == .activated
         isReachable = session.isReachable
+        isCompanionAppInstalled = session.isCompanionAppInstalled
         if let error {
             GoCoRunLog.warning(.watch, "session-activation-failed state=\(session.activationState.rawValue) reason=\(GoCoRunLog.describe(error))")
             lastAccountSyncError = error.localizedDescription
@@ -199,6 +206,9 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                         || lastAccountSyncError == CompanionError.notActivated.localizedDescription {
                 lastAccountSyncError = nil
             }
+        }
+        if isActivated && !session.isCompanionAppInstalled {
+            scheduleCompanionInstallRefresh()
         }
         if isActivated {
             _ = processContextIfPresent(session.receivedApplicationContext)
@@ -492,6 +502,15 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             activate()
             throw CompanionError.notActivated
         }
+        if !session.isCompanionAppInstalled {
+            for _ in 0..<3 {
+                if session.isCompanionAppInstalled { break }
+                _ = await refreshCompanionInstallation()
+            }
+        }
+        guard session.isCompanionAppInstalled else {
+            throw CompanionError.companionAppNotInstalled
+        }
         guard session.isReachable else {
             throw CompanionError.unreachable
         }
@@ -504,9 +523,50 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 }
                 continuation.resume(returning: decoded)
             } errorHandler: { error in
-                continuation.resume(throwing: CompanionError.transport(error.localizedDescription))
+                if let wcError = error as? WCError, wcError.code == .companionAppNotInstalled {
+                    continuation.resume(throwing: CompanionError.companionAppNotInstalled)
+                } else {
+                    continuation.resume(throwing: CompanionError.transport(error.localizedDescription))
+                }
             }
         }
+    }
+
+    private var companionRefreshTask: Task<Void, Never>?
+
+    private func scheduleCompanionInstallRefresh() {
+        guard companionRefreshTask == nil else { return }
+        companionRefreshTask = Task { [weak self] in
+            defer { self?.companionRefreshTask = nil }
+            let delays: [Duration] = [.milliseconds(300), .seconds(1), .seconds(3)]
+            for delay in delays {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                if await self.refreshCompanionInstallation() { return }
+            }
+        }
+    }
+
+    @discardableResult
+    private func refreshCompanionInstallation() async -> Bool {
+        guard WCSession.isSupported() else { return false }
+        let session = WCSession.default
+        guard session.activationState == .activated else { return false }
+        if session.isCompanionAppInstalled {
+            isCompanionAppInstalled = true
+            isReachable = session.isReachable
+            return true
+        }
+        session.delegate = self
+        session.activate()
+        try? await Task.sleep(for: .milliseconds(250))
+        if session.isCompanionAppInstalled {
+            isCompanionAppInstalled = true
+            isReachable = session.isReachable
+            GoCoRunLog.info(.watch, "companion-install-refreshed")
+            return true
+        }
+        return false
     }
 
     // MARK: - Inbound Dispatch
@@ -850,10 +910,21 @@ extension WatchCompanionClient: WCSessionDelegate {
         GoCoRunLog.debug(.watch, "session-reachability reachable=\(reachable) state=\(session.activationState.rawValue)")
         Task { @MainActor in
             self.isReachable = reachable
+            self.isCompanionAppInstalled = session.isCompanionAppInstalled
             if reachable {
                 _ = try? await self.requestRemoteStateSnapshot()
                 await self.reportOfflineSnapshot()
             }
+        }
+    }
+
+    nonisolated public func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
+        let installed = session.isCompanionAppInstalled
+        let reachable = session.isReachable
+        GoCoRunLog.info(.watch, "companion-installed changed installed=\(installed) reachable=\(reachable)")
+        Task { @MainActor in
+            self.isCompanionAppInstalled = installed
+            self.isReachable = reachable
         }
     }
 

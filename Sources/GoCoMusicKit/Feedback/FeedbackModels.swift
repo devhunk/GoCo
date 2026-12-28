@@ -1,6 +1,7 @@
 import Foundation
+
 #if canImport(Darwin)
-import Darwin
+    import Darwin
 #endif
 
 public enum FeedbackCategory: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -85,7 +86,7 @@ public enum FeedbackMessageComposer {
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if !chosen.isEmpty && !trimmedNote.isEmpty {
-            return "常见现象：\(chosen.joined(separator: "、"))\n\n\(trimmedNote)"
+            return "\(chosen.joined(separator: "、"))\n\n\(trimmedNote)"
         }
         if !chosen.isEmpty {
             return chosen.joined(separator: "、")
@@ -101,11 +102,11 @@ public enum FeedbackPlatform: String, Codable, Sendable {
 
     public static var current: FeedbackPlatform {
         #if os(watchOS)
-        return .watchos
+            return .watchos
         #elseif os(iOS)
-        return .ios
+            return .ios
         #else
-        return .macos
+            return .macos
         #endif
     }
 
@@ -167,24 +168,25 @@ public struct FeedbackDiagnostics: Codable, Equatable, Sendable {
 
     private static func currentDeviceModel() -> String {
         #if canImport(Darwin)
-        var size: size_t = 0
-        sysctlbyname("hw.machine", nil, &size, nil, 0)
-        var machine = ""
-        if size > 0 {
-            var buffer = [CChar](repeating: 0, count: size)
-            if sysctlbyname("hw.machine", &buffer, &size, nil, 0) == 0 {
-                machine = String(cString: buffer)
+            var size: size_t = 0
+            sysctlbyname("hw.machine", nil, &size, nil, 0)
+            var machine = ""
+            if size > 0 {
+                var buffer = [CChar](repeating: 0, count: size)
+                if sysctlbyname("hw.machine", &buffer, &size, nil, 0) == 0 {
+                    machine = String(cString: buffer)
+                }
             }
-        }
-        if machine == "x86_64" || machine == "arm64" {
-            if let simModel = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"],
-               !simModel.isEmpty {
-                return "\(simModel) (Simulator)"
+            if machine == "x86_64" || machine == "arm64" {
+                if let simModel = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"],
+                    !simModel.isEmpty
+                {
+                    return "\(simModel) (Simulator)"
+                }
             }
-        }
-        if !machine.isEmpty {
-            return machine
-        }
+            if !machine.isEmpty {
+                return machine
+            }
         #endif
         return "unknown"
     }

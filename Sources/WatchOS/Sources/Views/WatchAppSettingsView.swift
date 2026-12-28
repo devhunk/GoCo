@@ -23,7 +23,9 @@ struct WatchAppSettingsView: View {
     }
 
     private var quotaFraction: Double? {
-        guard let maxBytes = offlineManager.config.storageLimit.maxBytes, maxBytes > 0 else { return nil }
+        guard let maxBytes = offlineManager.config.storageLimit.maxBytes, maxBytes > 0 else {
+            return nil
+        }
         return min(max(Double(offlineManager.usedBytes) / Double(maxBytes), 0), 1)
     }
 
@@ -180,9 +182,13 @@ struct WatchAppSettingsView: View {
                         : "iphone.slash"
                 )
                 Spacer()
-                Text(companionClient.isReachable ? "已连接" : (companionClient.isActivated ? "待机" : "未激活"))
-                    .font(.caption2)
-                    .foregroundStyle(companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
+                Text(
+                    companionClient.isReachable
+                        ? "已连接" : (companionClient.isActivated ? "待机" : "未激活")
+                )
+                .font(.caption2)
+                .foregroundStyle(
+                    companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
             }
             .accessibilityElement(children: .combine)
 
@@ -244,12 +250,16 @@ struct WatchAppSettingsView: View {
                         .tint(WatchTheme.accent)
                 }
 
-                Text("共 \(offlineManager.items.count) 首 · 上限 \(offlineManager.config.storageLimit.displayName)")
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
+                Text(
+                    "共 \(offlineManager.items.count) 首 · 上限 \(offlineManager.config.storageLimit.displayName)"
+                )
+                .font(.caption2)
+                .foregroundStyle(WatchTheme.secondaryText)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("离线存储已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，配额上限 \(offlineManager.config.storageLimit.displayName)")
+            .accessibilityLabel(
+                "离线存储已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，配额上限 \(offlineManager.config.storageLimit.displayName)"
+            )
 
             Picker(
                 "存储上限",
@@ -312,6 +322,19 @@ struct WatchPluginsManagementView: View {
 
     var body: some View {
         List {
+            if companionClient.isActivated && !companionClient.isCompanionAppInstalled {
+                Section {
+                    Text("未检测到配对 iPhone 上的软件。请确认已安装并打开；若已安装，等待片刻后重新检测。")
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                    Button {
+                        companionClient.refreshSessionState()
+                    } label: {
+                        Label("重新检测 iPhone", systemImage: "arrow.clockwise")
+                    }
+                }
+            }
+
             if !companionClient.isReachable || statusMessage != nil {
                 Section {
                     if !companionClient.isReachable {
@@ -346,25 +369,32 @@ struct WatchPluginsManagementView: View {
                             Spacer(minLength: 2)
                             Text(pluginStateTitle(source.state))
                                 .font(.caption2)
-                                .foregroundStyle(source.state == "enabled" ? WatchTheme.connected : WatchTheme.secondaryText)
+                                .foregroundStyle(
+                                    source.state == "enabled"
+                                        ? WatchTheme.connected : WatchTheme.secondaryText)
                         }
                         .accessibilityElement(children: .combine)
 
-                        Picker("状态", selection: Binding(
-                            get: { source.state },
-                            set: { state in
-                                hapticTrigger += 1
-                                statusMessage = nil
-                                Task {
-                                    let saved = await companionClient.requestPluginState(sourceID: source.id, state: state)
-                                    if !saved {
-                                        statusMessage = companionClient.isReachable
-                                            ? "未能更新「\(source.name)」状态，请在 iPhone 端检查。"
-                                            : "iPhone 未连接，无法更新插件状态。"
+                        Picker(
+                            "状态",
+                            selection: Binding(
+                                get: { source.state },
+                                set: { state in
+                                    hapticTrigger += 1
+                                    statusMessage = nil
+                                    Task {
+                                        let saved = await companionClient.requestPluginState(
+                                            sourceID: source.id, state: state)
+                                        if !saved {
+                                            statusMessage =
+                                                companionClient.isReachable
+                                                ? "未能更新「\(source.name)」状态，请在 iPhone 端检查。"
+                                                : "iPhone 未连接，无法更新插件状态。"
+                                        }
                                     }
                                 }
-                            }
-                        )) {
+                            )
+                        ) {
                             Text("启用").tag("enabled")
                             Text("只用于匹配").tag("matchOnly")
                             Text("停用").tag("disabled")
@@ -454,7 +484,9 @@ struct WatchPluginsManagementView: View {
     }
 
     private func feedEntryRow(_ entry: PluginIndex.Entry) -> some View {
-        let installed = companionClient.pluginCatalog.sources.first(where: { $0.pluginID == entry.id })
+        let installed = companionClient.pluginCatalog.sources.first(where: {
+            $0.pluginID == entry.id
+        })
         let needsUpdate = installed.flatMap(\.pluginVersion).map { $0 != entry.version } ?? false
         let isInstalling = installingPluginID == entry.id
 
@@ -497,7 +529,14 @@ struct WatchPluginsManagementView: View {
     }
 
     private var connectionStatusRow: some View {
-        HStack {
+        let status: String = {
+            if companionClient.isReachable { return "已连接" }
+            if companionClient.isActivated && !companionClient.isCompanionAppInstalled {
+                return "等待 iPhone"
+            }
+            return companionClient.isActivated ? "待机" : "未激活"
+        }()
+        return HStack {
             Label(
                 "iPhone",
                 systemImage: companionClient.isReachable
@@ -505,9 +544,10 @@ struct WatchPluginsManagementView: View {
                     : "iphone.slash"
             )
             Spacer()
-            Text(companionClient.isReachable ? "已连接" : (companionClient.isActivated ? "待机" : "未激活"))
+            Text(status)
                 .font(.caption2)
-                .foregroundStyle(companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
+                .foregroundStyle(
+                    companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
         }
         .accessibilityElement(children: .combine)
     }
@@ -624,9 +664,11 @@ struct WatchAboutView: View {
     }
 
     private static let primaryIcon: UIImage? = {
-        guard let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
-              let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
-              let name = (primary["CFBundleIconFiles"] as? [String])?.last else {
+        guard
+            let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
+            let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+            let name = (primary["CFBundleIconFiles"] as? [String])?.last
+        else {
             return nil
         }
         return UIImage(named: name)

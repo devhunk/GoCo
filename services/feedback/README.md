@@ -115,7 +115,7 @@ POW_NONCE
   "ok": true,
   "issue_number": 123,
   "ticket_token": "<64-hex capability token>",
-  "public_url": "https://github.com/devhunk/GoCo-feedback/issues/123",
+  "public_url": "https://github.com/devhunk/GoCo/issues/123",
   "status": "triage"
 }
 ```
@@ -170,15 +170,15 @@ curl -X POST https://feedback.goco.iodevo.com/v1/admin/device-messages \
 
 ## 部署
 
-### 1. 私有仓库和标签
+### 1. 反馈仓库和标签
 
-反馈仓库为 `devhunk/GoCo-feedback`（Private）。Worker 会自动创建缺失标签；建议预先准备：
+反馈仓库为 `devhunk/GoCo`（Public）。Worker 会自动创建缺失标签；建议预先准备：
 
 `source/app-feedback`、`platform/ios`、`platform/watchos`、`type/bug`、`type/feature`、`status/triage`、`status/in-progress`、`status/blocked`、`status/resolved`、`playback`、`sync-offline`、`search-lyrics`、`account-plugin`、`enhancement`、`other`、`in-app-feedback`。
 
 ### 2. GitHub Token
 
-创建 Fine-grained PAT，仅授权 `devhunk/GoCo-feedback`：
+创建 Fine-grained PAT，仅授权 `devhunk/GoCo`：
 
 - `Issues`: Read and write
 - 如需要读取 Issue timeline 和 Commit：`Issues` 与仓库元数据读取权限

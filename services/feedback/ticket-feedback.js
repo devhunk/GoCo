@@ -1,11 +1,12 @@
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 128 * 1024;
 const CHALLENGE_TTL_SECONDS = 120;
 const SIGNATURE_TOLERANCE_SECONDS = 600;
 const REPLAY_TTL_SECONDS = 900;
 const DEFAULT_POW_BITS = 12;
 const MAX_TITLE_LENGTH = 120;
 const MAX_DETAIL_LENGTH = 4000;
-const MAX_LOG_LINES = 50;
+const MAX_LOG_LINES = 700;
+const MAX_ISSUE_BODY_LENGTH = 60000;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -40,7 +41,7 @@ function getSecret(value) {
 
 function getRepo(env) {
   const value = typeof env?.GITHUB_REPO === "string" ? env.GITHUB_REPO.trim() : "";
-  return value || "devhunk/GoCo-feedback";
+  return value || "devhunk/GoCo";
 }
 
 function countChars(value) {
@@ -468,6 +469,7 @@ function validateIssuePayload(raw) {
     env[key] = sanitizeText(raw.environment[key] || "", 160);
   }
   if (!env.platform) env.platform = "unknown";
+  const submittedAt = sanitizeText(raw.submitted_at || "", 160);
   const logs = Array.isArray(raw.logs)
     ? raw.logs.slice(0, MAX_LOG_LINES).map((line) => sanitizeText(line, 2000)).filter(Boolean)
     : [];
@@ -480,6 +482,7 @@ function validateIssuePayload(raw) {
       detail,
       optional,
       environment: env,
+      submittedAt,
       logs,
     },
   };
@@ -528,7 +531,7 @@ function buildIssueLabels(feedback) {
 }
 
 function buildIssueBody(feedback, receivedAt, deviceID) {
-  const lines = [
+  const headLines = [
     "## 反馈内容",
     "",
     sanitizeIssueProse(feedback.detail),
@@ -540,34 +543,68 @@ function buildIssueBody(feedback, receivedAt, deviceID) {
     ["补充信息", feedback.optional.extra_context],
   ];
   for (const [label, value] of fields) {
-    if (value) lines.push("", `## ${label}`, "", sanitizeIssueProse(value));
+    if (value) headLines.push("", `## ${label}`, "", sanitizeIssueProse(value));
   }
   const env = feedback.environment;
-  lines.push(
+  const truncationMarker = "...（日志过长，已截断较早内容）...";
+  headLines.push(
     "",
     "## 环境信息",
     "",
     "| 字段 | 值 |",
     "| --- | --- |",
-    `| 平台 | ${escapeTableCell(platformTag(env.platform))} |`,
-    `| 应用版本 | ${escapeTableCell(env.appVersion)} (${escapeTableCell(env.appBuild)}) |`,
-    `| 提交哈希 | ${escapeTableCell(env.gitCommitHash)} |`,
+    `| 平台 | ${escapeTableCell(platformTag(env.platform))} (\`${escapeTableCell(env.platform)}\`) |`,
+    `| 反馈类型 | ${escapeTableCell(feedback.type)} |`,
+    `| 分类 | ${escapeTableCell(categoryTitle(feedback.category))} (\`${escapeTableCell(feedback.category)}\`) |`,
+    `| 应用版本 | ${escapeTableCell(env.appVersion)} |`,
+    `| 构建号 | ${escapeTableCell(env.appBuild)} |`,
+    `| Git 提交 | ${escapeTableCell(env.gitCommitHash)} |`,
     `| 分发渠道 | ${escapeTableCell(env.distributionChannel)} |`,
-    `| 系统 | ${escapeTableCell(env.osVersion)} |`,
-    `| 设备 | ${escapeTableCell(env.deviceModel)} |`,
+    `| 系统版本 | ${escapeTableCell(env.osVersion)} |`,
+    `| 设备型号 | ${escapeTableCell(env.deviceModel)} |`,
     `| 语言 | ${escapeTableCell(env.localeIdentifier)} |`,
     `| 时区 | ${escapeTableCell(env.timezoneIdentifier)} |`,
+    `| 客户端提交时间 | ${escapeTableCell(feedback.submittedAt || "-")} |`,
+    `| 服务端接收时间 | ${escapeTableCell(receivedAt)} |`,
+    `| 设备 ID | \`${escapeTableCell(deviceID.slice(0, 12))}…\` |`,
   );
-  if (feedback.logs.length > 0) {
-    const safeLogs = feedback.logs.map((line) => line.replace(/```+/g, "'''").replace(/~~~+/g, "'''"));
-    lines.push("", "## 脱敏诊断", "", "```text", ...safeLogs, "```");
-  }
-  lines.push(
+  const tailLines = [
     "",
     `<!-- goco-feedback:device-id:${deviceID} -->`,
     `<!-- goco-feedback:category:${feedback.category} -->`,
-  );
-  return lines.join("\n");
+  ];
+  if (feedback.logs.length === 0) {
+    return [...headLines, ...tailLines].join("\n");
+  }
+  const safeLogs = feedback.logs.map((line) => line.replace(/```+/g, "'''").replace(/~~~+/g, "'''"));
+  const logSections = (truncated) => ({
+    head: [
+      "",
+      "<details>",
+      `<summary>运行日志${truncated ? "（已截断）" : ""}</summary>`,
+      "",
+      "```text",
+    ],
+    tail: ["```", "", "</details>"],
+  });
+  const worstSections = logSections(true);
+  const baseLength = [...headLines, ...worstSections.head, ...worstSections.tail, ...tailLines].join("\n").length;
+  const budget = MAX_ISSUE_BODY_LENGTH - baseLength - truncationMarker.length - 2;
+  const keptReversed = [];
+  let used = 0;
+  for (let index = safeLogs.length - 1; index >= 0; index -= 1) {
+    const line = safeLogs[index];
+    const cost = line.length + 1;
+    if (used + cost > budget) break;
+    keptReversed.push(line);
+    used += cost;
+  }
+  let kept = keptReversed.reverse();
+  if (kept.length < safeLogs.length) {
+    kept = [truncationMarker, ...kept];
+  }
+  const { head, tail } = logSections(kept.includes(truncationMarker));
+  return [...headLines, ...head, ...kept, ...tail, ...tailLines].join("\n");
 }
 
 async function githubFetch(env, path, init = {}) {
