@@ -80,6 +80,7 @@ private struct WatchNowPlayingControlsPage: View {
     @State private var playPauseHapticTrigger = 0
     @State private var actionHapticTrigger = 0
     @State private var isLoadingQuickStart = false
+    @State private var showArtworkZoom = false
     @Binding var showMoreSheet: Bool
 
     private var shouldFocusVolumeCrown: Bool {
@@ -118,13 +119,21 @@ private struct WatchNowPlayingControlsPage: View {
                             Spacer(minLength: 0)
                         } else {
                             Spacer(minLength: 0)
-                            WatchArtworkView(
-                                urlString: track.album.picUrl,
-                                cgImage: coordinator.artworkImage,
-                                size: artworkSize,
-                                cornerRadiusRatio: 0.12
-                            )
-                            .accessibilityHidden(true)
+                            Button {
+                                playPauseHapticTrigger += 1
+                                showArtworkZoom = true
+                            } label: {
+                                WatchArtworkView(
+                                    urlString: track.album.picUrl,
+                                    cgImage: coordinator.artworkImage,
+                                    size: artworkSize,
+                                    cornerRadiusRatio: 0.12
+                                )
+                                .contentShape(.rect(cornerRadius: artworkSize * 0.12))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("专辑封面")
+                            .accessibilityHint("轻点放大封面")
                             .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                             .padding(.bottom, PlayerMetrics.artworkSpacing)
 
@@ -174,6 +183,9 @@ private struct WatchNowPlayingControlsPage: View {
             NavigationStack {
                 WatchBilibiliVideoView(reference: presentation.reference, title: presentation.title)
             }
+        }
+        .fullScreenCover(isPresented: $showArtworkZoom) {
+            WatchArtworkZoomView()
         }
     }
 
@@ -780,5 +792,72 @@ private extension View {
             .background(.white.opacity(fallbackOpacity), in: Circle())
             .contentShape(Circle())
         #endif
+    }
+}
+
+private struct WatchArtworkZoomView: View {
+    @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+
+    var body: some View {
+        GeometryReader { geometry in
+            let side = min(geometry.size.width, geometry.size.height)
+            ZStack {
+                Color.black
+                if isLuminanceReduced {
+                    VStack(spacing: 4) {
+                        Text(coordinator.currentTrack?.name ?? "")
+                            .font(.headline)
+                            .lineLimit(2)
+                        Text(coordinator.currentTrack?.artistNames ?? "")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                } else if let cgImage = coordinator.artworkImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: side * 0.86, height: side * 0.86)
+                        .clipShape(.rect(cornerRadius: side * 0.07, style: .continuous))
+                        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                } else {
+                    AsyncImage(url: artworkURL) { phase in
+                        if let image = phase.image {
+                            image
+                                .resizable()
+                                .scaledToFit()
+                        } else {
+                            ProgressView()
+                                .tint(.white)
+                        }
+                    }
+                    .frame(width: side * 0.86, height: side * 0.86)
+                    .clipShape(.rect(cornerRadius: side * 0.07, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                dismiss()
+            }
+        }
+        .ignoresSafeArea()
+        .background(Color.black.ignoresSafeArea())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("专辑封面大图")
+        .accessibilityHint("轻点关闭")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var artworkURL: URL? {
+        guard let urlString = coordinator.currentTrack?.album.picUrl, !urlString.isEmpty else {
+            return nil
+        }
+        return URL(string: urlString)
     }
 }

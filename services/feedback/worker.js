@@ -1,5 +1,6 @@
 import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
 import { handlePushRequest } from "./push-notifications.js";
+import { handleLogAttachmentRequest, storeLogAttachment } from "./log-attachment.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
@@ -971,7 +972,7 @@ export function buildIssueLabels(feedback) {
   return [feedback.diagnostics.platform, feedback.categoryLabel, "in-app-feedback"];
 }
 
-export function buildIssueBody(feedback, receivedAt) {
+export function buildIssueBody(feedback, receivedAt, logAttachment = null) {
   const diag = feedback.diagnostics;
   const lines = [
     "## 反馈内容",
@@ -1010,6 +1011,18 @@ export function buildIssueBody(feedback, receivedAt) {
 
   if (!feedback.runLogExcerpt) {
     return truncateChars(baseBody, MAX_ISSUE_BODY_LENGTH);
+  }
+
+  if (logAttachment) {
+    const attachmentLines = [
+      "",
+      "## 运行日志",
+      "",
+      `📎 [下载日志文件 \`${logAttachment.fileName}\`](${logAttachment.url})${feedback.runLogTruncated ? "（原日志过长已截取最近部分）" : ""}`,
+      "",
+      "点击链接即可下载 `.json` 日志文件。",
+    ].join("\n");
+    return truncateChars(`${baseBody}\n${attachmentLines}`, MAX_ISSUE_BODY_LENGTH);
   }
 
   const sanitizedLog = sanitizeLogFence(feedback.runLogExcerpt);
@@ -1056,6 +1069,9 @@ export default {
 
     const pushResponse = await handlePushRequest(request, env);
     if (pushResponse) return pushResponse;
+
+    const logResponse = await handleLogAttachmentRequest(request, env);
+    if (logResponse) return logResponse;
 
     const ticketResponse = await handleFeedbackTicketRequest(request, env);
     if (ticketResponse) return ticketResponse;
@@ -1284,9 +1300,33 @@ export default {
       }
     };
 
+    let logAttachment = null;
+    if (feedback.runLogExcerpt) {
+      logAttachment = await storeLogAttachment(
+        env,
+        {
+          format: "goco-feedback-logs",
+          version: 1,
+          issueType: "legacy",
+          category: feedback.category,
+          platform: feedback.diagnostics.platform,
+          osVersion: feedback.diagnostics.osVersion,
+          deviceModel: feedback.diagnostics.deviceModel,
+          appVersion: feedback.diagnostics.appVersion,
+          appBuild: feedback.diagnostics.appBuild,
+          submittedAt: feedback.submittedAt || null,
+          receivedAt,
+          truncated: feedback.runLogTruncated,
+          environment: feedback.diagnostics,
+          logs: feedback.runLogExcerpt.split("\n").filter(Boolean),
+        },
+        url.origin,
+      );
+    }
+
     const issuePayload = {
       title: buildIssueTitle(feedback),
-      body: buildIssueBody(feedback, receivedAt),
+      body: buildIssueBody(feedback, receivedAt, logAttachment),
       labels: buildIssueLabels(feedback),
     };
 

@@ -735,9 +735,10 @@ describe("GoCo Feedback Worker", () => {
     assert.equal(capturedBody.includes("\r"), false);
   });
 
-  it("creates GitHub Issue with expected URL, headers, labels, table, and escaped log fence", async () => {
+  it("creates GitHub Issue with expected URL, headers, labels, table, and downloadable JSON log attachment", async () => {
     let capturedUrl = null;
     let capturedInit = null;
+    const kv = createMemoryKV();
 
     globalThis.fetch = async (url, init) => {
       capturedUrl = url;
@@ -752,6 +753,7 @@ describe("GoCo Feedback Worker", () => {
         GITHUB_TOKEN: "ghp_secret_value",
         GITHUB_REPO: "devhunk/GoCo-feedback",
         ALLOW_UNSIGNED_FEEDBACK: "true",
+        RATE_LIMIT_KV: kv,
       },
     );
 
@@ -772,9 +774,25 @@ describe("GoCo Feedback Worker", () => {
     assert.equal(ghBody.title, "[watchOS][播放异常] 切歌时偶尔没有声音");
     assert.deepEqual(ghBody.labels, ["watchos", "playback", "in-app-feedback"]);
     assert.match(ghBody.body, /\| audioRoute \| Bluetooth \\\| AirPods Pro \|/);
-    assert.match(ghBody.body, /<details>\n<summary>运行日志（已截断）<\/summary>/);
-    assert.equal(ghBody.body.includes("'''json"), true);
-    assert.equal(ghBody.body.includes("```json"), false);
+    assert.doesNotMatch(ghBody.body, /<summary>运行日志/);
+    const linkMatch = ghBody.body.match(/\]\((https:\/\/feedback\.goco\.iodevo\.com\/logs\/[0-9a-f]{32}\.json)\)/);
+    assert.ok(linkMatch, `expected JSON log link in body: ${ghBody.body}`);
+
+    const logRes = await worker.fetch(new Request(linkMatch[1]), {
+      RATE_LIMIT_KV: kv,
+    });
+    assert.equal(logRes.status, 200);
+    assert.match(logRes.headers.get("content-disposition"), /^attachment; filename="feedback-logs-.*\.json"$/);
+    const logDoc = await logRes.json();
+    assert.equal(logDoc.format, "goco-feedback-logs");
+    assert.equal(logDoc.truncated, true);
+    assert.ok(logDoc.logs.some((line) => line.includes("```json")));
+
+    const missingRes = await worker.fetch(
+      new Request(`https://feedback.goco.iodevo.com/logs/${"0".repeat(32)}.json`),
+      { RATE_LIMIT_KV: kv },
+    );
+    assert.equal(missingRes.status, 404);
 
     // Ensure logs never leak token, message, contact, or raw IP
     const allLogs = logs.join("\n");
@@ -782,6 +800,33 @@ describe("GoCo Feedback Worker", () => {
     assert.equal(allLogs.includes("切歌时偶尔没有声音"), false);
     assert.equal(allLogs.includes("user@example.com"), false);
     assert.match(allLogs, /"issueNumber":42/);
+  });
+
+  it("falls back to inline log fence when KV attachment storage fails", async () => {
+    let capturedInit = null;
+    globalThis.fetch = async (url, init) => {
+      capturedInit = init;
+      return new Response(JSON.stringify({ number: 43 }), { status: 201 });
+    };
+
+    const res = await worker.fetch(
+      makeRequest("/v1/feedback", { body: makeValidPayload() }),
+      {
+        GITHUB_TOKEN: "ghp_secret_value",
+        ALLOW_UNSIGNED_FEEDBACK: "true",
+        RATE_LIMIT_KV: {
+          async get() { return null; },
+          async put(key) {
+            if (String(key).startsWith("goco:feedback:log:")) throw new Error("kv down");
+          },
+        },
+      },
+    );
+    assert.equal(res.status, 201);
+    const ghBody = JSON.parse(capturedInit.body);
+    assert.match(ghBody.body, /<summary>运行日志（已截断）<\/summary>/);
+    assert.equal(ghBody.body.includes("'''json"), true);
+    assert.equal(ghBody.body.includes("```json"), false);
   });
 
   it("handles GitHub API failure cleanly without leaking token", async () => {

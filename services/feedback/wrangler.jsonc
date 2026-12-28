@@ -15,7 +15,7 @@
     }
   ],
   "vars": {
-    "GITHUB_REPO": "devhunk/GoCo"
+    "GITHUB_REPO": "devhunk/GoCo-feedback"
   },
   "kv_namespaces": [
     {

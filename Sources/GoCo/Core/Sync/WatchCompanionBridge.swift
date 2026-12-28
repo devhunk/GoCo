@@ -207,6 +207,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// packages and credentials remain on iPhone.
     nonisolated static let pluginCatalogContextKey = "watch_plugin_catalog"
     nonisolated static let feedbackContextKey = "watch_feedback_snapshot"
+    nonisolated static let transferStateContextKey = "watch_transfer_state_envelope"
 
     @Published public private(set) var isSupported = WCSession.isSupported()
     @Published public private(set) var activationState: WCSessionActivationState = .notActivated
@@ -2995,6 +2996,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
             Self.playlistContextKey,
             Self.pluginCatalogContextKey,
             Self.feedbackContextKey,
+            Self.transferStateContextKey,
         ].compactMap { context[$0] as? Data }
         guard !payloads.isEmpty else { return }
         Task { @MainActor in
@@ -3012,6 +3014,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
             Self.playlistContextKey,
             Self.pluginCatalogContextKey,
             Self.feedbackContextKey,
+            Self.transferStateContextKey,
         ].compactMap { applicationContext[$0] as? Data }
         guard !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }

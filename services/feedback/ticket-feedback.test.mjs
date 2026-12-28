@@ -275,10 +275,19 @@ describe("GoCo ticket feedback protocol", () => {
     const postedIssue = JSON.parse(githubCalls.find((call) => call.target.endsWith("/issues")).init.body);
     assert.ok(postedIssue.labels.includes("status/triage"));
     assert.ok(postedIssue.body.includes("goco-feedback:device-id"));
-    assert.ok(postedIssue.body.includes("<details>"));
-    assert.ok(postedIssue.body.includes("<summary>运行日志</summary>"));
+    assert.ok(!postedIssue.body.includes("token=secret"));
+    const attachmentMatch = postedIssue.body.match(/\]\(https:\/\/feedback\.goco\.iodevo\.com(\/logs\/[0-9a-f]{32}\.json)\)/);
+    assert.ok(attachmentMatch, `expected log attachment link in issue body:\n${postedIssue.body}`);
     assert.ok(postedIssue.body.includes("| 客户端提交时间 | 2026-12-28T05:00:00.000Z |"));
     assert.ok(postedIssue.body.includes("| 服务端接收时间 |"));
+
+    const logRes = await worker.fetch(request(attachmentMatch[1], { method: "GET" }), env);
+    assert.equal(logRes.status, 200);
+    assert.equal(logRes.headers.get("content-type"), "application/json; charset=utf-8");
+    assert.match(logRes.headers.get("content-disposition"), /attachment; filename="feedback-logs-[0-9a-f]{12}\.json"/);
+    const logDoc = await logRes.json();
+    assert.equal(logDoc.format, "goco-feedback-logs");
+    assert.ok(logDoc.logs.some((line) => line.includes("token=")));
 
     const query = `?ticket_token=${submitData.ticket_token}`;
     const status = await worker.fetch(

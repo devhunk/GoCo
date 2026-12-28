@@ -28,6 +28,10 @@ GoCo App (iOS / watchOS)
 
 GitHub 标签决定工单状态：`status/triage`、`status/in-progress`、`status/blocked`、`status/resolved`；关闭 Issue 会显示为“已关闭”。`source/`、`internal/`、`security/`、`meta/` 前缀标签不会回传给客户端。客户端评论会在正文末尾带隐藏的设备标记，Worker 返回时移除并标记为用户评论，避免把代理账号误判成开发者回复。
 
+## 运行日志附件
+
+提交反馈时若带有日志，Worker 会把日志（含环境信息和截断标记）以 JSON 写入 `RATE_LIMIT_KV`（键前缀 `goco:feedback:log:`，保留 180 天），GitHub Issue 正文只放下载链接。访问 `GET https://feedback.goco.iodevo.com/logs/<id>.json` 会直接下载 `feedback-logs-<id>.json`（`Content-Disposition: attachment`）。链接公开可读，与公开 Issue 中的日志可见性一致。KV 写入失败时自动回退为在 Issue 正文内嵌折叠日志。
+
 ## 客户端协议
 
 ### 1. `POST /v1/feedback/challenge`
@@ -214,13 +218,13 @@ Worker 根据 Issue 正文中的设备 ID 查找该设备的 `ios`、`watchos` �
 
 ### 1. 反馈仓库和标签
 
-反馈仓库为 `devhunk/GoCo`（Public）。Worker 会自动创建缺失标签；建议预先准备：
+反馈仓库为 `devhunk/GoCo-feedback`（Public）。Worker 会自动创建缺失标签；建议预先准备：
 
 `source/app-feedback`、`platform/ios`、`platform/watchos`、`type/bug`、`type/feature`、`status/triage`、`status/in-progress`、`status/blocked`、`status/resolved`、`playback`、`sync-offline`、`search-lyrics`、`account-plugin`、`enhancement`、`other`、`in-app-feedback`。
 
 ### 2. GitHub Token
 
-创建 Fine-grained PAT，仅授权 `devhunk/GoCo`：
+创建 Fine-grained PAT，仅授权 `devhunk/GoCo-feedback`：
 
 - `Issues`: Read and write
 - 如需要读取 Issue timeline 和 Commit：`Issues` 与仓库元数据读取权限
@@ -254,7 +258,7 @@ npx wrangler secret put APNS_PRIVATE_KEY
 
 ### 4. GitHub Webhook 配置
 
-在 `devhunk/GoCo` 仓库 Settings → Webhooks 添加 Webhook：
+在 `devhunk/GoCo-feedback` 仓库 Settings → Webhooks 添加 Webhook：
 
 - Payload URL：`https://feedback.goco.iodevo.com/v1/github/webhook`
 - Content type：`application/json`

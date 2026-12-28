@@ -340,6 +340,16 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         WatchCompanionClient.shared.sendOfflineTransferState(state)
     }
 
+    /// Sends only the small resume-point membership during routine playback
+    /// checkpoint saves. The full inventory is reported when storage changes.
+    public func reportCheckpointState(_ checkpointTrackIDs: Set<Int>) {
+        let state = WatchWireEnvelope.WatchOfflineTransferState(
+            storedTrackIDs: offlineTrackIDs,
+            checkpointTrackIDs: checkpointTrackIDs
+        )
+        WatchCompanionClient.shared.sendOfflineTransferState(state)
+    }
+
     /// Whether an audio this size can be stored right now: the watch's own
     /// copy of the iPhone's admission rule (free space minus the import
     /// guard band). The iPhone pre-checks before queueing, but the watch

@@ -841,6 +841,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     // MARK: - Track Loading & Preloading
 
     private func loadTrack(at index: Int, position: TimeInterval, retry: Bool, autoplay: Bool) {
+        guard queue.indices.contains(index) else { return }
         loadTask?.cancel()
         cancelNetworkRetry()
         let generation = UUID()

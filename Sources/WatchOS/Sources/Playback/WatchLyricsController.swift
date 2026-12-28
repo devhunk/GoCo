@@ -189,7 +189,10 @@ final class WatchLyricsController: ObservableObject {
         isInstrumental = parsed.isInstrumental
         parsedLines = parsed.lines
         lines = timed
-        lineIndexByID = Dictionary(uniqueKeysWithValues: timed.enumerated().map { ($0.element.id, $0.offset) })
+        lineIndexByID = Dictionary(
+            timed.enumerated().map { ($0.element.id, $0.offset) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         wordSegmentCache = Self.buildWordSegmentCache(for: timed)
 
         let time = playbackTime ?? lastPlaybackTime

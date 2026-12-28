@@ -42,9 +42,18 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private static let pluginCatalogDefaultsKey = "watch.pluginCatalog.v1"
     nonisolated private static let builtInPluginFeedDefaultsKey = "watch.pluginFeed.builtIn.v1"
     nonisolated private static let feedbackContextKey = "watch_feedback_snapshot"
+    nonisolated private static let transferStateContextKey = "watch_transfer_state_envelope"
     // Register plugin descriptors before account bundles. Account ordering keeps
     // dynamic providers only when their descriptor is already present.
-    nonisolated private static let allEnvelopeKeys = [pluginCatalogContextKey, feedbackContextKey, accountsContextKey, configContextKey, legacyEnvelopeKey, playlistContextKey]
+    nonisolated private static let allEnvelopeKeys = [
+        pluginCatalogContextKey,
+        feedbackContextKey,
+        accountsContextKey,
+        configContextKey,
+        legacyEnvelopeKey,
+        playlistContextKey,
+        transferStateContextKey,
+    ]
     /// The iPhone reads this same key from queued `userInfo` deliveries.
     nonisolated private static let envelopeUserInfoKey = "watch_envelope_data"
     /// Ordered playlist manifests from GoCo (mirrored in the application context).
@@ -107,6 +116,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     private var contentPendingObservation: NSKeyValueObservation?
     private var hasContentPending = false
     private var pendingOutgoing: [Data] = []
+    private var pendingContextSnapshots: [String: Data] = [:]
 
     private override init() {
         super.init()
@@ -212,6 +222,21 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         }
         if isActivated {
             _ = processContextIfPresent(session.receivedApplicationContext)
+            if !pendingContextSnapshots.isEmpty {
+                var context = session.applicationContext
+                for (key, data) in pendingContextSnapshots {
+                    context[key] = data
+                }
+                pendingContextSnapshots.removeAll()
+                do {
+                    try session.updateApplicationContext(context)
+                } catch {
+                    GoCoRunLog.warning(
+                        .watch,
+                        "context-snapshot-flush-failed reason=\(GoCoRunLog.describe(error))"
+                    )
+                }
+            }
             let queued = pendingOutgoing
             pendingOutgoing.removeAll()
             for data in queued { sendReliably(data) }
@@ -694,7 +719,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             .inventory,
             "sent count=\(summary.storedHashes.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
         )
-        sendReliably(data, contextKey: Self.envelopeUserInfoKey)
+        sendSnapshot(data, contextKey: Self.envelopeUserInfoKey)
     }
 
     /// Send the watch's readiness for one or more playlists so the iPhone's
@@ -727,7 +752,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// files the watch adopted without a hash.
     public func sendOfflineTransferState(_ state: WatchWireEnvelope.WatchOfflineTransferState) {
         guard let data = try? WatchWireEnvelope.offlineTransferState(state).encoded() else { return }
-        sendReliably(data)
+        sendSnapshot(data, contextKey: Self.transferStateContextKey)
     }
 
     public func requestFeedbackSync() {
@@ -791,6 +816,38 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 guard activeSession.activationState == .activated else { return }
                 activeSession.transferUserInfo([Self.envelopeUserInfoKey: data])
             }
+        }
+    }
+
+    /// Idempotent state snapshots keep only the newest value. Unlike a
+    /// point-in-time receipt, an unreachable iPhone must not enqueue a fresh
+    /// `transferUserInfo` copy for every checkpoint save.
+    private func sendSnapshot(_ data: Data, contextKey: String) {
+        let session = WCSession.default
+        guard session.activationState == .activated else {
+            pendingContextSnapshots[contextKey] = data
+            activate()
+            return
+        }
+
+        var context = session.applicationContext
+        context[contextKey] = data
+        do {
+            try session.updateApplicationContext(context)
+        } catch {
+            GoCoRunLog.warning(
+                .watch,
+                "context-snapshot-failed key=\(contextKey) bytes=\(data.count) reason=\(GoCoRunLog.describe(error))"
+            )
+            return
+        }
+
+        guard session.isReachable else { return }
+        session.sendMessageData(data, replyHandler: nil) { error in
+            GoCoRunLog.warning(
+                .watch,
+                "snapshot-live-failed bytes=\(data.count) context=retained reason=\(GoCoRunLog.describe(error))"
+            )
         }
     }
 

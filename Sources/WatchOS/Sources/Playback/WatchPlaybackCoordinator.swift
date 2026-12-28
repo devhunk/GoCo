@@ -225,6 +225,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     private var lastLoadedTrackID: Int?
     private var lastWidgetSignature: WidgetSyncSignature?
     private var lastCheckpointSavedAt: Date = .distantPast
+    private var lastReportedCheckpointTrackIDs: Set<Int>?
     private var isActivated = false
 
     init(
@@ -807,11 +808,12 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     /// Tells the iPhone which tracks this resume point still names. Their
     /// bytes are pinned against the sweep, and the iPhone's keep-set uses the
     /// same list so neither device deletes a file the other would resume.
-    func reportCheckpointTrackIDs(_ ids: Set<Int>? = nil) {
+    func reportCheckpointTrackIDs(_ ids: Set<Int>? = nil, force: Bool = false) {
         let ids = ids ?? checkpointTrackIDs
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, force || lastReportedCheckpointTrackIDs != ids else { return }
+        lastReportedCheckpointTrackIDs = ids
         Task {
-            await WatchOfflineManager.shared.reportOfflineTransferState(checkpointTrackIDs: ids)
+            WatchOfflineManager.shared.reportCheckpointState(ids)
         }
     }
 
@@ -833,12 +835,13 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         checkpointTask?.cancel()
         checkpointTask = nil
         restorableCheckpoint = nil
+        lastReportedCheckpointTrackIDs = []
         if let url = localCheckpointURL {
             try? FileManager.default.removeItem(at: url)
         }
         lastCheckpointSavedAt = .distantPast
         Task {
-            await WatchOfflineManager.shared.reportOfflineTransferState(checkpointTrackIDs: [])
+            WatchOfflineManager.shared.reportCheckpointState([])
             await CloudSyncEngine.shared.clearPlaybackCheckpoint()
         }
     }

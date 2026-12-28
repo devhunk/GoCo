@@ -1,3 +1,5 @@
+import { storeLogAttachment } from "./log-attachment.js";
+
 const MAX_BODY_BYTES = 128 * 1024;
 const CHALLENGE_TTL_SECONDS = 120;
 const SIGNATURE_TOLERANCE_SECONDS = 600;
@@ -530,7 +532,7 @@ function buildIssueLabels(feedback) {
   ];
 }
 
-function buildIssueBody(feedback, receivedAt, deviceID) {
+function buildIssueBody(feedback, receivedAt, deviceID, logAttachment = null) {
   const headLines = [
     "## 反馈内容",
     "",
@@ -575,6 +577,17 @@ function buildIssueBody(feedback, receivedAt, deviceID) {
   ];
   if (feedback.logs.length === 0) {
     return [...headLines, ...tailLines].join("\n");
+  }
+  if (logAttachment) {
+    const attachmentLines = [
+      "",
+      "## 运行日志",
+      "",
+      `📎 [下载日志文件 \`${logAttachment.fileName}\`](${logAttachment.url})`,
+      "",
+      "点击链接即可下载 `.json` 日志文件。",
+    ];
+    return [...headLines, ...attachmentLines, ...tailLines].join("\n");
   }
   const safeLogs = feedback.logs.map((line) => line.replace(/```+/g, "'''").replace(/~~~+/g, "'''"));
   const logSections = (truncated) => ({
@@ -704,11 +717,34 @@ async function handleSubmitIssue(request, env, rawBody, nowSeconds) {
     return jsonResponse({ error: "反馈服务尚未配置 GitHub Token" }, 503);
   }
   const receivedAt = new Date(nowSeconds * 1000).toISOString();
+  let logAttachment = null;
+  if (feedback.logs.length > 0) {
+    logAttachment = await storeLogAttachment(
+      env,
+      {
+        format: "goco-feedback-logs",
+        version: 1,
+        issueType: feedback.type,
+        category: feedback.category,
+        platform: feedback.environment.platform,
+        osVersion: feedback.environment.osVersion,
+        deviceModel: feedback.environment.deviceModel,
+        appVersion: feedback.environment.appVersion,
+        appBuild: feedback.environment.appBuild,
+        submittedAt: feedback.submittedAt || null,
+        receivedAt,
+        truncated: false,
+        environment: feedback.environment,
+        logs: feedback.logs,
+      },
+      new URL(request.url).origin,
+    );
+  }
   const response = await githubFetch(env, "/issues", {
     method: "POST",
     body: JSON.stringify({
       title: buildIssueTitle(feedback),
-      body: buildIssueBody(feedback, receivedAt, device.deviceID),
+      body: buildIssueBody(feedback, receivedAt, device.deviceID, logAttachment),
       labels: buildIssueLabels(feedback),
     }),
   });
@@ -1147,3 +1183,4 @@ export {
   hasLeadingZeroBits,
   validateIssuePayload,
 };
+
