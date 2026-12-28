@@ -11,16 +11,19 @@ GoCo App (iOS / watchOS)
   ├─ GET  /v1/feedback/issues/:n        工单状态、评论、关联提交
   ├─ POST /v1/feedback/issues/:n/comments  用户追加评论
   ├─ GET  /v1/device-messages           开发者私密留言
-  └─ POST /v1/device-messages/:key/responses  提交私密回答
+  ├─ POST /v1/device-messages/:key/responses  提交私密回答
+  ├─ POST /v1/push/registrations       注册 APNs 设备 token
+  └─ DELETE /v1/push/registrations     删除平台注册
                  │
                  ▼
         Cloudflare Worker (goco-feedback)
-          ├─ 64 KiB 流式限长、字段白名单、Markdown 防注入
+          ├─ 按接口流式限长、字段白名单、Markdown 防注入
           ├─ challenge 签名 + 一次性使用 + 时间戳校验
           ├─ HMAC-SHA256 请求签名 + SHA-256 PoW
           ├─ 设备凭据（随机 32 字节）与工单 capability token
-          ├─ KV 限流、去重、重放保护、私密留言存储
-          └─ GitHub Issues / Comments / Timeline API
+          ├─ KV 限流、去重、重放保护、私密留言与 APNs 注册存储
+          ├─ GitHub Issues / Comments / Timeline API
+          └─ GitHub Webhook → APNs（开发者回复 / 已解决 / 关闭）
 ```
 
 GitHub 标签决定工单状态：`status/triage`、`status/in-progress`、`status/blocked`、`status/resolved`；关闭 Issue 会显示为“已关闭”。`source/`、`internal/`、`security/`、`meta/` 前缀标签不会回传给客户端。客户端评论会在正文末尾带隐藏的设备标记，Worker 返回时移除并标记为用户评论，避免把代理账号误判成开发者回复。
@@ -168,6 +171,45 @@ curl -X POST https://feedback.goco.iodevo.com/v1/admin/device-messages \
   }'
 ```
 
+### 6. 推送注册
+
+设备端使用与工单接口相同的设备凭据请求头：
+
+- `Authorization: Bearer <64位应用安装凭据>`
+- `X-GoCo-Device-ID: SHA256(安装凭据)`
+
+`POST /v1/push/registrations` 请求体：
+
+```json
+{
+  "platform": "ios",
+  "token": "<64-128 位十六进制 APNs device token>",
+  "environment": "production"
+}
+```
+
+- `platform` 支持 `ios`、`watchos`；`environment` 支持 `production`、`sandbox`。
+- 注册按 `deviceID + platform` 存入 `RATE_LIMIT_KV`，同平台再次注册会覆盖旧值。
+- `DELETE /v1/push/registrations?platform=ios` 删除对应平台注册。
+- 未配置 KV 返回 `503`；日志和响应不会返回 device token。
+
+### 7. GitHub Webhook 与 APNs 推送
+
+`POST /v1/github/webhook` 由 GitHub 调用，使用 `X-Hub-Signature-256` 和 `GITHUB_WEBHOOK_SECRET` 校验原始请求体。只接受 `GITHUB_REPO` 对应仓库、带 `source/app-feedback` 标签或正文含 `goco-feedback:device-id` 标记的工单：
+
+- `issue_comment` / `created`：开发者回复。仅接受 `author_association` 为 `OWNER`、`MEMBER`、`COLLABORATOR` 的评论，并跳过带 `goco-feedback:user:` 标记的评论。
+- `issues` / `labeled` 且标签为 `status/resolved`：已解决；若 Issue 已关闭则跳过，避免与关闭通知重复。
+- `issues` / `closed`：关闭通知。
+
+Worker 根据 Issue 正文中的设备 ID 查找该设备的 `ios`、`watchos` 注册，通过 APNs token-based auth（ES256 JWT）发送：
+
+- `route=feedback`、`issue_number`、`aps.alert`、`aps.sound`、`aps.thread-id`
+- 标题和正文区分开发者回复、已解决、关闭；正文截断
+- JWT 缓存约 50 分钟；APNs `5xx`、`429` 和网络错误有限重试
+- 发送前按事件、设备、平台和 token hash 去重，成功后写入 7 天 sent key
+- APNs `410` 时删除对应平台注册
+- 缺少 `GITHUB_WEBHOOK_SECRET`、APNs 配置或 KV 时返回可观察的 `503`；注册接口在缺少 APNs 配置时仍可保存
+
 ## 部署
 
 ### 1. 反馈仓库和标签
@@ -185,11 +227,13 @@ curl -X POST https://feedback.goco.iodevo.com/v1/admin/device-messages \
 
 ### 3. KV 与 Secrets
 
-Worker 绑定 `RATE_LIMIT_KV`，同时存储限流、重放保护、challenge 和私密留言数据：
+Worker 绑定 `RATE_LIMIT_KV`，同时存储限流、重放保护、challenge、私密留言和 APNs 推送注册数据：
 
 ```bash
 cd services/feedback
 npx wrangler secret put GITHUB_TOKEN
+# GitHub Webhook 的签名 secret
+npx wrangler secret put GITHUB_WEBHOOK_SECRET
 # 旧提交接口仍使用客户端内置的 FEEDBACK_SIGNING_SECRET；可保留兼容旧版本
 npx wrangler secret put FEEDBACK_SIGNING_SECRET
 # 服务端专用：签发 challenge，不能复用客户端内置密钥
@@ -198,13 +242,39 @@ npx wrangler secret put FEEDBACK_CHALLENGE_SECRET
 npx wrangler secret put FEEDBACK_TICKET_SECRET
 # 仅管理私密留言接口需要
 npx wrangler secret put FEEDBACK_ADMIN_TOKEN
+# APNs token-based auth（.p8）：Key ID、Team ID、原始 PEM 或 base64 PEM
+npx wrangler secret put APNS_KEY_ID
+npx wrangler secret put APNS_TEAM_ID
+npx wrangler secret put APNS_PRIVATE_KEY
 ```
 
 旧接口使用 `FEEDBACK_SIGNING_SECRET`，客户端构建时注入同名的 `GOCO_FEEDBACK_SIGNING_SECRET`；新的 challenge/工单接口不复用这个客户端密钥。`FEEDBACK_CHALLENGE_SECRET` 和 `FEEDBACK_TICKET_SECRET` 必须只保存在 Worker Secret 中。生产环境应设置 `FEEDBACK_POW_BITS`（建议 12–16）并限制 KV 访问权限。
 
 `FEEDBACK_TICKET_SECRET` 用于生成可验证的工单 capability token；轮换它会让旧客户端保存的工单凭据失效，轮换前需要保留旧密钥或提供迁移。
 
-### 4. 本地测试与发布
+### 4. GitHub Webhook 配置
+
+在 `devhunk/GoCo` 仓库 Settings → Webhooks 添加 Webhook：
+
+- Payload URL：`https://feedback.goco.iodevo.com/v1/github/webhook`
+- Content type：`application/json`
+- Secret：与 Worker 的 `GITHUB_WEBHOOK_SECRET` 一致
+- 事件：`Issues`、`Issue comments`
+- 确认 `repository.full_name` 与 Worker 的 `GITHUB_REPO` 一致
+
+Webhook 签名缺失或错误时返回 `401`；Worker 未配置 `GITHUB_WEBHOOK_SECRET` 时返回 `503`。
+
+### 5. APNs 配置
+
+- `APNS_KEY_ID`：Apple Developer APNs Auth Key 的 Key ID
+- `APNS_TEAM_ID`：Apple Developer Team ID
+- `APNS_PRIVATE_KEY`：`.p8` 原始 PEM，或对 PEM 文本做 base64 后的字符串
+- `APNS_IOS_TOPIC`：默认 `com.iodevo.goco`
+- `APNS_WATCHOS_TOPIC`：默认 `com.iodevo.goco.watchkitapp`
+
+`APNS_IOS_TOPIC`、`APNS_WATCHOS_TOPIC` 可作为 Worker 变量或 Secret 设置；不设置时使用默认 Bundle ID。设备注册的 `environment` 决定请求 `api.push.apple.com`（production）或 `api.sandbox.push.apple.com`（sandbox）。
+
+### 6. 本地测试与发布
 
 ```bash
 node --test services/feedback/*.test.mjs
@@ -221,6 +291,6 @@ curl -sS https://feedback.goco.iodevo.com/health
 - 安装级凭据保存在 `Application Support/<namespace>/FeedbackDevice/credential`，排除备份，权限 `0600`；损坏时不会覆盖旧凭据。
 - 工单缓存保存在 `Application Support/<namespace>/Feedback/tickets.json`，记录工单 token、状态、评论基线、关联提交 ID 和提交时的结构化字段。
 - iPhone 与 Apple Watch 通过 WatchConnectivity 同步最近工单和安装凭据；手表启动时拉取，提交反馈、评论或刷新工单后回传，iPhone 本机工单变化也会推送到手表。
-- 启动和手动刷新未关闭工单；状态变化、开发者回复、关联 Commit 通过本地通知提醒（需用户授权），不做远程推送。
+- 启动和手动刷新未关闭工单；状态变化、开发者回复、关联 Commit 仍会在拉取后触发本地通知（需用户授权）。注册 APNs 后，开发者回复、已解决和关闭事件由反馈 Worker 通过远端推送发出，已由远程覆盖的事件不再重复生成本地通知；处理中状态和关联 Commit 继续使用本地通知。
 - 客户端在提交前对正文、补充字段、日志做基础脱敏；日志只发送尾部摘录，默认不收集附件或截图。
 - 开发者私密留言只保存在反馈服务，不进入 GitHub、聊天记录或公开工单。

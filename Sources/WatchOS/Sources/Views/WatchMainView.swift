@@ -1,3 +1,4 @@
+import Combine
 import GoCoMusicKit
 import SwiftUI
 
@@ -21,6 +22,7 @@ enum WatchLibraryDestination: Hashable {
     case accounts
     case plugins
     case feedback
+    case feedbackTicket(Int)
     case about
     case playlist(WatchProviderPlaylist)
     case playlistByID(Int)
@@ -92,6 +94,12 @@ final class WatchNavigationRouter: ObservableObject {
     func openAbout() {
         isShowingNowPlaying = false
         libraryPath = [.about]
+    }
+
+    func openFeedbackTicket(_ issueNumber: Int) {
+        guard issueNumber > 0 else { return }
+        isShowingNowPlaying = false
+        libraryPath = [.feedback, .feedbackTicket(issueNumber)]
     }
 
     func openPlaylist(_ playlist: WatchProviderPlaylist) {
@@ -178,6 +186,7 @@ final class WatchNavigationRouter: ObservableObject {
 struct WatchMainView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var router: WatchNavigationRouter
+    @ObservedObject private var feedbackPushRouter = FeedbackPushRouter.shared
 
     var body: some View {
         WatchLibraryRootView()
@@ -189,6 +198,10 @@ struct WatchMainView: View {
                 if oldID == nil, newID != nil, !router.isShowingNowPlaying {
                     router.openNowPlaying(subPage: .controls)
                 }
+            }
+            .onReceive(feedbackPushRouter.$pendingIssueNumber.compactMap { $0 }) { issueNumber in
+                guard let pending = feedbackPushRouter.consume(), pending == issueNumber else { return }
+                router.openFeedbackTicket(pending)
             }
     }
 }

@@ -1,4 +1,5 @@
 import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
+import { handlePushRequest } from "./push-notifications.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
@@ -1052,6 +1053,9 @@ export default {
       const response = jsonResponse({ ok: true });
       return request.method === "HEAD" ? new Response(null, response) : response;
     }
+
+    const pushResponse = await handlePushRequest(request, env);
+    if (pushResponse) return pushResponse;
 
     const ticketResponse = await handleFeedbackTicketRequest(request, env);
     if (ticketResponse) return ticketResponse;

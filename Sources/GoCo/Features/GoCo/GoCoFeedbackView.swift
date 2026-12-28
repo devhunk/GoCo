@@ -1,6 +1,7 @@
 #if os(iOS)
 import GoCoMusicKit
 import SwiftUI
+import UIKit
 
 extension FeedbackCategory {
     var feedbackAccentTint: Color {
@@ -18,13 +19,18 @@ extension FeedbackCategory {
 struct GoCoFeedbackView: View {
     @ObservedObject private var model = FeedbackCenterModel.shared
     @ObservedObject private var deviceMessages = FeedbackDeviceMessageManager.shared
+    @ObservedObject private var push = FeedbackPushManager.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         List {
             Section {
                 introCard
             }
+
+            notificationSection
 
             Section {
                 NavigationLink {
@@ -100,9 +106,15 @@ struct GoCoFeedbackView: View {
         }
         .task {
             model.reload()
+            await push.refreshRegistrationIfAuthorized()
             await deviceMessages.checkMessages()
             _ = deviceMessages.presentIfPossible()
             await model.refreshTicketsOnLaunch()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                Task { await push.refreshRegistrationIfAuthorized() }
+            }
         }
         .sheet(item: deviceMessageBinding) { message in
             NavigationStack {
@@ -116,7 +128,7 @@ struct GoCoFeedbackView: View {
             Label("反馈与处理进度", systemImage: "bubble.left.and.text.bubble.right.fill")
                 .font(.headline)
                 .foregroundStyle(Theme.accent)
-            Text("每条反馈会生成一个工单。你可以在同一工单补充信息，开发者回复、状态变化或关联提交会在刷新后显示，并可在通知权限允许时提醒。")
+            Text("每条反馈会生成一个工单。你可以在同一工单补充信息；开启系统通知后，开发者回复、标记已解决或关闭工单时会直接提醒。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -127,6 +139,46 @@ struct GoCoFeedbackView: View {
         }
         .padding(.vertical, 6)
         .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private var notificationSection: some View {
+        Section {
+            switch push.authorizationStatus {
+            case .notDetermined:
+                Button {
+                    Task { await push.requestAuthorizationAndRegister() }
+                } label: {
+                    Label("开启工单推送", systemImage: "bell.badge")
+                }
+            case .denied:
+                Button {
+                    openNotificationSettings()
+                } label: {
+                    Label("在系统设置中允许通知", systemImage: "gear")
+                }
+            case .authorized, .provisional:
+                if push.isRemotePushActive {
+                    Label("工单推送已开启", systemImage: "bell.badge.fill")
+                        .foregroundStyle(.green)
+                } else {
+                    Button {
+                        Task { await push.prepareForFeedbackUpdates() }
+                    } label: {
+                        Label("正在开启工单推送，点此重试", systemImage: "bell.badge")
+                    }
+                }
+            }
+        } header: {
+            Text("系统通知")
+        } footer: {
+            Text("开发者回复、标记已解决或关闭工单时，会通过系统通知提醒；点击可直接打开对应工单。")
+        }
+    }
+
+    private func openNotificationSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        openURL(url)
     }
 
     private var deviceMessageBinding: Binding<FeedbackDeviceMessage?> {

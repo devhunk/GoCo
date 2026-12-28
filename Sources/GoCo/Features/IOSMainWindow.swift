@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 #if os(iOS)
@@ -578,7 +579,9 @@ public struct IOSMainWindow: View {
     @StateObject private var settings = SettingsManager.shared
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
+    @ObservedObject private var feedbackPushRouter = FeedbackPushRouter.shared
     @State private var pendingPlayerDestination: (() -> Void)?
+    @State private var feedbackNotificationTicket: FeedbackTicket?
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -670,10 +673,28 @@ public struct IOSMainWindow: View {
             .task(id: needsSharedArtwork) {
                 artworkStore.setArtworkNeeded(needsSharedArtwork)
             }
+            .task {
+                presentPendingFeedbackNotification()
+            }
+            .onReceive(feedbackPushRouter.$pendingIssueNumber.compactMap { $0 }) { _ in
+                presentPendingFeedbackNotification()
+            }
             .sheet(isPresented: $showLogin) {
                 LoginSheet()
                     .environmentObject(account)
                     .environmentObject(toasts)
+            }
+            .sheet(item: $feedbackNotificationTicket) { ticket in
+                NavigationStack {
+                    GoCoFeedbackDetailView(ticket: ticket)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("完成") {
+                                    feedbackNotificationTicket = nil
+                                }
+                            }
+                        }
+                }
             }
             .modifier(FirstLaunchOnboarding())
             .modifier(PluginInterfaceHost())
@@ -779,6 +800,20 @@ public struct IOSMainWindow: View {
         let destination = pendingPlayerDestination
         pendingPlayerDestination = nil
         destination?()
+    }
+
+    private func presentPendingFeedbackNotification() {
+        guard let issueNumber = feedbackPushRouter.consume() else { return }
+        FeedbackCenterModel.shared.reload()
+        guard let ticket = FeedbackTicketStore.loadTickets().first(where: {
+            $0.issueNumber == issueNumber
+        }) else {
+            ToastCenter.shared.show("工单 #\(issueNumber) 已从本机移除")
+            return
+        }
+        player.showNowPlaying = false
+        showLogin = false
+        feedbackNotificationTicket = ticket
     }
 
     @ViewBuilder

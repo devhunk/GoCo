@@ -21,7 +21,22 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         PluginInterfaceBootstrap.install()
         WatchCompanionBridge.shared.activate()
         PlaybackLiveActivityController.shared.activate()
+        FeedbackPushManager.shared.activate()
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        FeedbackPushManager.shared.didRegisterRemoteNotifications(deviceToken: deviceToken)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        FeedbackPushManager.shared.didFailToRegisterRemoteNotifications(error: error)
     }
 
     func application(_ application: UIApplication,

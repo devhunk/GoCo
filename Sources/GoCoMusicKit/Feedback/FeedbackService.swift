@@ -99,6 +99,40 @@ public enum FeedbackSigner {
     }
 }
 
+public enum FeedbackPushPlatform: String, Codable, Sendable {
+    case ios
+    case watchos
+
+    public static var current: FeedbackPushPlatform {
+        #if os(watchOS)
+        return .watchos
+        #else
+        return .ios
+        #endif
+    }
+}
+
+public enum FeedbackPushEnvironment: String, Codable, Sendable {
+    case production
+    case sandbox
+
+    public static var current: FeedbackPushEnvironment {
+        #if DEBUG
+        return .sandbox
+        #else
+        return .production
+        #endif
+    }
+}
+
+public enum FeedbackPushRequestPath {
+    public static let registrations = "/v1/push/registrations"
+
+    public static func unregistration(platform: FeedbackPushPlatform) -> String {
+        "\(registrations)?platform=\(platform.rawValue)"
+    }
+}
+
 public final class FeedbackService: @unchecked Sendable {
     public static let shared = FeedbackService()
     public static let maxMessageLength = 2_000
@@ -559,6 +593,48 @@ public final class FeedbackService: @unchecked Sendable {
         )
     }
 
+    public func registerPushToken(
+        _ token: String,
+        platform: FeedbackPushPlatform,
+        environment: FeedbackPushEnvironment
+    ) async throws {
+        let normalized = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else {
+            throw FeedbackSubmissionError.serverRejected(
+                statusCode: 400,
+                message: "推送令牌为空"
+            )
+        }
+        let identity = try await identityStore.identity()
+        let payload = PushRegistrationPayload(
+            token: normalized,
+            platform: platform,
+            environment: environment
+        )
+        let body = try JSONEncoder().encode(payload)
+        var request = try makeTicketRequest(
+            path: FeedbackPushRequestPath.registrations,
+            method: "POST",
+            body: body,
+            queryItems: []
+        )
+        applyDeviceHeaders(to: &request, identity: identity)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        _ = try await sendTicketRequest(request)
+    }
+
+    public func unregisterPushToken(platform: FeedbackPushPlatform) async throws {
+        let identity = try await identityStore.identity()
+        var request = try makeTicketRequest(
+            path: FeedbackPushRequestPath.registrations,
+            method: "DELETE",
+            body: nil,
+            queryItems: [URLQueryItem(name: "platform", value: platform.rawValue)]
+        )
+        applyDeviceHeaders(to: &request, identity: identity)
+        _ = try await sendTicketRequest(request)
+    }
+
     public func refreshAllTickets() async {
         let tickets = FeedbackTicketStore.loadTickets(directory: ticketDirectory)
         for ticket in tickets {
@@ -843,6 +919,12 @@ private struct SubmitIssuePayloadV2: Encodable {
 
 private struct SubmitCommentPayloadV2: Encodable {
     let body: String
+}
+
+private struct PushRegistrationPayload: Encodable, Sendable {
+    let token: String
+    let platform: FeedbackPushPlatform
+    let environment: FeedbackPushEnvironment
 }
 
 private struct ChallengeResponseV2: Decodable, Sendable {

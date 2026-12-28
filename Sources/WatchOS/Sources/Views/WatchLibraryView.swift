@@ -58,6 +58,8 @@ private struct WatchLibraryDestinationView: View {
             WatchPluginsManagementView()
         case .feedback:
             WatchFeedbackView()
+        case .feedbackTicket(let issueNumber):
+            WatchFeedbackTicketRouteView(issueNumber: issueNumber)
         case .about:
             WatchAboutView()
         case .playlist(let playlist):

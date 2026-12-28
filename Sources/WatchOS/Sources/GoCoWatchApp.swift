@@ -9,6 +9,15 @@ final class GoCoWatchAppDelegate: NSObject, WKApplicationDelegate {
         WatchAccountStore.shared.activate()
         WatchCompanionClient.shared.activate()
         WatchPlaybackCoordinator.shared.activate()
+        FeedbackPushManager.shared.activate()
+    }
+
+    func didRegisterForRemoteNotifications(withDeviceToken deviceToken: Data) {
+        FeedbackPushManager.shared.didRegisterRemoteNotifications(deviceToken: deviceToken)
+    }
+
+    func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {
+        FeedbackPushManager.shared.didFailToRegisterRemoteNotifications(error: error)
     }
 
     func didReceiveRemoteNotification(_ userInfo: [AnyHashable: Any]) async -> WKBackgroundFetchResult {

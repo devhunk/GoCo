@@ -4,6 +4,8 @@ import SwiftUI
 struct WatchFeedbackView: View {
     @ObservedObject private var model = FeedbackCenterModel.shared
     @ObservedObject private var deviceMessages = FeedbackDeviceMessageManager.shared
+    @ObservedObject private var push = FeedbackPushManager.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List {
@@ -17,6 +19,32 @@ struct WatchFeedbackView: View {
                         systemImage: "square.and.pencil",
                         tint: WatchTheme.accent
                     )
+                }
+            }
+
+            Section("系统通知") {
+                switch push.authorizationStatus {
+                case .notDetermined:
+                    Button {
+                        Task { await push.requestAuthorizationAndRegister() }
+                    } label: {
+                        Label("开启工单推送", systemImage: "bell.badge")
+                    }
+                case .denied:
+                    Text("请在 Apple Watch 的“设置 > 通知”中允许 GoCo 通知。")
+                        .font(.caption)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                case .authorized, .provisional:
+                    if push.isRemotePushActive {
+                        Label("工单推送已开启", systemImage: "bell.badge.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Button {
+                            Task { await push.prepareForFeedbackUpdates() }
+                        } label: {
+                            Label("正在开启，点此重试", systemImage: "bell.badge")
+                        }
+                    }
                 }
             }
 
@@ -51,9 +79,15 @@ struct WatchFeedbackView: View {
         }
         .task {
             model.reload()
+            await push.refreshRegistrationIfAuthorized()
             await deviceMessages.checkMessages()
             _ = deviceMessages.presentIfPossible()
             await model.refreshTicketsOnLaunch()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await push.refreshRegistrationIfAuthorized() }
+            }
         }
         .sheet(item: deviceMessageBinding) { message in
             NavigationStack {

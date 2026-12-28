@@ -223,6 +223,7 @@ struct WatchFeedbackComposeView: View {
                 includeRunLog: includeRunLog,
                 extraContext: extra
             )
+            await FeedbackPushManager.shared.prepareForFeedbackUpdates()
             WatchCompanionClient.shared.pushFeedbackSnapshot()
         } catch {
             errorMessage = error.localizedDescription

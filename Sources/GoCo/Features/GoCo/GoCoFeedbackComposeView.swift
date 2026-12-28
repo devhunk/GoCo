@@ -440,6 +440,7 @@
                     includeRunLog: includeRunLog,
                     extraContext: extra
                 )
+                await FeedbackPushManager.shared.prepareForFeedbackUpdates()
             } catch {
                 errorMessage = error.localizedDescription
             }

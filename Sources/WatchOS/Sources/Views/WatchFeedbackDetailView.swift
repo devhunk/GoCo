@@ -201,3 +201,27 @@ struct WatchFeedbackTicketDetailView: View {
         }
     }
 }
+
+struct WatchFeedbackTicketRouteView: View {
+    let issueNumber: Int
+
+    var body: some View {
+        if let ticket = FeedbackTicketStore.loadTickets().first(where: {
+            $0.issueNumber == issueNumber
+        }) {
+            WatchFeedbackTicketDetailView(ticket: ticket)
+        } else {
+            List {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("本机已没有工单 #\(issueNumber)")
+                        .font(.footnote.weight(.semibold))
+                    Text("可从反馈助手中查看仍保存在本机的其他工单。")
+                        .font(.caption)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                }
+            }
+            .watchLibraryBackground()
+            .navigationTitle("工单 #\(issueNumber)")
+        }
+    }
+}
