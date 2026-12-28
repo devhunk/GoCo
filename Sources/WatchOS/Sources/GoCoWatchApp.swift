@@ -57,6 +57,16 @@ struct GoCoWatchApp: App {
                 .onOpenURL { url in
                     router.handleDeepLink(url, coordinator: coordinator)
                 }
+                .task {
+                    await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
+                    await FeedbackDeviceMessageManager.shared.checkMessages()
+                    WatchCompanionClient.shared.requestFeedbackSync()
+                }
+                .onChange(of: companionClient.isReachable) { _, isReachable in
+                    if isReachable {
+                        companionClient.requestFeedbackSync()
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:

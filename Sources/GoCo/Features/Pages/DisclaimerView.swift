@@ -4,7 +4,7 @@ import SwiftUI
 /// Full disclaimer text. Bump `version` whenever the terms change in substance:
 /// every user is asked to accept again on next launch.
 enum Disclaimer {
-    static let version = 3
+    static let version = 4
     static let acceptedVersionKey = "disclaimer.acceptedVersion"
 
     struct Clause: Identifiable {
@@ -30,7 +30,7 @@ enum Disclaimer {
         Clause(id: 4, title: "账号风险",
                body: "\(appName) 通过非官方接口访问平台服务，可能不符合相关平台的用户协议。由此可能导致登录失效、功能受限，甚至账号被限制或封禁，相关风险由你自行承担。请勿用于批量、自动化或其他异常访问。"),
         Clause(id: 5, title: "数据与隐私",
-               body: "\(appName) 不设服务器，不收集个人信息或使用数据。登录凭证仅保存在本机钥匙串中，只用于向对应平台发送请求。检查更新时会访问 GitHub。主动提交问题反馈时，仅上传你填写的内容及勾选的脱敏诊断日志。"),
+               body: "\(appName) 不运营音乐内容服务器，也不收集用于广告或追踪的个人信息。登录凭证仅保存在本机钥匙串中，只用于向对应平台发送请求。检查更新时会访问 GitHub。主动提交反馈、刷新工单或读取开发者留言时，会连接 Cloudflare 反馈服务；反馈服务会将你填写的内容、工单评论、勾选的脱敏诊断日志、设备与系统信息以及随机安装标识保存到开发者的私有反馈仓库。开发者留言的回答仅保存在反馈服务中，不会发布到公开页面。"),
         Clause(id: 6, title: "下载与缓存",
                body: "下载和缓存的内容仅供你在本机离线收听，不得传播、分享或用于商业用途。会员到期或版权变更后，请删除相应内容。"),
         Clause(id: 7, title: "用途与许可",

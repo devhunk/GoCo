@@ -1,3 +1,5 @@
+import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
+
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_CONTACT_LENGTH = 120;
@@ -1050,6 +1052,9 @@ export default {
       const response = jsonResponse({ ok: true });
       return request.method === "HEAD" ? new Response(null, response) : response;
     }
+
+    const ticketResponse = await handleFeedbackTicketRequest(request, env);
+    if (ticketResponse) return ticketResponse;
 
     if (url.pathname !== "/v1/feedback") {
       return jsonResponse({ ok: false, error: "接口不存在" }, 404);

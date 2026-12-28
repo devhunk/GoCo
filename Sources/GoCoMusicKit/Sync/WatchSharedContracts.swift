@@ -1339,6 +1339,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
     case pluginInstallResponse(WatchPluginInstallResponse)
     case pluginCatalogRequest(WatchPluginCatalogRequest)
     case pluginCatalogResponse(WatchPluginCatalogResponse)
+    case feedbackSyncRequest
+    case feedbackSnapshot(FeedbackSyncSnapshot)
 
     public enum EnvelopeError: LocalizedError, Equatable {
         case payloadTooLarge(Int)
@@ -1390,6 +1392,8 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         case pluginInstallResponse
         case pluginCatalogRequest
         case pluginCatalogResponse
+        case feedbackSyncRequest
+        case feedbackSnapshot
     }
 
     private struct WireFrame: Codable {
@@ -1424,6 +1428,7 @@ public enum WatchWireEnvelope: Equatable, Sendable {
         var pluginInstallResponse: WatchPluginInstallResponse? = nil
         var pluginCatalogRequest: WatchPluginCatalogRequest? = nil
         var pluginCatalogResponse: WatchPluginCatalogResponse? = nil
+        var feedbackSnapshot: FeedbackSyncSnapshot? = nil
     }
 
     /// The watch's whole offline story in one small payload. `storedTrackIDs`
@@ -1615,6 +1620,17 @@ public enum WatchWireEnvelope: Equatable, Sendable {
                               offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
                               customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
                               pluginCatalogResponse: v)
+        case .feedbackSyncRequest:
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .feedbackSyncRequest,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil)
+        case .feedbackSnapshot(let v):
+            frame = WireFrame(envelopeVersion: Self.currentVersion, kind: .feedbackSnapshot,
+                              accountTransfer: nil, accountBundle: nil, remoteCommand: nil, remoteState: nil,
+                              offlineManifest: nil, offlineSyncConfig: nil, offlineReceipt: nil, offlineInventory: nil,
+                              customUnblockRequest: nil, customUnblockResponse: nil, ack: nil,
+                              feedbackSnapshot: v)
         }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= Self.maxPayloadBytes else {
@@ -1713,6 +1729,11 @@ public enum WatchWireEnvelope: Equatable, Sendable {
             case .pluginCatalogResponse:
                 guard let value = frame.pluginCatalogResponse else { throw EnvelopeError.invalidPayload }
                 return .pluginCatalogResponse(value)
+            case .feedbackSyncRequest:
+                return .feedbackSyncRequest
+            case .feedbackSnapshot:
+                guard let value = frame.feedbackSnapshot else { throw EnvelopeError.invalidPayload }
+                return .feedbackSnapshot(value)
             }
         }
         // v1 fallback: raw WatchAccountTransfer payload

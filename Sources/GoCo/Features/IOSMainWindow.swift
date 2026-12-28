@@ -659,6 +659,8 @@ public struct IOSMainWindow: View {
                 await DownloadManager.shared.start()
                 await account.bootstrap()
                 await WatchCompanionBridge.shared.syncDirtyPlaylists()
+                await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
+                await FeedbackDeviceMessageManager.shared.checkMessages()
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {

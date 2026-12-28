@@ -41,9 +41,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private static let pluginCatalogContextKey = "watch_plugin_catalog"
     nonisolated private static let pluginCatalogDefaultsKey = "watch.pluginCatalog.v1"
     nonisolated private static let builtInPluginFeedDefaultsKey = "watch.pluginFeed.builtIn.v1"
+    nonisolated private static let feedbackContextKey = "watch_feedback_snapshot"
     // Register plugin descriptors before account bundles. Account ordering keeps
     // dynamic providers only when their descriptor is already present.
-    nonisolated private static let allEnvelopeKeys = [pluginCatalogContextKey, accountsContextKey, configContextKey, legacyEnvelopeKey, playlistContextKey]
+    nonisolated private static let allEnvelopeKeys = [pluginCatalogContextKey, feedbackContextKey, accountsContextKey, configContextKey, legacyEnvelopeKey, playlistContextKey]
     /// The iPhone reads this same key from queued `userInfo` deliveries.
     nonisolated private static let envelopeUserInfoKey = "watch_envelope_data"
     /// Ordered playlist manifests from GoCo (mirrored in the application context).
@@ -570,6 +571,12 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             WatchAccountStore.shared.refreshProviderOrder()
             return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
 
+        case .feedbackSnapshot(let snapshot):
+            enqueueInboundWork {
+                _ = await FeedbackCenterModel.shared.applySyncSnapshot(snapshot)
+            }
+            return (try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: true)).encoded(), false)
+
         case .offlineCleanupRequest(let request):
             // The iPhone asked the watch to make room now; the cleanup sends
             // its own fresh inventory, so no reply is needed here.
@@ -591,7 +598,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
              .syncRequest, .ack, .offlineReceipt, .offlineInventory, .playlistStatus,
              .offlineTransferState, .pluginStateChange, .pluginSearchRequest, .pluginSearchResponse,
              .pluginLyricsRequest, .pluginLyricsResponse, .pluginInstallRequest, .pluginInstallResponse,
-             .pluginCatalogRequest, .pluginCatalogResponse:
+             .pluginCatalogRequest, .pluginCatalogResponse, .feedbackSyncRequest:
             return (nil, false)
         }
     }
@@ -661,6 +668,35 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     public func sendOfflineTransferState(_ state: WatchWireEnvelope.WatchOfflineTransferState) {
         guard let data = try? WatchWireEnvelope.offlineTransferState(state).encoded() else { return }
         sendReliably(data)
+    }
+
+    public func requestFeedbackSync() {
+        Task { @MainActor [weak self] in
+            guard let self, self.isReachable else { return }
+            guard let reply = try? await self.sendEnvelope(.feedbackSyncRequest),
+                  case .feedbackSnapshot(let snapshot) = reply else {
+                return
+            }
+            _ = await FeedbackCenterModel.shared.applySyncSnapshot(snapshot)
+        }
+    }
+
+    public func pushFeedbackSnapshot() {
+        Task { @MainActor [weak self] in
+            guard let self, let data = await self.encodedFeedbackSnapshot() else { return }
+            self.sendReliably(data)
+        }
+    }
+
+    private func encodedFeedbackSnapshot() async -> Data? {
+        for limit in [6, 3, 1] {
+            guard let snapshot = await FeedbackCenterModel.shared.makeSyncSnapshot(limit: limit),
+                  let data = try? WatchWireEnvelope.feedbackSnapshot(snapshot).encoded() else {
+                continue
+            }
+            return data
+        }
+        return nil
     }
 
     /// Merge each latest snapshot into the context so an inventory update

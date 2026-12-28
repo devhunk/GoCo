@@ -206,6 +206,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// The current plugin source metadata is safe to mirror to Watch. Plugin
     /// packages and credentials remain on iPhone.
     nonisolated static let pluginCatalogContextKey = "watch_plugin_catalog"
+    nonisolated static let feedbackContextKey = "watch_feedback_snapshot"
 
     @Published public private(set) var isSupported = WCSession.isSupported()
     @Published public private(set) var activationState: WCSessionActivationState = .notActivated
@@ -296,9 +297,11 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     @Published public private(set) var hasLegacyDecodeError = false
     private var blockedLegacyPersistenceKeys: Set<String> = []
     private var pluginSourceObserver: NSObjectProtocol?
+    private var feedbackTicketObserver: NSObjectProtocol?
     private var pluginCatalogCancellables: Set<AnyCancellable> = []
     private var accountSyncCancellables: Set<AnyCancellable> = []
     private var autoAccountSyncTask: Task<Void, Never>?
+    private var autoFeedbackPushTask: Task<Void, Never>?
 
     /// The watch reported movement (a receipt or a new inventory): a space
     /// verdict made against the old state may no longer hold, so the tasks it
@@ -338,6 +341,13 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.pushPluginCatalog() }
+        }
+        feedbackTicketObserver = NotificationCenter.default.addObserver(
+            forName: FeedbackTicketStore.updatedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.scheduleFeedbackPush() }
         }
         PluginManager.shared.$plugins
             .dropFirst()
@@ -1949,6 +1959,32 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         sendReliably(data, contextKey: Self.pluginCatalogContextKey)
     }
 
+    private func scheduleFeedbackPush() {
+        autoFeedbackPushTask?.cancel()
+        autoFeedbackPushTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.pushFeedbackSnapshot()
+        }
+    }
+
+    public func pushFeedbackSnapshot() {
+        Task { @MainActor [weak self] in
+            guard let self, let data = await self.encodedFeedbackSnapshot() else { return }
+            self.sendReliably(data, contextKey: Self.feedbackContextKey)
+        }
+    }
+
+    private func encodedFeedbackSnapshot() async -> Data? {
+        for limit in [6, 3, 1] {
+            guard let snapshot = await FeedbackCenterModel.shared.makeSyncSnapshot(limit: limit),
+                  let data = try? WatchWireEnvelope.feedbackSnapshot(snapshot).encoded() else {
+                continue
+            }
+            return data
+        }
+        return nil
+    }
+
     /// Delivers a small point-in-time envelope to the watch and retains the
     /// latest value in application context. A queued user-info delivery covers
     /// a reachability change while the watch app is in the background.
@@ -2071,6 +2107,15 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
         case .pluginCatalogRequest(let request):
             return await pluginCatalogResponse(for: request)
+
+        case .feedbackSyncRequest:
+            return await encodedFeedbackSnapshot()
+
+        case .feedbackSnapshot(let snapshot):
+            guard let canonical = await FeedbackCenterModel.shared.applySyncSnapshot(snapshot) else {
+                return nil
+            }
+            return try? WatchWireEnvelope.feedbackSnapshot(canonical).encoded()
 
         // The watch never sends these back; a cleanup request it echoes is
         // not ours to run.
@@ -2943,8 +2988,14 @@ extension WatchCompanionBridge: WCSessionDelegate {
     private func replayReceivedApplicationContext(_ session: WCSession) {
         let context = session.receivedApplicationContext
         guard !context.isEmpty else { return }
-        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
-            .compactMap { context[$0] as? Data }
+        let payloads = [
+            Self.accountsContextKey,
+            Self.configContextKey,
+            Self.legacyEnvelopeKey,
+            Self.playlistContextKey,
+            Self.pluginCatalogContextKey,
+            Self.feedbackContextKey,
+        ].compactMap { context[$0] as? Data }
         guard !payloads.isEmpty else { return }
         Task { @MainActor in
             for data in payloads {
@@ -2954,8 +3005,14 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
-            .compactMap { applicationContext[$0] as? Data }
+        let payloads = [
+            Self.accountsContextKey,
+            Self.configContextKey,
+            Self.legacyEnvelopeKey,
+            Self.playlistContextKey,
+            Self.pluginCatalogContextKey,
+            Self.feedbackContextKey,
+        ].compactMap { applicationContext[$0] as? Data }
         guard !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
         GoCoRunLog.debug(.watch, "recv channel=context payloads=\(payloads.count) bytes=\(bytes)")
@@ -3012,8 +3069,14 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
-        let payloads = [Self.accountsContextKey, Self.configContextKey, Self.legacyEnvelopeKey, Self.playlistContextKey, Self.pluginCatalogContextKey]
-            .compactMap { userInfo[$0] as? Data }
+        let payloads = [
+            Self.accountsContextKey,
+            Self.configContextKey,
+            Self.legacyEnvelopeKey,
+            Self.playlistContextKey,
+            Self.pluginCatalogContextKey,
+            Self.feedbackContextKey,
+        ].compactMap { userInfo[$0] as? Data }
         guard !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
         GoCoRunLog.debug(.watch, "recv channel=userInfo payloads=\(payloads.count) bytes=\(bytes)")

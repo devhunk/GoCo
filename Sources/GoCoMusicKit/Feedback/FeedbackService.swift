@@ -102,6 +102,8 @@ public enum FeedbackSigner {
 public final class FeedbackService: @unchecked Sendable {
     public static let shared = FeedbackService()
     public static let maxMessageLength = 2_000
+    public static let maxDetailLength = 4_000
+    public static let maxTitleLength = 120
     public static let maxContactLength = 120
     private static let clientIDDefaultsKey = "feedback.anonymousClientID"
 
@@ -111,6 +113,8 @@ public final class FeedbackService: @unchecked Sendable {
     private let userDefaults: UserDefaults
     private let bundle: Bundle
     private let now: @Sendable () -> Date
+    private let identityStore: FeedbackDeviceIdentityStore
+    public let ticketDirectory: URL?
     private let clientIDLock = NSLock()
 
     public init(
@@ -119,7 +123,9 @@ public final class FeedbackService: @unchecked Sendable {
         transport: FeedbackTransport = URLSessionFeedbackTransport(),
         userDefaults: UserDefaults = .standard,
         bundle: Bundle = .main,
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init,
+        identityStore: FeedbackDeviceIdentityStore? = nil,
+        ticketDirectory: URL? = nil
     ) {
         self.endpointURL = endpointURL
         if let secret = signingSecret?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -132,6 +138,8 @@ public final class FeedbackService: @unchecked Sendable {
         self.userDefaults = userDefaults
         self.bundle = bundle
         self.now = now
+        self.identityStore = identityStore ?? .shared
+        self.ticketDirectory = ticketDirectory
     }
 
     public func submit(
@@ -260,6 +268,506 @@ public final class FeedbackService: @unchecked Sendable {
         }
     }
 
+    // MARK: - Ticket API
+
+    /// Submits a structured feedback item and returns a locally persisted ticket.
+    @discardableResult
+    public func submit(
+        draft: FeedbackDraft,
+        includeRunLog: Bool,
+        extraContext: [String: String] = [:],
+        rawLogOverride: String? = nil
+    ) async throws -> FeedbackTicket {
+        let prepared = draft.withResolvedTitle()
+        guard prepared.isValid else {
+            throw FeedbackSubmissionError.emptyMessage
+        }
+        guard prepared.sanitizedTitle.count <= Self.maxTitleLength else {
+            throw FeedbackSubmissionError.messageTooLong(limit: Self.maxTitleLength)
+        }
+        guard prepared.sanitizedDetail.count <= Self.maxDetailLength else {
+            throw FeedbackSubmissionError.messageTooLong(limit: Self.maxDetailLength)
+        }
+
+        let identity = try await identityStore.identity()
+        var logs = FeedbackEnvironmentCollector.collectMinimalLogs(
+            bundle: bundle,
+            extra: extraContext
+        )
+        if includeRunLog {
+            let rawLog: String
+            if let rawLogOverride {
+                rawLog = rawLogOverride
+            } else {
+                rawLog = await GoCoRunLog.read()
+            }
+            let extracted = FeedbackLogExcerpt.extract(from: rawLog)
+            if let excerpt = extracted.excerpt {
+                logs.append(contentsOf: excerpt.split(separator: "\n").map(String.init))
+            }
+        }
+        logs = Array(logs.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }.prefix(50)).map {
+            FeedbackTextSanitizer.redact(String($0.prefix(2_000)))
+        }
+
+        let snapshot = FeedbackEnvironmentCollector.collectSnapshot(bundle: bundle)
+        let payload = SubmitIssuePayloadV2(
+            deviceID: identity.deviceID,
+            type: prepared.submissionType,
+            category: prepared.category.rawValue,
+            title: FeedbackTextSanitizer.redact(prepared.sanitizedTitle),
+            detail: FeedbackTextSanitizer.redact(prepared.sanitizedDetail),
+            reproductionSteps: redactedOptional(prepared.reproductionSteps),
+            expectedBehavior: redactedOptional(prepared.expectedBehavior),
+            actualBehavior: redactedOptional(prepared.actualBehavior),
+            extraContext: redactedOptional(prepared.extraContext),
+            environment: snapshot,
+            logs: logs
+        )
+        let body = try FeedbackDateCodec.makeJSONEncoder().encode(payload)
+        let bodyHash = FeedbackSignature.bodyHashHex(body)
+        let submitPath = "/v1/feedback/issues"
+        let challenge = try await requestTicketChallenge()
+        let timestamp = String(Int64(now().timeIntervalSince1970))
+        let signingText = [
+            "POST",
+            submitPath,
+            timestamp,
+            bodyHash,
+            challenge.nonce,
+        ].joined(separator: "\n")
+        let signature = FeedbackSignature.hmacSHA256Hex(
+            message: signingText,
+            secret: challenge.clientSecret
+        )
+        let powSolution = await Task.detached(priority: .userInitiated) {
+            FeedbackProofOfWork.solve(
+                method: "POST",
+                path: submitPath,
+                timestamp: timestamp,
+                bodyHashHex: bodyHash,
+                challengeID: challenge.challengeID,
+                powSalt: challenge.powSalt ?? "",
+                bits: challenge.powBits
+            )
+        }.value
+        if challenge.powBits > 0 && powSolution == nil {
+            throw FeedbackSubmissionError.serverRejected(
+                statusCode: 503,
+                message: "反馈安全校验失败，请稍后重试"
+            )
+        }
+
+        var request = try makeTicketRequest(
+            path: submitPath,
+            method: "POST",
+            body: body,
+            queryItems: []
+        )
+        applySignedHeaders(
+            to: &request,
+            identity: identity,
+            challenge: challenge,
+            timestamp: timestamp,
+            signature: signature,
+            powSolution: powSolution
+        )
+        let data = try await sendTicketRequest(request)
+        let response: SubmitIssueResponseV2
+        do {
+            response = try FeedbackDateCodec.makeJSONDecoder().decode(
+                SubmitIssueResponseV2.self,
+                from: data
+            )
+        } catch {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+
+        let status = FeedbackStatusMapper.map(
+            serverStatus: response.status,
+            labels: [],
+            isClosed: false
+        )
+        let createdAt = now()
+        let ticket = FeedbackTicket(
+            issueNumber: response.issueNumber,
+            ticketToken: response.ticketToken,
+            category: prepared.category,
+            title: prepared.sanitizedTitle,
+            createdAt: createdAt,
+            lastKnownStatus: status,
+            lastCheckedAt: createdAt,
+            lastKnownUpdatedAt: createdAt,
+            publicURL: response.publicURL,
+            submittedTitle: prepared.sanitizedTitle,
+            submittedDetail: prepared.sanitizedDetail,
+            submittedReproductionSteps: normalizedOptional(prepared.reproductionSteps),
+            submittedExpectedBehavior: normalizedOptional(prepared.expectedBehavior),
+            submittedActualBehavior: normalizedOptional(prepared.actualBehavior),
+            submittedExtraContext: normalizedOptional(prepared.extraContext),
+            lastKnownCommentCount: 0,
+            lastKnownReferencedCommitIDs: []
+        )
+        _ = FeedbackTicketStore.upsert(ticket, directory: ticketDirectory)
+        return ticket
+    }
+
+    @discardableResult
+    public func fetchStatus(ticket: FeedbackTicket) async throws -> FeedbackStatusSnapshot {
+        let identity = try await identityStore.identity()
+        let path = "/v1/feedback/issues/\(ticket.issueNumber)"
+        var request = try makeTicketRequest(
+            path: path,
+            method: "GET",
+            body: nil,
+            queryItems: [URLQueryItem(name: "ticket_token", value: ticket.ticketToken)]
+        )
+        applyDeviceHeaders(to: &request, identity: identity)
+        let data = try await sendTicketRequest(request)
+        let response: IssueStatusResponseV2
+        do {
+            response = try FeedbackDateCodec.makeJSONDecoder().decode(
+                IssueStatusResponseV2.self,
+                from: data
+            )
+        } catch {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+
+        let labels = FeedbackLabelFilter.visibleLabels(from: response.labels)
+        let status = FeedbackStatusMapper.map(
+            serverStatus: response.status,
+            labels: response.labels,
+            isClosed: response.closed
+        )
+        let timeline = response.comments.map(FeedbackTimelineEvent.comment)
+            + response.timelineEvents.compactMap { $0.makeTimelineEvent() }
+        let snapshot = FeedbackStatusSnapshot(
+            issueNumber: response.issueNumber,
+            title: response.title,
+            status: status,
+            labels: labels,
+            updatedAt: response.updatedAt,
+            publicURL: response.publicURL,
+            isClosed: response.closed,
+            comments: response.comments,
+            timelineEvents: timeline
+        )
+        let merge = FeedbackTicketStore.mergeStatus(
+            snapshot,
+            fallbackTicket: ticket,
+            directory: ticketDirectory,
+            checkedAt: now()
+        )
+        await FeedbackNotificationScheduler.shared.notifyIfNeeded(
+            previous: merge.previous,
+            snapshot: snapshot,
+            ticket: merge.updated
+        )
+        return snapshot
+    }
+
+    @discardableResult
+    public func submitComment(
+        ticket: FeedbackTicket,
+        body: String
+    ) async throws -> FeedbackComment {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw FeedbackSubmissionError.emptyMessage
+        }
+        guard trimmed.count <= Self.maxDetailLength else {
+            throw FeedbackSubmissionError.messageTooLong(limit: Self.maxDetailLength)
+        }
+        let identity = try await identityStore.identity()
+        let path = "/v1/feedback/issues/\(ticket.issueNumber)/comments"
+        let payload = SubmitCommentPayloadV2(
+            body: FeedbackTextSanitizer.redact(trimmed)
+        )
+        let bodyData = try FeedbackDateCodec.makeJSONEncoder().encode(payload)
+        let bodyHash = FeedbackSignature.bodyHashHex(bodyData)
+        let challenge = try await requestTicketChallenge()
+        let timestamp = String(Int64(now().timeIntervalSince1970))
+        let signingText = [
+            "POST",
+            path,
+            timestamp,
+            bodyHash,
+            challenge.nonce,
+        ].joined(separator: "\n")
+        let signature = FeedbackSignature.hmacSHA256Hex(
+            message: signingText,
+            secret: challenge.clientSecret
+        )
+        let powSolution = await Task.detached(priority: .userInitiated) {
+            FeedbackProofOfWork.solve(
+                method: "POST",
+                path: path,
+                timestamp: timestamp,
+                bodyHashHex: bodyHash,
+                challengeID: challenge.challengeID,
+                powSalt: challenge.powSalt ?? "",
+                bits: challenge.powBits
+            )
+        }.value
+        if challenge.powBits > 0 && powSolution == nil {
+            throw FeedbackSubmissionError.serverRejected(
+                statusCode: 503,
+                message: "反馈安全校验失败，请稍后重试"
+            )
+        }
+
+        var request = try makeTicketRequest(
+            path: path,
+            method: "POST",
+            body: bodyData,
+            queryItems: [URLQueryItem(name: "ticket_token", value: ticket.ticketToken)]
+        )
+        applySignedHeaders(
+            to: &request,
+            identity: identity,
+            challenge: challenge,
+            timestamp: timestamp,
+            signature: signature,
+            powSolution: powSolution
+        )
+        let data = try await sendTicketRequest(request)
+        let response: SubmitCommentResponseV2
+        do {
+            response = try FeedbackDateCodec.makeJSONDecoder().decode(
+                SubmitCommentResponseV2.self,
+                from: data
+            )
+        } catch {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+        guard let comment = response.comment else {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+        return comment
+    }
+
+    public func deleteTicket(issueNumber: Int) {
+        _ = FeedbackTicketStore.delete(
+            issueNumber: issueNumber,
+            directory: ticketDirectory
+        )
+    }
+
+    public func refreshAllTickets() async {
+        let tickets = FeedbackTicketStore.loadTickets(directory: ticketDirectory)
+        for ticket in tickets {
+            guard !Task.isCancelled else { break }
+            _ = try? await fetchStatus(ticket: ticket)
+        }
+    }
+
+    public func refreshTicketsOnLaunch() async {
+        let tickets = FeedbackTicketStore.loadTickets(directory: ticketDirectory)
+            .filter { $0.lastKnownStatus != .closed }
+        for ticket in tickets {
+            guard !Task.isCancelled else { break }
+            _ = try? await fetchStatus(ticket: ticket)
+        }
+    }
+
+    public func makeSyncSnapshot(limit: Int = 6) async -> FeedbackSyncSnapshot? {
+        guard let identity = try? await identityStore.identity() else { return nil }
+        let tickets = Array(
+            FeedbackTicketStore.loadTickets(directory: ticketDirectory).prefix(max(0, limit))
+        )
+        return FeedbackSyncSnapshot(
+            identityToken: identity.token,
+            deviceID: identity.deviceID,
+            tickets: tickets
+        )
+    }
+
+    public func applySyncSnapshot(
+        _ snapshot: FeedbackSyncSnapshot
+    ) async -> FeedbackSyncSnapshot? {
+        guard FeedbackDeviceIdentity(token: snapshot.identityToken)?.deviceID == snapshot.deviceID else {
+            return await makeSyncSnapshot()
+        }
+        let localTickets = FeedbackTicketStore.loadTickets(directory: ticketDirectory)
+        let existing = await identityStore.existingIdentity()
+        if existing == nil || (existing?.token != snapshot.identityToken && localTickets.isEmpty) {
+            do {
+                try await identityStore.adopt(
+                    token: snapshot.identityToken,
+                    deviceID: snapshot.deviceID
+                )
+            } catch {
+                return await makeSyncSnapshot()
+            }
+            let merged = FeedbackTicketStore.mergeTickets(
+                snapshot.tickets,
+                directory: ticketDirectory
+            )
+            return FeedbackSyncSnapshot(
+                identityToken: snapshot.identityToken,
+                deviceID: snapshot.deviceID,
+                tickets: Array(merged.prefix(6))
+            )
+        }
+        guard existing?.token == snapshot.identityToken else {
+            return await makeSyncSnapshot()
+        }
+        let merged = FeedbackTicketStore.mergeTickets(
+            snapshot.tickets,
+            directory: ticketDirectory
+        )
+        return FeedbackSyncSnapshot(
+            identityToken: snapshot.identityToken,
+            deviceID: snapshot.deviceID,
+            tickets: Array(merged.prefix(6))
+        )
+    }
+
+    private func requestTicketChallenge() async throws -> ChallengeResponseV2 {
+        var request = try makeTicketRequest(
+            path: "/v1/feedback/challenge",
+            method: "POST",
+            body: Data("{}".utf8),
+            queryItems: []
+        )
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let data = try await sendTicketRequest(request)
+        do {
+            return try FeedbackDateCodec.makeJSONDecoder().decode(
+                ChallengeResponseV2.self,
+                from: data
+            )
+        } catch {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+    }
+
+    private func makeTicketRequest(
+        path: String,
+        method: String,
+        body: Data?,
+        queryItems: [URLQueryItem]
+    ) throws -> URLRequest {
+        guard var components = URLComponents(
+            url: ticketAPIBaseURL,
+            resolvingAgainstBaseURL: false
+        ) else {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+        var basePath = components.path
+        while basePath.hasSuffix("/") { basePath.removeLast() }
+        components.path = basePath + path
+        components.queryItems = queryItems.isEmpty ? nil : queryItems
+        guard let url = components.url else {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = body
+        request.timeoutInterval = 20
+        let snapshot = FeedbackEnvironmentCollector.collectSnapshot(bundle: bundle)
+        request.setValue(
+            "GoCo/\(snapshot.appVersion) (\(snapshot.platform); build \(snapshot.appBuild))",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(snapshot.platform, forHTTPHeaderField: "X-GoCo-Platform")
+        request.setValue(
+            bundle.bundleIdentifier ?? GoCoIdentity.releaseBundleIdentifier,
+            forHTTPHeaderField: "X-GoCo-Bundle"
+        )
+        return request
+    }
+
+    private func applyDeviceHeaders(
+        to request: inout URLRequest,
+        identity: FeedbackDeviceIdentity
+    ) {
+        request.setValue("Bearer \(identity.token)", forHTTPHeaderField: "Authorization")
+        request.setValue(identity.deviceID, forHTTPHeaderField: "X-GoCo-Device-ID")
+    }
+
+    private func applySignedHeaders(
+        to request: inout URLRequest,
+        identity: FeedbackDeviceIdentity,
+        challenge: ChallengeResponseV2,
+        timestamp: String,
+        signature: String,
+        powSolution: FeedbackPoWSolution?
+    ) {
+        applyDeviceHeaders(to: &request, identity: identity)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(challenge.challengeID, forHTTPHeaderField: "X-GoCo-Challenge-Id")
+        request.setValue(timestamp, forHTTPHeaderField: "X-GoCo-Timestamp")
+        request.setValue(signature, forHTTPHeaderField: "X-GoCo-Signature")
+        if let powSolution {
+            request.setValue(powSolution.nonce, forHTTPHeaderField: "X-GoCo-PoW-Nonce")
+            request.setValue(powSolution.hashHex, forHTTPHeaderField: "X-GoCo-PoW-Hash")
+            request.setValue(String(powSolution.bits), forHTTPHeaderField: "X-GoCo-PoW-Bits")
+        }
+    }
+
+    private func sendTicketRequest(_ request: URLRequest) async throws -> Data {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await transport.send(request)
+        } catch let urlError as URLError where Self.isNetworkUnavailable(urlError) {
+            throw FeedbackSubmissionError.networkUnavailable
+        } catch {
+            throw FeedbackSubmissionError.networkUnavailable
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw FeedbackSubmissionError.invalidResponse
+        }
+        if (200...299).contains(http.statusCode) {
+            return data
+        }
+        let message = Self.parseErrorMessage(from: data)
+        if http.statusCode == 429 {
+            let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
+                .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            throw FeedbackSubmissionError.rateLimited(retryAfterSeconds: retryAfter)
+        }
+        if http.statusCode == 503 {
+            throw FeedbackSubmissionError.serviceUnavailable(message)
+        }
+        throw FeedbackSubmissionError.serverRejected(
+            statusCode: http.statusCode,
+            message: message
+        )
+    }
+
+    private var ticketAPIBaseURL: URL {
+        let suffix = "/v1/feedback"
+        guard endpointURL.path.hasSuffix(suffix),
+              var components = URLComponents(
+                  url: endpointURL,
+                  resolvingAgainstBaseURL: false
+              ) else {
+            return endpointURL
+        }
+        components.path = String(endpointURL.path.dropLast(suffix.count))
+        if components.path == "/" { components.path = "" }
+        return components.url ?? endpointURL
+    }
+
+    private func redactedOptional(_ value: String?) -> String? {
+        guard let normalized = normalizedOptional(value) else { return nil }
+        return FeedbackTextSanitizer.redact(normalized)
+    }
+
+    private func normalizedOptional(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
     private func loadOrCreateClientID() -> String {
         clientIDLock.lock()
         defer { clientIDLock.unlock() }
@@ -297,5 +805,139 @@ public final class FeedbackService: @unchecked Sendable {
             return ""
         }
         return (envelope.error ?? envelope.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+private struct SubmitIssuePayloadV2: Encodable {
+    let deviceID: String
+    let type: String
+    let category: String
+    let title: String
+    let detail: String
+    let reproductionSteps: String?
+    let expectedBehavior: String?
+    let actualBehavior: String?
+    let extraContext: String?
+    let environment: FeedbackEnvironmentSnapshot
+    let logs: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case type
+        case category
+        case title
+        case detail
+        case reproductionSteps = "reproduction_steps"
+        case expectedBehavior = "expected_behavior"
+        case actualBehavior = "actual_behavior"
+        case extraContext = "extra_context"
+        case environment
+        case logs
+    }
+}
+
+private struct SubmitCommentPayloadV2: Encodable {
+    let body: String
+}
+
+private struct ChallengeResponseV2: Decodable, Sendable {
+    let challengeID: String
+    let clientSecret: String
+    let nonce: String
+    let powBits: Int
+    let powSalt: String?
+    let expiresAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case challengeID = "challenge_id"
+        case clientSecret = "client_secret"
+        case nonce
+        case powBits = "pow_bits"
+        case powSalt = "pow_salt"
+        case expiresAt = "expires_at"
+    }
+}
+
+private struct SubmitIssueResponseV2: Decodable {
+    let issueNumber: Int
+    let ticketToken: String
+    let publicURL: URL?
+    let status: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case issueNumber = "issue_number"
+        case ticketToken = "ticket_token"
+        case publicURL = "public_url"
+        case status
+    }
+}
+
+private struct SubmitCommentResponseV2: Decodable {
+    let comment: FeedbackComment?
+}
+
+private struct IssueTimelineEventResponseV2: Decodable {
+    let id: String
+    let type: FeedbackTimelineEventKind
+    let actor: String
+    let createdAt: Date
+    let commit: FeedbackReferencedCommit?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case type
+        case actor
+        case createdAt = "created_at"
+        case commit
+    }
+
+    func makeTimelineEvent() -> FeedbackTimelineEvent? {
+        guard type == .referencedCommit, let commit else { return nil }
+        return .referencedCommit(
+            id: id,
+            actor: actor,
+            createdAt: createdAt,
+            commit: commit
+        )
+    }
+}
+
+private struct IssueStatusResponseV2: Decodable {
+    let issueNumber: Int
+    let status: String?
+    let title: String
+    let updatedAt: Date
+    let labels: [String]
+    let publicURL: URL?
+    let closed: Bool
+    let comments: [FeedbackComment]
+    let timelineEvents: [IssueTimelineEventResponseV2]
+
+    private enum CodingKeys: String, CodingKey {
+        case issueNumber = "issue_number"
+        case status
+        case title
+        case updatedAt = "updated_at"
+        case labels
+        case publicURL = "public_url"
+        case closed
+        case comments
+        case timelineEvents = "timeline_events"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        issueNumber = try container.decode(Int.self, forKey: .issueNumber)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        title = try container.decode(String.self, forKey: .title)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        labels = try container.decodeIfPresent([String].self, forKey: .labels) ?? []
+        publicURL = try container.decodeIfPresent(URL.self, forKey: .publicURL)
+        closed = try container.decodeIfPresent(Bool.self, forKey: .closed) ?? false
+        comments = try container.decodeIfPresent([FeedbackComment].self, forKey: .comments) ?? []
+        timelineEvents = try container.decodeIfPresent(
+            [IssueTimelineEventResponseV2].self,
+            forKey: .timelineEvents
+        ) ?? []
     }
 }

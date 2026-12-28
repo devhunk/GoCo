@@ -1,128 +1,226 @@
 # GoCo 反馈服务（Cloudflare Worker）
 
-将 GoCo 客户端（iOS / watchOS / macOS）提交的用户反馈安全转发为私有 GitHub 仓库的 Issue，客户端不持有任何 GitHub Token。
+为 GoCo 的 iPhone 与 Apple Watch 应用提供工单式反馈系统：提交问题后生成 GitHub Issue，客户端可在应用内追踪状态、查看开发者回复与关联提交，并接收开发者私密留言。客户端不持有 GitHub Token。
 
 ## 架构
 
 ```text
-GoCo App (iOS / watchOS / macOS)
-  └─ POST https://feedback.goco.iodevo.com/v1/feedback
-       └─ Cloudflare Worker (goco-feedback)
-            ├─ 请求体流式限长（64 KiB）
-            ├─ 可选 HMAC-SHA256 签名校验（±600s）
-            ├─ 字段与分类白名单校验
-            ├─ Cloudflare KV 限流与 5 分钟去重（可选绑定）
-            └─ POST https://api.github.com/repos/devhunk/GoCo-feedback/issues
+GoCo App (iOS / watchOS)
+  ├─ POST /v1/feedback/challenge        一次性 challenge（120 秒）
+  ├─ POST /v1/feedback/issues           PoW + HMAC + 设备凭据 → GitHub Issue
+  ├─ GET  /v1/feedback/issues/:n        工单状态、评论、关联提交
+  ├─ POST /v1/feedback/issues/:n/comments  用户追加评论
+  ├─ GET  /v1/device-messages           开发者私密留言
+  └─ POST /v1/device-messages/:key/responses  提交私密回答
+                 │
+                 ▼
+        Cloudflare Worker (goco-feedback)
+          ├─ 64 KiB 流式限长、字段白名单、Markdown 防注入
+          ├─ challenge 签名 + 一次性使用 + 时间戳校验
+          ├─ HMAC-SHA256 请求签名 + SHA-256 PoW
+          ├─ 设备凭据（随机 32 字节）与工单 capability token
+          ├─ KV 限流、去重、重放保护、私密留言存储
+          └─ GitHub Issues / Comments / Timeline API
 ```
 
-## 接口规范
+GitHub 标签决定工单状态：`status/triage`、`status/in-progress`、`status/blocked`、`status/resolved`；关闭 Issue 会显示为“已关闭”。`source/`、`internal/`、`security/`、`meta/` 前缀标签不会回传给客户端。客户端评论会在正文末尾带隐藏的设备标记，Worker 返回时移除并标记为用户评论，避免把代理账号误判成开发者回复。
 
-### `GET /health`（或 `GET /`）
+## 客户端协议
 
-返回服务状态与配置情况：
+### 1. `POST /v1/feedback/challenge`
+
+请求体为空或 `{}`。响应：
+
+```json
+{
+  "challenge_id": "<signed-token>",
+  "client_secret": "<64-hex>",
+  "nonce": "<hex>",
+  "pow_bits": 12,
+  "pow_salt": "<hex>",
+  "expires_at": "2026-12-28T00:00:00.000Z"
+}
+```
+
+challenge 绑定来源 IP，120 秒过期；`FEEDBACK_POW_BITS` 可覆盖 PoW 难度（默认 12）。
+
+### 2. `POST /v1/feedback/issues`
+
+设备凭据：
+
+- `Authorization: Bearer <64位应用安装凭据>`
+- `X-GoCo-Device-ID: SHA256(安装凭据)`
+
+签名请求头：
+
+- `X-GoCo-Challenge-Id`
+- `X-GoCo-Timestamp`（Unix 秒）
+- `X-GoCo-Signature`（64 位小写 hex）
+- `X-GoCo-PoW-Nonce`、`X-GoCo-PoW-Hash`、`X-GoCo-PoW-Bits`（当 `pow_bits > 0`）
+
+签名串：
+
+```text
+METHOD
+PATH
+TIMESTAMP
+SHA256(BODY)
+challenge.nonce
+```
+
+PoW 串：
+
+```text
+METHOD
+PATH
+TIMESTAMP
+SHA256(BODY)
+CHALLENGE_ID
+POW_SALT
+POW_NONCE
+```
+
+请求体：
+
+```json
+{
+  "device_id": "<64-hex>",
+  "type": "bug",
+  "category": "playback",
+  "title": "切歌后没有声音",
+  "detail": "从歌单切歌后没有声音",
+  "reproduction_steps": "可选",
+  "expected_behavior": "可选",
+  "actual_behavior": "可选",
+  "extra_context": "可选",
+  "environment": {
+    "platform": "ios",
+    "appVersion": "1.0.1",
+    "appBuild": "2",
+    "gitCommitHash": "abc1234",
+    "distributionChannel": "testflight",
+    "osVersion": "iOS 26.0",
+    "deviceModel": "iPhone17,1",
+    "localeIdentifier": "zh_CN",
+    "timezoneIdentifier": "Asia/Shanghai"
+  },
+  "logs": ["脱敏后的诊断日志"]
+}
+```
+
+`type` 为 `bug` 或 `suggestion`；`category` 支持 `playback`、`syncOffline`、`searchLyrics`、`accountPlugin`、`suggestion`、`other`。成功返回：
 
 ```json
 {
   "ok": true,
-  "service": "goco-feedback",
-  "repo": "devhunk/GoCo-feedback",
-  "configured": true,
-  "signingRequired": false
+  "issue_number": 123,
+  "ticket_token": "<64-hex capability token>",
+  "public_url": "https://github.com/devhunk/GoCo-feedback/issues/123",
+  "status": "triage"
 }
 ```
 
-### `POST /v1/feedback`
+### 3. `GET /v1/feedback/issues/{issueNumber}?ticket_token=...`
 
-请求体 JSON 字段：
+需要设备凭据与提交时返回的 `ticket_token`。响应包含：
 
-| 字段 | 必填 | 说明 |
-| --- | --- | --- |
-| `category` | 是 | `playback` / `syncOffline` / `searchLyrics` / `accountPlugin` / `suggestion` / `other` |
-| `categoryTitle` | 否 | 客户端展示名（服务端按分类映射表覆写） |
-| `message` | 是 | 反馈正文，去首尾空白后 1–2000 字符 |
-| `contact` | 否 | 联系方式，去首尾空白后 <= 120 字符 |
-| `clientID` | 否 | 匿名 UUID，用于按客户端小时限流 |
-| `diagnostics` | 是 | 包含 `platform`（`watchos` / `ios` / `macos`）、`deviceModel`、`osVersion`、`appVersion`、`appBuild`、`gitCommit`、`verboseLoggingEnabled`、`extra` |
-| `runLogExcerpt` | 否 | 脱敏运行日志尾部摘录，<= 36000 字符 |
-| `runLogTruncated` | 否 | 日志是否已截断 |
-| `submittedAt` | 否 | 客户端 ISO-8601 时间戳 |
+- 标题、状态、标签、更新时间、链接、是否关闭
+- `comments`: 用户和开发者评论
+- `timeline_events`: 关联 Commit（GitHub Issue timeline 的 referenced/committed 事件）
 
-可选签名请求头（当 Worker 配置了 `FEEDBACK_SIGNING_SECRET` 时必填）：
+### 4. `POST /v1/feedback/issues/{issueNumber}/comments?ticket_token=...`
 
-- `X-GoCo-Timestamp`: Unix 秒级时间戳字符串（允许偏差 ±600s）
-- `X-GoCo-Signature`: `sha256=<64位小写hex>`，对 `"{timestamp}." + rawBodyBytes` 计算 HMAC-SHA256
+使用与提交相同的 challenge、HMAC、PoW 和设备凭据；请求体为 `{"body":"..."}`。评论写入同一 GitHub Issue。
 
-响应状态码：
+### 5. 开发者私密留言
 
-| 状态码 | 说明 |
-| --- | --- |
-| `201` | `{ "ok": true, "issueNumber": 123, "receivedAt": "..." }` |
-| `400` | JSON 无效或字段校验失败 |
-| `401` | 签名缺失、过期或校验失败 |
-| `413` | 请求体超过 64 KiB |
-| `429` | 触发限流或 5 分钟重复提交（带 `Retry-After` 响应头） |
-| `502` | GitHub API 返回异常 |
-| `503` | 未配置 `GITHUB_TOKEN` 或无法连接 GitHub API |
+设备端：
 
-## 部署准备
+- `GET /v1/device-messages`
+- `POST /v1/device-messages/{key}/responses`
+- 请求头与工单接口相同；回答支持单选、多选、文本、必答和补充输入；发送成功后留言自动关闭。
 
-### 1. 创建私有仓库
+管理端（需要 `FEEDBACK_ADMIN_TOKEN`）：
 
-在 GitHub 上创建 **Private** 仓库：`devhunk/GoCo-feedback`。
+- `POST /v1/admin/device-messages`：创建留言
+- `GET /v1/admin/device-messages?device_id=...`：查看待处理留言
+- `GET /v1/admin/device-messages/responses?device_id=...`：查看私密回答
 
-建议提前创建或按需使用以下标签（GitHub API 也会自动创建缺失标签）：
-`watchos`、`ios`、`macos`、`playback`、`sync-offline`、`search-lyrics`、`account-plugin`、`enhancement`、`other`、`in-app-feedback`。
-
-### 2. 创建最小权限 Fine-grained PAT
-
-进入 GitHub **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**：
-
-- **Repository access**: 选择 **Only select repositories**，仅勾选 `devhunk/GoCo-feedback`
-- **Repository permissions**:
-  - `Issues`: **Read and write**
-  - 其他权限保持 **No access**（无需 `Contents` 等权限）
-- 按团队习惯设置有效期并及时轮换。
-
-### 3. 创建 KV 命名空间（限流与去重）
+管理请求头为 `X-GoCo-Admin-Token: <token>`。示例：
 
 ```bash
-cd services/feedback
-npx wrangler kv namespace create RATE_LIMIT_KV
+curl -X POST https://feedback.goco.iodevo.com/v1/admin/device-messages \
+  -H 'X-GoCo-Admin-Token: <token>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "device_id": "<device-id>",
+    "key": "follow-up-1",
+    "title": "能补充一下设备吗",
+    "description": "仅用于定位问题",
+    "questions": [{
+      "id": "device",
+      "question": "设备型号",
+      "type": "single_select",
+      "required": true,
+      "allow_other": true,
+      "options": [{"id": "iphone", "label": "iPhone"}]
+    }]
+  }'
 ```
 
-将输出的 `id` 填入 `wrangler.jsonc` 中的 `kv_namespaces[0].id`（替换 `REPLACE_WITH_KV_ID`）。
+## 部署
 
-### 4. 配置 Secrets
+### 1. 私有仓库和标签
 
-通过 Wrangler CLI 配置：
+反馈仓库为 `devhunk/GoCo-feedback`（Private）。Worker 会自动创建缺失标签；建议预先准备：
+
+`source/app-feedback`、`platform/ios`、`platform/watchos`、`type/bug`、`type/feature`、`status/triage`、`status/in-progress`、`status/blocked`、`status/resolved`、`playback`、`sync-offline`、`search-lyrics`、`account-plugin`、`enhancement`、`other`、`in-app-feedback`。
+
+### 2. GitHub Token
+
+创建 Fine-grained PAT，仅授权 `devhunk/GoCo-feedback`：
+
+- `Issues`: Read and write
+- 如需要读取 Issue timeline 和 Commit：`Issues` 与仓库元数据读取权限
+
+### 3. KV 与 Secrets
+
+Worker 绑定 `RATE_LIMIT_KV`，同时存储限流、重放保护、challenge 和私密留言数据：
 
 ```bash
 cd services/feedback
 npx wrangler secret put GITHUB_TOKEN
-# 可选：启用请求签名校验时配置（须与客户端构建配置一致）
+# 旧提交接口仍使用客户端内置的 FEEDBACK_SIGNING_SECRET；可保留兼容旧版本
 npx wrangler secret put FEEDBACK_SIGNING_SECRET
+# 服务端专用：签发 challenge，不能复用客户端内置密钥
+npx wrangler secret put FEEDBACK_CHALLENGE_SECRET
+# 服务端专用：签发工单 capability token；未配置时回退到 FEEDBACK_CHALLENGE_SECRET
+npx wrangler secret put FEEDBACK_TICKET_SECRET
+# 仅管理私密留言接口需要
+npx wrangler secret put FEEDBACK_ADMIN_TOKEN
 ```
 
-或在 **Cloudflare Dashboard → Workers & Pages → goco-feedback → Settings → Variables and Secrets** 中添加：
+旧接口使用 `FEEDBACK_SIGNING_SECRET`，客户端构建时注入同名的 `GOCO_FEEDBACK_SIGNING_SECRET`；新的 challenge/工单接口不复用这个客户端密钥。`FEEDBACK_CHALLENGE_SECRET` 和 `FEEDBACK_TICKET_SECRET` 必须只保存在 Worker Secret 中。生产环境应设置 `FEEDBACK_POW_BITS`（建议 12–16）并限制 KV 访问权限。
 
-- `GITHUB_TOKEN`（Secret，必填）
-- `FEEDBACK_SIGNING_SECRET`（Secret，可选）
+`FEEDBACK_TICKET_SECRET` 用于生成可验证的工单 capability token；轮换它会让旧客户端保存的工单凭据失效，轮换前需要保留旧密钥或提供迁移。
 
-### 5. 本地测试
-
-```bash
-node --test services/feedback/worker.test.mjs
-```
-
-### 6. 发布
+### 4. 本地测试与发布
 
 ```bash
+node --test services/feedback/*.test.mjs
+
 cd services/feedback
 npx wrangler deploy
-```
-
-部署后验证：
-
-```bash
 curl -sS https://feedback.goco.iodevo.com/health
 ```
+
+客户端构建会从 `Config/LocalSecrets.xcconfig` 或 CI Secret 读取反馈签名密钥。不要把真实密钥写入仓库、截图或反馈正文。
+
+## 客户端行为
+
+- 安装级凭据保存在 `Application Support/<namespace>/FeedbackDevice/credential`，排除备份，权限 `0600`；损坏时不会覆盖旧凭据。
+- 工单缓存保存在 `Application Support/<namespace>/Feedback/tickets.json`，记录工单 token、状态、评论基线、关联提交 ID 和提交时的结构化字段。
+- iPhone 与 Apple Watch 通过 WatchConnectivity 同步最近工单和安装凭据；手表启动时拉取，提交反馈、评论或刷新工单后回传，iPhone 本机工单变化也会推送到手表。
+- 启动和手动刷新未关闭工单；状态变化、开发者回复、关联 Commit 通过本地通知提醒（需用户授权），不做远程推送。
+- 客户端在提交前对正文、补充字段、日志做基础脱敏；日志只发送尾部摘录，默认不收集附件或截图。
+- 开发者私密留言只保存在反馈服务，不进入 GitHub、聊天记录或公开工单。
