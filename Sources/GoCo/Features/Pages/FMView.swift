@@ -7,6 +7,7 @@ struct FMView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openLogin) private var openLogin
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var phoneLayout = PhonePageLayout()
     private var isPhone: Bool { phoneLayout.isEnabled }
@@ -31,14 +32,19 @@ struct FMView: View {
     // MARK: - Backdrop
 
     private var backdrop: some View {
-        ZStack {
+        let cover = track?.album.picUrl?.resizedImageURL(384)
+        return ZStack {
             Platform.windowBackgroundColor
-            if let cover = track?.album.picUrl?.resizedImageURL(384) {
-                CachedAsyncImage(url: cover)
-                    .scaledToFill()
-                    .blur(radius: 80)
-                    .opacity(colorScheme == .dark ? 0.45 : 0.3)
-                    .saturation(1.4)
+            ZStack {
+                if let cover {
+                    CachedAsyncImage(url: cover, animated: false) { Color.clear }
+                        .scaledToFill()
+                        .blur(radius: 80)
+                        .opacity(colorScheme == .dark ? 0.45 : 0.3)
+                        .saturation(1.4)
+                        .id(cover)
+                        .transition(reduceMotion ? .identity : .opacity)
+                }
             }
             LinearGradient(
                 colors: [.clear, Platform.windowBackgroundColor.opacity(0.6)],
@@ -46,7 +52,7 @@ struct FMView: View {
             )
         }
         .ignoresSafeArea()
-        .animation(AppAnimation.smooth, value: track?.id)
+        .animation(reduceMotion ? nil : AppAnimation.smooth, value: cover)
     }
 
     // MARK: - Content
@@ -82,8 +88,8 @@ struct FMView: View {
                             )
                     }
                 }
-                .scaleEffect(player.isPlaying && player.isFMMode ? 1 : 0.94)
-                .animation(AppAnimation.bouncy, value: player.isPlaying && player.isFMMode)
+                .scaleEffect(reduceMotion || (player.isPlaying && player.isFMMode) ? 1 : 0.94)
+                .animation(reduceMotion ? nil : AppAnimation.bouncy, value: player.isPlaying && player.isFMMode)
 
                 VStack(spacing: Theme.Spacing.small) {
                     HStack(spacing: Theme.Spacing.small) {

@@ -159,39 +159,43 @@
                         .foregroundStyle(.secondary)
                 }
 
-                LazyVGrid(columns: twoColumnGrid, spacing: 8) {
-                    ForEach(category.quickPrompts, id: \.self) { prompt in
-                        let isSelected = selectedPrompts.contains(prompt)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.14)) {
-                                if isSelected {
-                                    selectedPrompts.remove(prompt)
-                                } else {
-                                    selectedPrompts.insert(prompt)
+                ZStack(alignment: .top) {
+                    LazyVGrid(columns: twoColumnGrid, spacing: 8) {
+                        ForEach(category.quickPrompts, id: \.self) { prompt in
+                            let isSelected = selectedPrompts.contains(prompt)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.14)) {
+                                    if isSelected {
+                                        selectedPrompts.remove(prompt)
+                                    } else {
+                                        selectedPrompts.insert(prompt)
+                                    }
                                 }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption2.weight(.bold))
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption2.weight(.bold))
+                                    }
+                                    Text(prompt)
+                                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
                                 }
-                                Text(prompt)
-                                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
+                                .foregroundStyle(isSelected ? .white : .primary)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .padding(.horizontal, 10)
+                                .background(
+                                    isSelected ? Theme.accent : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
                             }
-                            .foregroundStyle(isSelected ? .white : .primary)
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .padding(.horizontal, 10)
-                            .background(
-                                isSelected ? Theme.accent : Color.secondary.opacity(0.12),
-                                in: Capsule()
-                            )
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
+                    .id(category)
+                    .transition(.opacity)
                 }
             }
             .padding(16)

@@ -41,14 +41,14 @@ actor DetailArtworkProvider {
         let assets: DetailArtworkAssets
         init(_ assets: DetailArtworkAssets) { self.assets = assets }
     }
-    private let cache: NSCache<NSURL, Box> = {
+    private nonisolated(unsafe) let cache: NSCache<NSURL, Box> = {
         let cache = NSCache<NSURL, Box>()
         cache.countLimit = 80
         cache.totalCostLimit = 12 * 1_024 * 1_024
         return cache
     }()
 
-    func cachedAssets(for url: URL) -> DetailArtworkAssets? {
+    nonisolated func cachedAssets(for url: URL) -> DetailArtworkAssets? {
         cache.object(forKey: url as NSURL)?.assets
     }
 
@@ -114,17 +114,31 @@ actor DetailArtworkProvider {
 struct DetailArtworkBackground: ViewModifier {
     let artworkURL: String?
     var enabled = true
+    var phoneLayout = PhonePageLayout()
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var assets: DetailArtworkAssets?
     @State private var backgroundID = 0
     @State private var foregroundScheme: ColorScheme?
+    @State private var loadedURL: String?
+    @State private var transitionDuration: Double = 0
+
+    init(artworkURL: String?, enabled: Bool = true, phoneLayout: PhonePageLayout = PhonePageLayout()) {
+        self.artworkURL = artworkURL
+        self.enabled = enabled
+        self.phoneLayout = phoneLayout
+        let cached = enabled
+            ? artworkURL.flatMap(URL.init(string:)).flatMap { DetailArtworkProvider.shared.cachedAssets(for: $0) }
+            : nil
+        _assets = State(initialValue: cached)
+        _foregroundScheme = State(initialValue: cached.map { $0.isDark ? .dark : .light })
+        _loadedURL = State(initialValue: cached != nil ? artworkURL : nil)
+    }
 
     private var palette: DetailArtworkAssets {
         assets ?? .fallback(dark: systemScheme == .dark)
     }
 
-    var phoneLayout = PhonePageLayout()
     private var usesArtworkBackground: Bool {
         enabled && phoneLayout.isEnabled
     }
@@ -141,9 +155,9 @@ struct DetailArtworkBackground: ViewModifier {
                                 .id(backgroundID)
                                 // Keep outgoing layers opaque until the incoming layer
                                 // covers them, avoiding a gray dip halfway through a dissolve.
-                                .transition(reduceMotion ? .identity : .asymmetric(
+                                .transition(reduceMotion || transitionDuration <= 0 ? .identity : .asymmetric(
                                     insertion: .opacity,
-                                    removal: .opacity.animation(.linear(duration: 0.001).delay(0.55))))
+                                    removal: .opacity.animation(.linear(duration: 0.001).delay(transitionDuration))))
                                 .zIndex(Double(backgroundID))
                         }
                         .frame(width: geometry.size.width, height: geometry.size.height)
@@ -161,10 +175,30 @@ struct DetailArtworkBackground: ViewModifier {
             .toolbarColorScheme(usesArtworkBackground ? (foregroundScheme ?? systemScheme) : systemScheme, for: .navigationBar, .tabBar)
             #endif
             .task(id: "\(artworkURL ?? ""):\(usesArtworkBackground)") {
-                guard usesArtworkBackground,
-                      let url = artworkURL.flatMap(URL.init(string:)) else { return }
+                guard usesArtworkBackground else {
+                    assets = nil
+                    foregroundScheme = nil
+                    loadedURL = nil
+                    transitionDuration = 0
+                    return
+                }
+                guard let artworkURL, let url = URL(string: artworkURL) else {
+                    if assets != nil || foregroundScheme != nil || loadedURL != nil {
+                        let duration: Double = 0.4
+                        let animation: Animation? = reduceMotion ? nil : .timingCurve(0.25, 0, 0.2, 1, duration: duration)
+                        transitionDuration = animation == nil ? 0 : duration
+                        withAnimation(animation) {
+                            assets = nil
+                            foregroundScheme = nil
+                            loadedURL = nil
+                            backgroundID += 1
+                        }
+                    }
+                    return
+                }
+                if loadedURL == artworkURL, assets != nil { return }
                 let provider = DetailArtworkProvider.shared
-                let cached = await provider.cachedAssets(for: url)
+                let cached = provider.cachedAssets(for: url)
                 let loaded: DetailArtworkAssets?
                 if let cached { loaded = cached }
                 else { loaded = await provider.assets(for: url) }
@@ -175,14 +209,12 @@ struct DetailArtworkBackground: ViewModifier {
                     // Gentle onset followed by a longer settling phase, without
                     // the pronounced middle acceleration of the standard easeInOut.
                     ? nil : .timingCurve(0.25, 0, 0.2, 1, duration: duration)
+                transitionDuration = animation == nil ? 0 : duration
                 withAnimation(animation) {
                     assets = loaded
-                    backgroundID += 1
-                }
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
                     foregroundScheme = loaded.isDark ? .dark : .light
+                    loadedURL = artworkURL
+                    backgroundID += 1
                 }
             }
     }

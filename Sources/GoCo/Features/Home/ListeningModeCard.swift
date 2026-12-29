@@ -93,8 +93,17 @@ struct ListeningModeCard: View {
                 .colorScheme(.dark)
                 #endif
         case .current(let isPlaying):
-            PlayingIndicator(animating: isPlaying, color: .white)
+            ActiveListeningModeIndicator(isPlaying: isPlaying)
         }
+    }
+}
+
+private struct ActiveListeningModeIndicator: View {
+    let isPlaying: Bool
+    @ObservedObject private var player = PlayerService.shared
+
+    var body: some View {
+        PlayingIndicator(animating: isPlaying && !player.showNowPlaying, color: .white)
     }
 }
 

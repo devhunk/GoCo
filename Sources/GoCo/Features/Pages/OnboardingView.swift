@@ -15,10 +15,17 @@ struct OnboardingView: View {
 
     @ObservedObject private var account = AccountStore.shared
     @ObservedObject private var manager = MusicAccountManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSavingLogin = false
     @State private var index = 0
 
     private var current: Step { steps.indices.contains(index) ? steps[index] : .signIn }
+
+    private var stepTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)).combined(with: .opacity)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,7 +38,7 @@ struct OnboardingView: View {
                     }
                 }
                 .padding(.top, 14)
-                .animation(.spring(duration: 0.3), value: index)
+                .animation(reduceMotion ? nil : .spring(duration: 0.3), value: index)
                 .accessibilityElement()
                 .accessibilityLabel("第 \(index + 1) 步，共 \(steps.count) 步")
             }
@@ -39,13 +46,18 @@ struct OnboardingView: View {
                 switch current {
                 case .disclaimer:
                     DisclaimerView(onAgree: {
+                        guard current == .disclaimer else { return }
                         onAcceptDisclaimer()
-                        advance()
+                        advance(from: .disclaimer)
                     }, onDecline: onDeclineDisclaimer)
-                    .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)).combined(with: .opacity))
+                    .allowsHitTesting(current == .disclaimer)
+                    .zIndex(current == .disclaimer ? 1 : 0)
+                    .transition(stepTransition)
                 case .signIn:
                     signInPage
-                        .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)).combined(with: .opacity))
+                        .allowsHitTesting(current == .signIn)
+                        .zIndex(current == .signIn ? 1 : 0)
+                        .transition(stepTransition)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -62,9 +74,10 @@ struct OnboardingView: View {
         }
     }
 
-    private func advance() {
+    private func advance(from expected: Step) {
+        guard current == expected else { return }
         if index + 1 < steps.count {
-            withAnimation(.spring(duration: 0.4)) { index += 1 }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.4)) { index += 1 }
         } else {
             onFinish()
         }

@@ -231,12 +231,22 @@ struct NeteaseLoginSheet: View {
                     .keyboardType(.numberPad)
                     .textContentType(.oneTimeCode)
                     #endif
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    sendCodeButton(
-                        wait: resendDate.map {
-                            max(0, Int($0.timeIntervalSince(context.date).rounded(.up)))
-                        } ?? 0
-                    )
+                if let resendDate, resendDate > Date() {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        sendCodeButton(
+                            wait: max(0, Int(resendDate.timeIntervalSince(context.date).rounded(.up)))
+                        )
+                    }
+                    .task(id: resendDate) {
+                        let remaining = resendDate.timeIntervalSinceNow
+                        if remaining > 0 {
+                            try? await Task.sleep(for: .seconds(remaining))
+                        }
+                        guard !Task.isCancelled, self.resendDate == resendDate else { return }
+                        self.resendDate = nil
+                    }
+                } else {
+                    sendCodeButton(wait: 0)
                 }
             }
             .frame(minHeight: 44)

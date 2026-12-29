@@ -89,7 +89,7 @@ struct PlaylistDetailHero<Actions: View>: View {
     var bottomPadding: CGFloat = Theme.Spacing.small
     @ViewBuilder var actions: () -> Actions
 
-    @State private var availableWidth: CGFloat = 320
+    @State private var availableWidth: CGFloat = 0
     @ScaledMetric(relativeTo: .title2) private var titleLineHeight: CGFloat = 26
     @ScaledMetric(relativeTo: .title3) private var subtitleLineHeight: CGFloat = 24
     @ScaledMetric(relativeTo: .subheadline) private var metadataLineHeight: CGFloat = 18
@@ -113,8 +113,16 @@ struct PlaylistDetailHero<Actions: View>: View {
 
             Group {
                 if isLoading {
-                    SkeletonView(cornerRadius: 4)
-                        .frame(width: min(availableWidth - 48, 220), height: titleLineHeight)
+                    if #available(iOS 17.0, *) {
+                        SkeletonView(cornerRadius: 4)
+                            .frame(height: titleLineHeight)
+                            .containerRelativeFrame(.horizontal) { width, _ in
+                                max(0, min(width - 48, 220))
+                            }
+                    } else {
+                        SkeletonView(cornerRadius: 4)
+                            .frame(width: max(0, min(availableWidth - 48, 220)), height: titleLineHeight)
+                    }
                 } else {
                     Text(title)
                         .font(Theme.Typography.detailTitle)
@@ -174,28 +182,55 @@ struct PlaylistDetailHero<Actions: View>: View {
         .frame(maxWidth: .infinity)
         .padding(.top, Theme.Spacing.section)
         .padding(.bottom, bottomPadding)
-        .background {
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear { availableWidth = geometry.size.width }
-                    .onChange(of: geometry.size.width) { availableWidth = $0 }
-            }
-        }
+        .modifier(LegacyAvailableWidthReader(availableWidth: $availableWidth))
     }
 
+    @ViewBuilder
     private var artwork: some View {
-        let size = min(availableWidth * 0.68, 300)
-        return Group {
-            if isLoading {
-                // Size the skeleton itself, independently of an empty image's proposal.
-                SkeletonView(cornerRadius: circularArtwork ? size / 2 : 12)
-            } else {
-                CachedAsyncImage(url: artworkURL?.resizedImageURL(1536), animated: false)
+        let shape = circularArtwork
+            ? AnyShape(Circle())
+            : AnyShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        if #available(iOS 17.0, *) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if isLoading {
+                        SkeletonView(cornerRadius: circularArtwork ? 150 : 12)
+                    } else {
+                        CachedAsyncImage(url: artworkURL?.resizedImageURL(1536), animated: false)
+                    }
+                }
+                .containerRelativeFrame(.horizontal) { width, _ in
+                    min(width * 0.68, 300)
+                }
+                .clipShape(shape)
+        } else {
+            let size = max(0, min(availableWidth * 0.68, 300))
+            Group {
+                if isLoading {
+                    // Size the skeleton itself, independently of an empty image's proposal.
+                    SkeletonView(cornerRadius: circularArtwork ? size / 2 : 12)
+                } else {
+                    CachedAsyncImage(url: artworkURL?.resizedImageURL(1536), animated: false)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(shape)
+        }
+    }
+}
+
+private struct LegacyAvailableWidthReader: ViewModifier {
+    @Binding var availableWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content
+        } else {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                if width > 0 { availableWidth = width }
             }
         }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: circularArtwork ? size / 2 : 12,
-                                        style: .continuous))
     }
 }
 

@@ -40,6 +40,7 @@ struct LibraryAccountHeader<More: View>: View {
     let onDownloads: () -> Void
     @ViewBuilder var more: () -> More
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: MusicProvider?
 
     /// The avatar's side, which is also the right column's height: the platform
@@ -63,7 +64,7 @@ struct LibraryAccountHeader<More: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .frame(height: Self.height)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: current?.provider)
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82), value: current?.provider)
     }
 
     @ViewBuilder
@@ -90,13 +91,15 @@ struct LibraryAccountHeader<More: View>: View {
     @ViewBuilder
     private var nameLine: some View {
         if let current {
-            Text(current.nickname)
-                .font(.system(size: 22, weight: .bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .truncationMode(.tail)
-                .id(current.provider)
-                .transition(.opacity)
+            ZStack(alignment: .leading) {
+                Text(current.nickname)
+                    .font(.system(size: 22, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
+                    .id(current.provider)
+                    .transition(.opacity)
+            }
         } else if let loginProvider {
             Button(action: onLogin) {
                 Text("登录\(loginProvider.name)")
@@ -213,12 +216,13 @@ private struct LibraryAvatarFlow: View {
         .frame(width: side + CGFloat(max(behind, 0)) * step, height: side, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { advance(by: 1) }
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 12)
                 .onEnded { value in
                     guard abs(value.translation.width) > abs(value.translation.height) else { return }
                     advance(by: value.translation.width < 0 ? 1 : -1)
-                }
+                },
+            including: entries.count > 1 ? .all : .subviews
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(entries.isEmpty ? String(localized: "未登录") : entries[index].nickname)

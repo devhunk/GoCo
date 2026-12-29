@@ -471,12 +471,15 @@ struct SearchView: View {
                     if aggregating {
                         let model = session.model(aggregating: aggregating)
                         scopePicker
-                        SearchResultsView(model: model, query: searchText,
-                                          merged: session.scope == .all ? session : nil,
-                                          providers: mode.searchProviders,
-                                          source: resultsSource(aggregating: aggregating))
-                            .id(session.scope.title)
-                            .contentCrossfade(on: session.scope)
+                        ZStack(alignment: .topLeading) {
+                            SearchResultsView(model: model, query: searchText,
+                                              merged: session.scope == .all ? session : nil,
+                                              providers: mode.searchProviders,
+                                              source: resultsSource(aggregating: aggregating))
+                                .id(session.scope)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .contentCrossfade(on: session.scope)
                     } else {
                         #if os(iOS)
                         let matched = localSearchRecords.filter {
@@ -664,21 +667,25 @@ private struct SearchResultsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: model.tab == .all ? HomeLayout.sectionSpacing : 0) {
             if merged != nil, !aggregate.failedProviders.isEmpty, model.errorMessage == nil { failureNotice }
-            if let error = model.errorMessage {
-                ErrorStateView(message: error) { Task { await model.load(tab: model.tab) } }
-                    .frame(minHeight: 300)
-            } else if isPending {
-                if model.tab == .all || model.tab == .songs {
-                    VStack(alignment: .leading, spacing: HomeLayout.songHeaderSpacing) {
-                        if model.tab == .all { songsHeader }
-                        MusicLibraryLoadingView(rowsPerColumn: model.tab == .all ? SearchLayout.songRows : 7,
-                                                scrollsHorizontally: model.tab == .all, showsHorizontalPanel: false)
+            ZStack(alignment: .topLeading) {
+                if let error = model.errorMessage {
+                    ErrorStateView(message: error) { Task { await model.load(tab: model.tab) } }
+                        .frame(minHeight: 300)
+                } else if isPending {
+                    if model.tab == .all || model.tab == .songs {
+                        VStack(alignment: .leading, spacing: HomeLayout.songHeaderSpacing) {
+                            if model.tab == .all { songsHeader }
+                            MusicLibraryLoadingView(rowsPerColumn: model.tab == .all ? SearchLayout.songRows : 7,
+                                                    scrollsHorizontally: model.tab == .all, showsHorizontalPanel: false)
+                        }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 300)
                     }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                    VStack(alignment: .leading, spacing: model.tab == .all ? HomeLayout.sectionSpacing : 0) {
+                        tabContent
+                    }
                 }
-            } else {
-                tabContent
             }
         }
         .environment(\.denseTrackRows, model.tab == .all)

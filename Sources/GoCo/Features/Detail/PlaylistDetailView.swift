@@ -198,9 +198,9 @@ struct PlaylistDetailView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 playlistContents
             }
+            .loadingCrossfade(displayedDetail == nil && model.isLoading)
             .id("playlistTop")
         }
-        .loadingCrossfade(model.isLoading)
         .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
         .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "歌单"), enabled: true)
         #if os(iOS)

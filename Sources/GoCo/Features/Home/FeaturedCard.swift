@@ -99,7 +99,7 @@ struct FeaturedCard: View {
         return ZStack(alignment: .top) {
             provider.palette[2]
             // The mirrored cover continues the artwork's own colors below its edge.
-            CachedAsyncImage(url: url)
+            CachedAsyncImage(url: url, animated: false)
                 .frame(width: side / 2, height: side / 2)
                 .clipped()
                 .blur(radius: 10, opaque: true)
@@ -128,6 +128,7 @@ struct FeaturedCardPlayButton: View {
     let provider: MusicProvider
     let visible: Bool
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -142,8 +143,8 @@ struct FeaturedCardPlayButton: View {
         }
         .buttonStyle(.pressable)
         .opacity(visible ? 1 : 0)
-        .scaleEffect(visible ? 1 : 0.7)
-        .animation(AppAnimation.spring, value: visible)
+        .scaleEffect(visible || reduceMotion ? 1 : 0.7)
+        .animation(reduceMotion ? nil : AppAnimation.spring, value: visible)
         // Opacity alone leaves it clickable while invisible.
         .allowsHitTesting(visible)
         .help("播放")

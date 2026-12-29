@@ -15,12 +15,14 @@ struct FlowingMixArtwork: View {
     /// Smaller cards keep the featured card's proportions.
     var size = CGSize(width: FeaturedCard.width, height: FeaturedCard.height)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isTabPageVisible) private var isTabPageVisible
 
     var body: some View {
         let palette = provider.palette
         ZStack {
             LinearGradient(colors: [palette[1], palette[3]], startPoint: .top, endPoint: .bottom)
-            MixClouds(provider: provider, variant: variant % 2, reduceMotion: reduceMotion)
+            MixClouds(provider: provider, variant: variant % 2, reduceMotion: reduceMotion,
+                      isTabPageVisible: isTabPageVisible)
             LinearGradient(stops: [.init(color: palette[0].opacity(0), location: 0.5), .init(color: palette[2].opacity(0.55), location: 1)],
                            startPoint: .top, endPoint: .bottom)
         }
@@ -33,6 +35,7 @@ private struct MixClouds: PlatformViewRepresentable {
     let provider: MusicProvider
     let variant: Int
     let reduceMotion: Bool
+    let isTabPageVisible: Bool
 
     #if os(macOS)
     func makeNSView(context: Context) -> MixCloudsView { MixCloudsView() }
@@ -43,7 +46,8 @@ private struct MixClouds: PlatformViewRepresentable {
     #endif
 
     private func update(_ view: MixCloudsView) {
-        view.update(provider: provider, variant: variant, reduceMotion: reduceMotion)
+        view.update(provider: provider, variant: variant, reduceMotion: reduceMotion,
+                    isTabPageVisible: isTabPageVisible)
     }
 }
 
@@ -112,6 +116,7 @@ private final class MixCloudsView: PlatformView {
     private var provider: MusicProvider?
     private var variant = 0
     private var reduceMotion = false
+    private var isTabPageVisible = true
     private var flowing = false
     private var observers: Set<AnyCancellable> = []
 
@@ -148,10 +153,11 @@ private final class MixCloudsView: PlatformView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func update(provider: MusicProvider, variant: Int, reduceMotion: Bool) {
+    func update(provider: MusicProvider, variant: Int, reduceMotion: Bool, isTabPageVisible: Bool) {
         let artworkChanged = provider != self.provider || variant != self.variant
-        guard artworkChanged || reduceMotion != self.reduceMotion else { return }
+        guard artworkChanged || reduceMotion != self.reduceMotion || isTabPageVisible != self.isTabPageVisible else { return }
         self.reduceMotion = reduceMotion
+        self.isTabPageVisible = isTabPageVisible
         if artworkChanged {
             self.provider = provider
             self.variant = variant
@@ -207,7 +213,7 @@ private final class MixCloudsView: PlatformView {
             stopFlow()
             return
         }
-        let paused = !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
+        let paused = !isTabPageVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
         if !flowing {
             guard !paused else { return }
             startFlow()
@@ -219,7 +225,12 @@ private final class MixCloudsView: PlatformView {
         guard flowing else { return }
         flowing = false
         for layer in clouds { layer.removeAllAnimations() }
-        setPaused(false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        canvas.speed = 1
+        canvas.timeOffset = 0
+        canvas.beginTime = 0
+        CATransaction.commit()
     }
 
     private func startFlow() {
