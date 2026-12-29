@@ -302,8 +302,12 @@ struct WatchBilibiliVideoView: View {
         model.phase != .ready || page == .controls
     }
 
-    private var isUIActive: Bool {
-        !isLuminanceReduced && scenePhase == .active && !reduceMotion
+    private var isSceneActive: Bool {
+        !isLuminanceReduced && scenePhase == .active
+    }
+
+    private var canAnimateDanmaku: Bool {
+        isSceneActive && !reduceMotion
     }
 
     var body: some View {
@@ -327,7 +331,7 @@ struct WatchBilibiliVideoView: View {
         .task(id: reference) {
             model.load(reference: reference)
         }
-        .onChange(of: isUIActive, initial: true) { _, active in
+        .onChange(of: isSceneActive, initial: true) { _, active in
             model.setUIUpdatesActive(active)
         }
         .onDisappear {
@@ -381,12 +385,12 @@ struct WatchBilibiliVideoView: View {
                 let bounds = geometry.size
                 ZStack {
                     VideoPlayer(player: model.player)
-                    if danmakuEnabled, !model.danmaku.isEmpty, isUIActive {
+                    if danmakuEnabled, !model.danmaku.isEmpty, canAnimateDanmaku {
                         WatchDanmakuOverlay(
                             items: model.danmaku,
                             player: model.player,
                             fallbackTime: model.currentTime,
-                            isAnimating: model.isPlaying && page == .player && isUIActive
+                            isAnimating: model.isPlaying && page == .player && canAnimateDanmaku
                         )
                         .allowsHitTesting(false)
                     }
