@@ -21,6 +21,7 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
     @State private var isSettling = false
+    @State private var settleTask: Task<Void, Never>?
 
     var body: some View {
         content()
@@ -36,6 +37,16 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
             .scaleEffect(1 - min(0.06, abs(offset) / max(cardWidth, 1) * 0.08))
             .opacity(Double(max(0, 1 - abs(offset) / max(cardWidth * 1.15, 1))))
             .offset(x: offset)
+            .onDisappear {
+                settleTask?.cancel()
+                settleTask = nil
+                isSettling = false
+                if offset != 0 {
+                    var reset = Transaction(animation: nil)
+                    reset.disablesAnimations = true
+                    withTransaction(reset) { offset = 0 }
+                }
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(onOpen == nil ? [] : .isButton)
             .accessibilityAction { onOpen?() }
@@ -47,6 +58,10 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
 
     private func dragChanged(_ dx: CGFloat) {
         guard !isSettling else { return }
+        if settleTask != nil {
+            settleTask?.cancel()
+            settleTask = nil
+        }
         // No previous song: resist like a scroll view at its edge.
         offset = dx > 0 && !canGoPrevious ? dx * 0.3 : dx
     }
@@ -59,11 +74,13 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
             && (abs(dx) > threshold || (abs(projected) > cardWidth * 0.55 && (vx < 0) == (dx < 0)))
         let direction: CGFloat = dx < 0 ? -1 : 1
         guard commits, direction < 0 || canGoPrevious else {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { offset = 0 }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78)) { offset = 0 }
             return
         }
         let action = direction < 0 ? onNext : onPrevious
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        settleTask?.cancel()
+        settleTask = nil
         isSettling = true
         if reduceMotion {
             action()
@@ -73,15 +90,33 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
         }
         let outDuration = 0.18
         withAnimation(.easeIn(duration: outDuration)) { offset = direction * travel }
-        DispatchQueue.main.asyncAfter(deadline: .now() + outDuration) {
+        settleTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .milliseconds(Int(outDuration * 1000)))
+                try Task.checkCancellation()
+            } catch {
+                return
+            }
             action()
             var jump = Transaction()
             jump.disablesAnimations = true
             withTransaction(jump) { offset = -direction * travel }
-            DispatchQueue.main.async {
-                withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) { offset = 0 }
-                isSettling = false
+            do {
+                // Wait at least one display frame so the teleport commits before the spring begins.
+                try await Task.sleep(for: .milliseconds(20))
+                try Task.checkCancellation()
+            } catch {
+                return
             }
+            withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) { offset = 0 }
+            do {
+                try await Task.sleep(for: .milliseconds(460))
+                try Task.checkCancellation()
+            } catch {
+                return
+            }
+            isSettling = false
+            settleTask = nil
         }
     }
 }

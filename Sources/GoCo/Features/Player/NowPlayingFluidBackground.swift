@@ -616,6 +616,7 @@ final class FluidBackgroundNativeView: PlatformView {
     private var motion = FluidBackgroundMotion()
     private var bandScratch = [Double](repeating: 0, count: FluidBackgroundMotion.bandCount)
     private var artworkID: ObjectIdentifier?
+    private var lastArtworkKey: String?
     private var preparation: Task<Void, Never>?
     private var current: MTLTexture?
     private var previous: MTLTexture?
@@ -720,8 +721,10 @@ final class FluidBackgroundNativeView: PlatformView {
         CATransaction.commit()
         if let artwork {
             let id = ObjectIdentifier(artwork)
-            if id != artworkID, let image = artwork.cgImageRef {
+            let keyChanged = artworkKey != nil && artworkKey != lastArtworkKey
+            if (id != artworkID || keyChanged), let image = artwork.cgImageRef {
                 artworkID = id
+                lastArtworkKey = artworkKey
                 if renderer != nil { prepare(image, id: id, key: artworkKey) }
                 else { pendingArtwork = (image, id, artworkKey) }
             }
@@ -736,7 +739,8 @@ final class FluidBackgroundNativeView: PlatformView {
         guard let renderer else { return }
         preparation = Task { [weak self] in
             let texture = await ArtworkFlowTextureCache.shared.texture(for: image, key: key, renderer: renderer)
-            guard !Task.isCancelled, let self, self.artworkID == id, let texture else { return }
+            guard !Task.isCancelled, let self, self.artworkID == id, self.lastArtworkKey == key,
+                  let texture else { return }
             self.previous = self.reducedMotion ? nil : self.current
             self.current = texture
             self.transitionStart = self.previous == nil ? nil : CACurrentMediaTime()
@@ -805,19 +809,31 @@ final class FluidBackgroundNativeView: PlatformView {
         guard link == nil else { return }
         #if os(macOS)
         let display = displayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
+        if #available(macOS 14, *) {
+            display.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+        }
         #else
         let display = CADisplayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
-        display.preferredFramesPerSecond = 30
+        if #available(iOS 15, *) {
+            display.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+        } else {
+            display.preferredFramesPerSecond = 30
+        }
         #endif
         display.add(to: .main, forMode: .common)
         link = display
     }
 
     fileprivate func step(_ display: CADisplayLink) {
-        let now = CACurrentMediaTime()
+        let now = display.timestamp
         guard let lastTime else { self.lastTime = now; return }
-        guard now - lastTime >= 1.0 / 32 else { return }
-        let delta = min(now - lastTime, 0.1)
+        #if os(iOS)
+        if #unavailable(iOS 15) {
+            guard now - lastTime >= 1.0 / 32 else { return }
+        }
+        #endif
+        let delta = min(max(now - lastTime, 0), 0.1)
+        guard delta > 0 else { return }
         self.lastTime = now
         dark += (targetDark - dark) * Float(1 - exp(-delta / 0.25))
         let spectrum = AudioSpectrum.shared

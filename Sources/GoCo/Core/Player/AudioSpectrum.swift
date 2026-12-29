@@ -90,7 +90,7 @@ final class AudioSpectrum {
     /// Silences the bands without forgetting that the current item is tapped —
     /// pausing shouldn't make a tapped track look untappable when it resumes.
     func reset() {
-        store.reset()
+        store.requestReset()
     }
 }
 
@@ -163,6 +163,14 @@ private final class SpectrumStore: @unchecked Sendable {
     private let levels: UnsafeMutablePointer<Float>
     /// Whether the tap has produced audio recently.
     private let liveFlag: UnsafeMutablePointer<Int32>
+    /// Coordinates `@MainActor` pause resets with the audio callback so
+    /// internal FFT/window buffers are only mutated on the audio thread.
+    private struct ResetState {
+        var requested: UInt64 = 0
+        var applied: UInt64 = 0
+    }
+    private let resetState = OSAllocatedUnfairLock(initialState: ResetState())
+    private var audioResetGeneration: UInt64 = 0
 
     /// Scratch buffers — preallocated because the audio thread must not malloc.
     private let window: UnsafeMutablePointer<Float>
@@ -248,14 +256,24 @@ private final class SpectrumStore: @unchecked Sendable {
         if let fftSetup { vDSP_destroy_fftsetup(fftSetup) }
     }
 
-    var isLive: Bool { liveFlag.pointee != 0 }
+    var isLive: Bool {
+        resetState.withLock { $0.applied == $0.requested } && liveFlag.pointee != 0
+    }
 
     func level(at index: Int) -> Float {
-        guard index >= 0, index < Self.totalBands else { return 0 }
+        guard index >= 0, index < Self.totalBands,
+              resetState.withLock({ $0.applied == $0.requested }) else { return 0 }
         return levels[index]
     }
 
-    func reset() {
+    func requestReset() {
+        resetState.withLock { $0.requested &+= 1 }
+        _ = onsets.take(now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// Runs strictly on the audio thread (either in response to a bumped reset
+    /// generation or when the incoming audio format changes).
+    private func resetAudioState() {
         for i in 0..<Self.totalBands {
             levels[i] = 0
             // Start each track from the calibrated window rather than inheriting
@@ -281,6 +299,14 @@ private final class SpectrumStore: @unchecked Sendable {
     /// first buffer of the list either way, which is the left channel there and
     /// the interleaved frames if the format ever changes under us.
     func ingest(_ buffer: AVAudioPCMBuffer) {
+        guard let state = resetState.withLockIfAvailable({ $0 }) else { return }
+        if state.requested != audioResetGeneration {
+            resetAudioState()
+            audioResetGeneration = state.requested
+        }
+        if state.applied != audioResetGeneration {
+            _ = resetState.withLockIfAvailable { $0.applied = audioResetGeneration }
+        }
         adoptIfNeeded(buffer.format.streamDescription.pointee)
         process(buffer.mutableAudioBufferList, frames: Int(buffer.frameLength))
     }
@@ -297,7 +323,7 @@ private final class SpectrumStore: @unchecked Sendable {
         adopt(format: format)
     }
     private func adopt(format: AudioStreamBasicDescription) {
-        reset()
+        resetAudioState()
         sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44_100
         channelCount = max(1, Int(format.mChannelsPerFrame))
         isInterleaved = (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0

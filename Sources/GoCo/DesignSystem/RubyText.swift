@@ -114,6 +114,11 @@ enum RubyAttributedString {
     static func fittedSize(_ string: NSAttributedString, width: CGFloat) -> CGSize {
         guard width > 0, string.length > 0 else { return .zero }
         let framesetter = CTFramesetterCreateWithAttributedString(string)
+        return fittedSize(framesetter, length: string.length, width: width)
+    }
+
+    static func fittedSize(_ framesetter: CTFramesetter, length: Int, width: CGFloat) -> CGSize {
+        guard width > 0, length > 0 else { return .zero }
         return CTFramesetterSuggestFrameSizeWithConstraints(
             framesetter, CFRangeMake(0, 0), nil,
             CGSize(width: width, height: .greatestFiniteMagnitude), nil
@@ -128,6 +133,10 @@ enum RubyAttributedString {
     /// an empty line is a far worse answer than a trimmed one.
     static func draw(_ string: NSAttributedString, in rect: CGRect, context: CGContext) {
         let framesetter = CTFramesetterCreateWithAttributedString(string)
+        draw(framesetter, in: rect, context: context)
+    }
+
+    static func draw(_ framesetter: CTFramesetter, in rect: CGRect, context: CGContext) {
         let fitted = CTFramesetterSuggestFrameSizeWithConstraints(
             framesetter, CFRangeMake(0, 0), nil,
             CGSize(width: rect.width, height: .greatestFiniteMagnitude), nil
@@ -147,7 +156,7 @@ enum RubyAttributedString {
 /// so the line is drawn with Core Text inside a `Canvas`. A `Layout` wrapper
 /// asks the framesetter how tall the line will be at the proposed width, which
 /// keeps the view participating in normal SwiftUI sizing and wrapping.
-struct RubyText: View, Animatable {
+struct RubyText: View {
     private var segments: [RubySegment]
     private var size: CGFloat
     private var weight: Font.Weight
@@ -180,19 +189,6 @@ struct RubyText: View, Animatable {
         self.alphas = alphas
     }
 
-    /// The glyphs are drawn by hand, so SwiftUI cannot interpolate them the way
-    /// it does the ones inside a `Text`. Left to itself it animates the frame
-    /// this view reports while the string jumps straight to its new size, and a
-    /// frame shorter than one line of that string draws *nothing*: Core Text
-    /// keeps whole lines or none. That is what makes a lyric blink out of
-    /// existence for the length of the highlight animation. Animating the size
-    /// instead rebuilds the string at every step, so the text and the space it
-    /// was given are never out of step.
-    var animatableData: CGFloat {
-        get { size }
-        set { size = newValue }
-    }
-
     var body: some View {
         let style = RubyAttributedString.Style(
             size: size,
@@ -203,9 +199,9 @@ struct RubyText: View, Animatable {
             alignment: alignment,
             rounded: rounded
         )
-        let attributed = RubyAttributedString.make(segments, style: style, alphas: alphas)
+        let box = AttributedBox(RubyAttributedString.make(segments, style: style, alphas: alphas))
 
-        return RubyTextLayout(attributed: attributed) {
+        return RubyTextLayout(box: box) {
             Canvas(rendersAsynchronously: false) { context, canvasSize in
                 context.withCGContext { cgContext in
                     cgContext.saveGState()
@@ -214,7 +210,7 @@ struct RubyText: View, Animatable {
                     cgContext.translateBy(x: 0, y: canvasSize.height)
                     cgContext.scaleBy(x: 1, y: -1)
                     RubyAttributedString.draw(
-                        attributed,
+                        box.framesetter,
                         in: CGRect(origin: .zero, size: canvasSize),
                         context: cgContext
                     )
@@ -225,18 +221,23 @@ struct RubyText: View, Animatable {
     }
 }
 
-/// `Layout` is `Sendable`, and `NSAttributedString` is not. The string is built
-/// once and only ever read, so carrying it in a box is enough.
+/// `Layout` is `Sendable`, and `NSAttributedString`/`CTFramesetter` are not.
+/// Both are built once and only ever read, so sharing a box between layout
+/// and drawing avoids creating the framesetter twice per line.
 private final class AttributedBox: @unchecked Sendable {
-    let string: NSAttributedString
-    init(_ string: NSAttributedString) { self.string = string }
+    let length: Int
+    let framesetter: CTFramesetter
+    init(_ string: NSAttributedString) {
+        length = string.length
+        framesetter = CTFramesetterCreateWithAttributedString(string)
+    }
 }
 
 private struct RubyTextLayout: Layout {
     private let box: AttributedBox
 
-    init(attributed: NSAttributedString) {
-        box = AttributedBox(attributed)
+    init(box: AttributedBox) {
+        self.box = box
     }
 
     func makeCache(subviews: Subviews) -> [CGFloat: CGSize] { [:] }
@@ -252,7 +253,7 @@ private struct RubyTextLayout: Layout {
         if let cached = cache[width] {
             fitted = cached
         } else {
-            fitted = RubyAttributedString.fittedSize(box.string, width: width)
+            fitted = RubyAttributedString.fittedSize(box.framesetter, length: box.length, width: width)
             cache[width] = fitted
         }
         return CGSize(width: proposed ?? ceil(fitted.width), height: ceil(fitted.height))

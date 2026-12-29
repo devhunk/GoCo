@@ -13,6 +13,8 @@ private struct LyricsScrollTracking: ViewModifier {
     let onResume: () -> Void
 
     @State private var resumeTask: Task<Void, Never>?
+    @State private var lastScrollOffset: CGFloat?
+    @State private var lastOffsetScheduleAt: ContinuousClock.Instant?
 
     private static let holdDuration: Duration = .seconds(3)
 
@@ -23,11 +25,15 @@ private struct LyricsScrollTracking: ViewModifier {
                     switch phase {
                     case .interacting, .decelerating:
                         resumeTask?.cancel()
+                        resumeTask = nil
                         isUserScrolling = true
                     case .tracking:
                         // A touch that may still turn out to be a tap on a
                         // line, so it only holds a scroll already under way.
-                        if isUserScrolling { resumeTask?.cancel() }
+                        if isUserScrolling {
+                            resumeTask?.cancel()
+                            resumeTask = nil
+                        }
                     case .idle, .animating:
                         if isUserScrolling { scheduleResume() }
                     @unknown default:
@@ -43,21 +49,43 @@ private struct LyricsScrollTracking: ViewModifier {
                         // onEnded callback to create the only resume timer.
                         scheduleResume()
                     }.onEnded { _ in
+                        lastOffsetScheduleAt = nil
                         scheduleResume()
                     }
                 )
+                .onPreferenceChange(LyricsScrollOffset.self) { offset in
+                    // Inertia is still manual browsing. Count the three seconds from
+                    // the last actual movement, not just from lifting the finger.
+                    guard isUserScrolling else {
+                        lastScrollOffset = offset
+                        return
+                    }
+                    guard let offset else { return }
+                    if let last = lastScrollOffset, abs(offset - last) <= 0.5 { return }
+                    lastScrollOffset = offset
+                    let now = ContinuousClock.now
+                    if let previous = lastOffsetScheduleAt, previous.duration(to: now) < .milliseconds(150) {
+                        return
+                    }
+                    lastOffsetScheduleAt = now
+                    scheduleResume()
+                }
             }
         }
-        .onPreferenceChange(LyricsScrollOffset.self) { _ in
-            // Inertia is still manual browsing. Count the three seconds from
-            // the last actual movement, not just from lifting the finger.
-            if isUserScrolling { scheduleResume() }
+        .onChange(of: isUserScrolling) { scrolling in
+            if !scrolling {
+                resumeTask?.cancel()
+                resumeTask = nil
+                lastOffsetScheduleAt = nil
+            }
         }
         .onDisappear {
             // The flag lives in the parent, which can outlive this list (lyrics
             // reloading on a track change), so clear it with the timer or it
             // stays stuck on and the list never follows the song again.
             resumeTask?.cancel()
+            resumeTask = nil
+            lastOffsetScheduleAt = nil
             isUserScrolling = false
         }
     }

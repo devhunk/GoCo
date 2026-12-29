@@ -304,8 +304,10 @@ struct SongCommentsColumn: View {
 struct PlayerPanelKeyboardInset: ViewModifier {
     var enabled = true
     #if os(iOS)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyboardFrame = CGRect.null
     @State private var keyboardWindow = CGRect.zero
+    @State private var keyboardAnimation: Animation?
     #endif
 
     @ViewBuilder
@@ -313,10 +315,12 @@ struct PlayerPanelKeyboardInset: ViewModifier {
         #if os(iOS)
         if enabled {
             GeometryReader { geometry in
+                let bottomInset = SongCommentsKeyboardLayout.bottomInset(
+                    column: geometry.frame(in: .global), keyboard: keyboardFrame, window: keyboardWindow
+                )
                 content
-                    .padding(.bottom, SongCommentsKeyboardLayout.bottomInset(
-                        column: geometry.frame(in: .global), keyboard: keyboardFrame, window: keyboardWindow
-                    ))
+                    .padding(.bottom, bottomInset)
+                    .animation(keyboardAnimation, value: bottomInset)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) {
                 update($0)
@@ -333,23 +337,40 @@ struct PlayerPanelKeyboardInset: ViewModifier {
     }
 
     #if os(iOS)
+    private func animation(duration: Double, curve: Int) -> Animation? {
+        guard duration > 0, !reduceMotion else { return nil }
+        switch curve {
+        case UIView.AnimationCurve.easeInOut.rawValue:
+            return .easeInOut(duration: duration)
+        case UIView.AnimationCurve.easeIn.rawValue:
+            return .easeIn(duration: duration)
+        case UIView.AnimationCurve.easeOut.rawValue:
+            return .easeOut(duration: duration)
+        case UIView.AnimationCurve.linear.rawValue:
+            return .linear(duration: duration)
+        default:
+            // UIKit keyboard curve 7 uses a fast-out deceleration profile.
+            return .timingCurve(0.32, 0.72, 0, 1, duration: duration)
+        }
+    }
+
     private func update(_ notification: Notification, hiding: Bool = false) {
         let info = notification.userInfo ?? [:]
         let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 7
         let screenFrame = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect ?? .null
+        keyboardAnimation = animation(duration: duration, curve: curve)
         // Hiding needs no window: the app may be leaving the foreground.
         guard !hiding, !screenFrame.isNull else {
-            withAnimation(.easeOut(duration: duration)) { keyboardFrame = .null }
+            keyboardFrame = .null
             return
         }
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .filter({ $0.activationState == .foregroundActive })
             .flatMap(\.windows).first(where: \.isKeyWindow) else { return }
-        withAnimation(.easeOut(duration: duration)) {
-            keyboardWindow = window.bounds
-            keyboardFrame = window.convert(screenFrame, from: window.screen.coordinateSpace)
-        }
+        keyboardWindow = window.bounds
+        keyboardFrame = window.convert(screenFrame, from: window.screen.coordinateSpace)
     }
     #endif
 }

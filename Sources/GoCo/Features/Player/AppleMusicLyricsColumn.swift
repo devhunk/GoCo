@@ -263,6 +263,7 @@ struct AppleMusicLyricsColumn: View {
                     if visible {
                         follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
                     } else {
+                        isUserScrolling = false
                         movement = nil
                     }
                 }
@@ -311,34 +312,27 @@ struct AppleMusicLyricsColumn: View {
                     if cursor.activeIndex == scrollGeometry.followedIndex,
                        isUserScrolling || movement != nil { return }
                     seekFeedback = nil
+                    isUserScrolling = false
                     follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
                 }
                 .onChange(of: lyrics) { _ in
                     seekFeedback = nil
+                    isUserScrolling = false
                     follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
                 }
-                #if os(macOS)
                 .task(id: viewport.size) {
-                    // Live resize can deliver a new size each frame. Only the
-                    // final layout needs to restore the current lyric's anchor.
+                    // Live resize and rotation can deliver intermediate sizes.
+                    // Only the final layout needs to restore the active lyric's anchor.
                     do {
                         try await Task.sleep(nanoseconds: 120_000_000)
                     } catch {
                         return
                     }
-                    guard !Task.isCancelled, !isUserScrolling else { return }
-                    follow(activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
+                    guard !Task.isCancelled, isPresented, !isUserScrolling else { return }
+                    follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
                 }
-                #else
-                .onChange(of: viewport.size) { _ in
-                    DispatchQueue.main.async {
-                        if !isUserScrolling {
-                            follow(activeIndex, proxy: proxy, height: viewport.size.height, animated: false)
-                        }
-                    }
-                }
-                #endif
                 .lyricsScrollTracking(isUserScrolling: $isUserScrolling) {
+                    guard isPresented else { return }
                     follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: true, isBrowsingReturn: true)
                 }
             }
@@ -372,7 +366,11 @@ struct AppleMusicLyricsColumn: View {
             movement = nil
             if !lyrics.lines.isEmpty {
                 var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = !animated
+                if animated && !reduceMotion {
+                    transaction.animation = .easeInOut(duration: 0.3)
+                } else {
+                    transaction.disablesAnimations = true
+                }
                 withTransaction(transaction) {
                     proxy.scrollTo(lyrics.lines[0].id, anchor: scrollAnchor(for: 0, height: height))
                 }
@@ -629,12 +627,13 @@ private struct LyricScrollPosition: ViewModifier {
     let index: Int
     let movement: LyricScrollMovement?
     @ObservedObject var geometry: LyricScrollGeometry
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let offset = movement?.offset(for: index, scrollOffset: geometry.movingOffset) ?? 0
         content
             .offset(y: offset)
-            .animation(nil, value: offset)
+            .animation(movement != nil || reduceMotion ? nil : .easeOut(duration: 0.18), value: offset)
     }
 }
 #endif
@@ -782,6 +781,7 @@ final class LyricBlurGate: ObservableObject {
                 self?.refresh()
             }
             .store(in: &subscriptions)
+        if PlayerService.shared.showNowPlaying { beginTransition() }
     }
 
     private func beginTransition() {
@@ -892,22 +892,33 @@ private struct AppleMusicLyricRow: View, Equatable {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(opacity)
-            .scaleEffect(isActive || isBrowsing || isSeekTarget ? 1 : 0.98, anchor: .leading)
+            .animation(
+                reduceMotion ? nil : (isBrowsing ? .easeOut(duration: 0.35)
+                    : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18)),
+                value: opacity
+            )
+            .scaleEffect(isActive || isBrowsing || isSeekTarget || reduceMotion ? 1 : 0.98, anchor: .leading)
+            .animation(
+                reduceMotion ? nil : (isBrowsing ? .easeOut(duration: 0.35)
+                    : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18)),
+                value: isActive || isBrowsing || isSeekTarget
+            )
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
             .shadow(color: .white.opacity(glows ? 0.14 : 0), radius: glows ? 12 : 0)
-            .animation(reduceMotion ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
-                       value: opacity)
             .blur(radius: blur)
             // Drop blur instantly when a transition starts; ease it back afterwards.
-            .animation(reduceMotion || blurGate.suppressed ? nil : .timingCurve(0.33, 0, 0.2, 0.1, duration: 0.12), value: blur)
+            .animation(
+                reduceMotion || blurGate.suppressed ? nil
+                    : (isBrowsing ? .easeOut(duration: 0.35) : .timingCurve(0.33, 0, 0.2, 1.0, duration: 0.12)),
+                value: blur
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(LyricPressButtonStyle(isSeekTarget: isSeekTarget))
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityHint("跳转到这句歌词")
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isBrowsing)
     }
 }
 

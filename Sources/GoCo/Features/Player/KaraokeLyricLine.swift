@@ -115,6 +115,10 @@ private struct KaraokeLineContent {
         renderer.invalidatedRect(at: time)
     }
 
+    var activeWindow: ClosedRange<TimeInterval>? {
+        renderer.activeWindow
+    }
+
     /// Measures the line without building glyph tiles. Results are cached:
     /// SwiftUI asks for the size several times per layout pass, and the lazy
     /// stack measures again whenever a row re-enters the viewport.
@@ -172,6 +176,11 @@ final class KaraokeLineView: NSView {
     private var playing = false
     private var displayLink: CADisplayLink?
     private var revision: UInt = 0
+    private var currentSize: CGFloat = 0
+
+    static func glowPadding(for size: CGFloat) -> CGFloat {
+        ceil(size * 0.4) + 2
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -223,15 +232,17 @@ final class KaraokeLineView: NSView {
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
                 rounded: Bool, revision: UInt, playing: Bool) {
+        currentSize = size
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
             color: PlatformColor(color), alignment: alignment, rounded: rounded)
         let playingChanged = playing != self.playing
         let revisionChanged = revision != self.revision
         self.revision = revision
-        if playingChanged {
+        if playingChanged || revisionChanged || typesettingChanged {
             self.playing = playing
-            if playing {
+            let now = PlayerService.shared.lyricsCursor.playbackTime
+            if playing, shouldRunDisplayLink(at: now) {
                 startDisplayLink()
             } else {
                 stopDisplayLink()
@@ -244,10 +255,11 @@ final class KaraokeLineView: NSView {
     static func fittedSize(line: LyricLine, size: CGFloat, weight: Font.Weight,
                            alignment: NSTextAlignment, rounded: Bool,
                            width: CGFloat?) -> CGSize? {
+        let pad = glowPadding(for: size)
         let fitted = KaraokeLineContent.fittedSize(line: line, size: size, weight: weight,
                                                    alignment: alignment, rounded: rounded,
-                                                   width: width.map { max(1, $0 - 16) })
-        return CGSize(width: fitted.width + 16, height: fitted.height + 16)
+                                                   width: width.map { max(1, $0 - pad * 2) })
+        return CGSize(width: fitted.width + pad * 2, height: fitted.height + pad * 2)
     }
 
     override func viewDidMoveToWindow() {
@@ -255,15 +267,21 @@ final class KaraokeLineView: NSView {
         matchBackingScale()
         if window == nil {
             stopDisplayLink()
-        } else if playing {
+        } else if playing, shouldRunDisplayLink(at: PlayerService.shared.lyricsCursor.playbackTime) {
             startDisplayLink()
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        content.draw(in: bounds.insetBy(dx: 8, dy: 8), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
+        let pad = Self.glowPadding(for: currentSize)
+        content.draw(in: bounds.insetBy(dx: pad, dy: pad), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
                      scale: window?.backingScaleFactor ?? 2)
+    }
+
+    private func shouldRunDisplayLink(at time: TimeInterval) -> Bool {
+        guard let window = content.activeWindow else { return false }
+        return time <= window.upperBound
     }
 
     private func startDisplayLink() {
@@ -282,10 +300,15 @@ final class KaraokeLineView: NSView {
     }
 
     @objc private func step(_ link: CADisplayLink) {
+        let now = PlayerService.shared.lyricsCursor.playbackTime
         // The drawing surface ticks independently of SwiftUI layout.
-        guard let dirty = content.invalidatedRect(at: PlayerService.shared.lyricsCursor.playbackTime) else { return }
-        let visible = dirty.intersection(bounds)
-        if !visible.isEmpty { setNeedsDisplay(visible) }
+        if let dirty = content.invalidatedRect(at: now) {
+            let visible = dirty.intersection(bounds)
+            if !visible.isEmpty { setNeedsDisplay(visible) }
+        }
+        if !shouldRunDisplayLink(at: now) {
+            stopDisplayLink()
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -308,8 +331,13 @@ final class KaraokeLineView: UIView {
     private var playing = false
     private var displayLink: CADisplayLink?
     private var revision: UInt = 0
+    private var currentSize: CGFloat = 0
     private var drawnSize = CGSize.zero
     private let linkTarget = KaraokeLineLinkTarget()
+
+    static func glowPadding(for size: CGFloat) -> CGFloat {
+        ceil(size * 0.4) + 2
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -334,22 +362,26 @@ final class KaraokeLineView: UIView {
     @objc private func resumeRendering() {
         // A display link may have missed an entire line while suspended.
         // Redraw even when playback is now paused or the wipe is unchanged.
-        if playing { startDisplayLink() }
+        if playing, shouldRunDisplayLink(at: PlayerService.shared.lyricsCursor.playbackTime) {
+            startDisplayLink()
+        }
         setNeedsDisplay()
     }
 
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
                 rounded: Bool, revision: UInt, playing: Bool) {
+        currentSize = size
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
             color: PlatformColor(color), alignment: alignment, rounded: rounded)
         let playingChanged = playing != self.playing
         let revisionChanged = revision != self.revision
         self.revision = revision
-        if playingChanged {
+        if playingChanged || revisionChanged || typesettingChanged {
             self.playing = playing
-            if playing {
+            let now = PlayerService.shared.lyricsCursor.playbackTime
+            if playing, shouldRunDisplayLink(at: now) {
                 startDisplayLink()
             } else {
                 stopDisplayLink()
@@ -362,17 +394,18 @@ final class KaraokeLineView: UIView {
     static func fittedSize(line: LyricLine, size: CGFloat, weight: Font.Weight,
                            alignment: NSTextAlignment, rounded: Bool,
                            width: CGFloat?) -> CGSize? {
+        let pad = glowPadding(for: size)
         let fitted = KaraokeLineContent.fittedSize(line: line, size: size, weight: weight,
                                                    alignment: alignment, rounded: rounded,
-                                                   width: width.map { max(1, $0 - 16) })
-        return CGSize(width: fitted.width + 16, height: fitted.height + 16)
+                                                   width: width.map { max(1, $0 - pad * 2) })
+        return CGSize(width: fitted.width + pad * 2, height: fitted.height + pad * 2)
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
             stopDisplayLink()
-        } else if playing {
+        } else if playing, shouldRunDisplayLink(at: PlayerService.shared.lyricsCursor.playbackTime) {
             startDisplayLink()
         }
     }
@@ -384,9 +417,15 @@ final class KaraokeLineView: UIView {
         // Core Text draws bottom-up; UIKit hands over a top-down context.
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
-        content.draw(in: bounds.insetBy(dx: 8, dy: 8), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
+        let pad = Self.glowPadding(for: currentSize)
+        content.draw(in: bounds.insetBy(dx: pad, dy: pad), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
                      scale: max(2, traitCollection.displayScale))
         context.restoreGState()
+    }
+
+    private func shouldRunDisplayLink(at time: TimeInterval) -> Bool {
+        guard let window = content.activeWindow else { return false }
+        return time <= window.upperBound
     }
 
     private func startDisplayLink() {
@@ -407,11 +446,16 @@ final class KaraokeLineView: UIView {
     }
 
     fileprivate func step(_ link: CADisplayLink) {
-        guard let dirty = content.invalidatedRect(at: PlayerService.shared.lyricsCursor.playbackTime) else { return }
-        // The renderer works bottom-up.
-        let visible = CGRect(x: dirty.minX, y: bounds.height - dirty.maxY,
-                             width: dirty.width, height: dirty.height).intersection(bounds)
-        if !visible.isEmpty { setNeedsDisplay(visible) }
+        let now = PlayerService.shared.lyricsCursor.playbackTime
+        if let dirty = content.invalidatedRect(at: now) {
+            // The renderer works bottom-up.
+            let visible = CGRect(x: dirty.minX, y: bounds.height - dirty.maxY,
+                                 width: dirty.width, height: dirty.height).intersection(bounds)
+            if !visible.isEmpty { setNeedsDisplay(visible) }
+        }
+        if !shouldRunDisplayLink(at: now) {
+            stopDisplayLink()
+        }
     }
 
     override func layoutSubviews() {

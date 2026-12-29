@@ -36,7 +36,7 @@ struct IOSInlinePlaybackQueueView: View {
                         reconcile(player.upcomingTracks)
                     }
                 }
-                if rows.isEmpty {
+                if rows.isEmpty && player.upcomingTracks.isEmpty {
                     Text(player.currentTrack == nil ? "播放队列是空的" : "没有待播歌曲")
                         .font(Theme.Typography.body)
                         .foregroundStyle(.white.opacity(0.55))

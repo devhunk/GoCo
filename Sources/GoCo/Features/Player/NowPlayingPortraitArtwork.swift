@@ -13,6 +13,7 @@ struct NowPlayingPortraitArtwork: View {
     let isPlaying: Bool
 
     @State private var bounceScale: CGFloat = 1
+    @State private var bounceTask: Task<Void, Never>?
 
     var body: some View {
         Rectangle()
@@ -32,9 +33,25 @@ struct NowPlayingPortraitArtwork: View {
         .scaleEffect(bounceScale)
         .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, y: shadowOffset)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isPlaying)
-        .task(id: shouldBounce) { await animateBounce() }
+        .onChange(of: shouldBounce) { bounce in
+            bounceTask?.cancel()
+            if bounce {
+                bounceTask = Task { @MainActor in await animateBounce() }
+            } else {
+                bounceTask = nil
+                settleBounce()
+            }
+        }
         .onChange(of: reduceMotion) { reduced in
-            if reduced { resetBounce() }
+            if reduced {
+                bounceTask?.cancel()
+                bounceTask = nil
+                resetBounce()
+            }
+        }
+        .onDisappear {
+            bounceTask?.cancel()
+            bounceTask = nil
         }
     }
 
@@ -49,8 +66,20 @@ struct NowPlayingPortraitArtwork: View {
         withTransaction(transaction) { bounceScale = 1 }
     }
 
+    private func settleBounce() {
+        guard bounceScale != 1 else { return }
+        if reduceMotion {
+            resetBounce()
+            return
+        }
+        if #available(iOS 17, *) {
+            withAnimation(.spring(duration: 0.32, bounce: 0.15)) { bounceScale = 1 }
+        } else {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) { bounceScale = 1 }
+        }
+    }
+
     private func animateBounce() async {
-        resetBounce()
         guard shouldBounce else { return }
         await Task.yield()
         guard !Task.isCancelled else { return }
@@ -64,6 +93,7 @@ struct NowPlayingPortraitArtwork: View {
             // iOS 16 has no duration/bounce spring API.
             withAnimation(.spring(response: 0.42, dampingFraction: 0.76)) { bounceScale = 1 }
         }
+        bounceTask = nil
     }
 }
 

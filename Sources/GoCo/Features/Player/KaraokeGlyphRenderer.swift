@@ -29,12 +29,24 @@ struct KaraokeGlyphRenderer {
             if timings.isEmpty { return .init(reveal: 1, lift: 0, emphasis: 0, glow: 0) }
             if time < begin { return .init(reveal: 0, lift: 0, emphasis: 0, glow: 0) }
             if time > finish { return .init(reveal: 1, lift: reduced ? 0 : 1, emphasis: 0, glow: 0) }
-            let states = timings.map { KaraokeGlyphVisualState.state(timing: $0, at: time) }
+            var revealSum: Double = 0
+            var maxLift: Double = 0
+            var maxEmphasis: Double = 0
+            var maxGlow: Double = 0
+            for timing in timings {
+                let state = KaraokeGlyphVisualState.state(timing: timing, at: time)
+                revealSum += state.reveal
+                if !reduced {
+                    if state.lift > maxLift { maxLift = state.lift }
+                    if state.emphasis > maxEmphasis { maxEmphasis = state.emphasis }
+                    if state.glow > maxGlow { maxGlow = state.glow }
+                }
+            }
             return .init(
-                reveal: states.map(\.reveal).reduce(0, +) / Double(states.count),
-                lift: reduced ? 0 : (states.map(\.lift).max() ?? 0),
-                emphasis: reduced ? 0 : (states.map(\.emphasis).max() ?? 0),
-                glow: reduced ? 0 : (states.map(\.glow).max() ?? 0)
+                reveal: revealSum / Double(timings.count),
+                lift: maxLift,
+                emphasis: maxEmphasis,
+                glow: maxGlow
             )
         }
     }
@@ -46,6 +58,8 @@ struct KaraokeGlyphRenderer {
     private var timing: [LyricTimingTextAttribute] = []
     private var ranges: [NSRange] = []
     private var size: CGFloat = 0
+    /// Active animation span (`minBegin...maxFinish`) across non-whitespace timed glyphs.
+    private(set) var activeWindow: ClosedRange<TimeInterval>?
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
                          style: RubyAttributedString.Style) {
@@ -65,6 +79,18 @@ struct KaraokeGlyphRenderer {
         } else {
             timing = [] // Unmatched source must never illuminate unrelated characters.
         }
+        var minBegin = TimeInterval.infinity
+        var maxFinish = -TimeInterval.infinity
+        for item in timing where !item.isWhitespace {
+            let begin = min(item.startTime, item.syllableStartTime, item.wordStartTime)
+            let span = max(item.wordEndTime - item.wordStartTime,
+                           item.syllableEndTime - item.syllableStartTime, 0)
+            let finish = max(item.endTime, item.syllableEndTime, item.wordEndTime) + span * 0.55 + 1
+            if begin < minBegin { minBegin = begin }
+            if finish > maxFinish { maxFinish = finish }
+        }
+        activeWindow = minBegin.isFinite && maxFinish.isFinite && minBegin <= maxFinish
+            ? minBegin...maxFinish : nil
         ranges = []
         var location = 0
         for segment in segments {
@@ -81,21 +107,39 @@ struct KaraokeGlyphRenderer {
     /// Union of the glyphs whose visible state moved since the last call. Only
     /// these need repainting; nil when the frame would be identical.
     mutating func invalidatedRect(at time: TimeInterval) -> CGRect? {
-        let reduced = Platform.isReduceMotionEnabled
-        let phases = tiles.map { tile in
-            let state = tile.phase(at: time, reduced: reduced)
-            return SIMD4<Int16>([state.reveal, state.lift, state.emphasis, state.glow]
-                .map { Int16(($0 * 128).rounded()) })
+        guard !tiles.isEmpty else {
+            lastPhases.removeAll(keepingCapacity: true)
+            return nil
         }
-        guard lastPhases.count == phases.count else {
-            lastPhases = phases
-            return tiles.isEmpty ? nil : cachedBounds.insetBy(dx: -size, dy: -size)
+        let reduced = Platform.isReduceMotionEnabled
+        if lastPhases.count != tiles.count {
+            lastPhases.removeAll(keepingCapacity: true)
+            lastPhases.reserveCapacity(tiles.count)
+            for tile in tiles {
+                let state = tile.phase(at: time, reduced: reduced)
+                lastPhases.append(SIMD4<Int16>(
+                    Int16((state.reveal * 128).rounded()),
+                    Int16((state.lift * 128).rounded()),
+                    Int16((state.emphasis * 128).rounded()),
+                    Int16((state.glow * 128).rounded())
+                ))
+            }
+            return cachedBounds.insetBy(dx: -size, dy: -size)
         }
         var dirty = CGRect.null
-        for index in phases.indices where phases[index] != lastPhases[index] {
-            dirty = dirty.union(paintedRect(tiles[index]))
+        for index in tiles.indices {
+            let state = tiles[index].phase(at: time, reduced: reduced)
+            let phase = SIMD4<Int16>(
+                Int16((state.reveal * 128).rounded()),
+                Int16((state.lift * 128).rounded()),
+                Int16((state.emphasis * 128).rounded()),
+                Int16((state.glow * 128).rounded())
+            )
+            if phase != lastPhases[index] {
+                lastPhases[index] = phase
+                dirty = dirty.union(paintedRect(tiles[index]))
+            }
         }
-        lastPhases = phases
         return dirty.isNull ? nil : dirty.integral
     }
 
