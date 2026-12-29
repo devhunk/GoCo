@@ -6,6 +6,7 @@
 
 ```text
 GoCo App (iOS / watchOS)
+  ├─ GET  /v1/updates/latest            应用最新版本检测（KV 缓存 + 商店链接）
   ├─ POST /v1/feedback/challenge        一次性 challenge（120 秒）
   ├─ POST /v1/feedback/issues           PoW + HMAC + 设备凭据 → GitHub Issue
   ├─ GET  /v1/feedback/issues/:n        工单状态、评论、关联提交
@@ -214,6 +215,33 @@ Worker 根据 Issue 正文中的设备 ID 查找该设备的 `ios`、`watchos` �
 - APNs `410` 时删除对应平台注册
 - 缺少 `GITHUB_WEBHOOK_SECRET`、APNs 配置或 KV 时返回可观察的 `503`；注册接口在缺少 APNs 配置时仍可保存
 
+### 8. `GET /v1/updates/latest`（也支持 `HEAD`）
+
+代理 `https://api.github.com/repos/${GITHUB_REPO}/releases/latest` 并通过 `RATE_LIMIT_KV` 缓存（键 `goco:updates:latest:${repo}`）。`APP_STORE_URL` 与 `TESTFLIGHT_URL` 每次响应实时校验（仅允许 HTTPS 且限定 Apple 官方域名，不固化进缓存）。
+
+响应示例：
+
+```json
+{
+  "ok": true,
+  "has_release": true,
+  "repository": "devhunk/GoCo",
+  "version": "1.0.2",
+  "tag_name": "v1.0.2",
+  "title": "GoCo v1.0.2",
+  "notes": "更新说明",
+  "published_at": "2026-12-29T10:00:00Z",
+  "app_store_url": "https://apps.apple.com/...",
+  "testflight_url": "https://testflight.apple.com/join/...",
+  "checked_at": "2026-12-29T10:05:00.000Z"
+}
+```
+
+- 仅接受 `GET` / `HEAD`，其余方法（含 `OPTIONS`）返回 `405`，不返回 CORS 头。
+- GitHub 返回 `404`（暂无正式发布）时返回 `200` 且 `has_release: false`（缓存 60 秒）。
+- 上游异常且 KV 有历史数据时回退 `STALE` 缓存（`x-goco-cache: STALE`）；无缓存返回 `502` / `503`。
+- 若配置了 `GITHUB_TOKEN` 但上游返回 `401` / `403`，自动无认证降级重试一次。
+
 ## 部署
 
 ### 1. 反馈仓库和标签
@@ -278,7 +306,17 @@ Webhook 签名缺失或错误时返回 `401`；Worker 未配置 `GITHUB_WEBHOOK_
 
 `APNS_IOS_TOPIC`、`APNS_WATCHOS_TOPIC` 可作为 Worker 变量或 Secret 设置；不设置时使用默认 Bundle ID。设备注册的 `environment` 决定请求 `api.push.apple.com`（production）或 `api.sandbox.push.apple.com`（sandbox）。
 
-### 6. 本地测试与发布
+### 6. 应用更新检测环境变量
+
+- `APP_STORE_URL`：可选，HTTPS 且 host 仅限 `apps.apple.com` 或 `itunes.apple.com`。
+- `TESTFLIGHT_URL`：可选，HTTPS 且 host 仅限 `testflight.apple.com`。
+- `UPDATE_CACHE_TTL_SECONDS`：可选，默认 `300`，范围 `60`–`3600`。
+
+两个 URL 均留空（例如仅内部 TestFlight、无公开外测链接）即可直接部署；客户端会自动提醒前往 TestFlight 更新（iOS 端提供 `itms-beta://` 快捷打开 TestFlight）。
+
+可在 `wrangler.jsonc` 的 `vars` 中配置（注意保持严格 JSON，不要写注释），或在 Cloudflare 控制台 / `wrangler` 环境变量中覆盖。
+
+### 7. 本地测试与发布
 
 ```bash
 node --test services/feedback/*.test.mjs

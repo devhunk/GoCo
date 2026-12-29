@@ -720,6 +720,7 @@ public struct IOSMainWindow: View {
                 _ = await ArtworkFlowRenderer.prepared()
             }
             .task {
+                Task { await AppUpdateManager.shared.checkOnLaunch() }
                 PluginInterface.shared.install()
                 await PluginManager.shared.bootstrap()
                 await DownloadManager.shared.start()
@@ -760,6 +761,11 @@ public struct IOSMainWindow: View {
                 }
             }
             .modifier(FirstLaunchOnboarding())
+            .modifier(
+                AppUpdateLaunchPresenter(
+                    isBlocked: showLogin || feedbackNotificationTicket != nil || player.showNowPlaying
+                )
+            )
             .modifier(PluginInterfaceHost())
             .overlay(alignment: .top) {
                 VStack(spacing: 8) {
@@ -1658,6 +1664,43 @@ extension View {
             // Pre-18 the cover zooms out of the mini player by hand (see
             // CoverZoomMotion), so it needs the mini player's frame.
             modifier(NowPlayingZoomSourceReporter(cornerRadius: 26))
+        }
+    }
+}
+
+private struct AppUpdateLaunchPresenter: ViewModifier {
+    let isBlocked: Bool
+    @ObservedObject private var updateManager = AppUpdateManager.shared
+    @AppStorage("onboarding.completed") private var onboardingCompleted = false
+    @AppStorage(Disclaimer.acceptedVersionKey) private var acceptedDisclaimer = 0
+
+    private var releaseBinding: Binding<AppReleaseInfo?> {
+        Binding(
+            get: {
+                guard acceptedDisclaimer >= Disclaimer.version,
+                      onboardingCompleted,
+                      !isBlocked else {
+                    return nil
+                }
+                return updateManager.activeLaunchPrompt
+            },
+            set: { newValue in
+                if newValue == nil {
+                    updateManager.postponeLaunchUpdate()
+                }
+            }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content.sheet(item: releaseBinding) { release in
+            AppUpdateSheetView(
+                release: release,
+                currentVersion: updateManager.currentVersion,
+                distributionChannel: updateManager.distributionChannel,
+                onPostpone: { updateManager.postponeLaunchUpdate() },
+                onSkip: { updateManager.skipVersion(release.version) }
+            )
         }
     }
 }

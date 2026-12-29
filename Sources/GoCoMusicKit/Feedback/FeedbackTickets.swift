@@ -111,7 +111,7 @@ public enum FeedbackEnvironmentCollector {
         return lines
     }
 
-    private static func distributionChannel(bundle: Bundle) -> String {
+    public static func distributionChannel(bundle: Bundle = .main) -> String {
         #if os(macOS)
         #if DEBUG
         return "debug"

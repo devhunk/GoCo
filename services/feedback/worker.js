@@ -1,6 +1,7 @@
 import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
 import { handlePushRequest } from "./push-notifications.js";
 import { deleteLogAttachment, handleLogAttachmentRequest, storeLogAttachment } from "./log-attachment.js";
+import { handleAppUpdateRequest } from "./app-updates.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
@@ -1066,6 +1067,9 @@ export default {
       const response = jsonResponse({ ok: true });
       return request.method === "HEAD" ? new Response(null, response) : response;
     }
+
+    const updateResponse = await handleAppUpdateRequest(request, env);
+    if (updateResponse) return updateResponse;
 
     const pushResponse = await handlePushRequest(request, env);
     if (pushResponse) return pushResponse;

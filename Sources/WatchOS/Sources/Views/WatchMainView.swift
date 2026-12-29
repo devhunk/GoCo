@@ -187,11 +187,33 @@ struct WatchMainView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var router: WatchNavigationRouter
     @ObservedObject private var feedbackPushRouter = FeedbackPushRouter.shared
+    @ObservedObject private var updateManager = AppUpdateManager.shared
+
+    private var launchUpdateBinding: Binding<AppReleaseInfo?> {
+        Binding(
+            get: {
+                router.isShowingNowPlaying ? nil : updateManager.activeLaunchPrompt
+            },
+            set: { newValue in
+                if newValue == nil {
+                    updateManager.postponeLaunchUpdate()
+                }
+            }
+        )
+    }
 
     var body: some View {
         WatchLibraryRootView()
             .fullScreenCover(isPresented: $router.isShowingNowPlaying) {
                 WatchNowPlayingView()
+            }
+            .sheet(item: launchUpdateBinding) { release in
+                WatchUpdateSheetView(
+                    release: release,
+                    currentVersion: updateManager.currentVersion,
+                    onPostpone: { updateManager.postponeLaunchUpdate() },
+                    onSkip: { updateManager.skipVersion(release.version) }
+                )
             }
             .onChange(of: coordinator.currentTrack?.id) { oldID, newID in
                 // Present Now Playing smoothly when playback starts from an empty queue.

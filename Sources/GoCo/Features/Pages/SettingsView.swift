@@ -9,6 +9,8 @@ struct SettingsView: View {
     @StateObject private var storageModel = StorageSpaceModel()
     @State private var showsDisclaimer = false
     @State private var showsSponsor = false
+    @State private var manualUpdateRelease: AppReleaseInfo?
+    @State private var didDeferLaunchUpdate = false
     @StateObject private var fileImporter = FilePicker()
     /// Edit mode for the whole Form; used by the accounts section to reorder.
     @State private var editMode: EditMode = .inactive
@@ -126,9 +128,19 @@ struct SettingsView: View {
                 if account.provider.isBuiltInNetease { SyncSettingsSection() }
 
                 if usesMainColumn {
-                    AboutSections(licensesRoute: Destination.openSourceLicenses, showsDisclaimer: $showsDisclaimer, showsSponsor: $showsSponsor)
+                    AboutSections(
+                        licensesRoute: Destination.openSourceLicenses,
+                        showsDisclaimer: $showsDisclaimer,
+                        showsSponsor: $showsSponsor,
+                        manualUpdateRelease: $manualUpdateRelease
+                    )
                 } else {
-                    AboutSections(licensesRoute: SettingsPage.licenses, showsDisclaimer: $showsDisclaimer, showsSponsor: $showsSponsor)
+                    AboutSections(
+                        licensesRoute: SettingsPage.licenses,
+                        showsDisclaimer: $showsDisclaimer,
+                        showsSponsor: $showsSponsor,
+                        manualUpdateRelease: $manualUpdateRelease
+                    )
                 }
             }
             .pageFormRows()
@@ -141,15 +153,37 @@ struct SettingsView: View {
         .environment(\.editMode, $editMode)
         #endif
         // Leaving settings ends any reordering; the edit mode above resets with the page.
-        .onDisappear { SettingsReordering.shared.target = nil }
+        .onDisappear {
+            SettingsReordering.shared.target = nil
+            if didDeferLaunchUpdate {
+                didDeferLaunchUpdate = false
+                AppUpdateManager.shared.endDeferringLaunchPrompt()
+            }
+        }
         .task { await storageModel.reload() }
         .onAppear {
+            if !didDeferLaunchUpdate {
+                didDeferLaunchUpdate = true
+                AppUpdateManager.shared.beginDeferringLaunchPrompt()
+            }
             if usesMainColumn, storageModel.snapshot != nil, !storageModel.isLoading, !storageModel.isClearing {
                 Task { await storageModel.reload() }
             }
         }
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
         .sheet(isPresented: $showsSponsor) { SponsorView() }
+        .sheet(item: $manualUpdateRelease) { release in
+            AppUpdateSheetView(
+                release: release,
+                currentVersion: AppUpdateManager.shared.currentVersion,
+                distributionChannel: AppUpdateManager.shared.distributionChannel,
+                onPostpone: { manualUpdateRelease = nil },
+                onSkip: {
+                    AppUpdateManager.shared.skipVersion(release.version)
+                    manualUpdateRelease = nil
+                }
+            )
+        }
         .navigationDestination(for: SettingsPage.self) { page in
             switch page {
             case .licenses:

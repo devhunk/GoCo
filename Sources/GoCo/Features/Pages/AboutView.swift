@@ -8,6 +8,8 @@ struct AboutSections<LicensesRoute: Hashable>: View {
     let licensesRoute: LicensesRoute
     @Binding var showsDisclaimer: Bool
     @Binding var showsSponsor: Bool
+    @Binding var manualUpdateRelease: AppReleaseInfo?
+    @ObservedObject private var updateManager = AppUpdateManager.shared
     @State private var copiedQQGroup = false
     private let info = AppAboutInfo()
 
@@ -24,6 +26,42 @@ struct AboutSections<LicensesRoute: Hashable>: View {
                 LabeledContent { Text(info.developer) } label: { Label("开发者", systemImage: "person") }
             }
             .textSelection(.enabled)
+
+            Button {
+                Task {
+                    let outcome = await updateManager.checkManually()
+                    switch outcome {
+                    case .updateAvailable(let release):
+                        manualUpdateRelease = release
+                    case .upToDate:
+                        ToastCenter.shared.show(String(localized: "当前已是最新版本（v\(info.version)）"))
+                    case .failed(let message):
+                        ToastCenter.shared.show(message)
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    if updateManager.isChecking {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if let update = updateManager.availableUpdate {
+                        Text("新版本 v\(update.version)")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.accent)
+                            .monospacedDigit()
+                        DisclosureChevron()
+                    } else {
+                        DisclosureChevron()
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(updateManager.isChecking)
+            .accessibilityIdentifier("about.checkUpdates")
 
             if let url = info.repositoryURL {
                 AboutLinkRow(title: "开源仓库", systemImage: "chevron.left.forwardslash.chevron.right",

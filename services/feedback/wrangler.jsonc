@@ -15,7 +15,9 @@
     }
   ],
   "vars": {
-    "GITHUB_REPO": "devhunk/GoCo"
+    "GITHUB_REPO": "devhunk/GoCo",
+    "APP_STORE_URL": "",
+    "TESTFLIGHT_URL": ""
   },
   "kv_namespaces": [
     {

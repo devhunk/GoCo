@@ -13,6 +13,7 @@ struct WatchAppSettingsView: View {
     @State private var isSyncingIPhone = false
     @State private var isPlaybackExpanded = false
     @State private var hapticTrigger = 0
+    @ObservedObject private var updateManager = AppUpdateManager.shared
     private let aboutInfo = AppAboutInfo()
 
     private var pluginsBadgeText: String {
@@ -300,7 +301,7 @@ struct WatchAppSettingsView: View {
                 WatchLibraryRow(
                     title: "关于",
                     systemImage: "info.circle",
-                    detail: "v\(aboutInfo.version)"
+                    detail: updateManager.availableUpdate.map { "有新版 v\($0.version)" } ?? "v\(aboutInfo.version)"
                 )
             }
             .accessibilityElement(children: .ignore)
@@ -564,6 +565,10 @@ struct WatchPluginsManagementView: View {
 // MARK: - About View
 
 struct WatchAboutView: View {
+    @ObservedObject private var updateManager = AppUpdateManager.shared
+    @State private var presentedManualUpdate: AppReleaseInfo?
+    @State private var manualCheckMessage: String?
+    @State private var didDeferLaunchUpdate = false
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -590,6 +595,41 @@ struct WatchAboutView: View {
                     infoRow(title: "提交", value: commit, monospaced: true)
                 }
                 infoRow(title: "开发者", value: info.developer)
+
+                Button {
+                    manualCheckMessage = nil
+                    Task {
+                        let outcome = await updateManager.checkManually()
+                        switch outcome {
+                        case .updateAvailable(let release):
+                            presentedManualUpdate = release
+                        case .upToDate:
+                            manualCheckMessage = "当前已是最新版本（v\(info.version)）"
+                        case .failed(let message):
+                            manualCheckMessage = message
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption)
+                        Spacer(minLength: 4)
+                        if updateManager.isChecking {
+                            ProgressView()
+                        } else if let update = updateManager.availableUpdate {
+                            Text("v\(update.version)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(WatchTheme.accent)
+                        }
+                    }
+                }
+                .disabled(updateManager.isChecking)
+
+                if let manualCheckMessage {
+                    Text(manualCheckMessage)
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                }
             }
 
             Section {
@@ -617,6 +657,29 @@ struct WatchAboutView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
             }
+        }
+        .onAppear {
+            if !didDeferLaunchUpdate {
+                didDeferLaunchUpdate = true
+                updateManager.beginDeferringLaunchPrompt()
+            }
+        }
+        .onDisappear {
+            if didDeferLaunchUpdate {
+                didDeferLaunchUpdate = false
+                updateManager.endDeferringLaunchPrompt()
+            }
+        }
+        .sheet(item: $presentedManualUpdate) { release in
+            WatchUpdateSheetView(
+                release: release,
+                currentVersion: updateManager.currentVersion,
+                onPostpone: { presentedManualUpdate = nil },
+                onSkip: {
+                    updateManager.skipVersion(release.version)
+                    presentedManualUpdate = nil
+                }
+            )
         }
     }
 

@@ -67,6 +67,7 @@ struct GoCoWatchApp: App {
                     router.handleDeepLink(url, coordinator: coordinator)
                 }
                 .task {
+                    Task { await AppUpdateManager.shared.checkOnLaunch() }
                     await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
                     await FeedbackDeviceMessageManager.shared.checkMessages()
                     WatchCompanionClient.shared.requestFeedbackSync()
