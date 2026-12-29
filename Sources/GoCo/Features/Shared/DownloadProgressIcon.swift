@@ -36,6 +36,7 @@ struct DownloadButtonIcon: View {
     let completedSymbol: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var completionVisible: Bool
+    @State private var sawActive: Bool
 
     init(isActive: Bool, isComplete: Bool, progress: Double?, size: CGFloat,
          symbolSize: CGFloat, completedSymbol: String) {
@@ -46,11 +47,15 @@ struct DownloadButtonIcon: View {
         self.symbolSize = symbolSize
         self.completedSymbol = completedSymbol
         _completionVisible = State(initialValue: isComplete)
+        _sawActive = State(initialValue: isActive)
     }
 
     var body: some View {
+        // Only hold the filled 100% ring when this view actually observed an
+        // in-progress download; mounted or rebound completed rows snap directly.
+        let showCompleted = isComplete && (completionVisible || !sawActive)
         ZStack {
-            if isComplete && completionVisible {
+            if showCompleted {
                 Image(systemName: completedSymbol)
                     .font(.system(size: symbolSize, weight: .medium))
                     .transition(reduceMotion ? .identity : .scale(scale: 0.35).combined(with: .opacity))
@@ -63,9 +68,23 @@ struct DownloadButtonIcon: View {
             }
         }
         .frame(width: size, height: size)
+        .onChange(of: isActive) { active in
+            if active { sawActive = true }
+        }
         .task(id: isComplete) {
-            guard isComplete else { completionVisible = false; return }
-            guard !completionVisible else { return }
+            guard isComplete else {
+                completionVisible = false
+                if !isActive { sawActive = false }
+                return
+            }
+            guard !completionVisible else {
+                sawActive = false
+                return
+            }
+            guard sawActive else {
+                completionVisible = true
+                return
+            }
             if !reduceMotion {
                 do { try await Task.sleep(for: .milliseconds(180)) }
                 catch { return }
@@ -73,6 +92,7 @@ struct DownloadButtonIcon: View {
             guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) {
                 completionVisible = true
+                sawActive = false
             }
         }
         .accessibilityHidden(true)
@@ -88,7 +108,19 @@ private struct DownloadSpinningArc: View {
             .trim(from: 0, to: 0.28)
             .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
             .rotationEffect(.degrees(rotating && !reduceMotion ? 270 : -90))
-            .animation(reduceMotion ? nil : .linear(duration: 1).repeatForever(autoreverses: false), value: rotating)
-            .onAppear { rotating = true }
+            .animation(!reduceMotion && rotating ? .linear(duration: 1).repeatForever(autoreverses: false) : nil,
+                       value: rotating)
+            .task(id: reduceMotion) {
+                guard !reduceMotion else {
+                    rotating = false
+                    return
+                }
+                rotating = false
+                do { try await Task.sleep(for: .milliseconds(16)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                rotating = true
+            }
+            .onDisappear { rotating = false }
     }
 }

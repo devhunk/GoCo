@@ -104,14 +104,14 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
 
     @State private var light: CGPoint?
     @State private var hovering = false
-    @State private var size: CGSize = .zero
     #if os(macOS)
+    @State private var size: CGSize = .zero
     @StateObject private var press = GlassPressMonitor()
     private var pressed: Bool { press.pressed }
     private var stretch: CGSize { press.stretch }
     #else
-    @State private var pressed = false
-    @State private var stretch: CGSize = .zero
+    private var pressed: Bool { false }
+    private var stretch: CGSize { .zero }
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -135,7 +135,9 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
                 LegacyGlassBackground(shape: shape, light: light, glow: glow)
                     .animation(.easeOut(duration: 0.18), value: glow)
             }
+            #if os(macOS)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            #endif
             .modifier(PressDeformation(active: respondsToPress && !reduceMotion, pressed: pressed, stretch: stretch))
             #if os(macOS)
             .onContinuousHover { phase in
@@ -149,28 +151,8 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
                 press.track(hovering: hovering && respondsToPress)
             }
             .onDisappear { press.track(hovering: false) }
-            #else
-            .simultaneousGesture(pressTracking, including: respondsToPress ? .all : .subviews)
             #endif
     }
-
-    #if !os(macOS)
-    private var pressTracking: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-            .onChanged { value in
-                light = value.location
-                if !pressed { pressed = true }
-                // A little give toward the drag, capped so it stays a squish.
-                let limit: CGFloat = 0.06
-                stretch = CGSize(width: max(-limit, min(limit, value.translation.width / 400)),
-                                 height: max(-limit, min(limit, value.translation.height / 400)))
-            }
-            .onEnded { _ in
-                pressed = false
-                stretch = .zero
-            }
-    }
-    #endif
 }
 
 #if os(macOS)
@@ -243,21 +225,19 @@ private struct PressDeformation: ViewModifier {
     let stretch: CGSize
 
     func body(content: Content) -> some View {
-        if active {
-            // Swell on press, then stretch along the drag while the cross axis
-            // narrows, keeping the apparent volume roughly constant.
-            let base: CGFloat = pressed ? 1.06 : 1
-            let sx = base * (1 + abs(stretch.width) - abs(stretch.height) * 0.5)
-            let sy = base * (1 + abs(stretch.height) - abs(stretch.width) * 0.5)
-            content
-                .scaleEffect(x: sx, y: sy)
-                .offset(x: stretch.width * 60, y: stretch.height * 60)
-                .animation(pressed ? .spring(response: 0.22, dampingFraction: 0.62)
-                                   : .spring(response: 0.42, dampingFraction: 0.48), value: pressed)
-                .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.7), value: stretch)
-        } else {
-            content
-        }
+        // Swell on press, then stretch along the drag while the cross axis
+        // narrows, keeping the apparent volume roughly constant.
+        let base: CGFloat = active && pressed ? 1.06 : 1
+        let sx = active ? base * (1 + abs(stretch.width) - abs(stretch.height) * 0.5) : 1
+        let sy = active ? base * (1 + abs(stretch.height) - abs(stretch.width) * 0.5) : 1
+        content
+            .scaleEffect(x: sx, y: sy)
+            .offset(x: active ? stretch.width * 60 : 0, y: active ? stretch.height * 60 : 0)
+            .animation(active
+                       ? (pressed ? .spring(response: 0.22, dampingFraction: 0.62)
+                                  : .spring(response: 0.42, dampingFraction: 0.48))
+                       : nil, value: pressed)
+            .animation(active ? .interactiveSpring(response: 0.18, dampingFraction: 0.7) : nil, value: stretch)
     }
 }
 

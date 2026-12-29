@@ -133,8 +133,8 @@ struct SwitcherCardButtonStyle: ButtonStyle {
         configuration.label
             .opacity(configuration.isPressed ? 0.85 : 1)
             .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.98 : isHovered ? 1.015 : 1)
-            .animation(AppAnimation.spring, value: isHovered)
-            .animation(AppAnimation.spring, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : AppAnimation.spring, value: isHovered)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.spring, value: configuration.isPressed)
             .scrollAwareHover { isHovered = $0 }
     }
 }

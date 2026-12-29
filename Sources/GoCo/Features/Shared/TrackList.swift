@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import Combine
+import UIKit
 
 enum TrackRowStyle {
     /// Artwork + album column (playlists, search, daily).
@@ -478,6 +479,7 @@ struct TrackRow: View {
                 .id(track.id)
             #else
             TrackDownloadButton(track: track, isVisible: false)
+                .id(track.id)
             #endif
             if showsLikeButton && account.provider(for: track).supportsFavoriteChanges {
                 let liked = account.isLiked(track.id)
@@ -685,9 +687,21 @@ struct TrackRow: View {
 struct PlayingIndicator: View {
     var animating: Bool
     var color: Color = Theme.accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isTabPageVisible) private var isTabPageVisible
+    @ObservedObject private var windowVisibility = MainWindowVisibility.shared
+    @ObservedObject private var playback = TrackRowPlaybackState.shared
+
+    private var shouldAnimate: Bool {
+        animating
+            && !reduceMotion
+            && isTabPageVisible
+            && windowVisibility.isVisible
+            && !playback.snapshot.showNowPlaying
+    }
 
     var body: some View {
-        SpectrumBars(animating: animating, color: color)
+        SpectrumBars(animating: shouldAnimate, color: color)
             .frame(width: SpectrumBarsView.width, height: SpectrumBarsView.maxHeight)
     }
 }
@@ -698,6 +712,7 @@ private struct SpectrumBars: NSViewRepresentable {
     let color: Color
     func makeNSView(context: Context) -> SpectrumBarsView { SpectrumBarsView(color: color) }
     func updateNSView(_ view: SpectrumBarsView, context: Context) {
+        view.updateColor(color)
         view.animating = animating
     }
     static func dismantleNSView(_ view: SpectrumBarsView, coordinator: ()) {
@@ -710,6 +725,7 @@ private struct SpectrumBars: UIViewRepresentable {
     let color: Color
     func makeUIView(context: Context) -> SpectrumBarsView { SpectrumBarsView(color: color) }
     func updateUIView(_ view: SpectrumBarsView, context: Context) {
+        view.updateColor(color)
         view.animating = animating
     }
     static func dismantleUIView(_ view: SpectrumBarsView, coordinator: ()) {
@@ -728,22 +744,38 @@ final class SpectrumBarsView: PlatformView {
         + CGFloat(AudioSpectrum.bandCount - 1) * spacing
 
     private var bars: [CALayer] = []
+    private var barColor: Color
     private var timer: Timer?
     private var startedAt = CACurrentMediaTime()
+    private var observers: Set<AnyCancellable> = []
 
     var animating = false {
         didSet {
             guard animating != oldValue else { return }
-            animating ? start() : stop()
+            updateTimerState()
         }
     }
 
     init(color: Color = Theme.accent) {
+        self.barColor = color
         super.init(frame: CGRect(x: 0, y: 0, width: Self.width, height: Self.maxHeight))
         #if os(macOS)
         wantsLayer = true
         #endif
-        buildBars(color: color)
+        buildBars()
+        #if os(iOS)
+        if #available(iOS 17.0, *) {
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: SpectrumBarsView, _) in
+                view.refreshBarColors()
+            }
+        }
+        #endif
+        // Stop immediately on backgrounding or full-player cover even if SwiftUI defers updates.
+        MainWindowVisibility.shared.$isVisible.removeDuplicates().map { _ in }
+            .merge(with: PlayerService.shared.$showNowPlaying.removeDuplicates().map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.updateTimerState() } }
+            .store(in: &observers)
     }
 
     @available(*, unavailable)
@@ -754,9 +786,9 @@ final class SpectrumBarsView: PlatformView {
     /// `NSView.layer` is optional; `UIView.layer` is not.
     private var hostLayer: CALayer? { layer }
 
-    private func buildBars(color: Color) {
+    private func buildBars() {
         guard let host = hostLayer else { return }
-        let color = PlatformColor(color).cgColor
+        let color = resolvedBarCGColor
         for _ in 0..<AudioSpectrum.bandCount {
             let bar = CALayer()
             bar.backgroundColor = color
@@ -770,15 +802,56 @@ final class SpectrumBarsView: PlatformView {
         apply(scaleForAll: Self.minHeight / Self.maxHeight)
     }
 
+    private var resolvedBarCGColor: CGColor {
+        #if os(iOS)
+        return UIColor(barColor).resolvedColor(with: traitCollection).cgColor
+        #else
+        return PlatformColor(barColor).cgColor
+        #endif
+    }
+
+    func updateColor(_ color: Color) {
+        barColor = color
+        refreshBarColors()
+    }
+
+    private func refreshBarColors() {
+        let color = resolvedBarCGColor
+        guard bars.first?.backgroundColor != color else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for bar in bars { bar.backgroundColor = color }
+        CATransaction.commit()
+    }
+
     #if os(macOS)
     override func layout() {
         super.layout()
         positionBars()
     }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateTimerState()
+    }
     #else
     override func layoutSubviews() {
         super.layoutSubviews()
         positionBars()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { refreshBarColors() }
+        updateTimerState()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if #unavailable(iOS 17.0),
+           traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            refreshBarColors()
+        }
     }
     #endif
 
@@ -788,6 +861,14 @@ final class SpectrumBarsView: PlatformView {
                 x: CGFloat(i) * (Self.barWidth + Self.spacing) + Self.barWidth / 2,
                 y: bounds.midY)
         }
+    }
+
+    private var shouldRunTimer: Bool {
+        animating && window != nil && MainWindowVisibility.shared.isVisible && !PlayerService.shared.showNowPlaying
+    }
+
+    private func updateTimerState() {
+        shouldRunTimer ? start() : stop()
     }
 
     private func start() {
@@ -913,9 +994,10 @@ struct TrackListView: View {
     @ViewBuilder
     var body: some View {
         if let horizontalLayout {
+            let limit = min(tracks.count, max(0, displayLimit ?? tracks.count))
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(horizontalLayout.rowHeight), spacing: rowSpacing),
                                  count: max(1, horizontalLayout.rows)), alignment: .top, spacing: Theme.Spacing.group) {
-                ForEach(tracks.indices.prefix(displayLimit ?? tracks.count), id: \.self) { index in
+                ForEach((0..<limit).map { (index: $0, id: rowID(at: $0)) }, id: \.id) { index, _ in
                     row(at: index)
                         .frame(width: horizontalLayout.columnWidth)
                 }
@@ -952,8 +1034,13 @@ struct TrackListView: View {
         }
     }
 
+    private func rowID(at index: Int) -> String {
+        if let rowIDs, rowIDs.indices.contains(index) { return rowIDs[index] }
+        return String(tracks[index].id)
+    }
+
     private func rows(in range: Range<Int>) -> some View {
-        ForEach(range.map { (index: $0, id: rowIDs?[$0] ?? String(tracks[$0].id)) }, id: \.id) { index, _ in
+        ForEach(range.map { (index: $0, id: rowID(at: $0)) }, id: \.id) { index, _ in
             row(at: index)
         }
     }

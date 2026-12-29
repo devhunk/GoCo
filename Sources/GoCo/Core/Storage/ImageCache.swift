@@ -8,6 +8,11 @@ actor ImageCache {
     static let shared = ImageCache()
     typealias CachedImageHandler = @MainActor @Sendable (PlatformImage) -> Void
 
+    struct LoadResult {
+        let image: PlatformImage
+        let fromNetwork: Bool
+    }
+
     private final class Entry {
         let image: PlatformImage
         let fetchedAt: Date
@@ -24,7 +29,7 @@ actor ImageCache {
     private var generation: UInt64 = 0
     private struct Request {
         let generation: UInt64
-        let task: Task<PlatformImage?, Never>
+        let task: Task<LoadResult?, Never>
         var preview: PlatformImage?
     }
     private var inflight: [String: Request] = [:]
@@ -57,7 +62,11 @@ actor ImageCache {
     /// Surface local pixels before waiting for a larger version. The returned
     /// image still prefers the requested resolution, including after reconnect.
     func image(for url: URL, onCachedImage: CachedImageHandler? = nil) async -> PlatformImage? {
-        if let cached = cachedImage(for: url) { return cached }
+        await loadImage(for: url, onCachedImage: onCachedImage)?.image
+    }
+
+    func loadImage(for url: URL, onCachedImage: CachedImageHandler? = nil) async -> LoadResult? {
+        if let cached = cachedImage(for: url) { return LoadResult(image: cached, fromNetwork: false) }
         guard !Task.isCancelled else { return nil }
         if url.isLikedPlaylistCover { return await likedPlaylistCover(for: url, onCachedImage: onCachedImage) }
         let key = url.absoluteString
@@ -69,7 +78,7 @@ actor ImageCache {
         }
         // Register the complete load before its first actor hop. Recycled rows
         // requesting the same cover share disk I/O and decoding as well as HTTP.
-        let task = Task<PlatformImage?, Never> { [self] in
+        let task = Task<LoadResult?, Never> { [self] in
             if diskBytes == nil { try? trimDisk() }
             let resident = memory.object(forKey: url.absoluteString as NSString)
             let diskKey = Self.cacheKey(for: sourceURL)
@@ -79,7 +88,7 @@ actor ImageCache {
             if let exact, let fetchedAt, isFresh(fetchedAt) {
                 touch(fileURL)
                 store(exact, url: url, fetchedAt: fetchedAt, generation: requestGeneration)
-                return exact
+                return LoadResult(image: exact, fromNetwork: false)
             }
             // Probe other sizes once per load; a failed network request can
             // reuse this decoded preview instead of repeating the disk probes.
@@ -90,7 +99,7 @@ actor ImageCache {
             if exact == nil, resident == nil, let offline {
                 if Self.thumbnailLimit(for: url).map({ Self.longestPixelDimension(offline) >= $0 }) ?? true {
                     store(offline, url: url, fetchedAt: now(), generation: requestGeneration)
-                    return offline
+                    return LoadResult(image: offline, fromNetwork: false)
                 }
                 if inflight[key]?.generation == requestGeneration { inflight[key]?.preview = offline }
                 if let onCachedImage { await onCachedImage(offline) }
@@ -102,12 +111,14 @@ actor ImageCache {
             if stale != nil { request.cachePolicy = .reloadIgnoringLocalCacheData }
             guard let (data, response) = try? await session.data(for: request),
                   (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-                  let image = Self.decode(data, for: url) else { return stale }
+                  let image = Self.decode(data, for: url) else {
+                return stale.map { LoadResult(image: $0, fromNetwork: false) }
+            }
             if generation == requestGeneration {
                 write(data, to: fileURL)
                 store(image, url: url, fetchedAt: now(), generation: requestGeneration)
             }
-            return image
+            return LoadResult(image: image, fromNetwork: true)
         }
         inflight[key] = Request(generation: requestGeneration, task: task, preview: nil)
         let result = await task.value
@@ -118,15 +129,15 @@ actor ImageCache {
 
     /// The source cover is cached as usual; only the composed heart variant
     /// lives in memory, since drawing it again is cheaper than storing it.
-    private func likedPlaylistCover(for url: URL, onCachedImage: CachedImageHandler?) async -> PlatformImage? {
+    private func likedPlaylistCover(for url: URL, onCachedImage: CachedImageHandler?) async -> LoadResult? {
         let requestGeneration = generation
-        let source = await image(for: url.removingLikedPlaylistCoverMarker) { preview in
+        let source = await loadImage(for: url.removingLikedPlaylistCoverMarker) { preview in
             guard let onCachedImage, let composed = Self.likedPlaylistCover(preview) else { return }
             onCachedImage(composed)
         }
-        guard let source, let composed = Self.likedPlaylistCover(source) else { return nil }
+        guard let source, let composed = Self.likedPlaylistCover(source.image) else { return nil }
         store(composed, url: url, fetchedAt: now(), generation: requestGeneration)
-        return composed
+        return LoadResult(image: composed, fromNetwork: source.fromNetwork)
     }
 
     /// NetEase-style 「我喜欢」 artwork: the first song's cover, lightly dimmed,
@@ -368,10 +379,12 @@ actor ImageCache {
 struct CachedImageState {
     private(set) var url: URL?
     private var image: PlatformImage?
+    private(set) var fromNetwork = false
 
-    init(url: URL? = nil, image: PlatformImage? = nil) {
+    init(url: URL? = nil, image: PlatformImage? = nil, fromNetwork: Bool = false) {
         self.url = url
         self.image = image
+        self.fromNetwork = fromNetwork
     }
 
     func image(for url: URL?) -> PlatformImage? {
@@ -379,9 +392,15 @@ struct CachedImageState {
         return image
     }
 
-    mutating func finish(_ image: PlatformImage?, for url: URL) {
+    func shouldFade(for url: URL?) -> Bool {
+        guard let url, self.url == url else { return false }
+        return fromNetwork
+    }
+
+    mutating func finish(_ image: PlatformImage?, for url: URL, fromNetwork: Bool = false) {
         guard self.url == url else { return }
         self.image = image
+        self.fromNetwork = fromNetwork
     }
 }
 
@@ -391,7 +410,9 @@ struct CachedAsyncImage<Placeholder: View>: View {
     var animated: Bool = true
     @ViewBuilder var placeholder: () -> Placeholder
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var imageState: CachedImageState
+    @State private var imageRevealed: Bool
 
     init(url: URL?, animated: Bool = true,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
@@ -403,26 +424,34 @@ struct CachedAsyncImage<Placeholder: View>: View {
         // artwork immediately instead of flashing the placeholder.
         let seeded = url.flatMap { ImageCache.shared.cachedImage(for: $0) }
         _imageState = State(initialValue: CachedImageState(url: url, image: seeded))
+        _imageRevealed = State(initialValue: seeded != nil)
     }
 
     var body: some View {
         // A reused row keeps its State. Resolve an already decoded cover
         // synchronously when the URL changes, before the new task runs.
-        let image = imageState.image(for: url) ?? url.flatMap({ ImageCache.shared.cachedImage(for: $0) })
+        let memoryHit = url.flatMap { ImageCache.shared.cachedImage(for: $0) }
+        let image = imageState.image(for: url) ?? memoryHit
+        let shouldFade = animated && !reduceMotion && memoryHit == nil && imageState.shouldFade(for: url)
         ZStack {
-            // Without a crossfade the placeholder is fully covered once the
-            // cover is present; skip drawing it under every scrolling row.
-            if image == nil || animated {
+            // Keep the placeholder only while empty or during a network fade-in;
+            // once revealed or hit from local cache, stop drawing underneath.
+            if image == nil || (shouldFade && !imageRevealed) {
                 placeholder()
             }
             if let image {
                 Image(platformImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .transition(animated ? .opacity.animation(.easeIn(duration: 0.22)) : .identity)
+                    .id(url)
+                    .transition(.asymmetric(
+                        insertion: shouldFade ? .opacity.animation(.easeIn(duration: 0.22)) : .identity,
+                        removal: .identity
+                    ))
             }
         }
         .task(id: url) {
+            imageRevealed = false
             guard let url else {
                 imageState = CachedImageState()
                 return
@@ -432,13 +461,24 @@ struct CachedAsyncImage<Placeholder: View>: View {
             if imageState.url != url || memoryHit != nil {
                 imageState = CachedImageState(url: url, image: memoryHit)
             }
-            guard memoryHit == nil else { return }
-            let cached = await ImageCache.shared.image(for: url) { preview in
-                guard !Task.isCancelled else { return }
-                imageState.finish(preview, for: url)
+            guard memoryHit == nil else {
+                imageRevealed = true
+                return
             }
-            guard !Task.isCancelled, let cached else { return }
-            imageState.finish(cached, for: url)
+            guard let result = await ImageCache.shared.loadImage(for: url, onCachedImage: { preview in
+                guard !Task.isCancelled else { return }
+                imageState.finish(preview, for: url, fromNetwork: false)
+                imageRevealed = true
+            }), !Task.isCancelled else { return }
+            let hadImage = imageState.image(for: url) != nil
+            let fadeNetwork = result.fromNetwork && !hadImage && animated && !reduceMotion
+            imageState.finish(result.image, for: url, fromNetwork: fadeNetwork)
+            if fadeNetwork {
+                do { try await Task.sleep(for: .milliseconds(250)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+            }
+            imageRevealed = true
         }
     }
 }

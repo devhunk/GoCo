@@ -19,32 +19,35 @@ struct PlatformPlaylistsView: View {
 
     var body: some View {
         let playlists = mode.orderedPlaylists(of: provider, likedID: account.likedSongsPlaylist?.id)
+        let isLoading = playlists.isEmpty && mode.loadingProviders.contains(provider)
         ScenePreservingScrollView {
             VStack(spacing: Theme.Spacing.section) {
-                if playlists.isEmpty && mode.loadingProviders.contains(provider) {
-                    MusicLibraryCardLoadingView(circularCover: false)
-                } else if let error = mode.libraries[provider]?.error, playlists.isEmpty {
-                    ErrorStateView(message: error) { Task { await mode.refresh(force: true) } }
-                } else if playlists.isEmpty {
-                    EmptyStateView(icon: "music.note.list", title: "暂无歌单")
-                        .frame(maxWidth: .infinity, minHeight: 300)
-                } else {
-                    CardGrid {
-                        ForEach(playlists) { playlist in
-                            NavigationLink(value: Destination.playlist(playlist.id)) {
-                                PlaylistCoverCard(playlist: playlist,
-                                                  subtitle: String(localized: "\(playlist.trackCount) 首歌曲"))
+                Group {
+                    if isLoading {
+                        MusicLibraryCardLoadingView(circularCover: false)
+                    } else if let error = mode.libraries[provider]?.error, playlists.isEmpty {
+                        ErrorStateView(message: error) { Task { await mode.refresh(force: true) } }
+                    } else if playlists.isEmpty {
+                        EmptyStateView(icon: "music.note.list", title: "暂无歌单")
+                            .frame(maxWidth: .infinity, minHeight: 300)
+                    } else {
+                        CardGrid {
+                            ForEach(playlists) { playlist in
+                                NavigationLink(value: Destination.playlist(playlist.id)) {
+                                    PlaylistCoverCard(playlist: playlist,
+                                                      subtitle: String(localized: "\(playlist.trackCount) 首歌曲"))
+                                }
+                                .buttonStyle(.interactiveCard)
                             }
-                            .buttonStyle(.interactiveCard)
                         }
+                        .padding(.horizontal, Theme.Layout.contentInset)
                     }
-                    .padding(.horizontal, Theme.Layout.contentInset)
                 }
+                .loadingCrossfade(isLoading)
                 PlayerClearanceSpacer()
             }
             .padding(.top, Theme.Spacing.component)
         }
-        .loadingCrossfade(playlists.isEmpty && mode.loadingProviders.contains(provider))
         .navigationTitle(provider.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

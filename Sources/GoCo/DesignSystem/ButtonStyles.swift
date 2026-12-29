@@ -96,24 +96,57 @@ struct PulsePressButton<Feedback: PressFeedback>: View {
     @State private var pulsing = false
     @State private var pulseTask: Task<Void, Never>?
     @State private var actionPending = false
+    @State private var sawPressed = false
+    @State private var clearPressedTask: Task<Void, Never>?
 
     var body: some View {
         Button(role: configuration.role, action: tap) { configuration.label }
-            .buttonStyle(PulsePressReader(feedback: feedback, pulsing: pulsing))
+            .buttonStyle(PulsePressReader(feedback: feedback, pulsing: pulsing,
+                                          onPressedChange: handlePressedChange))
             .onDisappear {
                 pulseTask?.cancel()
                 pulseTask = nil
+                clearPressedTask?.cancel()
+                clearPressedTask = nil
                 pulsing = false
                 actionPending = false
+                sawPressed = false
             }
+    }
+
+    private func handlePressedChange(_ pressed: Bool) {
+        clearPressedTask?.cancel()
+        clearPressedTask = nil
+        if pressed {
+            sawPressed = true
+        } else if sawPressed {
+            clearPressedTask = Task { @MainActor in
+                do { try await Task.sleep(for: .milliseconds(50)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                sawPressed = false
+            }
+        }
     }
 
     private func tap() {
         // A second tap during the short open delay must not open twice.
         guard !actionPending else { return }
+        clearPressedTask?.cancel()
+        clearPressedTask = nil
+        let alreadyPressed = sawPressed
+        sawPressed = false
         pulseTask?.cancel()
-        pulsing = true
+        pulseTask = nil
         let trigger = configuration.trigger
+        // A held press already showed its feedback, so fire immediately without
+        // lingering in the pressed state or waiting out the synthetic open delay.
+        if alreadyPressed {
+            pulsing = false
+            trigger()
+            return
+        }
+        pulsing = true
         if actionDelay > .zero {
             actionPending = true
         } else {
@@ -138,9 +171,11 @@ struct PulsePressButton<Feedback: PressFeedback>: View {
 private struct PulsePressReader<Feedback: PressFeedback>: ButtonStyle {
     let feedback: Feedback
     let pulsing: Bool
+    let onPressedChange: (Bool) -> Void
 
     func makeBody(configuration: Configuration) -> some View {
         feedback.body(label: configuration.label, isPressed: configuration.isPressed || pulsing)
+            .onChange(of: configuration.isPressed, perform: onPressedChange)
     }
 }
 
@@ -152,14 +187,31 @@ struct TouchPressEffect: ViewModifier {
     var dimming: Double = 0.85
     var anchor: UnitPoint = .center
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animatedPressed: Bool
+
+    init(isPressed: Bool, scale: CGFloat = 0.96, dimming: Double = 0.85, anchor: UnitPoint = .center) {
+        self.isPressed = isPressed
+        self.scale = scale
+        self.dimming = dimming
+        self.anchor = anchor
+        _animatedPressed = State(initialValue: isPressed)
+    }
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(isPressed && !reduceMotion ? scale : 1, anchor: anchor)
-            .opacity(isPressed ? dimming : 1)
-            .animation(isPressed ? .easeOut(duration: 0.12)
-                                 : (reduceMotion ? AppAnimation.quick : AppAnimation.spring),
-                       value: isPressed)
+            .scaleEffect(animatedPressed && !reduceMotion ? scale : 1, anchor: anchor)
+            .opacity(animatedPressed ? dimming : 1)
+            // Drive only scale/opacity in their own transaction so synchronous
+            // label state changes from trigger() never inherit the press easing.
+            .onChange(of: isPressed) { pressed in
+                let animation: Animation = pressed
+                    ? (reduceMotion ? AppAnimation.quick : .easeOut(duration: 0.12))
+                    : (reduceMotion ? AppAnimation.quick : AppAnimation.spring)
+                withAnimation(animation) {
+                    animatedPressed = pressed
+                }
+            }
+            .onDisappear { animatedPressed = false }
     }
 }
 

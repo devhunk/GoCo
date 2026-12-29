@@ -42,23 +42,40 @@ private struct SkeletonShimmer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sweeping = false
 
+    private struct SweepKey: Equatable {
+        let hasWidth: Bool
+        let reduceMotion: Bool
+    }
+
     var body: some View {
         if !reduceMotion {
             GeometryReader { geo in
+                let hasWidth = geo.size.width > 0
+                let key = SweepKey(hasWidth: hasWidth, reduceMotion: reduceMotion)
                 LinearGradient(colors: [.clear, .primary.opacity(0.08), .clear],
                                startPoint: .leading, endPoint: .trailing)
                     .frame(width: geo.size.width * 0.6)
-                    .offset(x: sweeping ? geo.size.width : -geo.size.width * 0.6)
+                    .offset(x: sweeping && hasWidth ? geo.size.width : -geo.size.width * 0.6)
                     // Scope the repeat to the sweep. A `withAnimation` in onAppear
                     // shares its transaction with the update that inserted the
                     // placeholder, and iPadOS 16 then loops the surrounding page's
                     // layout change forever (the whole home page drifting).
-                    .animation(.linear(duration: 1.5).repeatForever(autoreverses: false), value: sweeping)
+                    .animation(sweeping && hasWidth ? .linear(duration: 1.5).repeatForever(autoreverses: false) : nil,
+                               value: sweeping)
+                    .task(id: key) {
+                        guard hasWidth, !reduceMotion else {
+                            sweeping = false
+                            return
+                        }
+                        sweeping = false
+                        // Start after the inserting transaction commits.
+                        do { try await Task.sleep(for: .milliseconds(16)) }
+                        catch { return }
+                        guard !Task.isCancelled else { return }
+                        sweeping = true
+                    }
             }
-            .onAppear {
-                // Start on the next run loop, outside the inserting transaction.
-                DispatchQueue.main.async { sweeping = true }
-            }
+            .onDisappear { sweeping = false }
             .allowsHitTesting(false)
         }
     }
@@ -69,6 +86,8 @@ private struct SkeletonShimmer: View {
 
 private enum AnimationCache {
     nonisolated(unsafe) static var animated = Set<String>()
+    nonisolated(unsafe) private static var staggeredCount = 0
+    private static let initialViewportLimit = 8
 
     static func hasAnimated(_ key: String) -> Bool { animated.contains(key) }
 
@@ -76,25 +95,43 @@ private enum AnimationCache {
         if animated.count > 600 { animated.removeAll() }
         animated.insert(key)
     }
+
+    static func delay(for index: Int) -> Double {
+        guard index < initialViewportLimit, staggeredCount < initialViewportLimit else {
+            return 0
+        }
+        staggeredCount += 1
+        return min(AppAnimation.stagger(for: index), 0.2)
+    }
 }
 
 struct StaggeredAppearanceModifier: ViewModifier {
     let index: Int
     var itemID: String
 
-    @State private var isVisible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isVisible: Bool
+
+    init(index: Int, itemID: String) {
+        self.index = index
+        self.itemID = itemID
+        _isVisible = State(initialValue: Platform.isReduceMotionEnabled || AnimationCache.hasAnimated(itemID))
+    }
 
     func body(content: Content) -> some View {
         content
-            .opacity(isVisible ? 1 : 0)
-            .offset(y: isVisible ? 0 : 16)
+            .opacity(isVisible || reduceMotion ? 1 : 0)
+            .offset(y: isVisible || reduceMotion ? 0 : 16)
             .onAppear {
-                if Platform.isReduceMotionEnabled
-                    || AnimationCache.hasAnimated(itemID) {
+                guard !isVisible else { return }
+                if reduceMotion || Platform.isReduceMotionEnabled || AnimationCache.hasAnimated(itemID) {
                     isVisible = true
+                    AnimationCache.markAnimated(itemID)
                     return
                 }
-                withAnimation(AppAnimation.snappy.delay(AppAnimation.stagger(for: index))) {
+                let delay = AnimationCache.delay(for: index)
+                let animation = delay > 0 ? AppAnimation.snappy.delay(delay) : AppAnimation.snappy
+                withAnimation(animation) {
                     isVisible = true
                 }
                 AnimationCache.markAnimated(itemID)
@@ -236,6 +273,7 @@ struct PlayerSliderRail: View {
     var trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight
     var thumbDiameter: CGFloat = NowPlayingSliderStyle.draggingThumbDiameter
     var showsThumb = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geometry in
@@ -258,13 +296,14 @@ struct PlayerSliderRail: View {
                     .fill(.white)
                     .frame(width: thumbDiameter, height: thumbDiameter)
                     // Animate the thumb size without springing its final position.
-                    .animation(.spring(response: 0.24, dampingFraction: 0.72), value: thumbDiameter)
+                    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: thumbDiameter)
                     .shadow(color: .black.opacity(NowPlayingSliderStyle.thumbShadowOpacity),
                             radius: NowPlayingSliderStyle.thumbShadowRadius,
                             y: NowPlayingSliderStyle.thumbShadowOffset)
+                    .opacity(showsThumb ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: showsThumb)
                     .offset(x: horizontal ? filledLength - thumbDiameter / 2 : 0,
                             y: horizontal ? 0 : -filledLength + thumbDiameter / 2)
-                    .opacity(showsThumb ? 1 : 0)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
