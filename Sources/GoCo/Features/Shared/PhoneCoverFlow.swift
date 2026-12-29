@@ -308,7 +308,8 @@ struct PhoneCoverFlow: View {
     /// following the buttons' order, as switching tabs does. Core Animation draws both,
     /// so the page being opened underneath cannot hold the motion up.
     private func select(_ item: LandscapeShortcut) {
-        guard !isTurning || isWaiting, item != current else { return onShortcut(item) }
+        guard !isTurning || isWaiting else { return }
+        guard item != current else { return onShortcut(item) }
         // 云盘 asks for a login first and opens nothing.
         if item == .library(.cloud) && !account.hasAuthCookie { return onShortcut(item) }
         // 推荐 and 探索 usually have no row: Cover Flow is pushed away whole, the page in with it.
@@ -319,10 +320,10 @@ struct PhoneCoverFlow: View {
         let order = LandscapeShortcut.leading + LandscapeShortcut.trailing
         let to = order.firstIndex(of: item) ?? 0
         let from = current.flatMap { order.firstIndex(of: $0) } ?? 0
-        slide(forward: to >= from) { onShortcut(item) }
+        slide(to: next, forward: to >= from) { onShortcut(item) }
     }
 
-    private func slide(forward: Bool, navigate: @escaping () -> Void) {
+    private func slide(to next: Page, forward: Bool, navigate: @escaping () -> Void) {
         turn?.cancel()
         isWaiting = false
         let row = items(of: displayed)
@@ -343,8 +344,7 @@ struct PhoneCoverFlow: View {
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still, navigate)
-            guard await pause(0.02) else { return }
-            await arrive(at: displayed)
+            await arrive(at: next)
         }
     }
 
@@ -551,8 +551,10 @@ struct PhoneCoverFlow: View {
             // `navigate` has set the push's direction.
             flip.slideAway(forward: PageSlideDirection.leavingForward)
             // Not cancelled by the removal, so the transition is always let go of.
-            try? await Task.sleep(for: .seconds(CoverFlowFlip.Timing.slide + 1))
+            try? await Task.sleep(for: .seconds(CoverFlowFlip.Timing.slide))
             release()
+            guard !Task.isCancelled else { return }
+            flip.end()
             // Still here, if nothing took the page away: the row comes back.
             settle(on: page)
         }
@@ -567,6 +569,7 @@ struct PhoneCoverFlow: View {
 
     private func settle(on page: Page) {
         turn?.cancel()
+        if CoverFlowPush.drawnByLayer == controlsOwner { CoverFlowPush.drawnByLayer = nil }
         flip.end()
         var still = Transaction()
         still.disablesAnimations = true

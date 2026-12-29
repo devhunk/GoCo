@@ -57,6 +57,7 @@ final class CoverFlowFlip {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        resetRootLayer()
         root.sublayers?.forEach { $0.removeFromSuperlayer() }
         root.frame = CGRect(origin: .zero, size: size)
         // Inside the still transaction: a fresh root is black, and would fade to the floor.
@@ -144,6 +145,7 @@ final class CoverFlowFlip {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        resetRootLayer()
         root.sublayers?.forEach { $0.removeFromSuperlayer() }
         root.frame = CGRect(origin: .zero, size: size)
         root.backgroundColor = CGColor(gray: floor, alpha: 1)
@@ -198,6 +200,7 @@ final class CoverFlowFlip {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        resetRootLayer()
         root.sublayers?.forEach { $0.removeFromSuperlayer() }
         root.frame = CGRect(origin: .zero, size: size)
         root.backgroundColor = CGColor(gray: floor, alpha: 1)
@@ -305,11 +308,16 @@ final class CoverFlowFlip {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         root.isHidden = true
+        resetRootLayer()
+        root.sublayers?.forEach { $0.removeFromSuperlayer() }
+        CATransaction.commit()
+    }
+
+    private func resetRootLayer() {
         root.removeAnimation(forKey: "enter")
         root.removeAnimation(forKey: "fade")
         root.removeAnimation(forKey: "exit")
-        root.sublayers?.forEach { $0.removeFromSuperlayer() }
-        CATransaction.commit()
+        root.opacity = 1
     }
 
     private func cancelLoads() {

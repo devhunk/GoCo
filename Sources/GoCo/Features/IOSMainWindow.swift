@@ -65,6 +65,9 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
         private var motion: CoverZoomMotion?
         private var isTransitioning = false
         private var syncScheduled = false
+        private var deferringPresent = false
+        private var presentRetryCount = 0
+        private static var maxPresentRetries: Int { 20 }
 
         /// Brings UIKit in line with the binding. Runs after the current
         /// SwiftUI update and never starts a transition while one is running.
@@ -75,7 +78,12 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
                 guard let self else { return }
                 self.syncScheduled = false
                 guard !self.isTransitioning else { return }
-                if self.wantsPresented() { self.present() } else { self.dismiss() }
+                if self.wantsPresented() {
+                    self.present()
+                } else {
+                    self.presentRetryCount = 0
+                    self.dismiss()
+                }
             }
         }
 
@@ -83,6 +91,15 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
             guard hosting == nil, let anchor, let window = anchor.view.window,
                   var top = window.rootViewController else { return }
             while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+            if let blocking = top.presentedViewController {
+                scheduleDeferredSync(using: blocking.transitionCoordinator ?? top.transitionCoordinator)
+                return
+            }
+            if top.isBeingDismissed || top.isBeingPresented {
+                scheduleDeferredSync(using: top.transitionCoordinator)
+                return
+            }
+            presentRetryCount = 0
             let hosting = UIHostingController(rootView: makeContent())
             hosting.modalPresentationStyle = .overFullScreen
             hosting.modalPresentationCapturesStatusBarAppearance = true
@@ -101,6 +118,33 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
                     self?.isTransitioning = false
                     self?.sync()
                 }
+            }
+        }
+
+        private func scheduleDeferredSync(using coordinator: UIViewControllerTransitionCoordinator?) {
+            guard !deferringPresent else { return }
+            if let coordinator {
+                deferringPresent = true
+                let accepted = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        self.deferringPresent = false
+                        self.sync()
+                    }
+                }
+                if accepted { return }
+                deferringPresent = false
+            }
+            guard presentRetryCount < Self.maxPresentRetries else {
+                presentRetryCount = 0
+                return
+            }
+            presentRetryCount += 1
+            deferringPresent = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self else { return }
+                self.deferringPresent = false
+                self.sync()
             }
         }
 
@@ -198,11 +242,17 @@ private final class CoverZoomMotion: NSObject, UIGestureRecognizerDelegate {
         }
         apply(collapsedGeometry(of: surface), to: surface)
         surface.alpha = 0
+        fadeAnimator?.stopAnimation(true)
         // The player covers the mini player within the first few frames, so
         // the grow reads as one surface rather than a fade over a scale.
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+        let fade = UIViewPropertyAnimator(duration: 0.2, curve: .easeOut) {
             surface.alpha = 1
         }
+        fadeAnimator = fade
+        fade.addCompletion { [weak self] _ in
+            if self?.fadeAnimator === fade { self?.fadeAnimator = nil }
+        }
+        fade.startAnimation()
         // Response-based like the iOS 18 zoom: a soft start, no hard stop.
         let animator = UIViewPropertyAnimator(
             duration: 0,
@@ -221,6 +271,8 @@ private final class CoverZoomMotion: NSObject, UIGestureRecognizerDelegate {
         pendingCloseVelocity = 0
         animator?.stopAnimation(true)
         animator = nil
+        fadeAnimator?.stopAnimation(true)
+        fadeAnimator = nil
         if reduceMotion {
             run(UIViewPropertyAnimator(duration: 0.2, curve: .easeInOut) { surface.alpha = 0 }) { _ in
                 completion()
@@ -381,12 +433,23 @@ private final class CoverZoomMotion: NSObject, UIGestureRecognizerDelegate {
         let translation = pan.translation(in: surface.window).y
         switch pan.state {
         case .began:
-            // May interrupt the open; the drag continues from full size.
+            // Stop active open/spring-back animations at their current visual frame
+            // so the drag continues smoothly without snapping back to the top.
+            let visualTransform = surface.layer.presentation()?.affineTransform() ?? surface.transform
+            let visualTy = max(0, visualTransform.ty)
+            let visualAlpha = surface.layer.presentation()?.opacity ?? Float(surface.alpha)
             animator?.stopAnimation(true)
             animator = nil
-            surface.alpha = 1
-            dragStart = translation
-            if !reduceMotion { installMask(on: surface, geometry: .expanded(surface.bounds)) }
+            fadeAnimator?.stopAnimation(true)
+            fadeAnimator = nil
+            if reduceMotion {
+                surface.alpha = CGFloat(visualAlpha)
+                dragStart = translation
+            } else {
+                surface.alpha = 1
+                dragStart = translation - visualTy
+                apply(dragGeometry(of: surface, translation: visualTy), to: surface)
+            }
         case .changed:
             let distance = max(0, translation - dragStart)
             if reduceMotion {
@@ -601,8 +664,8 @@ public struct IOSMainWindow: View {
     /// The tab the iOS 16–25 tab stack is moved to. Only the push animates; the pages
     /// themselves change at once, so nothing inside them drifts.
     @State private var pagerTab: IOSTab = .home
-    /// The tab being pushed out while the next is pushed in (iOS 16–25 tab stack).
-    @State private var leavingTab: IOSTab?
+    /// The tabs being pushed out while the next is pushed in (iOS 16–25 tab stack).
+    @State private var leavingTabs: Set<IOSTab> = []
     @State private var slideCount = 0
     /// The iOS 26 TabView's own selection. A plain `@State` binding, like the one 0.1.4
     /// gave it: with the computed `tabSelection` the Now Playing zoom lost the mini
@@ -704,16 +767,16 @@ public struct IOSMainWindow: View {
                         ToastView(toast: toast)
                             .frame(maxWidth: 460)
                             .padding(.horizontal, 16)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .id(toast.id)
+                            .zIndex(1)
+                            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
-                    if !player.hasCurrentTrack {
-                        PlaybackHandoffBanner()
-                    }
+                    PlaybackHandoffBanner()
                 }
                 .padding(.top, 8)
+                .animation(reduceMotion ? nil : .spring(duration: 0.3), value: toasts.current)
+                .animation(reduceMotion ? nil : .spring(duration: 0.35), value: player.hasCurrentTrack)
             }
-            .animation(.spring(duration: 0.3), value: toasts.current)
-            .animation(.spring(duration: 0.35), value: player.hasCurrentTrack)
     }
 
     /// The player loads its own artwork; the shared copy serves the ambient background.
@@ -1077,7 +1140,7 @@ public struct IOSMainWindow: View {
         PageSlideDirection.forward = forward
         PageSlideDirection.leavingForward = forward
         let from = selectedTab
-        leavingTab = from
+        let insertedLeaving = leavingTabs.insert(from).inserted
         // A tab chosen from code (the landscape bar): the native tab view would fade the
         // pages over each other, so the shown page is covered with its own picture first.
         var prepared: NativeTabPush.Prepared?
@@ -1086,7 +1149,7 @@ public struct IOSMainWindow: View {
         change()
         guard selectedTab != from else {
             prepared?.cancel()
-            leavingTab = nil
+            if insertedLeaving { leavingTabs.remove(from) }
             return settle()
         }
         if #available(iOS 26.0, *), !reduceMotion {
@@ -1108,7 +1171,7 @@ public struct IOSMainWindow: View {
             // Well after the push has ended, so nothing still moving reads the reset.
             DispatchQueue.main.asyncAfter(deadline: .now() + AppAnimation.PageSlide.duration + 0.3) {
                 guard count == slideCount else { return }
-                leavingTab = nil
+                leavingTabs.removeAll()
                 PageSlideDirection.forward = true
             }
         }
@@ -1169,15 +1232,17 @@ public struct IOSMainWindow: View {
         @ViewBuilder _ content: () -> Content
     ) -> some View {
         let isShown = pagerTab == tab
+        let isVisible = isShown || leavingTabs.contains(tab)
         let side: CGFloat = Self.order(of: tab) < Self.order(of: pagerTab) ? -1 : 1
         content()
             // Pages keep their last rows clear of the landscape bar.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isPhoneLandscape { Color.clear.frame(height: LandscapeChromeBar.height) }
             }
+            .environment(\.isTabPageVisible, isVisible)
             .offset(x: isShown ? 0 : side * width)
             // A tab passing behind the two in motion stays out of sight.
-            .opacity(isShown || leavingTab == tab ? 1 : 0)
+            .opacity(isVisible ? 1 : 0)
             .allowsHitTesting(selectedTab == tab)
             .zIndex(isShown ? 1 : 0)
     }
@@ -1234,10 +1299,15 @@ struct CoverFlowPush: GeometryEffect {
 /// Used on iOS 26, where the native tab view holds the pages.
 @MainActor
 enum NativeTabPush {
+    private static var activePrepared: Prepared?
+
     /// A tab tapped in the native bar: the swap is still to be drawn, and a system push
     /// transition on the page container animates it.
     static func push(forward: Bool) {
+        activePrepared?.cancel()
+        activePrepared = nil
         guard let container = pageContainer() else { return }
+        container.layer.removeAnimation(forKey: "goco.tabHide")
         let transition = CATransition()
         transition.type = .push
         transition.subtype = forward ? .fromRight : .fromLeft
@@ -1255,6 +1325,18 @@ enum NativeTabPush {
         private let controller: UITabBarController
         private let container: UIView
         private let picture: UIView?
+        private var displayLink: CADisplayLink?
+        private var isCancelled = false
+        private var forward = true
+        private var targetIndex = 0
+        private var hidesNew = false
+        private var deadline: CFTimeInterval = 0
+
+        private final class DisplayLinkProxy: NSObject {
+            private let onTick: (CADisplayLink) -> Void
+            init(onTick: @escaping (CADisplayLink) -> Void) { self.onTick = onTick }
+            @objc func tick(_ link: CADisplayLink) { onTick(link) }
+        }
 
         init(controller: UITabBarController, container: UIView, picture: UIView?) {
             self.controller = controller
@@ -1262,25 +1344,68 @@ enum NativeTabPush {
             self.picture = picture
         }
 
-        func cancel() { picture?.removeFromSuperview() }
+        func cancel() {
+            isCancelled = true
+            stopDisplayLink()
+            picture?.removeFromSuperview()
+            if NativeTabPush.activePrepared === self { NativeTabPush.activePrepared = nil }
+        }
+
+        private func stopDisplayLink() {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
 
         /// The tab view puts the next page in place only once SwiftUI has built it, some
         /// frames later. The picture keeps the old page up until then; the push starts
         /// with the swap, together with Cover Flow, which comes in the same update.
         func run(forward: Bool, tab index: Int, hidesOld: Bool, hidesNew: Bool) {
+            guard !isCancelled else { return }
             if hidesOld { picture?.isHidden = true }
-            var waited = 0
-            func check() {
-                let shown = controller.selectedIndex == index
-                    && controller.selectedViewController?.viewIfLoaded?.isDescendant(of: container) == true
-                if shown || waited > 60 { return start(forward: forward, hidesNew: hidesNew) }
-                waited += 1
-                DispatchQueue.main.async(execute: check)
+            if isTargetShown(index) {
+                start(forward: forward, hidesNew: hidesNew)
+                return
             }
-            check()
+            self.forward = forward
+            self.targetIndex = index
+            self.hidesNew = hidesNew
+            self.deadline = CACurrentMediaTime() + 0.25
+            stopDisplayLink()
+            let proxy = DisplayLinkProxy { [weak self] link in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        link.invalidate()
+                        return
+                    }
+                    self.step()
+                }
+            }
+            let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+
+        private func isTargetShown(_ index: Int) -> Bool {
+            controller.selectedIndex == index
+                && controller.selectedViewController?.viewIfLoaded?.isDescendant(of: container) == true
+        }
+
+        private func step() {
+            guard !isCancelled else {
+                stopDisplayLink()
+                return
+            }
+            if isTargetShown(targetIndex) || CACurrentMediaTime() >= deadline {
+                stopDisplayLink()
+                start(forward: forward, hidesNew: hidesNew)
+            }
         }
 
         private func start(forward: Bool, hidesNew: Bool) {
+            guard !isCancelled else {
+                picture?.removeFromSuperview()
+                return
+            }
             let width = container.bounds.width
             let side: CGFloat = forward ? 1 : -1
             let duration = AppAnimation.PageSlide.duration
@@ -1292,8 +1417,15 @@ enum NativeTabPush {
                 // Until Cover Flow, a little behind, has covered it.
                 hide.duration = duration + 0.3
                 container.layer.add(hide, forKey: "goco.tabHide")
+            } else {
+                container.layer.removeAnimation(forKey: "goco.tabHide")
             }
-            CATransaction.setCompletionBlock { [picture] in picture?.removeFromSuperview() }
+            CATransaction.setCompletionBlock { [weak self, picture] in
+                picture?.removeFromSuperview()
+                if let self, NativeTabPush.activePrepared === self {
+                    NativeTabPush.activePrepared = nil
+                }
+            }
             let incoming = CABasicAnimation(keyPath: "transform.translation.x")
             incoming.fromValue = side * width
             incoming.toValue = 0
@@ -1316,14 +1448,20 @@ enum NativeTabPush {
             // The tab view starts its fade as SwiftUI hands it the selection, in this pass
             // or the next; drop it in both.
             let container = container
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isCancelled else { return }
                 NativeTabPush.dropFades(in: container, depth: 4)
-                DispatchQueue.main.async { NativeTabPush.dropFades(in: container, depth: 4) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.isCancelled else { return }
+                    NativeTabPush.dropFades(in: container, depth: 4)
+                }
             }
         }
     }
 
     static func prepare() -> Prepared? {
+        activePrepared?.cancel()
+        activePrepared = nil
         guard let (controller, container) = pages(), let host = container.superview else { return nil }
         let picture = container.snapshotView(afterScreenUpdates: false)
         if let picture {
@@ -1331,7 +1469,9 @@ enum NativeTabPush {
             picture.isUserInteractionEnabled = false
             host.insertSubview(picture, aboveSubview: container)
         }
-        return Prepared(controller: controller, container: container, picture: picture)
+        let prepared = Prepared(controller: controller, container: container, picture: picture)
+        activePrepared = prepared
+        return prepared
     }
 
     /// Removes cross-fades only: opacity animations and transitions, not the page's own motion.

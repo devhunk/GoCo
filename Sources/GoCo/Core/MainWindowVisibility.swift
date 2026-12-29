@@ -1,8 +1,21 @@
 import Combine
 import Foundation
+import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
+
+private struct TabPageVisibleKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False on hidden tabs kept mounted by the iOS 16–25 custom tab pager.
+    var isTabPageVisible: Bool {
+        get { self[TabPageVisibleKey.self] }
+        set { self[TabPageVisibleKey.self] = newValue }
+    }
+}
 
 /// Tracks iOS visibility so per-frame playback animations stop in the background.
 final class MainWindowVisibility: ObservableObject {
@@ -26,6 +39,10 @@ final class MainWindowVisibility: ObservableObject {
     private var observers: [NSObjectProtocol] = []
 
     private init() {
+        let state = UIApplication.shared.applicationState
+        isVisible = state != .background
+        isOnScreen = state != .background
+        isActive = state == .active
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil,

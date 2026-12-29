@@ -21,6 +21,7 @@ struct ToastView: View {
 /// its own copy while the root hides theirs.
 struct ToastOverlay: ViewModifier {
     @ObservedObject private var center = ToastCenter.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var enabled = true
     var topPadding: CGFloat = 8
 
@@ -29,14 +30,16 @@ struct ToastOverlay: ViewModifier {
             ZStack {
                 if enabled, let toast = center.current {
                     ToastView(toast: toast)
-                        .transition(.move(edge: .top).combined(with: .opacity))
                         .padding(.top, topPadding)
                         .frame(maxWidth: 460)
                         .padding(.horizontal, 16)
+                        .id(toast.id)
+                        .zIndex(1)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
             .allowsHitTesting(false)
-            .animation(.spring(duration: 0.3), value: center.current)
+            .animation(reduceMotion ? nil : .spring(duration: 0.3), value: center.current)
         }
     }
 }

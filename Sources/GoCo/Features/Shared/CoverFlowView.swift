@@ -1,3 +1,6 @@
+#if os(iOS)
+import QuartzCore
+#endif
 import SwiftUI
 
 /// Where each cover stands, in multiples of the cover's side.
@@ -145,7 +148,10 @@ struct CoverFlowView: View {
             isVisible = true
             place()
         }
-        .onDisappear { isVisible = false }
+        .onDisappear {
+            isVisible = false
+            motion.stop()
+        }
         .onChange(of: isTouching) { touching in
             // A cancelled touch never reports its end.
             guard !touching, dragOrigin != nil else { return }
@@ -193,9 +199,8 @@ struct CoverFlowView: View {
         let index = items.firstIndex { $0.id == start } ?? (isPlaced ? Int(min(lastIndex, max(0, motion.target.rounded()))) : 0)
         isPlaced = true
         guard dragOrigin == nil else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { position = CGFloat(index) }
+        motion.stop()
+        setPosition(CGFloat(index))
         motion.rest(at: CGFloat(index))
         publish(CGFloat(index))
     }
@@ -209,9 +214,16 @@ struct CoverFlowView: View {
         DragGesture(minimumDistance: 6)
             .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
-                let origin = dragOrigin ?? motion.presented
-                if dragOrigin == nil { motion.prepareFeedback() }
-                dragOrigin = origin
+                let origin: CGFloat
+                if let dragOrigin {
+                    origin = dragOrigin
+                } else {
+                    // Catching a coast zeroes velocity at the exact visual frame.
+                    motion.stop()
+                    motion.prepareFeedback()
+                    origin = motion.presented
+                    dragOrigin = origin
+                }
                 follow(origin - value.translation.width / geometry.dragStep)
             }
             .onEnded { value in
@@ -223,14 +235,19 @@ struct CoverFlowView: View {
 
     /// Past either end the row follows reluctantly.
     private func follow(_ next: CGFloat) {
+        motion.stop()
         let bounded = min(lastIndex, max(0, next))
         let target = bounded + (next - bounded) * 0.25
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { position = target }
+        setPosition(target)
         motion.jump(to: target)
         motion.tick(count: items.count)
         publish(target)
+    }
+
+    private func setPosition(_ next: CGFloat) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { position = next }
     }
 
     private func scroll(by delta: CGFloat) { follow(motion.presented - delta) }
@@ -241,22 +258,37 @@ struct CoverFlowView: View {
         move(to: (from + velocity * 0.22).rounded(), velocity: velocity)
     }
 
-    private func move(to target: CGFloat, velocity: CGFloat = 0) {
+    private func move(to target: CGFloat, velocity: CGFloat? = nil) {
         let target = min(lastIndex, max(0, target))
         let from = motion.presented
+        let rawVelocity = velocity ?? motion.velocity
         motion.target = target
         publish(target)
         if reduceMotion {
             follow(target)
             return
         }
+        // Soften outward velocity past the ends to match `follow`'s resistance.
+        let clampedVelocity: CGFloat
+        if (target == 0 && from <= 0 && rawVelocity < 0) || (target == lastIndex && from >= lastIndex && rawVelocity > 0) {
+            clampedVelocity = rawVelocity * 0.25
+        } else {
+            clampedVelocity = max(-28, min(28, rawVelocity))
+        }
         let distance = target - from
-        guard distance != 0 else { position = target; return }
-        // Critically damped, so the row never swings past its cover.
+        if abs(distance) < 0.0001 && abs(clampedVelocity) < 0.001 {
+            motion.stop()
+            setPosition(target)
+            motion.show(target, count: items.count)
+            return
+        }
+        // Critically damped non-additive spring driven directly on display frames,
+        // so retargeting preserves exact velocity and catching zeroes it instantly.
         let frequency: Double = abs(distance) > 4 ? 7 : 10
-        let initial = max(-frequency, min(frequency, Double(velocity / distance)))
-        withAnimation(.interpolatingSpring(mass: 1, stiffness: frequency * frequency, damping: 2 * frequency, initialVelocity: initial)) {
-            position = target
+        let count = items.count
+        motion.animate(to: target, velocity: clampedVelocity, frequency: frequency) { next in
+            setPosition(next)
+            motion.show(next, count: count)
         }
     }
 
@@ -271,16 +303,11 @@ struct CoverFlowView: View {
     }
 }
 
-/// The caption of whichever cover is centered this frame. Animatable like the row, so a
-/// coast that moves the row moves the caption through the same covers at the same time.
-private struct CoverFlowLiveCaption: View, Animatable {
-    var position: CGFloat
+/// The caption of whichever cover is centered this frame. Driven by the same
+/// non-additive spring position as the row, so both always name the same cover.
+private struct CoverFlowLiveCaption: View {
+    let position: CGFloat
     let items: [CoverFlowItem]
-
-    var animatableData: CGFloat {
-        get { position }
-        set { position = newValue }
-    }
 
     var body: some View {
         if !items.isEmpty {
@@ -290,18 +317,36 @@ private struct CoverFlowLiveCaption: View, Animatable {
     }
 }
 
-/// What the row shows this frame; a new touch takes over from here.
+/// What the row shows this frame, plus the non-additive critically damped spring
+/// driver that coasts and settles it. A new touch stops the driver and takes over.
+@MainActor
 private final class CoverFlowMotion {
     var presented: CGFloat = 0
     var target: CGFloat = 0
+    private(set) var velocity: CGFloat = 0
     private var ticker = CoverFlowTicker()
+    private var startTime: CFTimeInterval = 0
+    private var startOffset: Double = 0
+    private var startVelocity: Double = 0
+    private var springFrequency: Double = 10
+    private var onStep: ((CGFloat) -> Void)?
     #if os(iOS)
+    private var displayLink: CADisplayLink?
     /// Made on first use; SwiftUI builds and drops many of these.
     private lazy var feedback = UISelectionFeedbackGenerator()
     private var lastTick: CFTimeInterval = 0
+
+    private final class DisplayLinkProxy: NSObject {
+        private let onTick: (CADisplayLink) -> Void
+        init(onTick: @escaping (CADisplayLink) -> Void) { self.onTick = onTick }
+        @objc func tick(_ link: CADisplayLink) { onTick(link) }
+    }
+    #else
+    private var timer: Timer?
     #endif
 
     func jump(to position: CGFloat) {
+        stop()
         presented = position
         target = position
     }
@@ -318,6 +363,73 @@ private final class CoverFlowMotion {
         tick(count: count)
     }
 
+    func animate(to target: CGFloat, velocity initialVelocity: CGFloat, frequency: Double,
+                 onStep: @escaping (CGFloat) -> Void) {
+        stop()
+        self.target = target
+        self.startTime = CACurrentMediaTime()
+        self.startOffset = Double(presented - target)
+        self.startVelocity = Double(initialVelocity)
+        self.springFrequency = frequency
+        self.velocity = initialVelocity
+        self.onStep = onStep
+        #if os(iOS)
+        let proxy = DisplayLinkProxy { [weak self] link in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    link.invalidate()
+                    return
+                }
+                self.step()
+            }
+        }
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        #else
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                self.step()
+            }
+        }
+        #endif
+    }
+
+    func stop() {
+        #if os(iOS)
+        displayLink?.invalidate()
+        displayLink = nil
+        #else
+        timer?.invalidate()
+        timer = nil
+        #endif
+        velocity = 0
+        onStep = nil
+    }
+
+    private func step() {
+        let elapsed = max(0, CACurrentMediaTime() - startTime)
+        let w = springFrequency
+        let c1 = startOffset
+        let c2 = startVelocity + w * c1
+        let decay = exp(-w * elapsed)
+        let offset = (c1 + c2 * elapsed) * decay
+        let currentVelocity = (startVelocity - w * c2 * elapsed) * decay
+        if elapsed >= 3.0 || (abs(offset) < 0.001 && abs(currentVelocity) < 0.01) {
+            let finalTarget = target
+            let callback = onStep
+            stop()
+            callback?(finalTarget)
+            return
+        }
+        velocity = CGFloat(currentVelocity)
+        onStep?(target + CGFloat(offset))
+    }
+
     func tick(count: Int) {
         guard ticker.passes(presented, count: count) else { return }
         #if os(iOS)
@@ -332,8 +444,10 @@ private final class CoverFlowMotion {
         #endif
     }
 
-    @MainActor func prepareFeedback() {
+    func prepareFeedback() {
+        #if os(iOS)
         feedback.prepare()
+        #endif
     }
 }
 #endif
@@ -352,8 +466,8 @@ struct CoverFlowTicker {
 }
 
 #if os(iOS)
-private struct CoverFlowStage: View, Animatable {
-    var position: CGFloat
+private struct CoverFlowStage: View {
+    let position: CGFloat
     let showsControls: Bool
     let items: [CoverFlowItem]
     let geometry: CoverFlowGeometry
@@ -361,14 +475,6 @@ private struct CoverFlowStage: View, Animatable {
     let floor: CGFloat
     let onPlay: (Int) -> Void
     let onTap: (Int) -> Void
-
-    var animatableData: CGFloat {
-        get { position }
-        set {
-            position = newValue
-            motion.show(newValue, count: items.count)
-        }
-    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {

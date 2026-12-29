@@ -350,18 +350,33 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
     }
 
     func attach(_ scroll: UIScrollView) {
-        guard scrollView !== scroll else { return }
+        guard scrollView !== scroll else {
+            if needsRestoreOnWindow && !suspended && scroll.window != nil {
+                needsRestoreOnWindow = false
+                beginRestoring()
+            }
+            return
+        }
         scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(userDidScroll))
         observations.removeAll()
         scrollView = scroll
         scroll.panGestureRecognizer.addTarget(self, action: #selector(userDidScroll))
         if offset == nil { startsAtTop = true }
         leadingInset = scroll.adjustedContentInset.left
+        recordLayoutSnapshot(of: scroll)
         observations = [
             scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
                 guard let self, !self.applying, !self.followLeadingInset(of: scroll) else { return }
-                if self.restoring { self.scheduleRestore() }
-                else if !self.suspended && !self.startsAtTop { self.offset = self.recorded(scroll) }
+                Self.recordScrollActivity()
+                if self.restoring {
+                    if scroll.isTracking || scroll.isDragging || scroll.isDecelerating || !self.layoutChangedSinceRestore(scroll) {
+                        self.cancelRestoring(andRecord: scroll)
+                    } else {
+                        self.scheduleRestore()
+                    }
+                } else if !self.suspended && !self.startsAtTop {
+                    self.offset = self.recorded(scroll)
+                }
             },
             scroll.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                 if self?.restoring == true { self?.scheduleRestore() }
@@ -375,12 +390,20 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
         if !suspended { beginRestoring() }
     }
 
+    private var needsRestoreOnWindow = false
+    private var restoreDeadline: CFTimeInterval?
+    private var lastLayoutBoundsSize: CGSize?
+    private var lastLayoutContentSize: CGSize?
+    private var lastAdjustedInset: UIEdgeInsets?
+    private static let maxRestoreDuration: CFTimeInterval = 0.8
+
     @objc private func suspend() {
         settleWork?.cancel()
         // Offset observations keep the last foreground position; do not read
         // it here, when UIKit may already have performed a snapshot layout.
         suspended = true
         restoring = false
+        restoreDeadline = nil
     }
 
     @objc private func resume() {
@@ -392,19 +415,45 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
     @objc private func userDidScroll() {
         guard let scroll = scrollView,
               scroll.panGestureRecognizer.state == .began || scroll.panGestureRecognizer.state == .changed else { return }
-        settleWork?.cancel()
-        restoring = false
-        startsAtTop = false
-        offset = recorded(scroll)
+        Self.recordScrollActivity()
+        cancelRestoring(andRecord: scroll)
+    }
+
+    private static func recordScrollActivity() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { ScrollActivity.recordScroll() }
+        } else {
+            Task { @MainActor in ScrollActivity.recordScroll() }
+        }
+    }
+
+    private func recordLayoutSnapshot(of scroll: UIScrollView) {
+        lastLayoutBoundsSize = scroll.bounds.size
+        lastLayoutContentSize = scroll.contentSize
+        lastAdjustedInset = scroll.adjustedContentInset
+    }
+
+    private func layoutChangedSinceRestore(_ scroll: UIScrollView) -> Bool {
+        scroll.bounds.size != lastLayoutBoundsSize
+            || scroll.contentSize != lastLayoutContentSize
+            || scroll.adjustedContentInset != lastAdjustedInset
     }
 
     private func recorded(_ scroll: UIScrollView) -> CGPoint {
-        CGPoint(x: scroll.contentOffset.x + scroll.adjustedContentInset.left, y: scroll.contentOffset.y)
+        let inset = scroll.adjustedContentInset
+        return CGPoint(x: max(0, scroll.contentOffset.x + inset.left),
+                       y: max(0, scroll.contentOffset.y + inset.top))
     }
 
     private func contentOffset(for saved: CGPoint, in scroll: UIScrollView) -> CGPoint {
-        let left = scroll.adjustedContentInset.left
-        return CGPoint(x: max(saved.x, 0) - left, y: saved.y)
+        let inset = scroll.adjustedContentInset
+        let minX = -inset.left
+        let maxX = max(minX, scroll.contentSize.width + inset.right - scroll.bounds.width)
+        let minY = -inset.top
+        let maxY = max(minY, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+        let targetX = min(max(max(saved.x, 0) - inset.left, minX), maxX)
+        let targetY = min(max(max(saved.y, 0) - inset.top, minY), maxY)
+        return CGPoint(x: targetX, y: targetY)
     }
 
     /// Rotation changes the leading safe-area inset without moving the
@@ -419,48 +468,104 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
         leadingInset = inset
         guard !scroll.isTracking, !scroll.isDecelerating else { return false }
         let savedX = startsAtTop ? 0 : (offset?.x ?? scroll.contentOffset.x + previous)
-        let target = CGPoint(x: max(savedX, 0) - inset, y: scroll.contentOffset.y)
+        let minX = -inset
+        let maxX = max(minX, scroll.contentSize.width + scroll.adjustedContentInset.right - scroll.bounds.width)
+        let target = CGPoint(x: min(max(max(savedX, 0) - inset, minX), maxX), y: scroll.contentOffset.y)
         guard scroll.contentOffset != target else { return true }
         applying = true
         UIView.performWithoutAnimation { scroll.setContentOffset(target, animated: false) }
         applying = false
+        recordLayoutSnapshot(of: scroll)
         return true
     }
 
     private func beginRestoring() {
+        guard !suspended, let scroll = scrollView, scroll.window != nil else {
+            restoring = false
+            restoreDeadline = nil
+            needsRestoreOnWindow = !suspended
+            return
+        }
+        needsRestoreOnWindow = false
         restoring = true
+        restoreDeadline = CACurrentMediaTime() + Self.maxRestoreDuration
         scheduleRestore()
+    }
+
+    private func cancelRestoring(andRecord scroll: UIScrollView) {
+        settleWork?.cancel()
+        restoring = false
+        restoreDeadline = nil
+        needsRestoreOnWindow = false
+        startsAtTop = false
+        offset = recorded(scroll)
+    }
+
+    private func finishRestoring(with scroll: UIScrollView) {
+        settleWork?.cancel()
+        restoring = false
+        restoreDeadline = nil
+        needsRestoreOnWindow = false
+        startsAtTop = false
+        offset = recorded(scroll)
     }
 
     private func scheduleRestore() {
         guard !restoreScheduled, !suspended else { return }
+        guard let scroll = scrollView, scroll.window != nil else {
+            restoring = false
+            restoreDeadline = nil
+            needsRestoreOnWindow = true
+            return
+        }
+        if let deadline = restoreDeadline, CACurrentMediaTime() >= deadline {
+            finishRestoring(with: scroll)
+            return
+        }
         restoreScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.restoreScheduled = false
             guard self.restoring, !self.suspended, let scroll = self.scrollView,
-                  scroll.window != nil else { return }
+                  scroll.window != nil else {
+                self.restoring = false
+                self.restoreDeadline = nil
+                self.needsRestoreOnWindow = !self.suspended
+                return
+            }
+            if let deadline = self.restoreDeadline, CACurrentMediaTime() >= deadline {
+                self.finishRestoring(with: scroll)
+                return
+            }
+            if scroll.isTracking || scroll.isDragging || scroll.isDecelerating {
+                self.cancelRestoring(andRecord: scroll)
+                return
+            }
             self.applying = true
             scroll.layoutIfNeeded()
             self.leadingInset = scroll.adjustedContentInset.left
-            let offset = self.startsAtTop
+            let target = self.startsAtTop
                 ? CGPoint(x: -scroll.adjustedContentInset.left, y: -scroll.adjustedContentInset.top)
                 : self.contentOffset(for: self.offset ?? self.recorded(scroll), in: scroll)
-            if scroll.contentOffset != offset {
-                UIView.performWithoutAnimation { scroll.setContentOffset(offset, animated: false) }
+            if scroll.contentOffset != target {
+                UIView.performWithoutAnimation { scroll.setContentOffset(target, animated: false) }
             }
+            self.recordLayoutSnapshot(of: scroll)
             self.applying = false
             // A scene can lay out more than once after activation. Continue
-            // protecting the saved position until those changes have settled.
+            // protecting the saved position until those changes settle or the deadline expires.
+            let remaining = self.restoreDeadline.map { max(0, min(0.3, $0 - CACurrentMediaTime())) } ?? 0.3
+            if remaining <= 0 {
+                self.finishRestoring(with: scroll)
+                return
+            }
             self.settleWork?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
-                self.startsAtTop = false
-                self.offset = self.recorded(scroll)
-                self.restoring = false
+                self.finishRestoring(with: scroll)
             }
             self.settleWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
         }
     }
 }

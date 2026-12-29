@@ -282,9 +282,17 @@ private struct LegacyPhoneNavigationGlass: UIViewControllerRepresentable {
 }
 
 private final class NavigationGlassController: UIViewController {
+    private struct AppearanceKey: Equatable {
+        var pageBackground: UIColor?
+        var dark: Bool
+        var reduceTransparency: Bool
+    }
+
     var pageBackground: UIColor?
     var dark = false
     var reduceTransparency = false
+    private var appliedKey: AppearanceKey?
+    private weak var appliedItem: UINavigationItem?
 
     override func loadView() {
         view = UIView()
@@ -302,11 +310,24 @@ private final class NavigationGlassController: UIViewController {
         applyAppearance()
     }
 
+    private var targetNavigationItem: UINavigationItem? {
+        guard let nav = navigationController else { return parent?.navigationItem }
+        var current = parent
+        while let controller = current, let next = controller.parent, next !== nav {
+            current = next
+        }
+        return current?.navigationItem ?? parent?.navigationItem
+    }
+
     func applyAppearance() {
         // Updates can arrive while a retained tab is off screen. Its next
         // appearance will apply its own environment without recoloring another tab.
         guard isViewLoaded, view.window != nil,
-              let bar = navigationController?.navigationBar else { return }
+              let item = targetNavigationItem else { return }
+        let key = AppearanceKey(pageBackground: pageBackground, dark: dark, reduceTransparency: reduceTransparency)
+        guard appliedKey != key || appliedItem !== item else { return }
+        appliedKey = key
+        appliedItem = item
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         if reduceTransparency {
@@ -320,15 +341,15 @@ private final class NavigationGlassController: UIViewController {
             appearance.shadowColor = UIColor.white.withAlphaComponent(
                 GlassSurfaceStyle.highlightOpacity(dark: dark) * 0.35)
         }
-        bar.standardAppearance = appearance
+        item.standardAppearance = appearance
         // At the scroll edge, match the page without a material tint or seam.
         let scrollEdge = UINavigationBarAppearance()
         scrollEdge.configureWithOpaqueBackground()
         scrollEdge.backgroundColor = pageBackground ?? .systemBackground
         scrollEdge.shadowColor = .clear
-        bar.scrollEdgeAppearance = scrollEdge
-        bar.compactAppearance = appearance
-        bar.compactScrollEdgeAppearance = scrollEdge
+        item.scrollEdgeAppearance = scrollEdge
+        item.compactAppearance = appearance
+        item.compactScrollEdgeAppearance = scrollEdge
     }
 
     private func faceHighlight() -> UIImage {

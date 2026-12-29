@@ -69,6 +69,8 @@ struct GlassTabBar: View {
     /// Finger x (in content space) while actively dragging the pill; nil at rest.
     @State private var dragX: CGFloat?
     @State private var isDragging = false
+    @GestureState private var isTouching = false
+    @State private var suppressNextReselect = false
 
     private let innerInset: CGFloat = 4
     /// The default bar height, kept as a minimum rather than a hard height so
@@ -108,6 +110,7 @@ struct GlassTabBar: View {
 
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button {
+                        guard !isDragging, !suppressNextReselect else { return }
                         if selection == item.tab { onReselect(item.tab) }
                         else { withAnimation(settle) { selection = item.tab } }
                     } label: {
@@ -121,6 +124,18 @@ struct GlassTabBar: View {
             }
             .contentShape(Rectangle())
             .simultaneousGesture(dragGesture(cellW: cellW, count: count))
+        }
+        .onChange(of: isTouching) { touching in
+            // A cancelled touch never calls `onEnded`; defer so a normal release's
+            // `onEnded` commits the final tab first.
+            guard !touching, isDragging else { return }
+            DispatchQueue.main.async {
+                guard isDragging else { return }
+                withAnimation(settle) {
+                    isDragging = false
+                    dragX = nil
+                }
+            }
         }
         .frame(minHeight: contentHeight)
         .padding(innerInset)
@@ -165,12 +180,16 @@ struct GlassTabBar: View {
 
     private func dragGesture(cellW: CGFloat, count: Int) -> some Gesture {
         DragGesture(minimumDistance: 8)
+            .updating($isTouching) { _, state, _ in state = true }
             .onChanged { value in
-                // Wait for a clear horizontal intent before "lifting" the pill,
-                // so a plain tap slides rather than teleporting to the finger.
-                guard abs(value.translation.width) > abs(value.translation.height), !items.isEmpty else { return }
-                if !isDragging && abs(value.translation.width) < 8 { return }
-                isDragging = true
+                guard !items.isEmpty else { return }
+                if !isDragging {
+                    // Wait for a clear horizontal intent before "lifting" the pill,
+                    // so a plain tap slides rather than teleporting to the finger.
+                    guard abs(value.translation.width) > abs(value.translation.height),
+                          abs(value.translation.width) >= 8 else { return }
+                    isDragging = true
+                }
                 dragX = value.location.x
                 let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
                 if tab != selection { selection = tab }   // live switch, pill tracks finger
@@ -178,7 +197,9 @@ struct GlassTabBar: View {
             .onEnded { value in
                 guard isDragging, !items.isEmpty else { return }
                 let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
+                suppressNextReselect = true
                 withAnimation(settle) { selection = tab; dragX = nil; isDragging = false }
+                DispatchQueue.main.async { suppressNextReselect = false }
             }
     }
 }
