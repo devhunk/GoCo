@@ -228,6 +228,7 @@ describe("GoCo Feedback Worker", () => {
   it("declares SQLite Durable Object RATE_LIMITER binding in wrangler.jsonc", () => {
     const raw = readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8");
     const config = JSON.parse(raw);
+    assert.equal(config.vars.GITHUB_REPO, "devhunk/GoCo");
     assert.deepEqual(config.durable_objects.bindings, [
       { name: "RATE_LIMITER", class_name: "FeedbackRateLimiter" },
     ]);
@@ -239,7 +240,7 @@ describe("GoCo Feedback Worker", () => {
   it("returns minimal { ok: true } on /health and / without CORS headers", async () => {
     const res1 = await worker.fetch(
       makeRequest("/health", { method: "GET" }),
-      { GITHUB_REPO: "devhunk/GoCo-feedback", GITHUB_TOKEN: "ghp_test" },
+      { GITHUB_REPO: "devhunk/GoCo", GITHUB_TOKEN: "ghp_test" },
     );
     assert.equal(res1.status, 200);
     assert.equal(res1.headers.get("access-control-allow-origin"), null);
@@ -751,7 +752,7 @@ describe("GoCo Feedback Worker", () => {
       makeRequest("/v1/feedback", { body: payload }),
       {
         GITHUB_TOKEN: "ghp_secret_value",
-        GITHUB_REPO: "devhunk/GoCo-feedback",
+        GITHUB_REPO: "devhunk/GoCo",
         ALLOW_UNSIGNED_FEEDBACK: "true",
         RATE_LIMIT_KV: kv,
       },
@@ -763,7 +764,7 @@ describe("GoCo Feedback Worker", () => {
     assert.equal(body.issueNumber, 42);
     assert.ok(typeof body.receivedAt === "string" && body.receivedAt.length > 0);
 
-    assert.equal(capturedUrl, "https://api.github.com/repos/devhunk/GoCo-feedback/issues");
+    assert.equal(capturedUrl, "https://api.github.com/repos/devhunk/GoCo/issues");
     assert.equal(capturedInit.method, "POST");
     assert.equal(capturedInit.headers.Authorization, "Bearer ghp_secret_value");
     assert.equal(capturedInit.headers.Accept, "application/vnd.github+json");
@@ -830,17 +831,22 @@ describe("GoCo Feedback Worker", () => {
   });
 
   it("handles GitHub API failure cleanly without leaking token", async () => {
+    const kv = createMemoryKV();
     globalThis.fetch = async () =>
       new Response("Bad credentials", { status: 401 });
 
     const res = await worker.fetch(
       makeRequest("/v1/feedback", { body: makeValidPayload() }),
-      { GITHUB_TOKEN: "ghp_secret_value", ALLOW_UNSIGNED_FEEDBACK: "true" },
+      { GITHUB_TOKEN: "ghp_secret_value", ALLOW_UNSIGNED_FEEDBACK: "true", RATE_LIMIT_KV: kv },
     );
     assert.equal(res.status, 502);
     const data = await res.json();
     assert.equal(data.ok, false);
     assert.equal(JSON.stringify(data).includes("ghp_secret_value"), false);
     assert.equal(JSON.stringify(data).includes("Bad credentials"), false);
+    assert.deepEqual(
+      Array.from(kv.store.keys()).filter((key) => key.startsWith("goco:feedback:log:")),
+      [],
+    );
   });
 });

@@ -41,6 +41,16 @@ export async function storeLogAttachment(env, document, origin) {
   }
 }
 
+export async function deleteLogAttachment(env, id) {
+  const kv = env?.RATE_LIMIT_KV;
+  if (!kv || typeof kv.delete !== "function" || typeof id !== "string" || !id) return;
+  try {
+    await kv.delete(`${LOG_KEY_PREFIX}${id}`);
+  } catch {
+    // best effort cleanup
+  }
+}
+
 export async function handleLogAttachmentRequest(request, env) {
   const url = new URL(request.url);
   const match = LOG_ID_PATTERN.exec(url.pathname);

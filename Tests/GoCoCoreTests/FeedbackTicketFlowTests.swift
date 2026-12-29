@@ -79,7 +79,7 @@ struct FeedbackTicketFlowTests {
                       "issue_number": 88,
                       "ticket_token": "ticket-token",
                       "status": "triage",
-                      "public_url": "https://github.com/devhunk/GoCo-feedback/issues/88"
+                      "public_url": "https://github.com/devhunk/GoCo/issues/88"
                     }
                     """
                 )
@@ -162,7 +162,7 @@ struct FeedbackTicketFlowTests {
                   "status": "resolved",
                   "updated_at": "2026-12-28T01:02:03Z",
                   "labels": ["status/resolved", "internal/secret"],
-                  "public_url": "https://github.com/devhunk/GoCo-feedback/issues/91",
+                  "public_url": "https://github.com/devhunk/GoCo/issues/91",
                   "closed": false,
                   "comments": [
                     {
@@ -184,7 +184,7 @@ struct FeedbackTicketFlowTests {
                         "short_sha": "abcdef1",
                         "message_headline": "修复传表状态",
                         "message": "修复传表状态",
-                        "html_url": "https://github.com/devhunk/GoCo-feedback/commit/abcdef1",
+                        "html_url": "https://github.com/devhunk/GoCo/commit/abcdef1",
                         "committed_at": "2026-12-28T01:02:03Z",
                         "verified": true
                       }

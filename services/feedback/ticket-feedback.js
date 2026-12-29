@@ -1,4 +1,4 @@
-import { storeLogAttachment } from "./log-attachment.js";
+import { deleteLogAttachment, storeLogAttachment } from "./log-attachment.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
 const CHALLENGE_TTL_SECONDS = 120;
@@ -472,6 +472,7 @@ function validateIssuePayload(raw) {
   }
   if (!env.platform) env.platform = "unknown";
   const submittedAt = sanitizeText(raw.submitted_at || "", 160);
+  const logsTruncated = Array.isArray(raw.logs) && raw.logs.length > MAX_LOG_LINES;
   const logs = Array.isArray(raw.logs)
     ? raw.logs.slice(0, MAX_LOG_LINES).map((line) => sanitizeText(line, 2000)).filter(Boolean)
     : [];
@@ -486,6 +487,7 @@ function validateIssuePayload(raw) {
       environment: env,
       submittedAt,
       logs,
+      logsTruncated,
     },
   };
 }
@@ -733,23 +735,36 @@ async function handleSubmitIssue(request, env, rawBody, nowSeconds) {
         appBuild: feedback.environment.appBuild,
         submittedAt: feedback.submittedAt || null,
         receivedAt,
-        truncated: false,
+        truncated: feedback.logsTruncated,
         environment: feedback.environment,
         logs: feedback.logs,
       },
       new URL(request.url).origin,
     );
   }
-  const response = await githubFetch(env, "/issues", {
-    method: "POST",
-    body: JSON.stringify({
-      title: buildIssueTitle(feedback),
-      body: buildIssueBody(feedback, receivedAt, device.deviceID, logAttachment),
-      labels: buildIssueLabels(feedback),
-    }),
-  });
-  if (!response) return jsonResponse({ error: "反馈服务暂不可用" }, 503);
+  const cleanupLogAttachment = async () => {
+    if (logAttachment) await deleteLogAttachment(env, logAttachment.id);
+  };
+  let response;
+  try {
+    response = await githubFetch(env, "/issues", {
+      method: "POST",
+      body: JSON.stringify({
+        title: buildIssueTitle(feedback),
+        body: buildIssueBody(feedback, receivedAt, device.deviceID, logAttachment),
+        labels: buildIssueLabels(feedback),
+      }),
+    });
+  } catch (error) {
+    await cleanupLogAttachment();
+    throw error;
+  }
+  if (!response) {
+    await cleanupLogAttachment();
+    return jsonResponse({ error: "反馈服务暂不可用" }, 503);
+  }
   if (!response.ok) {
+    await cleanupLogAttachment();
     return jsonResponse({ error: `反馈提交失败（GitHub ${response.status}）` }, 502);
   }
   let issue;

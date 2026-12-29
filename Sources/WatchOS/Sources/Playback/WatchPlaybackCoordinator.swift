@@ -813,7 +813,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         guard !ids.isEmpty, force || lastReportedCheckpointTrackIDs != ids else { return }
         lastReportedCheckpointTrackIDs = ids
         Task {
-            WatchOfflineManager.shared.reportCheckpointState(ids)
+            await WatchOfflineManager.shared.reportCheckpointState(ids)
         }
     }
 
@@ -841,7 +841,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
         lastCheckpointSavedAt = .distantPast
         Task {
-            WatchOfflineManager.shared.reportCheckpointState([])
+            await WatchOfflineManager.shared.reportCheckpointState([])
             await CloudSyncEngine.shared.clearPlaybackCheckpoint()
         }
     }

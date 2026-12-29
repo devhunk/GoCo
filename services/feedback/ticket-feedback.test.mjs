@@ -181,7 +181,7 @@ describe("GoCo ticket feedback protocol", () => {
       if (target.endsWith("/issues") && init.method === "POST") {
         return new Response(JSON.stringify({
           number: 123,
-          html_url: "https://github.com/devhunk/GoCo-feedback/issues/123",
+          html_url: "https://github.com/devhunk/GoCo/issues/123",
         }), { status: 201, headers: { "content-type": "application/json" } });
       }
       if (target.endsWith("/issues/123") && (!init.method || init.method === "GET")) {
@@ -191,7 +191,7 @@ describe("GoCo ticket feedback protocol", () => {
           state: "open",
           updated_at: "2026-12-28T00:00:00.000Z",
           labels: [{ name: "source/app-feedback" }, { name: "status/in-progress" }],
-          html_url: "https://github.com/devhunk/GoCo-feedback/issues/123",
+          html_url: "https://github.com/devhunk/GoCo/issues/123",
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (target.includes("/issues/123/comments") && (!init.method || init.method === "GET")) {
@@ -221,7 +221,7 @@ describe("GoCo ticket feedback protocol", () => {
       if (target.includes("/commits/")) {
         return new Response(JSON.stringify({
           sha: "abcdef1234567890abcdef1234567890abcdef12",
-          html_url: "https://github.com/devhunk/GoCo-feedback/commit/abcdef1",
+          html_url: "https://github.com/devhunk/GoCo/commit/abcdef1",
           commit: {
             message: "修复反馈问题",
             author: { date: "2026-12-28T00:03:00.000Z" },
@@ -324,6 +324,86 @@ describe("GoCo ticket feedback protocol", () => {
     const commentData = await comment.json();
     assert.equal(commentData.comment.is_developer, false);
     assert.equal(commentData.comment.body, "补充一条信息");
+  });
+
+  it("marks log attachment truncated when logs exceed 700 lines", async () => {
+    const kv = memoryKV();
+    const env = {
+      GITHUB_TOKEN: "github-secret",
+      FEEDBACK_CHALLENGE_SECRET: "server-secret",
+      FEEDBACK_POW_BITS: "4",
+      RATE_LIMIT_KV: kv,
+    };
+    const user = identity("c");
+    user.deviceID = await hexDigestBytes(user.token);
+    activeDeviceID = user.deviceID;
+    const firstChallenge = await challenge(env);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const logs = Array.from({ length: 705 }, (_, index) => `line-${index}`);
+    const payload = {
+      device_id: user.deviceID,
+      type: "bug",
+      category: "playback",
+      title: "超长日志测试",
+      detail: "验证日志截断标记",
+      environment: {
+        platform: "ios",
+        appVersion: "1.0.1",
+        appBuild: "2",
+      },
+      logs,
+    };
+    const submitted = await worker.fetch(
+      await signedRequest(env, "/v1/feedback/issues", "POST", payload, user, firstChallenge, timestamp),
+      env,
+    );
+    assert.equal(submitted.status, 201);
+    const postedIssue = JSON.parse(githubCalls.find((call) => call.target.endsWith("/issues")).init.body);
+    const attachmentMatch = postedIssue.body.match(/\]\(https:\/\/feedback\.goco\.iodevo\.com(\/logs\/[0-9a-f]{32}\.json)\)/);
+    assert.ok(attachmentMatch);
+    const logRes = await worker.fetch(request(attachmentMatch[1], { method: "GET" }), env);
+    assert.equal(logRes.status, 200);
+    const logDoc = await logRes.json();
+    assert.equal(logDoc.truncated, true);
+    assert.equal(logDoc.logs.length, 700);
+  });
+
+  it("cleans up stored log attachment when GitHub issue creation fails", async () => {
+    const kv = memoryKV();
+    const env = {
+      GITHUB_TOKEN: "github-secret",
+      FEEDBACK_CHALLENGE_SECRET: "server-secret",
+      FEEDBACK_POW_BITS: "4",
+      RATE_LIMIT_KV: kv,
+    };
+    globalThis.fetch = async () => new Response("server error", { status: 500 });
+    const user = identity("d");
+    user.deviceID = await hexDigestBytes(user.token);
+    activeDeviceID = user.deviceID;
+    const firstChallenge = await challenge(env);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const payload = {
+      device_id: user.deviceID,
+      type: "bug",
+      category: "playback",
+      title: "创建工单失败",
+      detail: "验证 KV 日志清理",
+      environment: {
+        platform: "ios",
+        appVersion: "1.0.1",
+        appBuild: "2",
+      },
+      logs: ["line-1"],
+    };
+    const submitted = await worker.fetch(
+      await signedRequest(env, "/v1/feedback/issues", "POST", payload, user, firstChallenge, timestamp),
+      env,
+    );
+    assert.equal(submitted.status, 502);
+    assert.deepEqual(
+      Array.from(kv.store.keys()).filter((key) => key.startsWith("goco:feedback:log:")),
+      [],
+    );
   });
 
   it("supports private device messages and answers", async () => {

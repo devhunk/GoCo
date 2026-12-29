@@ -762,7 +762,14 @@ async function handleGitHubWebhook(request, env) {
   const payloadRepo = typeof webhookPayload?.repository?.full_name === "string"
     ? webhookPayload.repository.full_name.trim().toLowerCase()
     : "";
-  if (!payloadRepo || payloadRepo !== getRepo(env).toLowerCase()) {
+  const expectedRepo = getRepo(env);
+  if (!payloadRepo || payloadRepo !== expectedRepo.toLowerCase()) {
+    logEvent({
+      event: "webhook_ignored",
+      reason: "repository",
+      repo: payloadRepo || null,
+      expectedRepo,
+    });
     return jsonResponse({ ok: true, ignored: true, reason: "repository" }, 200);
   }
 

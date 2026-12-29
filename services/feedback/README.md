@@ -218,13 +218,13 @@ Worker 根据 Issue 正文中的设备 ID 查找该设备的 `ios`、`watchos` �
 
 ### 1. 反馈仓库和标签
 
-反馈仓库为 `devhunk/GoCo-feedback`（Public）。Worker 会自动创建缺失标签；建议预先准备：
+反馈仓库为 `devhunk/GoCo`（Public）。Worker 会自动创建缺失标签；建议预先准备：
 
 `source/app-feedback`、`platform/ios`、`platform/watchos`、`type/bug`、`type/feature`、`status/triage`、`status/in-progress`、`status/blocked`、`status/resolved`、`playback`、`sync-offline`、`search-lyrics`、`account-plugin`、`enhancement`、`other`、`in-app-feedback`。
 
 ### 2. GitHub Token
 
-创建 Fine-grained PAT，仅授权 `devhunk/GoCo-feedback`：
+创建 Fine-grained PAT，仅授权 `devhunk/GoCo`：
 
 - `Issues`: Read and write
 - 如需要读取 Issue timeline 和 Commit：`Issues` 与仓库元数据读取权限
@@ -258,7 +258,7 @@ npx wrangler secret put APNS_PRIVATE_KEY
 
 ### 4. GitHub Webhook 配置
 
-在 `devhunk/GoCo-feedback` 仓库 Settings → Webhooks 添加 Webhook：
+在 `devhunk/GoCo` 仓库 Settings → Webhooks 添加 Webhook：
 
 - Payload URL：`https://feedback.goco.iodevo.com/v1/github/webhook`
 - Content type：`application/json`

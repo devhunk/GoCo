@@ -1,6 +1,6 @@
 import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
 import { handlePushRequest } from "./push-notifications.js";
-import { handleLogAttachmentRequest, storeLogAttachment } from "./log-attachment.js";
+import { deleteLogAttachment, handleLogAttachmentRequest, storeLogAttachment } from "./log-attachment.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
@@ -1344,6 +1344,7 @@ export default {
         body: JSON.stringify(issuePayload),
       });
     } catch {
+      if (logAttachment) await deleteLogAttachment(env, logAttachment.id);
       await rollbackReservation();
       logEvent({
         event: "feedback_github_network_error",
@@ -1360,6 +1361,7 @@ export default {
     }
 
     if (!ghResponse.ok) {
+      if (logAttachment) await deleteLogAttachment(env, logAttachment.id);
       await rollbackReservation();
       logEvent({
         event: "feedback_github_error",

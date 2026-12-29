@@ -305,6 +305,10 @@ describe("GoCo feedback push notifications", () => {
     );
     assert.equal(wrongRepo.status, 200);
     assert.equal((await wrongRepo.json()).reason, "repository");
+    assert.ok(
+      logs.some((line) => line.includes('"event":"webhook_ignored"') && line.includes('"reason":"repository"')),
+      `expected webhook_ignored log in:\n${logs.join("\n")}`,
+    );
 
     const nonFeedback = await worker.fetch(
       await signedWebhookRequest(

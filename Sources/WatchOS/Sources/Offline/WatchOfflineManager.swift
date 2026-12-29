@@ -55,6 +55,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     private var pendingDownloads: [Int: PendingDownloadMeta] = [:]
     private var pendingDownloadsReadable = false
     private var didValidateOfflineStore = false
+    private var hasLoadedState = false
     private var deletedPlaylists: [Int: Date] = [:]
     private var refreshRevision = 0
     private var backgroundSession: URLSession!
@@ -176,6 +177,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             let loadedPlaylists = try await store.playlists()
             let loadedStatuses = try await store.playlistStatuses()
             guard revision == refreshRevision else { return }
+            hasLoadedState = true
             if items != loadedItems {
                 items = loadedItems
                 usedBytes = loadedItems.reduce(0) { $0 + $1.byteCount }
@@ -342,7 +344,11 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     /// Sends only the small resume-point membership during routine playback
     /// checkpoint saves. The full inventory is reported when storage changes.
-    public func reportCheckpointState(_ checkpointTrackIDs: Set<Int>) {
+    public func reportCheckpointState(_ checkpointTrackIDs: Set<Int>) async {
+        if !hasLoadedState {
+            await refreshState()
+        }
+        guard hasLoadedState else { return }
         let state = WatchWireEnvelope.WatchOfflineTransferState(
             storedTrackIDs: offlineTrackIDs,
             checkpointTrackIDs: checkpointTrackIDs
