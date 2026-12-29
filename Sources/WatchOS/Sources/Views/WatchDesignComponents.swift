@@ -180,9 +180,21 @@ struct WatchArtworkBackdrop: View {
 struct WatchNowPlayingToolbarButton: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var router: WatchNavigationRouter
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hasActiveTrack: Bool {
         coordinator.currentTrack != nil
+    }
+
+    private var isWaveformAnimating: Bool {
+        coordinator.isPlaying
+            && hasActiveTrack
+            && !isLuminanceReduced
+            && scenePhase == .active
+            && !reduceMotion
+            && !router.isShowingNowPlaying
     }
 
     var body: some View {
@@ -194,7 +206,8 @@ struct WatchNowPlayingToolbarButton: View {
             Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(hasActiveTrack ? WatchTheme.primaryText : WatchTheme.secondaryText)
-                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: coordinator.isPlaying && hasActiveTrack)
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: isWaveformAnimating)
+                .symbolEffectsRemoved(reduceMotion || isLuminanceReduced)
         }
         .accessibilityLabel("正在播放")
         .accessibilityHint(hasActiveTrack ? "轻点打开正在播放控制界面" : "当前没有播放内容")

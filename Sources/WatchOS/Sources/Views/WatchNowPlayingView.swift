@@ -173,10 +173,10 @@ private struct WatchNowPlayingControlsPage: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: skipHapticTrigger)
         .sensoryFeedback(.selection, trigger: playPauseHapticTrigger)
         .sensoryFeedback(.success, trigger: actionHapticTrigger)
-        .sheet(isPresented: $showMoreSheet) {
+        .sheet(isPresented: $showMoreSheet, onDismiss: presentPendingBilibiliVideoIfNeeded) {
             moreOptionsSheet(track: coordinator.currentTrack)
         }
-        .sheet(isPresented: $showTrackActions) {
+        .sheet(isPresented: $showTrackActions, onDismiss: presentPendingBilibiliVideoIfNeeded) {
             trackActionsSheet(track: coordinator.currentTrack)
         }
         .sheet(item: $bilibiliVideo) { presentation in
@@ -321,7 +321,14 @@ private struct WatchNowPlayingControlsPage: View {
 
     @State private var showTrackActions = false
     @State private var bilibiliVideo: WatchBilibiliVideoPresentation?
+    @State private var pendingBilibiliVideo: WatchBilibiliVideoPresentation?
     @State private var actionError: String?
+
+    private func presentPendingBilibiliVideoIfNeeded() {
+        guard let pending = pendingBilibiliVideo else { return }
+        pendingBilibiliVideo = nil
+        bilibiliVideo = pending
+    }
 
     /// The `…` sheet, in Apple Music's order: the audio route, the queue, then
     /// what can be done to the song itself. GoCo-specific entries (lyrics,
@@ -487,16 +494,12 @@ private struct WatchNowPlayingControlsPage: View {
 
                 if let reference = track?.platformSong?.bilibili {
                     Button {
-                        showMoreSheet = false
                         coordinator.pause()
-                        let presentation = WatchBilibiliVideoPresentation(
+                        pendingBilibiliVideo = WatchBilibiliVideoPresentation(
                             reference: reference,
                             title: track?.name ?? ""
                         )
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(250))
-                            bilibiliVideo = presentation
-                        }
+                        showMoreSheet = false
                     } label: {
                         HStack {
                             Text("播放视频")
@@ -652,15 +655,12 @@ private struct WatchNowPlayingControlsPage: View {
 
                     if let reference = track.platformSong?.bilibili {
                         Button {
-                            showTrackActions = false
                             coordinator.pause()
-                            let presentation = WatchBilibiliVideoPresentation(reference: reference, title: track.name)
-                            // Let the action sheet finish dismissing before the
-                            // video sheet comes up.
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(250))
-                                bilibiliVideo = presentation
-                            }
+                            pendingBilibiliVideo = WatchBilibiliVideoPresentation(
+                                reference: reference,
+                                title: track.name
+                            )
+                            showTrackActions = false
                         } label: {
                             HStack {
                                 Text("播放视频")

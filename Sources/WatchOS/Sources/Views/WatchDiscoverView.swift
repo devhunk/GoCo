@@ -9,6 +9,9 @@ struct WatchDiscoverView: View {
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var router: WatchNavigationRouter
     @ObservedObject private var downloader = WatchOfflineDownloadCoordinator.shared
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var pinnedPlaylists: [WatchProviderPlaylist] = []
     @State private var totalPlaylistCount = 0
@@ -103,10 +106,16 @@ struct WatchDiscoverView: View {
                             .progressViewStyle(.circular)
                             .frame(width: 16, height: 16)
                     } else {
+                        let isWaveformAnimating = coordinator.isPlaying
+                            && !isLuminanceReduced
+                            && scenePhase == .active
+                            && !reduceMotion
+                            && !router.isShowingNowPlaying
                         Image(systemName: "waveform")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(WatchTheme.accent)
-                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: coordinator.isPlaying)
+                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: isWaveformAnimating)
+                            .symbolEffectsRemoved(reduceMotion || isLuminanceReduced)
                     }
                 }
             }

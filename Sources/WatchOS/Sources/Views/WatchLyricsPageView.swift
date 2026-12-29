@@ -420,12 +420,32 @@ private struct WatchLyricHighlight: View {
     let coordinator: WatchPlaybackCoordinator
     let controller: WatchLyricsController
 
-    @State private var clock = LyricPlaybackClock()
-    @State private var isPlaying = false
-    @State private var duration: TimeInterval = 0
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var clock: LyricPlaybackClock
+    @State private var isPlaying: Bool
+    @State private var duration: TimeInterval
+
+    @MainActor
+    init(
+        line: TimedLyricLine,
+        segments: [WatchLyricWordSegment],
+        coordinator: WatchPlaybackCoordinator,
+        controller: WatchLyricsController
+    ) {
+        self.line = line
+        self.segments = segments
+        self.coordinator = coordinator
+        self.controller = controller
+        let playing = coordinator.wantsPlayback && !coordinator.isBuffering
+        var initialClock = LyricPlaybackClock()
+        initialClock.reanchor(to: coordinator.elapsed, rate: playing ? 1 : 0)
+        _clock = State(initialValue: initialClock)
+        _isPlaying = State(initialValue: playing)
+        _duration = State(initialValue: coordinator.duration)
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying || scenePhase != .active)) { context in
             let playbackTime = clock.position(at: context.date, duration: duration)
             Group {
                 if segments.isEmpty {
@@ -445,6 +465,13 @@ private struct WatchLyricHighlight: View {
             clock.reanchor(to: elapsed, rate: playing ? 1 : 0)
             isPlaying = playing
             self.duration = duration
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            let playing = coordinator.wantsPlayback && !coordinator.isBuffering
+            clock.reanchor(to: coordinator.elapsed, rate: playing ? 1 : 0)
+            isPlaying = playing
+            duration = coordinator.duration
         }
     }
 

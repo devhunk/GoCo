@@ -47,6 +47,7 @@ final class WatchBilibiliVideoModel: ObservableObject {
     private var danmakuTask: Task<Void, Never>?
     private var progressKey: String?
     private var lastProgressSave = Date.distantPast
+    private var shouldPublishUIState = true
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
@@ -91,6 +92,30 @@ final class WatchBilibiliVideoModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 self.phase = .failed(error.localizedDescription)
             }
+        }
+    }
+
+    func setUIUpdatesActive(_ active: Bool) {
+        guard shouldPublishUIState != active else { return }
+        shouldPublishUIState = active
+        if active {
+            let seconds = player.currentTime().seconds
+            if seconds.isFinite {
+                currentTime = seconds
+            }
+            let itemDuration = player.currentItem?.duration.seconds ?? 0
+            if itemDuration.isFinite, itemDuration > 0 {
+                duration = itemDuration
+            }
+            if phase == .ready, timeObserver == nil {
+                addTimeObserver()
+            }
+        } else {
+            if let timeObserver {
+                player.removeTimeObserver(timeObserver)
+                self.timeObserver = nil
+            }
+            saveProgress(force: true)
         }
     }
 
@@ -148,7 +173,9 @@ final class WatchBilibiliVideoModel: ObservableObject {
                     let itemDuration = item.duration.seconds
                     self.duration = itemDuration.isFinite ? itemDuration : 0
                     self.restoreProgress()
-                    self.addTimeObserver()
+                    if self.shouldPublishUIState {
+                        self.addTimeObserver()
+                    }
                     self.phase = .ready
                     self.player.defaultRate = self.playbackRate
                     self.player.play()
@@ -169,12 +196,12 @@ final class WatchBilibiliVideoModel: ObservableObject {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.shouldPublishUIState else { return }
                 let seconds = time.seconds
                 guard seconds.isFinite else { return }
                 self.currentTime = seconds
                 let itemDuration = self.player.currentItem?.duration.seconds ?? 0
-                if itemDuration.isFinite, itemDuration > 0 {
+                if itemDuration.isFinite, itemDuration > 0, self.duration != itemDuration {
                     self.duration = itemDuration
                 }
                 self.saveProgress()
@@ -196,12 +223,12 @@ final class WatchBilibiliVideoModel: ObservableObject {
         player.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
     }
 
-    private func saveProgress(force: Bool = false) {
+    private func saveProgress(force: Bool = false, explicitTime: Double? = nil) {
         guard let key = progressKey, phase == .ready, player.currentItem != nil else { return }
         let now = Date()
         guard force || now.timeIntervalSince(lastProgressSave) >= 1.5 else { return }
         lastProgressSave = now
-        let time = player.currentTime().seconds
+        let time = explicitTime ?? player.currentTime().seconds
         guard time.isFinite, time > 1 else { return }
         if duration > 0, duration - time <= 10 {
             UserDefaults.standard.removeObject(forKey: key)
@@ -215,6 +242,13 @@ final class WatchBilibiliVideoModel: ObservableObject {
     func togglePlayPause() {
         if player.timeControlStatus == .playing {
             player.pause()
+            let seconds = player.currentTime().seconds
+            if seconds.isFinite {
+                if shouldPublishUIState {
+                    currentTime = seconds
+                }
+                saveProgress(force: true, explicitTime: seconds)
+            }
         } else {
             player.play()
         }
@@ -226,11 +260,16 @@ final class WatchBilibiliVideoModel: ObservableObject {
         let clamped = max(0, min(seconds, upper))
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: .zero)
-        currentTime = clamped
+        if shouldPublishUIState {
+            currentTime = clamped
+        }
+        saveProgress(force: true, explicitTime: clamped)
     }
 
     func skip(by delta: Double) {
-        seek(to: currentTime + delta)
+        let live = player.currentTime().seconds
+        let base = live.isFinite ? live : currentTime
+        seek(to: base + delta)
     }
 
     private func activateAudioSession() {
@@ -244,6 +283,9 @@ struct WatchBilibiliVideoView: View {
     let reference: BilibiliTrackReference
     let title: String
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var model = WatchBilibiliVideoModel()
     @AppStorage("bilibiliVideo.danmakuEnabled") private var danmakuEnabled = true
     @State private var page: WatchBilibiliVideoPage = .player
@@ -258,6 +300,10 @@ struct WatchBilibiliVideoView: View {
 
     private var barVisible: Bool {
         model.phase != .ready || page == .controls
+    }
+
+    private var isUIActive: Bool {
+        !isLuminanceReduced && scenePhase == .active && !reduceMotion
     }
 
     var body: some View {
@@ -280,6 +326,9 @@ struct WatchBilibiliVideoView: View {
         }
         .task(id: reference) {
             model.load(reference: reference)
+        }
+        .onChange(of: isUIActive, initial: true) { _, active in
+            model.setUIUpdatesActive(active)
         }
         .onDisappear {
             model.teardown()
@@ -329,24 +378,40 @@ struct WatchBilibiliVideoView: View {
             Color.black
                 .ignoresSafeArea()
             GeometryReader { geometry in
+                let bounds = geometry.size
                 ZStack {
                     VideoPlayer(player: model.player)
-                    if danmakuEnabled, !model.danmaku.isEmpty {
-                        WatchDanmakuOverlay(items: model.danmaku, time: model.currentTime)
-                            .allowsHitTesting(false)
+                    if danmakuEnabled, !model.danmaku.isEmpty, isUIActive {
+                        WatchDanmakuOverlay(
+                            items: model.danmaku,
+                            player: model.player,
+                            fallbackTime: model.currentTime,
+                            isAnimating: model.isPlaying && page == .player && isUIActive
+                        )
+                        .allowsHitTesting(false)
                     }
                 }
                 .rotationEffect(.degrees(isFullScreen ? rotationAngle : 0))
                 .frame(
-                    width: isFullScreen ? geometry.size.height : geometry.size.width,
-                    height: isFullScreen ? geometry.size.width : geometry.size.height
+                    width: isFullScreen ? bounds.height : bounds.width,
+                    height: isFullScreen ? bounds.width : bounds.height
                 )
                 .offset(y: isFullScreen ? 19 : 0)
                 .scaleEffect(zoom)
                 .offset(zoomOffset)
                 .ignoresSafeArea()
-                .simultaneousGesture(panGesture)
-                .animation(.smooth, value: zoom)
+                .gesture(zoom > 1.01 ? panGesture(in: bounds) : nil)
+                .simultaneousGesture(
+                    TapGesture(count: 2).onEnded {
+                        guard zoom > 1.01 else { return }
+                        resetZoom()
+                    }
+                )
+                .animation(reduceMotion ? nil : .smooth, value: zoom)
+                .onChange(of: isFullScreen) { _, _ in
+                    zoomOffset = clampedOffset(zoomOffset, in: bounds)
+                    dragStart = zoomOffset
+                }
             }
         }
     }
@@ -360,24 +425,38 @@ struct WatchBilibiliVideoView: View {
     /// zoom toggle lives in the controls page and drag pans once zoomed.
     private func toggleZoom() {
         if zoom > 1.01 {
-            zoom = 1
-            zoomOffset = .zero
-            dragStart = .zero
+            resetZoom()
         } else {
             zoom = 1.5
         }
     }
 
-    private var panGesture: some Gesture {
+    private func resetZoom() {
+        zoom = 1
+        zoomOffset = .zero
+        dragStart = .zero
+    }
+
+    private func clampedOffset(_ proposed: CGSize, in frameSize: CGSize) -> CGSize {
+        let maxX = max(0, (zoom - 1) * frameSize.width / 2)
+        let maxY = max(0, (zoom - 1) * frameSize.height / 2)
+        return CGSize(
+            width: min(max(proposed.width, -maxX), maxX),
+            height: min(max(proposed.height, -maxY), maxY)
+        )
+    }
+
+    private func panGesture(in frameSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
-                guard zoom > 1.01 else { return }
-                zoomOffset = CGSize(
+                let proposed = CGSize(
                     width: dragStart.width + value.translation.width,
                     height: dragStart.height + value.translation.height
                 )
+                zoomOffset = clampedOffset(proposed, in: frameSize)
             }
             .onEnded { _ in
+                zoomOffset = clampedOffset(zoomOffset, in: frameSize)
                 dragStart = zoomOffset
             }
     }
@@ -473,51 +552,63 @@ struct WatchBilibiliVideoView: View {
 /// right to left over eight seconds across four lanes; top and bottom entries
 /// stay pinned for four seconds.
 private struct WatchDanmakuOverlay: View {
+    private struct IndexedDanmaku: Identifiable {
+        let index: Int
+        let item: BilibiliDanmaku
+        var id: Int { index }
+    }
+
     let items: [BilibiliDanmaku]
-    let time: Double
+    let player: AVPlayer
+    let fallbackTime: Double
+    let isAnimating: Bool
 
     private let travel: TimeInterval = 8
     private let pinnedDuration: TimeInterval = 4
 
     var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let height = geometry.size.height
-            let normal = visibleNormal
-            let top = visiblePinned(mode: 5)
-            let bottom = visiblePinned(mode: 4)
-            ZStack(alignment: .topLeading) {
-                ForEach(normal, id: \.index) { entry in
-                    let progress = min(max((time - entry.item.time) / travel, 0), 1)
-                    let textWidth = CGFloat(entry.item.text.count) * 12
-                    Text(entry.item.text)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(color(for: entry.item.color))
-                        .shadow(color: .black.opacity(0.85), radius: 1, y: 1)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .offset(
-                            x: width - CGFloat(progress) * (width + textWidth),
-                            y: 4 + CGFloat(entry.index % 4) * 20
-                        )
-                }
-                ForEach(Array(top.enumerated()), id: \.offset) { position, entry in
-                    Text(entry.text)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(color(for: entry.color))
-                        .shadow(color: .black.opacity(0.85), radius: 1, y: 1)
-                        .lineLimit(1)
-                        .frame(width: width, alignment: .center)
-                        .offset(y: 6 + CGFloat(position) * 18)
-                }
-                ForEach(Array(bottom.enumerated()), id: \.offset) { position, entry in
-                    Text(entry.text)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(color(for: entry.color))
-                        .shadow(color: .black.opacity(0.85), radius: 1, y: 1)
-                        .lineLimit(1)
-                        .frame(width: width, alignment: .center)
-                        .offset(y: height - 24 - CGFloat(position) * 18)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isAnimating)) { _ in
+            let liveSeconds = player.currentTime().seconds
+            let time = liveSeconds.isFinite ? liveSeconds : fallbackTime
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                let height = geometry.size.height
+                let normal = visibleNormal(at: time)
+                let top = visiblePinned(mode: 5, at: time)
+                let bottom = visiblePinned(mode: 4, at: time)
+                ZStack(alignment: .topLeading) {
+                    ForEach(normal) { entry in
+                        let progress = min(max((time - entry.item.time) / travel, 0), 1)
+                        let textWidth = CGFloat(entry.item.text.count) * 12
+                        Text(entry.item.text)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(color(for: entry.item.color))
+                            .shadow(color: .black.opacity(0.85), radius: 1, y: 1)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .offset(
+                                x: width - CGFloat(progress) * (width + textWidth),
+                                y: 4 + CGFloat(entry.index % 4) * 20
+                            )
+                    }
+                    ForEach(Array(top.enumerated()), id: \.element.id) { position, entry in
+                        Text(entry.item.text)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(color(for: entry.item.color))
+                            .shadow(color: .black.opacity(0.85), radius: 1, y: 1)
+                            .lineLimit(1)
+                            .frame(width: width, alignment: .center)
+                            .offset(y: 6 + CGFloat(position) * 18)
+                    }
+                    ForEach(Array(bottom.enumerated()), id: \.element.id) { position, entry in
+                        Text(entry.item.text)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(color(for: entry.item.color))
+                            .shadow(color: .black.opacity(0.85), radius: 1, y: 1)
+                            .lineLimit(1)
+                            .frame(width: width, alignment: .center)
+                            .offset(y: height - 24 - CGFloat(position) * 18)
+                    }
                 }
             }
         }
@@ -525,18 +616,22 @@ private struct WatchDanmakuOverlay: View {
         .allowsHitTesting(false)
     }
 
-    private var visibleNormal: [(index: Int, item: BilibiliDanmaku)] {
+    private func visibleNormal(at time: Double) -> [IndexedDanmaku] {
         items.enumerated().compactMap { index, item in
             guard item.mode != 4, item.mode != 5,
                   time >= item.time, time <= item.time + travel else { return nil }
-            return (index, item)
+            return IndexedDanmaku(index: index, item: item)
         }
     }
 
-    private func visiblePinned(mode: Int) -> [BilibiliDanmaku] {
-        Array(items.filter { item in
-            item.mode == mode && time >= item.time && time <= item.time + pinnedDuration
-        }.prefix(2))
+    private func visiblePinned(mode: Int, at time: Double) -> [IndexedDanmaku] {
+        var result: [IndexedDanmaku] = []
+        result.reserveCapacity(2)
+        for (index, item) in items.enumerated() where item.mode == mode && time >= item.time && time <= item.time + pinnedDuration {
+            result.append(IndexedDanmaku(index: index, item: item))
+            if result.count == 2 { break }
+        }
+        return result
     }
 
     private func color(for value: UInt32) -> Color {
