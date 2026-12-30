@@ -124,6 +124,11 @@ import os.log
     /// Finishes only once the runtime is registered, while allowing individual callers to cancel promptly.
     private var loading: [String: LoadingEntry] = [:]
     private let fileURL: URL
+    var loadGateForTesting: (@MainActor (String) async -> Void)?
+
+    func pendingLoadWaiterCount(for id: String) -> Int {
+        loading[id]?.waiters.count ?? 0
+    }
 
      public init(
         fileURL: URL = GoCoDirectories.applicationSupport("CustomSources").appendingPathComponent("sources.json"),
@@ -410,6 +415,7 @@ import os.log
     private func load(_ source: CustomSource, into runtime: LXScriptRuntime, token: UUID) async throws -> LXScriptRuntime.Capabilities {
         let id = source.id
         do {
+            await loadGateForTesting?(id)
             let capabilities = try await runtime.load(script: source.script, info: source.info)
             // A newer import, reload or removal replaced this load while it ran.
             guard loading[id]?.token == token, !Task.isCancelled else { throw CancellationError() }

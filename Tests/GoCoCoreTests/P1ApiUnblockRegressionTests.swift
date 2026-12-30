@@ -463,11 +463,9 @@ struct P1ApiUnblockRegressionTests {
         /** @name 慢速音源 */
         const { EVENT_NAMES, on, send } = globalThis.lx
         on(EVENT_NAMES.request, () => new Promise(() => {}))
-        setTimeout(() => {
-          send(EVENT_NAMES.inited, {
-            sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } },
-          })
-        }, 2000)
+        send(EVENT_NAMES.inited, {
+          sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } },
+        })
         """
         let source = CustomSource(
             id: "slow-id",
@@ -485,12 +483,17 @@ struct P1ApiUnblockRegressionTests {
         try JSONEncoder().encode([source]).write(to: file)
         let store = CustomSourceStore(fileURL: file, loadsPersisted: true)
 
+        let gate = AsyncStream<Void>.makeStream()
+        store.loadGateForTesting = { _ in
+            for await _ in gate.stream { return }
+        }
         let waiter1 = Task { try await store.runtime(for: source.id).1 }
         let waiter2 = Task { try await store.runtime(for: source.id).1 }
-        for _ in 0..<200 where store.statuses[source.id] != .loading {
+        for _ in 0..<500 where store.pendingLoadWaiterCount(for: source.id) < 2 {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(store.statuses[source.id] == .loading)
+        #expect(store.pendingLoadWaiterCount(for: source.id) == 2)
         waiter1.cancel()
 
         do {
@@ -501,6 +504,8 @@ struct P1ApiUnblockRegressionTests {
         } catch {
             Issue.record("Unexpected waiter1 error: \(error)")
         }
+        gate.continuation.yield(())
+        gate.continuation.finish()
         let caps = try await waiter2.value
         #expect(caps == ["wy": ["128k"]])
     }
