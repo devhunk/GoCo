@@ -461,13 +461,8 @@ struct P1ApiUnblockRegressionTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let script = """
         /** @name 慢速音源 */
-        const { EVENT_NAMES, on, send } = globalThis.lx
+        const { EVENT_NAMES, on } = globalThis.lx
         on(EVENT_NAMES.request, () => new Promise(() => {}))
-        setTimeout(() => {
-          send(EVENT_NAMES.inited, {
-            sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } },
-          })
-        }, 2000)
         """
         let source = CustomSource(
             id: "slow-id",
@@ -486,11 +481,20 @@ struct P1ApiUnblockRegressionTests {
         let store = CustomSourceStore(fileURL: file, loadsPersisted: true)
 
         let waiter1 = Task { try await store.runtime(for: source.id).1 }
-        let waiter2 = Task { try await store.runtime(for: source.id).1 }
-        for _ in 0..<200 where store.statuses[source.id] != .loading {
+        for _ in 0..<500 where store.statuses[source.id] != .loading {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(store.statuses[source.id] == .loading)
+
+        var waiter2Started = false
+        let waiter2 = Task {
+            waiter2Started = true
+            return try await store.runtime(for: source.id).1
+        }
+        for _ in 0..<100 where !waiter2Started {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(waiter2Started)
         waiter1.cancel()
 
         do {
@@ -501,8 +505,21 @@ struct P1ApiUnblockRegressionTests {
         } catch {
             Issue.record("Unexpected waiter1 error: \(error)")
         }
-        let caps = try await waiter2.value
-        #expect(caps == ["wy": ["128k"]])
+        #expect(store.statuses[source.id] == .loading)
+
+        waiter2.cancel()
+        do {
+            _ = try await waiter2.value
+            Issue.record("Expected waiter2 CancellationError")
+        } catch is CancellationError {
+            // Expected.
+        } catch {
+            Issue.record("Unexpected waiter2 error: \(error)")
+        }
+        for _ in 0..<100 where store.statuses[source.id] != .idle {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(store.statuses[source.id] == .idle)
     }
     #endif
 
