@@ -9,6 +9,13 @@ struct WatchUpdateSheetView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var didTrackShown = false
+
+    private var updateChannel: String {
+        if release.appStoreURL != nil { return "appstore" }
+        if release.testFlightURL != nil { return "testflight" }
+        return "none"
+    }
 
     private var guidanceText: String {
         switch (release.appStoreURL != nil, release.testFlightURL != nil) {
@@ -52,6 +59,12 @@ struct WatchUpdateSheetView: View {
 
                     if let appStoreURL = release.appStoreURL {
                         Button {
+                            TelemetryManager.shared.track(.updatePrompt, properties: [
+                                "action": .string("clicked_update"),
+                                "target_version": .string(release.version),
+                                "update_channel": .string("appstore"),
+                                "outcome": .string("clicked_update"),
+                            ])
                             openURL(appStoreURL)
                         } label: {
                             Label("打开 App Store", systemImage: "bag.fill")
@@ -61,6 +74,7 @@ struct WatchUpdateSheetView: View {
                     }
 
                     Button("稍后提醒") {
+                        trackPostponed()
                         onPostpone()
                         dismiss()
                     }
@@ -79,11 +93,31 @@ struct WatchUpdateSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") {
+                        trackPostponed()
                         onPostpone()
                         dismiss()
                     }
                 }
             }
+            .onAppear {
+                guard !didTrackShown else { return }
+                didTrackShown = true
+                TelemetryManager.shared.track(.updatePrompt, properties: [
+                    "action": .string("shown"),
+                    "target_version": .string(release.version),
+                    "update_channel": .string(updateChannel),
+                    "outcome": .string("shown"),
+                ])
+            }
         }
+    }
+
+    private func trackPostponed() {
+        TelemetryManager.shared.track(.updatePrompt, properties: [
+            "action": .string("postponed"),
+            "target_version": .string(release.version),
+            "update_channel": .string(updateChannel),
+            "outcome": .string("postponed"),
+        ])
     }
 }

@@ -21,6 +21,7 @@ struct WatchFeedbackComposeView: View {
     @State private var isSubmitting = false
     @State private var submittedTicket: FeedbackTicket?
     @State private var errorMessage: String?
+    @State private var didTrackOpen = false
 
     private var composedDetail: String {
         FeedbackMessageComposer.compose(
@@ -47,6 +48,14 @@ struct WatchFeedbackComposeView: View {
         }
         .watchLibraryBackground()
         .navigationTitle(category.title)
+        .onAppear {
+            guard !didTrackOpen else { return }
+            didTrackOpen = true
+            TelemetryManager.shared.track(.feedbackFunnel, properties: [
+                "action": .string("compose_opened"),
+                "category": .string(category.rawValue),
+            ])
+        }
     }
 
     private var form: some View {

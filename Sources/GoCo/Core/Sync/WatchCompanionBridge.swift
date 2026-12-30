@@ -635,13 +635,26 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         transfer explicitTransfer: WatchAccountTransfer? = nil,
         allowEmpty: Bool = false
     ) async throws -> (count: Int, confirmed: Bool) {
-        let transfer = try explicitTransfer ?? MusicAccountManager.shared.watchAccountTransfer(allowEmpty: allowEmpty)
+        let transfer: WatchAccountTransfer
+        do {
+            transfer = try explicitTransfer ?? MusicAccountManager.shared.watchAccountTransfer(allowEmpty: allowEmpty)
+        } catch {
+            trackSyncResult(
+                type: "watch_accounts",
+                direction: "push",
+                outcome: "failed",
+                errorCategory: TelemetryErrorClassifier.classifyNetwork(error),
+                itemCount: 0
+            )
+            throw error
+        }
         let bundle = WatchAccountCloudPayload(
             accounts: transfer.accounts,
             providerOrder: AggregateMode.shared.order,
             qishuiSignerURL: transfer.qishuiSignerURL,
             updatedAt: Date()
         ).sanitizedForWatch()
+        let accountCount = bundle.accounts.count
 
         // Mirror to iCloud Keychain + Private CloudKit when auto-sync is enabled
         // and the signing profile enables cloud sync.
@@ -651,20 +664,31 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             }
         }
 
-        guard WCSession.isSupported() else { throw WatchAccountSender.SyncError.unavailable }
+        guard WCSession.isSupported() else {
+            trackSyncResult(type: "watch_accounts", direction: "push", outcome: "failed", errorCategory: "unavailable", itemCount: accountCount)
+            throw WatchAccountSender.SyncError.unavailable
+        }
         let session = WCSession.default
         guard session.activationState == .activated else {
             activate()
+            trackSyncResult(type: "watch_accounts", direction: "push", outcome: "failed", errorCategory: "unavailable", itemCount: accountCount)
             throw WatchAccountSender.SyncError.connecting
         }
         refreshSessionFlags(session)
         guard session.isPaired, session.isWatchAppInstalled else {
+            trackSyncResult(type: "watch_accounts", direction: "push", outcome: "failed", errorCategory: "unavailable", itemCount: accountCount)
             throw WatchAccountSender.SyncError.unavailable
         }
 
         pushPluginCatalog()
 
-        let envelopeData = try WatchWireEnvelope.accountBundle(bundle).encoded()
+        let envelopeData: Data
+        do {
+            envelopeData = try WatchWireEnvelope.accountBundle(bundle).encoded()
+        } catch {
+            trackSyncResult(type: "watch_accounts", direction: "push", outcome: "failed", errorCategory: TelemetryErrorClassifier.classifyNetwork(error), itemCount: accountCount)
+            throw error
+        }
         // Always update applicationContext under its own key so config edits never clobber unread accounts.
         do {
             try updateContext(envelopeData: envelopeData, forKey: Self.accountsContextKey, on: session)
@@ -678,24 +702,33 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 lastAccountSyncDate = Date()
                 lastSyncError = nil
                 GoCoRunLog.info(.sync, "accounts synced count=\(count) confirmed=true")
+                trackSyncResult(type: "watch_accounts", direction: "push", outcome: "success", itemCount: count)
                 return (count, true)
             } catch WatchAccountSender.SyncError.rejected {
                 // Retry once with legacy v1 WatchAccountTransfer format for older Watch builds.
                 if !transfer.accounts.isEmpty, let legacyData = try? transfer.encoded() {
-                    let count = try await sendAccountPayload(legacyData, expectedCount: transfer.accounts.count, on: session)
-                    lastAccountSyncDate = Date()
-                    lastSyncError = nil
-                    GoCoRunLog.info(.sync, "accounts legacy-synced count=\(count) confirmed=true")
-                    return (count, true)
+                    do {
+                        let count = try await sendAccountPayload(legacyData, expectedCount: transfer.accounts.count, on: session)
+                        lastAccountSyncDate = Date()
+                        lastSyncError = nil
+                        GoCoRunLog.info(.sync, "accounts legacy-synced count=\(count) confirmed=true")
+                        trackSyncResult(type: "watch_accounts", direction: "push", outcome: "success", itemCount: count)
+                        return (count, true)
+                    } catch {
+                        trackSyncResult(type: "watch_accounts", direction: "push", outcome: "failed", errorCategory: TelemetryErrorClassifier.classifyNetwork(error), itemCount: accountCount)
+                        throw error
+                    }
                 }
                 lastSyncError = WatchAccountSender.SyncError.rejected.localizedDescription
                 GoCoRunLog.error(.sync, "accounts rejected count=\(bundle.accounts.count)")
+                trackSyncResult(type: "watch_accounts", direction: "push", outcome: "failed", errorCategory: TelemetryErrorClassifier.classifyNetwork(WatchAccountSender.SyncError.rejected), itemCount: accountCount)
                 throw WatchAccountSender.SyncError.rejected
             } catch {
                 // If reachability flickered mid-flight (common in Simulator), queue reliable userInfo delivery.
                 session.transferUserInfo([Self.accountsContextKey: envelopeData])
                 lastSyncError = nil
                 GoCoRunLog.info(.sync, "accounts queued-fallback count=\(bundle.accounts.count) reason=\(GoCoRunLog.describe(error))")
+                trackSyncResult(type: "watch_accounts", direction: "push", outcome: "queued", itemCount: accountCount)
                 return (bundle.accounts.count, false)
             }
         } else {
@@ -703,6 +736,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             session.transferUserInfo([Self.accountsContextKey: envelopeData])
             lastSyncError = nil
             GoCoRunLog.info(.sync, "accounts queued count=\(bundle.accounts.count) confirmed=false")
+            trackSyncResult(type: "watch_accounts", direction: "push", outcome: "queued", itemCount: accountCount)
             return (bundle.accounts.count, false)
         }
     }
@@ -1341,6 +1375,13 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     persistTransferTasks()
                     prepared.cleanUp()
                     needsFreshInventoryBeforeRetry = true
+                    trackWatchTransferFailure(
+                        sourcePlatform: originatesLocally ? "local" : canonicalTrack.provider.rawValue,
+                        encoding: syncConfig.qualityPolicy.transferEncoding.rawValue,
+                        byteCount: size,
+                        duration: prepared.duration > 0 ? prepared.duration : max(canonicalTrack.duration, 0),
+                        failureReason: "insufficient_space"
+                    )
                     continue
                 }
                 let lyrics = await fetchLyrics(for: canonicalTrack)
@@ -1430,6 +1471,20 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     .transfer,
                     "prepare-failed trackID=\(watchTrack.id) reason=\(GoCoRunLog.describe(error))"
                 )
+                let nsError = error as NSError
+                let isCancelledError = Task.isCancelled
+                    || error is CancellationError
+                    || (nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError)
+                    || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+                if !isCancelledError {
+                    trackWatchTransferFailure(
+                        sourcePlatform: originatesLocally ? "local" : canonicalTrack.provider.rawValue,
+                        encoding: syncConfig.qualityPolicy.transferEncoding.rawValue,
+                        byteCount: nil,
+                        duration: max(canonicalTrack.duration, 0),
+                        failureReason: "send_failed"
+                    )
+                }
             }
         }
     }
@@ -2389,6 +2444,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             pendingPlaylistVersions[manifest.playlistID] = manifest.version
             handedOffPlaylistVersions.removeValue(forKey: manifest.playlistID)
             markPlaylistDirty(manifest.playlistID)
+            trackSyncResult(type: "watch_playlists", direction: "push", outcome: "queued", itemCount: manifest.members.count)
             activate()
             return
         }
@@ -2409,11 +2465,20 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 session.sendMessageData(payload, replyHandler: nil) { _ in
                     session.transferUserInfo([Self.playlistContextKey: payload])
                 }
+                trackSyncResult(type: "watch_playlists", direction: "push", outcome: "queued", itemCount: manifest.members.count)
             } else {
                 session.transferUserInfo([Self.playlistContextKey: payload])
+                trackSyncResult(type: "watch_playlists", direction: "push", outcome: "queued", itemCount: manifest.members.count)
             }
         } else {
-            sendPlaylistFile(manifest, session: session)
+            let outcome = sendPlaylistFile(manifest, session: session)
+            trackSyncResult(
+                type: "watch_playlists",
+                direction: "push",
+                outcome: outcome.outcome,
+                errorCategory: outcome.errorCategory,
+                itemCount: manifest.members.count
+            )
         }
         sentPlaylistVersions[manifest.playlistID] = manifest.version
         // A fresh version replaces whatever handover was pending before.
@@ -2437,7 +2502,8 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// some framing; staying well below leaves room for the watch's reply.
     private static let manifestFileThresholdBytes = 48_000
 
-    private func sendPlaylistFile(_ manifest: WatchPlaylistManifest, session: WCSession) {
+    @discardableResult
+    private func sendPlaylistFile(_ manifest: WatchPlaylistManifest, session: WCSession) -> (outcome: String, errorCategory: String?) {
         let stagingRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("goco-watch-xfer", isDirectory: true)
             .appendingPathComponent("playlists", isDirectory: true)
@@ -2446,9 +2512,51 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             let url = try envelope.stage(manifest, in: stagingRoot)
             let metadata = try envelope.toTransferMetadata()
             _ = session.transferFile(url, metadata: metadata)
+            return ("queued", nil)
         } catch {
             lastSyncError = error.localizedDescription
+            return ("failed", TelemetryErrorClassifier.classifyNetwork(error))
         }
+    }
+
+    private func trackSyncResult(
+        type: String,
+        direction: String,
+        outcome: String,
+        errorCategory: String? = nil,
+        itemCount: Int
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "sync_type": .string(type),
+            "direction": .string(direction),
+            "outcome": .string(outcome),
+            "item_count_bucket": .string(TelemetryBuckets.count(itemCount)),
+        ]
+        if let errorCategory, !errorCategory.isEmpty {
+            properties["error_category"] = .string(errorCategory)
+        }
+        TelemetryManager.shared.track(.syncResult, properties: properties)
+    }
+
+    private func trackWatchTransferFailure(
+        sourcePlatform: String,
+        encoding: String,
+        byteCount: Int64?,
+        duration: TimeInterval,
+        failureReason: String
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "outcome": .string("failed"),
+            "channel": .string("watch_connectivity"),
+            "source_platform": .string(sourcePlatform),
+            "encoding": .string(encoding),
+            "duration_bucket": .string(TelemetryBuckets.duration(ms: Int(max(0, duration) * 1_000))),
+            "failure_reason": .string(failureReason),
+        ]
+        if let byteCount, byteCount > 0 {
+            properties["size_bucket"] = .string(TelemetryBuckets.bytes(byteCount))
+        }
+        TelemetryManager.shared.track(.watchTransferResult, properties: properties)
     }
 
     /// Recomputes member hashes and titles from the library before sending,
@@ -3125,6 +3233,20 @@ extension WatchCompanionBridge: WCSessionDelegate {
                 guard !wasCancelled else {
                     self.drainTransferQueue()
                     return
+                }
+                let nsError = error as NSError
+                let isCancelledError = error is CancellationError
+                    || (nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError)
+                    || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+                if !isCancelledError {
+                    let sourcePlatform = manifest.sourceName == LocalTrackSource.sourceName ? "local" : manifest.provider.rawValue
+                    self.trackWatchTransferFailure(
+                        sourcePlatform: sourcePlatform,
+                        encoding: self.syncConfig.qualityPolicy.transferEncoding.rawValue,
+                        byteCount: manifest.byteCount > 0 ? manifest.byteCount : nil,
+                        duration: manifest.duration,
+                        failureReason: "send_failed"
+                    )
                 }
                 self.watchFailures[trackID] = error.localizedDescription
                 let queuedPriority = self.transferTasks.tasks

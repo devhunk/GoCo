@@ -129,6 +129,10 @@ final class WatchLyricsController: ObservableObject {
 
         isLoading = true
         let expectedTrackID = track.id
+        let startedAt = Date()
+        let isPlugin = PluginSourceDirectory.shared.descriptor(for: track.provider) != nil
+        let trackPlatform = track.isGoCoLocal ? "local" : track.provider.rawValue
+        let requestedSource = track.isGoCoLocal ? "offline_cache" : (isPlugin ? "plugin" : track.provider.rawValue)
         loadTask = Task { [weak self] in
             guard let self else { return }
             // 1. Offline lyrics take priority (instant, works without network).
@@ -137,6 +141,15 @@ final class WatchLyricsController: ObservableObject {
                 self.cache(offline, for: track.id)
                 self.isLoading = false
                 self.apply(offline, for: track, playbackTime: self.lastPlaybackTime)
+                let hasContent = !self.lines.isEmpty || self.isInstrumental
+                self.trackLyricsLoaded(
+                    trackPlatform: trackPlatform,
+                    requestedSource: requestedSource,
+                    resolvedSource: hasContent ? "offline_cache" : "none",
+                    outcome: hasContent ? "hit" : "miss",
+                    cacheHit: true,
+                    latencyMs: Self.elapsedMs(since: startedAt)
+                )
                 return
             }
 
@@ -148,6 +161,14 @@ final class WatchLyricsController: ObservableObject {
                 self.activeLineIDs = []
                 self.highlightedLineID = nil
                 self.errorMessage = nil
+                self.trackLyricsLoaded(
+                    trackPlatform: trackPlatform,
+                    requestedSource: requestedSource,
+                    resolvedSource: "none",
+                    outcome: "miss",
+                    cacheHit: false,
+                    latencyMs: Self.elapsedMs(since: startedAt)
+                )
                 return
             }
 
@@ -158,13 +179,70 @@ final class WatchLyricsController: ObservableObject {
                 self.cache(response, for: track.id)
                 self.isLoading = false
                 self.apply(response, for: track, playbackTime: self.lastPlaybackTime)
+                let hasContent = !self.lines.isEmpty || self.isInstrumental
+                let resolvedSource = hasContent
+                    ? Self.resolvedLyricSource(for: track.provider, isPlugin: isPlugin)
+                    : "none"
+                self.trackLyricsLoaded(
+                    trackPlatform: trackPlatform,
+                    requestedSource: requestedSource,
+                    resolvedSource: resolvedSource,
+                    outcome: hasContent ? "hit" : "miss",
+                    cacheHit: false,
+                    latencyMs: Self.elapsedMs(since: startedAt)
+                )
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled, self.trackID == expectedTrackID else { return }
                 self.isLoading = false
                 self.errorMessage = error.localizedDescription
+                self.trackLyricsLoaded(
+                    trackPlatform: trackPlatform,
+                    requestedSource: requestedSource,
+                    resolvedSource: "none",
+                    outcome: "error",
+                    cacheHit: false,
+                    latencyMs: Self.elapsedMs(since: startedAt)
+                )
             }
+        }
+    }
+
+    private func trackLyricsLoaded(
+        trackPlatform: String,
+        requestedSource: String,
+        resolvedSource: String,
+        outcome: String,
+        cacheHit: Bool,
+        latencyMs: Int
+    ) {
+        TelemetryManager.shared.track(.lyricsLoaded, properties: [
+            "track_platform": .string(trackPlatform),
+            "requested_source": .string(requestedSource),
+            "resolved_source": .string(resolvedSource),
+            "outcome": .string(outcome),
+            "cache_hit": .bool(cacheHit),
+            "word_timed": .bool(hasWordTiming),
+            "has_translation": .bool(hasTranslation),
+            "user_initiated": .bool(false),
+            "latency_bucket": .string(TelemetryBuckets.latency(ms: latencyMs)),
+        ])
+    }
+
+    private static func elapsedMs(since start: Date) -> Int {
+        max(0, Int((Date().timeIntervalSince(start) * 1_000).rounded()))
+    }
+
+    private static func resolvedLyricSource(for provider: MusicProvider, isPlugin: Bool) -> String {
+        if isPlugin { return "plugin" }
+        switch provider {
+        case .netease: return "netease"
+        case .qq: return "qq"
+        case .kugou: return "kugou"
+        case .qishui: return "qishui"
+        case .bodian: return "bodian"
+        default: return "none"
         }
     }
 

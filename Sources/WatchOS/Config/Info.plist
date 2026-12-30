@@ -61,5 +61,9 @@
     <string>$(GOCO_FEEDBACK_ENDPOINT)</string>
     <key>GoCoFeedbackSigningSecret</key>
     <string>$(GOCO_FEEDBACK_SIGNING_SECRET)</string>
+    <key>GoCoTelemetryEndpoint</key>
+    <string>$(GOCO_TELEMETRY_ENDPOINT)</string>
+    <key>GoCoTelemetrySigningSecret</key>
+    <string>$(GOCO_TELEMETRY_SIGNING_SECRET)</string>
 </dict>
 </plist>

@@ -23,6 +23,7 @@ struct GoCoFeedbackView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @State private var didTrackOpen = false
 
     var body: some View {
         List {
@@ -103,6 +104,13 @@ struct GoCoFeedbackView: View {
         #endif
         .refreshable {
             await model.refreshAll()
+        }
+        .onAppear {
+            guard !didTrackOpen else { return }
+            didTrackOpen = true
+            TelemetryManager.shared.track(.feedbackFunnel, properties: [
+                "action": .string("center_opened"),
+            ])
         }
         .task {
             model.reload()

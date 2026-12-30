@@ -6,6 +6,7 @@ struct WatchFeedbackView: View {
     @ObservedObject private var deviceMessages = FeedbackDeviceMessageManager.shared
     @ObservedObject private var push = FeedbackPushManager.shared
     @Environment(\.scenePhase) private var scenePhase
+    @State private var didTrackOpen = false
 
     var body: some View {
         List {
@@ -83,6 +84,13 @@ struct WatchFeedbackView: View {
             await deviceMessages.checkMessages()
             _ = deviceMessages.presentIfPossible()
             await model.refreshTicketsOnLaunch()
+        }
+        .onAppear {
+            guard !didTrackOpen else { return }
+            didTrackOpen = true
+            TelemetryManager.shared.track(.feedbackFunnel, properties: [
+                "action": .string("center_opened"),
+            ])
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

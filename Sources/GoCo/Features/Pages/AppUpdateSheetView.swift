@@ -11,6 +11,7 @@ struct AppUpdateSheetView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var didTrackShown = false
 
     private var actionLinks: [AppUpdateActionLink] {
         release.orderedActionLinks(preferredDistributionChannel: distributionChannel)
@@ -51,11 +52,17 @@ struct AppUpdateSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") {
+                        trackUpdatePrompt(action: "postponed", channel: distributionChannel)
                         onPostpone()
                         dismiss()
                     }
                 }
             }
+        }
+        .onAppear {
+            guard !didTrackShown else { return }
+            didTrackShown = true
+            trackUpdatePrompt(action: "shown", channel: distributionChannel)
         }
         .accessibilityIdentifier("update.sheet")
     }
@@ -137,6 +144,7 @@ struct AppUpdateSheetView: View {
                     .padding(.bottom, 2)
 
                 Button {
+                    trackUpdatePrompt(action: "clicked_update", channel: "testflight")
                     openURL(AppReleaseInfo.testFlightAppURL) { accepted in
                         if !accepted {
                             ToastCenter.shared.show(String(localized: "请手动打开 TestFlight 更新 GoCo"))
@@ -155,6 +163,7 @@ struct AppUpdateSheetView: View {
                 ForEach(Array(actionLinks.enumerated()), id: \.element.id) { index, link in
                     if index == 0 {
                         Button {
+                            trackUpdatePrompt(action: "clicked_update", channel: Self.telemetryChannel(for: link.channel))
                             openURL(link.url)
                         } label: {
                             Label(link.buttonTitle, systemImage: link.systemImage)
@@ -167,6 +176,7 @@ struct AppUpdateSheetView: View {
                         .accessibilityIdentifier("update.primaryButton")
                     } else {
                         Button {
+                            trackUpdatePrompt(action: "clicked_update", channel: Self.telemetryChannel(for: link.channel))
                             openURL(link.url)
                         } label: {
                             Label(link.buttonTitle, systemImage: link.systemImage)
@@ -181,6 +191,7 @@ struct AppUpdateSheetView: View {
 
             HStack(spacing: 20) {
                 Button("稍后提醒") {
+                    trackUpdatePrompt(action: "postponed", channel: distributionChannel)
                     onPostpone()
                     dismiss()
                 }
@@ -197,6 +208,29 @@ struct AppUpdateSheetView: View {
                 .accessibilityIdentifier("update.skipButton")
             }
             .padding(.top, 2)
+        }
+    }
+
+    private func trackUpdatePrompt(action: String, channel: String) {
+        TelemetryManager.shared.track(.updatePrompt, properties: [
+            "action": .string(action),
+            "target_version": .string(release.version),
+            "update_channel": .string(Self.normalizedTelemetryChannel(channel)),
+        ])
+    }
+
+    private static func normalizedTelemetryChannel(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "appstore", "app_store": return "appstore"
+        case "testflight": return "testflight"
+        default: return "none"
+        }
+    }
+
+    private static func telemetryChannel(for channel: AppUpdateChannel) -> String {
+        switch channel {
+        case .appStore: return "appstore"
+        case .testFlight: return "testflight"
         }
     }
 }

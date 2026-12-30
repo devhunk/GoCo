@@ -73,7 +73,11 @@ final class PlayerService: ObservableObject {
     @Published private var trackResolution: (generation: Int, task: Task<Void, Never>)?
     private var qishuiPrefetch: (trackID: String, quality: AudioQuality, task: Task<Void, Never>)?
     @Published private(set) var isPlaying = false {
-        didSet { updateLyricsCursor(at: livePlaybackTime); samplePlaybackReporting() }
+        didSet {
+            updateLyricsCursor(at: livePlaybackTime)
+            samplePlaybackReporting()
+            updateTelemetryPlayTimer(isPlaying: isPlaying)
+        }
     }
     @Published private(set) var isBuffering = false {
         didSet { updateLyricsCursor(at: livePlaybackTime); samplePlaybackReporting() }
@@ -202,6 +206,14 @@ final class PlayerService: ObservableObject {
     /// toward the stop after five in a row instead of resetting it.
     private var advancingAfterFailure = false
     private var scrobbled = false
+    private var telemetryTrackStarted = false
+    private var telemetryTrackCompleted = false
+    private var telemetryPlayAccumulated: TimeInterval = 0
+    private var telemetryPlaySegmentStart: Date?
+    private var telemetryAutoUpgraded = false
+    private var telemetryDeliveryMode = "stream_official"
+    private var telemetryRetryCount = 0
+    private var telemetryLastError: Error?
     private var reportingBitrate: Int?
     private let historyReporter = PlaybackHistoryReporter()
     private let kugouReporter = KugouPlaybackReporter()
@@ -683,7 +695,10 @@ final class PlayerService: ObservableObject {
             engine.play()
             zzTrace("toggle engine.play state=\(engine.state) t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
             isPlaying = engine.state == .playing || engine.state == .loading
-            if isPlaying { scrobbleStartIfNeeded() }
+            if isPlaying {
+                scrobbleStartIfNeeded()
+                emitTelemetryPlaybackStartIfNeeded()
+            }
         }
         NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
     }
@@ -910,6 +925,7 @@ final class PlayerService: ObservableObject {
             let previousExternalTitle = externalQualityTitle
             let previousExternalBitrate = externalBitrate
             let previousSourceID = currentUnblockSourceID
+            let previousDeliveryMode = telemetryDeliveryMode
             // Hold a file lease until the replacement succeeds, so a cache trim
             // cannot remove the rollback file while the new stream is buffering.
             let previousCacheLease = audioCacheLease
@@ -937,11 +953,17 @@ final class PlayerService: ObservableObject {
             externalBitrate = external?.bitrate
             if let external { reportingBitrate = external.bitrate.map { $0 / 1000 } }
             currentUnblockSourceID = external?.id
+            telemetryDeliveryMode = external.map { Self.telemetryDeliveryMode(forUnblock: $0.id) } ?? "stream_official"
             AudioSpectrum.shared.beginPreparing()
             let loaded = await loadResolvedURL(track, url: url, durationMS: durationMS,
                 generation: generation, resumeAt: position)
             guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
             if case .loaded = loaded {
+                if choice != nil, previousSourceID == nil, external != nil,
+                   let actual,
+                   DownloadSourceSearch.rank(actual) > AutoSourcePreference.officialRank(served: previousQuality, trial: previousTrial) {
+                    telemetryAutoUpgraded = true
+                }
                 scheduleLyricsResync()
                 persistState()
                 if case .custom(let pin)? = choice {
@@ -964,6 +986,7 @@ final class PlayerService: ObservableObject {
                 externalQualityTitle = previousExternalTitle
                 externalBitrate = previousExternalBitrate
                 currentUnblockSourceID = previousSourceID
+                telemetryDeliveryMode = previousDeliveryMode
                 transferredPreviousLeases = true
                 let restored = await installResolvedAsset(AVURLAsset(url: previousURL), for: track,
                     generation: generation, durationMS: nil,
@@ -1309,10 +1332,12 @@ final class PlayerService: ObservableObject {
         if repeatMode == .one, !isFMMode {
             scrobbled = false
             historySession = nil
+            resetTelemetryTrackState(preservingSource: true)
             seek(to: 0)
             engine.play()
             isPlaying = true
             scrobbleStartIfNeeded()
+            emitTelemetryPlaybackStartIfNeeded()
             return
         }
         advanceToNext(userInitiated: false)
@@ -1355,6 +1380,7 @@ final class PlayerService: ObservableObject {
         lyricsLoadFailed = false
         scrobbled = false
         historySession = nil
+        resetTelemetryTrackState(preservingSource: false)
         isPlaying = true
         lyricsCursor.activeIndex = nil
         // Before the URL is even resolved: holds the bars still rather than
@@ -1413,6 +1439,7 @@ final class PlayerService: ObservableObject {
             let url = record.audioURL(in: LocalTrackLibrary.shared.directory)
             if FileManager.default.fileExists(atPath: url.path) {
                 servedQuality = nil
+                telemetryDeliveryMode = "local"
                 GoCoRunLog.debug(.playback, "load-source trackID=\(track.id) source=local-file ext=\(url.pathExtension)")
                 _ = await installResolvedAsset(
                     AVURLAsset(url: url),
@@ -1458,6 +1485,7 @@ final class PlayerService: ObservableObject {
                         return
                     }
                     servedQuality = AudioQualityCheck.localLevel(url: cached.fileURL, reported: cached.metadata.servedQuality)
+                    telemetryDeliveryMode = "cache"
                     if case .unblock(let source) = cached.metadata.source {
                         unblockSource = source
                         externalQualityTitle = cachedQualityTitle(cached, track: track)
@@ -1493,6 +1521,7 @@ final class PlayerService: ObservableObject {
         let answer: PlaybackSourceResolver.Official
         if let official { answer = official } else { answer = await PlaybackSourceResolver.official(track) }
         guard generation == resolveGeneration else { return }
+        if let officialError = answer.error { telemetryLastError = officialError }
         if answer.isConnectivityFailure {
             // A download covers a request that died on the network. Anything
             // else goes on to the other sources, then the cache.
@@ -1527,6 +1556,7 @@ final class PlayerService: ObservableObject {
         let data = resolution.data
 
         servedQuality = data?.resolvedAudioQuality?.rawValue ?? data?.level
+        telemetryDeliveryMode = "stream_official"
         servedQishuiQualityOption = (track.platformSong?.source.isBuiltIn == true && track.platformSong?.source == .qishui) ? data?.qishuiQualityOption : nil
         reportingBitrate = data.flatMap { $0.br > 0 ? $0.br / 1000 : nil }
         if data?.freeTrialInfo != nil {
@@ -1559,6 +1589,7 @@ final class PlayerService: ObservableObject {
             guard let unblocked = resolution.unblock else { return resolution }
 
             currentUnblockSourceID = unblocked.id
+            telemetryDeliveryMode = Self.telemetryDeliveryMode(forUnblock: unblocked.id)
             unblockSource = unblocked.displayName
             externalQualityTitle = unblocked.title
             externalBitrate = unblocked.bitrate
@@ -1579,7 +1610,11 @@ final class PlayerService: ObservableObject {
                 .unblock,
                 "open-stream-failed trackID=\(track.id) source=\(unblocked.id.rawValue) tryingNext=true"
             )
-            noteFailure(source: unblocked.id, reason: engine.error.map(PlaybackFailure.describe)
+            let openError = engine.error
+            telemetryLastError = openError
+            emitTelemetryPlaybackError(for: track, error: openError, isTerminal: false)
+            telemetryRetryCount += 1
+            noteFailure(source: unblocked.id, reason: openError.map(PlaybackFailure.describe)
                         ?? String(localized: "音频无法播放"))
             currentUnblockSourceID = nil
             unblockSource = nil
@@ -1624,6 +1659,8 @@ final class PlayerService: ObservableObject {
             .playback,
             "playback-failed trackID=\(track.id) provider=\(track.provider.rawValue) consecutive=\(consecutiveFailures) official=\(failure.official ?? "none") failedSources=\(failure.sources.count)\(sourceSummary.isEmpty ? "" : " detail=\(sourceSummary)")"
         )
+        let terminalError: Error? = telemetryLastError ?? (failure.official ?? failure.sources.last?.reason).map(TelemetryFallbackError.init(message:))
+        emitTelemetryPlaybackError(for: track, error: terminalError, isTerminal: true)
         ToastCenter.shared.show(failure.message(for: track))
         guard isPlaying else {
             clearEngine()
@@ -1668,6 +1705,7 @@ final class PlayerService: ObservableObject {
                 return true
             }
             servedQuality = AudioQualityCheck.localLevel(url: cached.fileURL, reported: cached.metadata.servedQuality)
+            telemetryDeliveryMode = "cache"
             servedQishuiQualityOption = nil
             if case .unblock(let source) = cached.metadata.source {
                 unblockSource = source
@@ -1792,7 +1830,10 @@ final class PlayerService: ObservableObject {
             progress = livePlaybackTime
             updateLyricsCursor(at: progress)
             lyricsCursor.seekRevision &+= 1
-            if isPlaying { scrobbleStartIfNeeded() }
+            if isPlaying {
+                scrobbleStartIfNeeded()
+                emitTelemetryPlaybackStartIfNeeded()
+            }
             zzTrace("install loaded t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
         }
         return loaded ? .loaded : .failed
@@ -1810,6 +1851,9 @@ final class PlayerService: ObservableObject {
         else { return }
 
         noteFailure(source: sourceID, reason: PlaybackFailure.describe(error))
+        telemetryLastError = error
+        emitTelemetryPlaybackError(for: track, error: error, isTerminal: !isPlaying)
+        telemetryRetryCount += 1
         let resumeAt = progress > 1 ? progress : 0
         currentUnblockSourceID = nil
         unblockSource = nil
@@ -1871,6 +1915,9 @@ final class PlayerService: ObservableObject {
 
         clearEngine()
         releaseCurrentPlaybackResources()
+        telemetryLastError = error
+        emitTelemetryPlaybackError(for: track, error: error, isTerminal: false)
+        telemetryRetryCount += 1
         let connectivity = error.map(ConnectivityFailure.matches) ?? false
 
         guard itemRetryGeneration != generation else {
@@ -1969,6 +2016,9 @@ final class PlayerService: ObservableObject {
 
     private func fetchLyrics(for track: Track, generation: Int, source: LyricsSource, requestID: UUID, userInitiated: Bool) async {
         defer { if lyricsRequestID == requestID { lyricsSourceLoading = false } }
+        let startedAt = Date()
+        let trackPlatform = track.isGoCoLocal ? "local" : track.provider.rawValue
+        let requestedSource = Self.telemetryLyricsSource(source)
         // Imported files have no platform lyric source. Read embedded tags
         // locally and never issue network requests or failure toasts.
         if track.isGoCoLocal {
@@ -1981,15 +2031,43 @@ final class PlayerService: ObservableObject {
                 lyricsSource = source
                 resolvedLyricsSource = nil
                 updateLyricsCursor(at: livePlaybackTime)
+                emitTelemetryLyricsLoaded(
+                    trackPlatform: trackPlatform,
+                    requestedSource: requestedSource,
+                    resolvedSource: "embedded",
+                    outcome: "hit",
+                    cacheHit: false,
+                    wordTimed: Self.lyricsHaveWordTiming(lyrics),
+                    hasTranslation: Self.lyricsHaveTranslation(lyrics),
+                    userInitiated: userInitiated,
+                    startedAt: startedAt
+                )
             } else {
                 GoCoRunLog.debug(.lyrics, "local-embedded-miss trackID=\(track.id)")
                 lyrics = ParsedLyrics()
+                emitTelemetryLyricsLoaded(
+                    trackPlatform: trackPlatform,
+                    requestedSource: requestedSource,
+                    resolvedSource: "none",
+                    outcome: "miss",
+                    cacheHit: false,
+                    wordTimed: false,
+                    hasTranslation: false,
+                    userInitiated: userInitiated,
+                    startedAt: startedAt
+                )
             }
             lyricsLoadFailed = false
             return
         }
         do {
             guard !usesOfflineQueue else { throw URLError(.notConnectedToInternet) }
+            let cacheHit: Bool
+            if source == .automatic {
+                cacheHit = await LyricsSelectionCache.shared.value(for: track) != nil
+            } else {
+                cacheHit = false
+            }
             let selection = try await AlternativeLyricsAPI.resolve(track: track, source: source, onUpdate: { [weak self] interim in
                 await MainActor.run {
                     guard let self, self.lyricsRequestID == requestID,
@@ -2008,12 +2086,38 @@ final class PlayerService: ObservableObject {
             lyricsSource = source
             resolvedLyricsSource = selection.source
             updateLyricsCursor(at: livePlaybackTime)
+            emitTelemetryLyricsLoaded(
+                trackPlatform: trackPlatform,
+                requestedSource: requestedSource,
+                resolvedSource: Self.telemetryLyricsSource(selection.source),
+                outcome: "hit",
+                cacheHit: cacheHit,
+                wordTimed: Self.lyricsHaveWordTiming(lyrics),
+                hasTranslation: Self.lyricsHaveTranslation(lyrics),
+                userInitiated: userInitiated,
+                startedAt: startedAt
+            )
             if SettingsManager.shared.enableAudioCache || DownloadManager.shared.isDownloaded(trackID: track.id) {
                 await QueuePrefetcher.keepPlaybackData(track: track)
             }
         } catch {
             guard !Task.isCancelled, lyricsRequestID == requestID,
                   generation == resolveGeneration, currentTrack?.id == track.id else { return }
+            let isCancelledError = error is CancellationError || (error as? URLError)?.code == .cancelled
+            if !isCancelledError {
+                let isNoMatch = (error as? AlternativeLyricsAPI.Failure) == .noMatch
+                emitTelemetryLyricsLoaded(
+                    trackPlatform: trackPlatform,
+                    requestedSource: requestedSource,
+                    resolvedSource: "none",
+                    outcome: isNoMatch ? "miss" : "error",
+                    cacheHit: false,
+                    wordTimed: false,
+                    hasTranslation: false,
+                    userInitiated: userInitiated,
+                    startedAt: startedAt
+                )
+            }
             if (error as? AlternativeLyricsAPI.Failure) == .noMatch && !userInitiated {
                 GoCoRunLog.debug(.lyrics, "load-nomatch trackID=\(track.id) source=\(source.rawValue) keptExisting=\(lyrics != nil)")
             } else {
@@ -2136,6 +2240,7 @@ final class PlayerService: ObservableObject {
     private func playOfflineFile(_ lease: OfflinePlaybackLease, for track: Track, generation: Int,
                                  resumeAt: TimeInterval = 0) async {
         servedQishuiQualityOption = nil
+        telemetryDeliveryMode = "offline"
         servedQuality = AudioQualityCheck.localLevel(url: lease.url, reported: lease.descriptor.identity.quality)
         _ = await installResolvedAsset(AVURLAsset(url: lease.url), for: track, generation: generation,
                                        durationMS: Int(lease.descriptor.duration * 1000),
@@ -2277,6 +2382,7 @@ final class PlayerService: ObservableObject {
     }
 
     private func scrobbleIfNeeded(completed: Bool) {
+        emitTelemetryPlaybackCompleteIfNeeded(completed: completed)
         cloudHistoryReporter.finish(position: engine.currentPlaybackTime ?? progress, progress: progress, duration: duration, completed: completed)
         localHistory.finish()
         if source.qishuiFeed != nil { qishuiContinuation.record(currentTrack, position: progress) }
@@ -2284,6 +2390,190 @@ final class PlayerService: ObservableObject {
         guard let session = historySession, !scrobbled else { return }
         scrobbled = true
         historyReporter.finish(session, playbackTime: progress, duration: duration, completed: completed)
+    }
+
+    // MARK: - Telemetry helpers
+
+    private struct TelemetryFallbackError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private func resetTelemetryTrackState(preservingSource: Bool) {
+        telemetryTrackStarted = false
+        telemetryTrackCompleted = false
+        telemetryPlayAccumulated = 0
+        telemetryPlaySegmentStart = nil
+        telemetryAutoUpgraded = false
+        telemetryRetryCount = 0
+        telemetryLastError = nil
+        if !preservingSource {
+            telemetryDeliveryMode = "stream_official"
+        }
+    }
+
+    private func updateTelemetryPlayTimer(isPlaying: Bool) {
+        guard telemetryTrackStarted, !telemetryTrackCompleted else { return }
+        if isPlaying {
+            if telemetryPlaySegmentStart == nil {
+                telemetryPlaySegmentStart = Date()
+            }
+        } else if let started = telemetryPlaySegmentStart {
+            telemetryPlayAccumulated += max(0, Date().timeIntervalSince(started))
+            telemetryPlaySegmentStart = nil
+        }
+    }
+
+    private func telemetryPluginInfo(for track: Track, unblockSourceID: AudioSourceID?) -> (pluginID: String?, origin: String) {
+        if let unblockSourceID {
+            if let owner = PluginManager.shared.owner(ofSource: unblockSourceID.rawValue) {
+                return (owner.id, TelemetryPluginOriginHelper.origin(for: owner.origin))
+            }
+            if unblockSourceID == .custom {
+                return (nil, "custom")
+            }
+            if let provider = MusicProvider(rawValue: unblockSourceID.rawValue),
+               let desc = PluginSourceDirectory.shared.descriptor(for: provider) {
+                return (desc.pluginID, TelemetryPluginOriginHelper.pluginOrigin(forPluginID: desc.pluginID))
+            }
+            return (nil, "none")
+        }
+        if track.isGoCoLocal {
+            return (nil, "none")
+        }
+        let provider = track.provider
+        if let desc = PluginSourceDirectory.shared.descriptor(for: provider) {
+            return (desc.pluginID, TelemetryPluginOriginHelper.pluginOrigin(forPluginID: desc.pluginID))
+        }
+        if let owner = PluginManager.shared.owner(ofSource: provider.rawValue) {
+            return (owner.id, TelemetryPluginOriginHelper.origin(for: owner.origin))
+        }
+        return (nil, "none")
+    }
+
+    private static func telemetryDeliveryMode(forUnblock sourceID: AudioSourceID) -> String {
+        if sourceID == .custom || sourceID.platform != nil {
+            return "stream_unblock"
+        }
+        if PluginManager.shared.owner(ofSource: sourceID.rawValue) != nil
+            || PluginSourceDirectory.shared.audioSourceName(sourceID.rawValue) != nil {
+            return "stream_plugin_proxy"
+        }
+        return "stream_unblock"
+    }
+
+    private func emitTelemetryPlaybackStartIfNeeded() {
+        guard !telemetryTrackStarted, let track = currentTrack else { return }
+        telemetryTrackStarted = true
+        telemetryTrackCompleted = false
+        if isPlaying {
+            telemetryPlaySegmentStart = Date()
+        }
+        let plugin = telemetryPluginInfo(for: track, unblockSourceID: currentUnblockSourceID)
+        var properties: [String: TelemetryValue] = [
+            "source_platform": .string(track.isGoCoLocal ? "local" : track.provider.rawValue),
+            "delivery_mode": .string(telemetryDeliveryMode),
+            "plugin_origin": .string(plugin.origin),
+            "requested_quality": .string(SettingsManager.shared.preferredPlaybackQuality.rawValue),
+            "is_trial": .bool(isTrial),
+        ]
+        if let unblockID = currentUnblockSourceID?.rawValue, !unblockID.isEmpty {
+            properties["unblock_source"] = .string(unblockID)
+        }
+        if let pluginID = plugin.pluginID, !pluginID.isEmpty {
+            properties["plugin_id"] = .string(pluginID)
+        }
+        if let servedQuality, !servedQuality.isEmpty {
+            properties["served_quality"] = .string(servedQuality)
+        }
+        TelemetryManager.shared.track(.playbackStart, properties: properties)
+    }
+
+    private func emitTelemetryPlaybackCompleteIfNeeded(completed: Bool) {
+        guard telemetryTrackStarted, !telemetryTrackCompleted, let track = currentTrack else { return }
+        telemetryTrackCompleted = true
+        var played = telemetryPlayAccumulated
+        if let started = telemetryPlaySegmentStart {
+            played += max(0, Date().timeIntervalSince(started))
+            telemetryPlaySegmentStart = nil
+        }
+        telemetryPlayAccumulated = played
+        var properties: [String: TelemetryValue] = [
+            "source_platform": .string(track.isGoCoLocal ? "local" : track.provider.rawValue),
+            "delivery_mode": .string(telemetryDeliveryMode),
+            "completed": .bool(completed),
+            "duration_bucket": .string(TelemetryBuckets.duration(ms: Int((max(0, played) * 1_000).rounded()))),
+            "auto_upgraded": .bool(telemetryAutoUpgraded),
+        ]
+        if let servedQuality, !servedQuality.isEmpty {
+            properties["served_quality"] = .string(servedQuality)
+        }
+        TelemetryManager.shared.track(.playbackComplete, properties: properties)
+    }
+
+    private func emitTelemetryPlaybackError(for track: Track, error: Error?, isTerminal: Bool) {
+        let plugin = telemetryPluginInfo(for: track, unblockSourceID: currentUnblockSourceID)
+        var properties: [String: TelemetryValue] = [
+            "source_platform": .string(track.isGoCoLocal ? "local" : track.provider.rawValue),
+            "delivery_mode": .string(telemetryDeliveryMode),
+            "plugin_origin": .string(plugin.origin),
+            "error_category": .string(TelemetryErrorClassifier.classifyPlayback(error)),
+            "is_terminal": .bool(isTerminal),
+            "retry_count": .int(max(0, telemetryRetryCount)),
+        ]
+        if let unblockID = currentUnblockSourceID?.rawValue, !unblockID.isEmpty {
+            properties["unblock_source"] = .string(unblockID)
+        }
+        if let pluginID = plugin.pluginID, !pluginID.isEmpty {
+            properties["plugin_id"] = .string(pluginID)
+        }
+        TelemetryManager.shared.track(.playbackError, properties: properties)
+    }
+
+    private func emitTelemetryLyricsLoaded(
+        trackPlatform: String,
+        requestedSource: String,
+        resolvedSource: String,
+        outcome: String,
+        cacheHit: Bool,
+        wordTimed: Bool,
+        hasTranslation: Bool,
+        userInitiated: Bool,
+        startedAt: Date
+    ) {
+        TelemetryManager.shared.track(.lyricsLoaded, properties: [
+            "track_platform": .string(trackPlatform),
+            "requested_source": .string(requestedSource),
+            "resolved_source": .string(resolvedSource),
+            "outcome": .string(outcome),
+            "cache_hit": .bool(cacheHit),
+            "word_timed": .bool(wordTimed),
+            "has_translation": .bool(hasTranslation),
+            "user_initiated": .bool(userInitiated),
+            "latency_bucket": .string(TelemetryBuckets.latency(ms: GoCoRunLog.elapsedMS(since: startedAt))),
+        ])
+    }
+
+    private static func telemetryLyricsSource(_ source: LyricsSource) -> String {
+        switch source {
+        case .automatic: return "automatic"
+        case .amll: return "amll"
+        case .netease: return "netease"
+        case .qqMusic: return "qq"
+        case .kugou: return "kugou"
+        case .qishui: return "qishui"
+        case .bodian: return "bodian"
+        case .lrclib: return "lrclib"
+        default: return "plugin"
+        }
+    }
+
+    private static func lyricsHaveWordTiming(_ parsed: ParsedLyrics?) -> Bool {
+        parsed?.lines.contains(where: { $0.words?.isEmpty == false }) == true
+    }
+
+    private static func lyricsHaveTranslation(_ parsed: ParsedLyrics?) -> Bool {
+        parsed?.lines.contains(where: { $0.translation?.isEmpty == false }) == true
     }
 
     // MARK: - Shuffle helpers
@@ -2405,6 +2695,7 @@ final class PlayerService: ObservableObject {
         progress = session.progress
         duration = session.currentTrack.duration
         scrobbled = true
+        resetTelemetryTrackState(preservingSource: false)
     }
 
     func checkpointPlayback() { samplePlaybackReporting(); persistState() }
@@ -2423,6 +2714,7 @@ final class PlayerService: ObservableObject {
         trackResolution = nil
         cancelQishuiPrefetch()
         scrobbled = true
+        resetTelemetryTrackState(preservingSource: false)
         pause()
         clearEngine()
         releaseCurrentPlaybackResources()

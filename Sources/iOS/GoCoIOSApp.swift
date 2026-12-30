@@ -14,15 +14,51 @@ struct GoCoIOSApp: App {
 }
 
 final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
+    private var telemetryObservers: [NSObjectProtocol] = []
+
+    deinit {
+        for observer in telemetryObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         GoCoRunLog.recordLaunch()
+        installTelemetryLifecycleObservers()
         LocalAudioTagBootstrap.install()
         PluginInterfaceBootstrap.install()
         WatchCompanionBridge.shared.activate()
         PlaybackLiveActivityController.shared.activate()
         FeedbackPushManager.shared.activate()
         return true
+    }
+
+    private func installTelemetryLifecycleObservers() {
+        guard telemetryObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        telemetryObservers.append(
+            center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    TelemetryManager.shared.recordForeground()
+                }
+            }
+        )
+        telemetryObservers.append(
+            center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    TelemetryManager.shared.recordBackground()
+                }
+            }
+        )
     }
 
     func application(

@@ -272,8 +272,51 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
                 guard !Task.isCancelled else { return }
                 self.isBuffering = false
                 self.errorMessage = error.localizedDescription
+                self.trackRemoteError(error, for: command)
             }
         }
+    }
+
+    private func trackRemoteError(_ error: Error, for command: WatchRemoteCommand) {
+        let errorCategory: String
+        if let companionError = error as? WatchCompanionClient.CompanionError {
+            switch companionError {
+            case .unsupported, .notActivated, .activationTimedOut, .unreachable, .companionAppNotInstalled:
+                errorCategory = "remote_unreachable"
+            case .invalidReply, .emptyIPhoneAccounts, .transport:
+                errorCategory = TelemetryErrorClassifier.classifyPlayback(error)
+            }
+        } else {
+            let classified = TelemetryErrorClassifier.classifyPlayback(error)
+            errorCategory = (classified == "other" && !companion.isReachable)
+                ? "remote_unreachable"
+                : classified
+        }
+
+        let targetTrack: Track?
+        switch command {
+        case .playTracks(let tracks, let startIndex) where tracks.indices.contains(startIndex):
+            targetTrack = tracks[startIndex]
+        case .setFavorite(let track, _):
+            targetTrack = track
+        default:
+            targetTrack = currentTrack
+        }
+
+        var properties: [String: TelemetryValue] = [
+            "delivery_mode": .string("remote_iphone"),
+            "plugin_origin": .string("none"),
+            "error_category": .string(errorCategory),
+            "is_terminal": .bool(true),
+            "retry_count": .int(0),
+            "watch_route": .string("remote_iphone"),
+        ]
+        if let targetTrack {
+            properties["source_platform"] = .string(
+                targetTrack.isGoCoLocal ? "local" : targetTrack.provider.rawValue
+            )
+        }
+        TelemetryManager.shared.track(.playbackError, properties: properties)
     }
 
     private func resetInterpolationAnchor(elapsed value: TimeInterval) {

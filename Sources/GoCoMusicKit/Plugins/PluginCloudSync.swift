@@ -284,19 +284,49 @@ public final class PluginCloudSync: ObservableObject {
     func synchronize() async throws {
         guard enabled else { return }
         await manager.bootstrap()
-        let identity = try await account()
-        let baseKey = "plugins.cloud.base." + identity
-        let base = try defaults.data(forKey: baseKey).map(PluginCloudCatalog.decode) ?? PluginCloudCatalog()
-        for attempt in 0..<3 {
-            do {
-                try await exchange(base: base, baseKey: baseKey)
-                error = nil
-                lastSync = Date()
-                return
-            } catch PluginCloudError.conflict where attempt < 2 {
-                try Task.checkCancellation()
+        do {
+            let identity = try await account()
+            let baseKey = "plugins.cloud.base." + identity
+            let base = try defaults.data(forKey: baseKey).map(PluginCloudCatalog.decode) ?? PluginCloudCatalog()
+            for attempt in 0..<3 {
+                do {
+                    try await exchange(base: base, baseKey: baseKey)
+                    error = nil
+                    lastSync = Date()
+                    let count = manager.plugins.filter { !$0.isDevelopment }.count
+                    TelemetryManager.shared.track(.syncResult, properties: [
+                        "sync_type": .string("icloud_plugins"),
+                        "direction": .string("bidirectional"),
+                        "outcome": .string("success"),
+                        "item_count_bucket": .string(TelemetryBuckets.count(count)),
+                    ])
+                    return
+                } catch PluginCloudError.conflict where attempt < 2 {
+                    try Task.checkCancellation()
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            TelemetryManager.shared.track(.syncResult, properties: [
+                "sync_type": .string("icloud_plugins"),
+                "direction": .string("bidirectional"),
+                "outcome": .string("failed"),
+                "error_category": .string(Self.classifySyncError(error)),
+            ])
+            throw error
+        }
+    }
+
+    private static func classifySyncError(_ error: Error) -> String {
+        if let cloudError = error as? PluginCloudError {
+            switch cloudError {
+            case .conflict: return "conflict"
+            case .accountChanged: return "auth"
+            case .changed, .invalidPackage: return "other"
             }
         }
+        return TelemetryErrorClassifier.classifyNetwork(error)
     }
 
     private func exchange(base: PluginCloudCatalog, baseKey: String) async throws {

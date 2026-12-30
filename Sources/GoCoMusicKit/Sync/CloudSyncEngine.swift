@@ -213,10 +213,23 @@ public final class CloudSyncEngine: ObservableObject {
             lastSyncDate = Date()
             lastErrorMessage = nil
             GoCoRunLog.debug(.sync, "push-accounts-ok keychain=\(keychainSaved) cloud=\(cloudSaved) bytes=\(data.count)")
+            TelemetryManager.shared.track(.syncResult, properties: [
+                "sync_type": .string("icloud_accounts"),
+                "direction": .string("push"),
+                "outcome": .string("success"),
+                "item_count_bucket": .string(TelemetryBuckets.count(payload.accounts.count)),
+            ])
         } else {
             let resolved = firstError ?? CloudSyncError.unavailable
             lastErrorMessage = resolved.localizedDescription
             GoCoRunLog.warning(.sync, "push-accounts-failed reason=\(GoCoRunLog.describe(resolved))")
+            TelemetryManager.shared.track(.syncResult, properties: [
+                "sync_type": .string("icloud_accounts"),
+                "direction": .string("push"),
+                "outcome": .string("failed"),
+                "error_category": .string(TelemetryErrorClassifier.classifyNetwork(resolved)),
+                "item_count_bucket": .string(TelemetryBuckets.count(payload.accounts.count)),
+            ])
             throw resolved
         }
     }
@@ -233,23 +246,50 @@ public final class CloudSyncEngine: ObservableObject {
             candidates.append(decoded)
         }
 
-        if await checkAvailability(),
-           let cloudData = try? await fetchPrivateRecordPayload(
-               type: RecordType.accountCredential,
-               name: RecordName.accountCredential
-           ),
-           let decoded = try? decoder.decode(WatchAccountCloudPayload.self, from: cloudData) {
-            candidates.append(decoded)
+        var cloudFetchError: Error?
+        if await checkAvailability() {
+            do {
+                if let cloudData = try await fetchPrivateRecordPayload(
+                    type: RecordType.accountCredential,
+                    name: RecordName.accountCredential
+                ),
+                let decoded = try? decoder.decode(WatchAccountCloudPayload.self, from: cloudData) {
+                    candidates.append(decoded)
+                }
+            } catch {
+                cloudFetchError = error
+            }
         }
 
         guard let newest = candidates.max(by: { $0.updatedAt < $1.updatedAt }) else {
             GoCoRunLog.debug(.sync, "pull-accounts empty")
+            if let cloudFetchError {
+                TelemetryManager.shared.track(.syncResult, properties: [
+                    "sync_type": .string("icloud_accounts"),
+                    "direction": .string("pull"),
+                    "outcome": .string("failed"),
+                    "error_category": .string(TelemetryErrorClassifier.classifyNetwork(cloudFetchError)),
+                ])
+            } else {
+                TelemetryManager.shared.track(.syncResult, properties: [
+                    "sync_type": .string("icloud_accounts"),
+                    "direction": .string("pull"),
+                    "outcome": .string("success"),
+                    "item_count_bucket": .string("0"),
+                ])
+            }
             return nil
         }
         GoCoRunLog.debug(.sync, "pull-accounts-ok candidates=\(candidates.count)")
 
         lastSyncDate = Date()
         lastErrorMessage = nil
+        TelemetryManager.shared.track(.syncResult, properties: [
+            "sync_type": .string("icloud_accounts"),
+            "direction": .string("pull"),
+            "outcome": .string("success"),
+            "item_count_bucket": .string(TelemetryBuckets.count(newest.accounts.count)),
+        ])
         #if os(watchOS)
         return newest.sanitizedForWatch()
         #else
@@ -367,21 +407,59 @@ public final class CloudSyncEngine: ObservableObject {
     public func pushOfflineSyncConfig(_ config: WatchOfflineSyncConfig) async throws {
         guard isEnabled else { return }
         guard let data = try? encoder.encode(config) else {
+            TelemetryManager.shared.track(.syncResult, properties: [
+                "sync_type": .string("icloud_config"),
+                "direction": .string("push"),
+                "outcome": .string("failed"),
+                "error_category": .string("other"),
+            ])
             throw CloudSyncError.encodingFailed
         }
-        if data.count <= 60_000 {
-            kvs?.set(data, forKey: KVSKey.watchOfflineSyncConfig)
-            kvs?.synchronize()
+        var kvsSaved = false
+        if data.count <= 60_000, let kvs {
+            kvs.set(data, forKey: KVSKey.watchOfflineSyncConfig)
+            kvs.synchronize()
+            kvsSaved = true
         }
         if await checkAvailability() {
-            try await savePrivateRecord(
-                type: RecordType.watchOfflineSyncConfig,
-                name: RecordName.watchOfflineSyncConfig,
-                payload: data,
-                updatedAt: config.updatedAt
-            )
-            lastSyncDate = Date()
-            lastErrorMessage = nil
+            do {
+                try await savePrivateRecord(
+                    type: RecordType.watchOfflineSyncConfig,
+                    name: RecordName.watchOfflineSyncConfig,
+                    payload: data,
+                    updatedAt: config.updatedAt
+                )
+                lastSyncDate = Date()
+                lastErrorMessage = nil
+                TelemetryManager.shared.track(.syncResult, properties: [
+                    "sync_type": .string("icloud_config"),
+                    "direction": .string("push"),
+                    "outcome": .string("success"),
+                    "item_count_bucket": .string("1-5"),
+                ])
+            } catch {
+                TelemetryManager.shared.track(.syncResult, properties: [
+                    "sync_type": .string("icloud_config"),
+                    "direction": .string("push"),
+                    "outcome": .string("failed"),
+                    "error_category": .string(TelemetryErrorClassifier.classifyNetwork(error)),
+                ])
+                throw error
+            }
+        } else if kvsSaved {
+            TelemetryManager.shared.track(.syncResult, properties: [
+                "sync_type": .string("icloud_config"),
+                "direction": .string("push"),
+                "outcome": .string("success"),
+                "item_count_bucket": .string("1-5"),
+            ])
+        } else {
+            TelemetryManager.shared.track(.syncResult, properties: [
+                "sync_type": .string("icloud_config"),
+                "direction": .string("push"),
+                "outcome": .string("failed"),
+                "error_category": .string("unavailable"),
+            ])
         }
     }
 
@@ -394,16 +472,46 @@ public final class CloudSyncEngine: ObservableObject {
             candidates.append(decoded)
         }
 
-        if await checkAvailability(),
-           let data = try? await fetchPrivateRecordPayload(
-               type: RecordType.watchOfflineSyncConfig,
-               name: RecordName.watchOfflineSyncConfig
-           ),
-           let decoded = try? decoder.decode(WatchOfflineSyncConfig.self, from: data) {
-            candidates.append(decoded)
+        var cloudFetchError: Error?
+        if await checkAvailability() {
+            do {
+                if let data = try await fetchPrivateRecordPayload(
+                    type: RecordType.watchOfflineSyncConfig,
+                    name: RecordName.watchOfflineSyncConfig
+                ),
+                let decoded = try? decoder.decode(WatchOfflineSyncConfig.self, from: data) {
+                    candidates.append(decoded)
+                }
+            } catch {
+                cloudFetchError = error
+            }
         }
 
-        return candidates.max(by: { $0.updatedAt < $1.updatedAt })
+        guard let newest = candidates.max(by: { $0.updatedAt < $1.updatedAt }) else {
+            if let cloudFetchError {
+                TelemetryManager.shared.track(.syncResult, properties: [
+                    "sync_type": .string("icloud_config"),
+                    "direction": .string("pull"),
+                    "outcome": .string("failed"),
+                    "error_category": .string(TelemetryErrorClassifier.classifyNetwork(cloudFetchError)),
+                ])
+            } else {
+                TelemetryManager.shared.track(.syncResult, properties: [
+                    "sync_type": .string("icloud_config"),
+                    "direction": .string("pull"),
+                    "outcome": .string("success"),
+                    "item_count_bucket": .string("0"),
+                ])
+            }
+            return nil
+        }
+        TelemetryManager.shared.track(.syncResult, properties: [
+            "sync_type": .string("icloud_config"),
+            "direction": .string("pull"),
+            "outcome": .string("success"),
+            "item_count_bucket": .string("1-5"),
+        ])
+        return newest
     }
 
     // MARK: - Private CloudKit Helpers

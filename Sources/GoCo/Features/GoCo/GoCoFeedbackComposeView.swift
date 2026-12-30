@@ -22,6 +22,7 @@
         @State private var isSubmitting = false
         @State private var submittedTicket: FeedbackTicket?
         @State private var errorMessage: String?
+        @State private var didTrackOpen = false
 
         private let aboutInfo = AppAboutInfo()
         private let twoColumnGrid = [
@@ -76,6 +77,13 @@
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
+            .onAppear {
+                guard !didTrackOpen else { return }
+                didTrackOpen = true
+                TelemetryManager.shared.track(.feedbackFunnel, properties: [
+                    "action": .string("compose_opened"),
+                ])
+            }
             .task {
                 logSizeBytes = await GoCoRunLog.fileSizeBytes()
             }

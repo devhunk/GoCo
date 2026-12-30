@@ -14,7 +14,10 @@ GoCo App (iOS / watchOS)
   ├─ GET  /v1/device-messages           开发者私密留言
   ├─ POST /v1/device-messages/:key/responses  提交私密回答
   ├─ POST /v1/push/registrations       注册 APNs 设备 token
-  └─ DELETE /v1/push/registrations     删除平台注册
+  ├─ DELETE /v1/push/registrations     删除平台注册
+  ├─ POST /v1/telemetry/events         匿名遥测批量上报（HMAC + D1 永久存储）
+  ├─ GET  /admin/telemetry             内置遥测管理看板（单页 HTML，无外部 CDN）
+  └─ /v1/admin/telemetry/*             遥测管理登录与聚合查询 API
                  │
                  ▼
         Cloudflare Worker (goco-feedback)
@@ -242,6 +245,27 @@ Worker 根据 Issue 正文中的设备 ID 查找该设备的 `ios`、`watchos` �
 - 上游异常且 KV 有历史数据时回退 `STALE` 缓存（`x-goco-cache: STALE`）；无缓存返回 `502` / `503`。
 - 若配置了 `GITHUB_TOKEN` 但上游返回 `401` / `403`，自动无认证降级重试一次。
 
+### 9. 遥测上报与管理看板（D1）
+
+- `POST /v1/telemetry/events`：仅接受 `POST`（其余方法返回 `405`，不输出 CORS 头）。
+  - 请求体流式限长 `128 KB`，单批最多 `50` 条事件，`schema_version: 1`，无 PoW。
+  - 必选 HMAC-SHA256 校验：`X-GoCo-Timestamp`（Unix 秒，±600 秒）与 `X-GoCo-Signature: sha256=<64-hex>`（签名原文 `"{timestamp}.{rawBody}"`）。
+  - 签名密钥优先读取 `TELEMETRY_SIGNING_SECRET`，未配置时回退 `FEEDBACK_SIGNING_SECRET`；二者都缺失时 fail-closed 返回 `503`（除非显式设置 `ALLOW_UNSIGNED_TELEMETRY=true`）。
+  - 严格校验 12 类事件及属性白名单（`app_launch`、`session_end`、`playback_start`、`playback_complete`、`playback_error`、`watch_transfer_result`、`sync_result`、`plugin_action`、`search_executed`、`lyrics_loaded`、`update_prompt`、`feedback_funnel`），拒绝任何未知字段、类型错误、超长字符串（>128 字符）及敏感字段（`title`、`artist`、`album`、`query`、`keyword`、`song_name`、`track_name`、`playlist_name`、`user_id`、`uid`、`cookie`、`token`、`password`、`download_url`）。
+  - 限流：单 `install_id` 每小时 60 次、单 IP 每小时 240 次 / 每日 1000 次，优先经 `RATE_LIMITER` DO `/telemetry-check`（复用 `counters` 表并使用 `tl:` 前缀，不影响反馈配额），无 DO 时回退 `RATE_LIMIT_KV`。
+  - 写入 D1（`TELEMETRY_DB`）永久保留：按 `event_id` 幂等去重（`INSERT OR IGNORE`），仅基于新接收事件累加 `telemetry_installs` 与 `telemetry_daily_active`，同时保存原始来源 IP 与 Cloudflare `request.cf` 地理/ASN 信息，返回 `202 { ok: true, accepted, deduplicated }`。
+- 管理端与看板认证：
+  - 看板登录密码优先读取 `TELEMETRY_DASHBOARD_PASSWORD`（与反馈管理令牌隔离），未配置时依次回退 `TELEMETRY_ADMIN_TOKEN` 与 `FEEDBACK_ADMIN_TOKEN`（三者均缺失返回 `503`）。
+  - API 请求头 `X-GoCo-Admin-Token` 支持 `TELEMETRY_ADMIN_TOKEN`（或回退 `FEEDBACK_ADMIN_TOKEN`）以及 `TELEMETRY_DASHBOARD_PASSWORD`。
+  - 登录接口签发签名 Cookie `goco_telemetry_session`（`HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`，HTTPS 下附带 `Secure`）；当绑定 `RATE_LIMIT_KV` 时，同一 IP 连续失败 10 次将锁定 15 分钟（`429` + `Retry-After: 900`），登录成功后自动清零。
+  - `POST /v1/admin/telemetry/login`：提交 `{ "password": "..." }`（兼容 `{ "token": "..." }`）登录并下发签名会话 Cookie。
+  - `POST /v1/admin/telemetry/logout`：清除会话 Cookie。
+  - `GET /v1/admin/telemetry/overview`：DAU/WAU/MAU、累计安装、事件量、日趋势、D1/D7/D30 队列留存与环境/地理/运营商分布（参数：`days=1..365` 默认 `30`、`platform=all|ios|watchos`、`channel=prod|all|appstore|testflight|unknown|debug` 默认 `prod` 并排除 `debug`）。
+  - `GET /v1/admin/telemetry/features`：播放、手表传输、同步、插件、搜索、歌词、更新提示与反馈漏斗聚合指标。
+  - `GET /v1/admin/telemetry/events`：原始事件分页查询（支持 `days`、`event_name`、`platform`、`channel`、`ip`、`install_id`、`limit<=200`、`offset`）。
+  - `GET /v1/admin/telemetry/ips`：IP 与地理/ASN/运营商聚合表（含独立安装数、事件数、错误数、最近上报时间）。
+- `GET /admin/telemetry`：内置响应式亮/暗色单页管理看板（零外部 CDN/字体/脚本，使用每请求随机 nonce CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`X-Robots-Tag: noindex, nofollow`）。
+
 ## 部署
 
 ### 1. 反馈仓库和标签
@@ -316,7 +340,25 @@ Webhook 签名缺失或错误时返回 `401`；Worker 未配置 `GITHUB_WEBHOOK_
 
 可在 `wrangler.jsonc` 的 `vars` 中配置（注意保持严格 JSON，不要写注释），或在 Cloudflare 控制台 / `wrangler` 环境变量中覆盖。
 
-### 7. 本地测试与发布
+### 7. 遥测 D1 数据库与 Secrets
+
+```bash
+cd services/feedback
+# 首次创建 D1 数据库后，将返回的 database_id 填入 wrangler.jsonc
+npx wrangler d1 create goco-telemetry
+# 本地 / 远端执行表结构迁移（migrations/0001_telemetry.sql）
+npx wrangler d1 migrations apply goco-telemetry --local
+npx wrangler d1 migrations apply goco-telemetry --remote
+
+# 可选：独立遥测签名密钥（未配置时回退 FEEDBACK_SIGNING_SECRET）
+npx wrangler secret put TELEMETRY_SIGNING_SECRET
+# 推荐：独立遥测看板登录密码（与反馈管理令牌隔离）
+npx wrangler secret put TELEMETRY_DASHBOARD_PASSWORD
+# 可选：独立遥测管理令牌（未配置时回退 FEEDBACK_ADMIN_TOKEN）
+npx wrangler secret put TELEMETRY_ADMIN_TOKEN
+```
+
+### 8. 本地测试与发布
 
 ```bash
 node --test services/feedback/*.test.mjs

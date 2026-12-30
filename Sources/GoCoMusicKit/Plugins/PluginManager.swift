@@ -429,6 +429,14 @@ public final class PluginManager: ObservableObject {
         if state == .disabled { removeSource(source) } else { adapters[source]?.invalidate() }
         states[source] = state
         if !plugin.isDevelopment { save() }
+        trackPluginAction(
+            action: "state_change",
+            pluginID: plugin.id,
+            pluginVersion: plugin.manifest.version,
+            origin: plugin.origin,
+            pluginState: state.rawValue,
+            outcome: "success"
+        )
         if state == .disabled, !isInUse(plugin) {
             stop(plugin.id)
             return
@@ -500,61 +508,85 @@ public final class PluginManager: ObservableObject {
     @discardableResult
     public func install(_ staged: StagedPlugin) throws -> InstalledPlugin {
         let id = staged.manifest.id
-        if case .development = staged.origin { throw InstallError.packageMismatch }
-        guard plugin(id) == staged.replacing else { throw InstallError.packageMismatch }
-        for source in staged.manifest.sources {
-            if let other = owner(ofSource: source.id), other.id != id {
-                throw InstallError.sourceTaken(source.id, by: other.id)
-            }
-        }
-        guard try PluginArchive.digest(of: staged.directory) == staged.digest else { throw InstallError.digestMismatch }
-        let target = PluginDirectories.package(id)
-        let files = FileManager.default
-        try files.createDirectory(at: PluginDirectories.packages, withIntermediateDirectories: true)
-        let running = runtimes[id] != nil
-        let sources = Set(staged.manifest.sources.map(\.id))
-        let sameIdentity = staged.replacing?.digest == staged.digest
-            || (staged.signature != nil && staged.signature?.publicKey == staged.replacing?.pinnedKey)
-        if staged.replacing != nil { stop(id) }
+        let action = staged.replacing != nil ? "update" : "install"
+        let previousVersion = staged.replacing?.manifest.version
         do {
-            if files.fileExists(atPath: target.path) {
-                _ = try files.replaceItemAt(target, withItemAt: staged.directory)
-            } else {
-                try files.moveItem(at: staged.directory, to: target)
+            if case .development = staged.origin { throw InstallError.packageMismatch }
+            guard plugin(id) == staged.replacing else { throw InstallError.packageMismatch }
+            for source in staged.manifest.sources {
+                if let other = owner(ofSource: source.id), other.id != id {
+                    throw InstallError.sourceTaken(source.id, by: other.id)
+                }
             }
+            guard try PluginArchive.digest(of: staged.directory) == staged.digest else { throw InstallError.digestMismatch }
+            let target = PluginDirectories.package(id)
+            let files = FileManager.default
+            try files.createDirectory(at: PluginDirectories.packages, withIntermediateDirectories: true)
+            let running = runtimes[id] != nil
+            let sources = Set(staged.manifest.sources.map(\.id))
+            let sameIdentity = staged.replacing?.digest == staged.digest
+                || (staged.signature != nil && staged.signature?.publicKey == staged.replacing?.pinnedKey)
+            if staged.replacing != nil { stop(id) }
+            do {
+                if files.fileExists(atPath: target.path) {
+                    _ = try files.replaceItemAt(target, withItemAt: staged.directory)
+                } else {
+                    try files.moveItem(at: staged.directory, to: target)
+                }
+            } catch {
+                if running { start(id) }
+                throw error
+            }
+            if let old = staged.replacing {
+                for source in old.manifest.sources where !sources.contains(source.id) { states[source.id] = nil }
+                if !sameIdentity { eraseStorage(old) }
+                do {
+                    try MusicAccountManager.shared.removePluginAccounts(pluginID: id, keepingSources: sameIdentity ? sources : [])
+                } catch {
+                    record(error.localizedDescription, level: "error", plugin: id)
+                }
+            }
+            let installed = InstalledPlugin(
+                manifest: staged.manifest,
+                digest: staged.digest,
+                origin: staged.origin,
+                installedAt: Date(),
+                pinnedKey: staged.replacing?.pinnedKey ?? staged.signature?.publicKey,
+                approvedDigest: staged.replacing?.approvedDigest,
+                legacyGrants: staged.replacing?.legacyGrants ?? [],
+                signedBy: staged.signature?.publicKey
+            )
+            plugins.removeAll { $0.id == id }
+            plugins.append(installed)
+            plugins.sort { $0.manifest.name.localized.localizedStandardCompare($1.manifest.name.localized) == .orderedAscending }
+            if let synced = staged.syncedStates {
+                for source in installed.manifest.sources { states[source.id] = synced[source.id] }
+            }
+            updates[id] = nil
+            save()
+            trackPluginAction(
+                action: action,
+                pluginID: installed.id,
+                pluginVersion: installed.manifest.version,
+                previousVersion: previousVersion,
+                origin: installed.origin,
+                pluginState: aggregatePluginState(for: installed),
+                outcome: "success"
+            )
+            if installed.isApproved, isInUse(installed) { start(id) }
+            return installed
         } catch {
-            if running { start(id) }
+            trackPluginAction(
+                action: action,
+                pluginID: id,
+                pluginVersion: staged.manifest.version,
+                previousVersion: previousVersion,
+                origin: staged.origin,
+                outcome: "failed",
+                errorCategory: Self.classifyInstallError(error)
+            )
             throw error
         }
-        if let old = staged.replacing {
-            for source in old.manifest.sources where !sources.contains(source.id) { states[source.id] = nil }
-            if !sameIdentity { eraseStorage(old) }
-            do {
-                try MusicAccountManager.shared.removePluginAccounts(pluginID: id, keepingSources: sameIdentity ? sources : [])
-            } catch {
-                record(error.localizedDescription, level: "error", plugin: id)
-            }
-        }
-        let installed = InstalledPlugin(
-            manifest: staged.manifest,
-            digest: staged.digest,
-            origin: staged.origin,
-            installedAt: Date(),
-            pinnedKey: staged.replacing?.pinnedKey ?? staged.signature?.publicKey,
-            approvedDigest: staged.replacing?.approvedDigest,
-            legacyGrants: staged.replacing?.legacyGrants ?? [],
-            signedBy: staged.signature?.publicKey
-        )
-        plugins.removeAll { $0.id == id }
-        plugins.append(installed)
-        plugins.sort { $0.manifest.name.localized.localizedStandardCompare($1.manifest.name.localized) == .orderedAscending }
-        if let synced = staged.syncedStates {
-            for source in installed.manifest.sources { states[source.id] = synced[source.id] }
-        }
-        updates[id] = nil
-        save()
-        if installed.isApproved, isInUse(installed) { start(id) }
-        return installed
     }
 
     public func discard(_ staged: StagedPlugin) {
@@ -602,7 +634,18 @@ public final class PluginManager: ObservableObject {
     }
 
     public func uninstall(_ id: String) {
-        guard let plugin = plugin(id), !plugin.isDevelopment, clearData(id, restarting: false) else { return }
+        guard let plugin = plugin(id), !plugin.isDevelopment else { return }
+        guard clearData(id, restarting: false) else {
+            trackPluginAction(
+                action: "uninstall",
+                pluginID: plugin.id,
+                pluginVersion: plugin.manifest.version,
+                origin: plugin.origin,
+                outcome: "failed",
+                errorCategory: "storage"
+            )
+            return
+        }
         updates[id] = nil
         crashedPlugins.remove(id)
         for source in plugin.manifest.sources { states[source.id] = nil }
@@ -611,6 +654,65 @@ public final class PluginManager: ObservableObject {
         logs[id] = nil
         statuses[id] = nil
         save(removed: id)
+        trackPluginAction(
+            action: "uninstall",
+            pluginID: plugin.id,
+            pluginVersion: plugin.manifest.version,
+            origin: plugin.origin,
+            outcome: "success"
+        )
+    }
+
+    private func aggregatePluginState(for plugin: InstalledPlugin) -> String {
+        let sourceStates = plugin.manifest.sources.map { state(of: $0.id) }
+        if sourceStates.contains(.enabled) { return PluginSourceState.enabled.rawValue }
+        if sourceStates.contains(.matchOnly) { return PluginSourceState.matchOnly.rawValue }
+        return PluginSourceState.disabled.rawValue
+    }
+
+    private func trackPluginAction(
+        action: String,
+        pluginID: String,
+        pluginVersion: String,
+        previousVersion: String? = nil,
+        origin: InstalledPlugin.Origin,
+        pluginState: String? = nil,
+        outcome: String,
+        errorCategory: String? = nil
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "action": .string(action),
+            "plugin_id": .string(pluginID),
+            "plugin_version": .string(pluginVersion),
+            "plugin_origin": .string(TelemetryPluginOriginHelper.origin(for: origin)),
+            "outcome": .string(outcome),
+        ]
+        if let previousVersion, !previousVersion.isEmpty {
+            properties["previous_version"] = .string(previousVersion)
+        }
+        if let pluginState, !pluginState.isEmpty {
+            properties["plugin_state"] = .string(pluginState)
+        }
+        if let errorCategory, !errorCategory.isEmpty {
+            properties["error_category"] = .string(errorCategory)
+        }
+        TelemetryManager.shared.track(.pluginAction, properties: properties)
+    }
+
+    private static func classifyInstallError(_ error: Error) -> String {
+        if let installError = error as? InstallError {
+            switch installError {
+            case .missingMain: return "missing_main"
+            case .sourceTaken: return "source_taken"
+            case .builtInSource: return "built_in_source"
+            case .signatureMismatch: return "signature_mismatch"
+            case .digestMismatch: return "digest_mismatch"
+            case .packageMismatch: return "package_mismatch"
+            case .download: return "network"
+            case .notFound: return "not_found"
+            }
+        }
+        return "other"
     }
 
     private func eraseStorage(_ plugin: InstalledPlugin) {

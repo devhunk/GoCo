@@ -619,6 +619,7 @@ public struct WatchOfflineSyncConfig: Codable, Equatable, Sendable {
     public var playbackMode: WatchPlaybackMode
     public var pinList: WatchPinList
     public var autoTransferOnCharger: Bool
+    public var telemetryEnabled: Bool?
     public var updatedAt: Date
 
     public init(
@@ -628,6 +629,7 @@ public struct WatchOfflineSyncConfig: Codable, Equatable, Sendable {
         playbackMode: WatchPlaybackMode = .auto,
         pinList: WatchPinList = WatchPinList(),
         autoTransferOnCharger: Bool = true,
+        telemetryEnabled: Bool? = nil,
         updatedAt: Date = Date()
     ) {
         self.iCloudAutoSyncEnabled = iCloudAutoSyncEnabled
@@ -636,7 +638,31 @@ public struct WatchOfflineSyncConfig: Codable, Equatable, Sendable {
         self.playbackMode = playbackMode
         self.pinList = pinList
         self.autoTransferOnCharger = autoTransferOnCharger
+        self.telemetryEnabled = telemetryEnabled
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case iCloudAutoSyncEnabled
+        case storageLimit
+        case qualityPolicy
+        case playbackMode
+        case pinList
+        case autoTransferOnCharger
+        case telemetryEnabled
+        case updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        iCloudAutoSyncEnabled = try container.decode(Bool.self, forKey: .iCloudAutoSyncEnabled)
+        storageLimit = try container.decode(WatchStorageLimit.self, forKey: .storageLimit)
+        qualityPolicy = try container.decode(WatchNetworkQualityPolicy.self, forKey: .qualityPolicy)
+        playbackMode = try container.decode(WatchPlaybackMode.self, forKey: .playbackMode)
+        pinList = try container.decode(WatchPinList.self, forKey: .pinList)
+        autoTransferOnCharger = try container.decode(Bool.self, forKey: .autoTransferOnCharger)
+        telemetryEnabled = try container.decodeIfPresent(Bool.self, forKey: .telemetryEnabled)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
 }
 

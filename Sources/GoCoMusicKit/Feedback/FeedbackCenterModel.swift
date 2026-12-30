@@ -27,14 +27,29 @@ public final class FeedbackCenterModel: ObservableObject {
         extraContext: [String: String] = [:],
         rawLogOverride: String? = nil
     ) async throws -> FeedbackTicket {
-        let ticket = try await service.submit(
-            draft: draft,
-            includeRunLog: includeRunLog,
-            extraContext: extraContext,
-            rawLogOverride: rawLogOverride
-        )
-        reload()
-        return ticket
+        do {
+            let ticket = try await service.submit(
+                draft: draft,
+                includeRunLog: includeRunLog,
+                extraContext: extraContext,
+                rawLogOverride: rawLogOverride
+            )
+            reload()
+            TelemetryManager.shared.track(.feedbackFunnel, properties: [
+                "action": .string("submitted"),
+                "category": .string(draft.category.rawValue),
+                "include_run_log": .bool(includeRunLog),
+            ])
+            return ticket
+        } catch {
+            TelemetryManager.shared.track(.feedbackFunnel, properties: [
+                "action": .string("submit_failed"),
+                "category": .string(draft.category.rawValue),
+                "include_run_log": .bool(includeRunLog),
+                "error_category": .string(Self.classifyFeedbackError(error)),
+            ])
+            throw error
+        }
     }
 
     @discardableResult
@@ -48,6 +63,30 @@ public final class FeedbackCenterModel: ObservableObject {
         _ = try await service.submitComment(ticket: ticket, body: body)
         _ = try? await service.fetchStatus(ticket: ticket)
         reload()
+        TelemetryManager.shared.track(.feedbackFunnel, properties: [
+            "action": .string("comment_submitted"),
+            "category": .string(ticket.category.rawValue),
+        ])
+    }
+
+    private static func classifyFeedbackError(_ error: Error) -> String {
+        if let submissionError = error as? FeedbackSubmissionError {
+            switch submissionError {
+            case .emptyMessage, .messageTooLong, .contactTooLong:
+                return "validation"
+            case .networkUnavailable:
+                return "network"
+            case .rateLimited:
+                return "rate_limited"
+            case .serviceUnavailable:
+                return "service_unavailable"
+            case .serverRejected:
+                return "rejected"
+            case .invalidResponse:
+                return "invalid_response"
+            }
+        }
+        return TelemetryErrorClassifier.classifyNetwork(error)
     }
 
     public func deleteTicket(_ ticket: FeedbackTicket) {

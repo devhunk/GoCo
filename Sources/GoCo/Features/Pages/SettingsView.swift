@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsManager
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var telemetry = TelemetryManager.shared
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @Environment(\.openDestination) private var openDestination
     @StateObject private var storageModel = StorageSpaceModel()
@@ -112,7 +113,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("诊断") {
+                Section {
                     NavigationLink(value: SettingsPage.runLog) {
                         Label("运行日志", systemImage: "doc.text.magnifyingglass")
                     }
@@ -123,6 +124,40 @@ struct SettingsView: View {
                     }
                     .pageFormNavigationRow()
                     .accessibilityIdentifier("settings.feedback")
+
+                    Toggle(
+                        "共享匿名使用统计",
+                        isOn: Binding(
+                            get: { telemetry.isEnabled },
+                            set: { newValue in
+                                telemetry.setEnabled(newValue)
+                                WatchCompanionBridge.shared.updateSyncConfig {
+                                    $0.telemetryEnabled = newValue
+                                }
+                            }
+                        )
+                    )
+                    .accessibilityIdentifier("settings.telemetry.enabled")
+
+                    #if DEBUG
+                    Toggle(
+                        "Debug 联调上报",
+                        isOn: Binding(
+                            get: { telemetry.isDebugUploadEnabled },
+                            set: { telemetry.setDebugUploadEnabled($0) }
+                        )
+                    )
+                    .accessibilityIdentifier("settings.telemetry.debugUpload")
+
+                    Button("立即上报测试") {
+                        Task { await telemetry.flushNow() }
+                    }
+                    .accessibilityIdentifier("settings.telemetry.flushNow")
+                    #endif
+                } header: {
+                    Text("诊断")
+                } footer: {
+                    Text(TelemetryManager.privacyNoticeSummary)
                 }
 
                 if account.provider.isBuiltInNetease { SyncSettingsSection() }

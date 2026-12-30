@@ -457,24 +457,44 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         playlistID: Int? = nil,
         isPinned: Bool = true
     ) async throws {
-        try await validateOfflineStorage()
-        _ = try await store.importAudio(
-            from: preparedFileURL,
-            track: track,
-            provider: .qishui,
-            quality: quality.rawValue,
-            format: .m4a,
-            duration: duration > 0 ? duration : max(track.duration, 1),
-            lyrics: lyrics,
-            playlistID: playlistID,
-            isPinned: isPinned,
-            copySource: true,
-            storageLimit: config.storageLimit,
-            protectedTrackIDs: resumeProtectionTrackIDs()
-        )
-        await refreshState()
-        reportInventory()
-        reportPlaylistStatuses()
+        let stagedSize = Self.fileSizeBytes(at: preparedFileURL)
+        do {
+            try await validateOfflineStorage()
+            let imported = try await store.importAudio(
+                from: preparedFileURL,
+                track: track,
+                provider: .qishui,
+                quality: quality.rawValue,
+                format: .m4a,
+                duration: duration > 0 ? duration : max(track.duration, 1),
+                lyrics: lyrics,
+                playlistID: playlistID,
+                isPinned: isPinned,
+                copySource: true,
+                storageLimit: config.storageLimit,
+                protectedTrackIDs: resumeProtectionTrackIDs()
+            )
+            await refreshState()
+            reportInventory()
+            reportPlaylistStatuses()
+            Self.trackTransferResult(
+                channel: "qishui_cow",
+                outcome: "stored",
+                sourcePlatform: MusicProvider.qishui.rawValue,
+                byteCount: imported.byteCount > 0 ? imported.byteCount : stagedSize
+            )
+        } catch {
+            if !(error is CancellationError) {
+                Self.trackTransferResult(
+                    channel: "qishui_cow",
+                    outcome: "failed",
+                    sourcePlatform: MusicProvider.qishui.rawValue,
+                    byteCount: stagedSize,
+                    failureReason: Self.telemetryTransferFailureReason(for: error)
+                )
+            }
+            throw error
+        }
     }
 
     // MARK: - Deletion, Quota & Config
@@ -582,6 +602,9 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         guard incoming.updatedAt >= config.updatedAt else { return }
         config = incoming
         persistConfig()
+        if let telemetryEnabled = incoming.telemetryEnabled {
+            TelemetryManager.shared.applySyncedEnabled(telemetryEnabled)
+        }
         await enforceStorageQuota()
     }
 
@@ -645,6 +668,58 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             return nil
         }
     }
+
+    private nonisolated static func fileSizeBytes(at url: URL) -> Int64? {
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let size = values.fileSize, size >= 0 {
+            return Int64(size)
+        }
+        return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+    }
+
+    private nonisolated static func telemetryTransferFailureReason(for error: Error) -> String {
+        if let offline = error as? OfflineAudioError {
+            switch offline {
+            case .insufficientSpace: return "insufficient_space"
+            case .invalidAudio, .incomplete, .checksumMismatch, .changedResource, .invalidResource, .unavailable:
+                return "unreadable"
+            case .invalidResponse:
+                return "network"
+            case .busy, .retained, .database:
+                return "other"
+            }
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .cannotWriteToFile, .resourceUnavailable: return "other"
+            default: return "network"
+            }
+        }
+        return TelemetryErrorClassifier.classifyTransferFailure(error.localizedDescription)
+    }
+
+    private static func trackTransferResult(
+        channel: String,
+        outcome: String,
+        sourcePlatform: String? = nil,
+        byteCount: Int64? = nil,
+        failureReason: String? = nil
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "channel": .string(channel),
+            "outcome": .string(outcome),
+        ]
+        if let sourcePlatform, !sourcePlatform.isEmpty {
+            properties["source_platform"] = .string(sourcePlatform)
+        }
+        if let byteCount, byteCount > 0 {
+            properties["size_bucket"] = .string(TelemetryBuckets.bytes(byteCount))
+        }
+        if let failureReason, !failureReason.isEmpty {
+            properties["failure_reason"] = .string(failureReason)
+        }
+        TelemetryManager.shared.track(.watchTransferResult, properties: properties)
+    }
 }
 
 // MARK: - URLSessionDownloadDelegate
@@ -676,10 +751,20 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
         // Synchronously move out of URLSession's ephemeral temp location before this method returns.
         guard let staged = Self.stageCompletedDownload(from: location, trackID: trackID, format: .m4a) else {
             Task { @MainActor in
+                let sourcePlatform = self.pendingDownloads[trackID]?.track.provider.rawValue
                 self.activeDownloads[trackID] = nil
+                self.pendingDownloads[trackID] = nil
+                self.savePendingDownloads()
+                Self.trackTransferResult(
+                    channel: "watch_direct_download",
+                    outcome: "failed",
+                    sourcePlatform: sourcePlatform,
+                    failureReason: "unreadable"
+                )
             }
             return
         }
+        let stagedSize = Self.fileSizeBytes(at: staged)
         let tracker = downloadImportTracker
         tracker.begin()
         Task { @MainActor [weak self] in
@@ -692,37 +777,76 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
                 self?.completePendingRefreshTasksIfIdle()
             }
             guard let self else { return }
-            guard (try? await self.validateOfflineStorage()) != nil,
-                  let meta = self.pendingDownloads[trackID] else { return }
-            _ = try? await self.store.importAudio(
-                from: staged,
-                track: meta.track,
-                provider: meta.track.provider,
-                quality: meta.quality,
-                format: meta.format,
-                duration: meta.duration,
-                lyrics: meta.lyrics,
-                playlistID: meta.playlistID,
-                isPinned: meta.isPinned,
-                copySource: false,
-                storageLimit: self.config.storageLimit,
-                protectedTrackIDs: self.resumeProtectionTrackIDs()
-            )
-            await self.refreshState()
-            self.reportInventory()
-            self.reportPlaylistStatuses()
+            let meta = self.pendingDownloads[trackID]
+            let sourcePlatform = meta?.track.provider.rawValue
+            do {
+                try await self.validateOfflineStorage()
+                guard let meta else {
+                    Self.trackTransferResult(
+                        channel: "watch_direct_download",
+                        outcome: "failed",
+                        sourcePlatform: sourcePlatform,
+                        byteCount: stagedSize,
+                        failureReason: "unreadable"
+                    )
+                    return
+                }
+                let imported = try await self.store.importAudio(
+                    from: staged,
+                    track: meta.track,
+                    provider: meta.track.provider,
+                    quality: meta.quality,
+                    format: meta.format,
+                    duration: meta.duration,
+                    lyrics: meta.lyrics,
+                    playlistID: meta.playlistID,
+                    isPinned: meta.isPinned,
+                    copySource: false,
+                    storageLimit: self.config.storageLimit,
+                    protectedTrackIDs: self.resumeProtectionTrackIDs()
+                )
+                await self.refreshState()
+                self.reportInventory()
+                self.reportPlaylistStatuses()
+                Self.trackTransferResult(
+                    channel: "watch_direct_download",
+                    outcome: "stored",
+                    sourcePlatform: sourcePlatform,
+                    byteCount: imported.byteCount > 0 ? imported.byteCount : stagedSize
+                )
+            } catch {
+                if !(error is CancellationError) {
+                    Self.trackTransferResult(
+                        channel: "watch_direct_download",
+                        outcome: "failed",
+                        sourcePlatform: sourcePlatform,
+                        byteCount: stagedSize,
+                        failureReason: Self.telemetryTransferFailureReason(for: error)
+                    )
+                }
+            }
         }
     }
 
     nonisolated public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let idString = task.taskDescription, let trackID = Int(idString) else { return }
-        if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
+        let isCancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+        if !isCancelled {
             GoCoRunLog.error(.watch, "bg-download-failed trackID=\(trackID) reason=\(GoCoRunLog.describe(error))")
         }
         Task { @MainActor in
+            let sourcePlatform = self.pendingDownloads[trackID]?.track.provider.rawValue
             self.activeDownloads[trackID] = nil
             self.pendingDownloads[trackID] = nil
             self.savePendingDownloads()
+            if !isCancelled {
+                Self.trackTransferResult(
+                    channel: "watch_direct_download",
+                    outcome: "failed",
+                    sourcePlatform: sourcePlatform,
+                    failureReason: Self.telemetryTransferFailureReason(for: error)
+                )
+            }
         }
     }
 

@@ -88,19 +88,40 @@ public final class AppUpdateManager: ObservableObject {
     public func checkManually() async -> AppUpdateCheckOutcome {
         let result = await runCoalescedFetch()
         let localVersion = currentVersionProvider()
+        let channel = TelemetrySanitizer.normalizedUpdateChannel(distributionChannelProvider())
         switch result {
         case .success(let release):
             applyRelease(release, allowLaunchPrompt: false)
             if let release, AppSemanticVersion.isRemoteNewer(release.version, than: localVersion) {
                 pendingLaunchUpdate = nil
+                TelemetryManager.shared.track(.updatePrompt, properties: [
+                    "action": .string("manual_check"),
+                    "target_version": .string(release.version),
+                    "update_channel": .string(channel),
+                    "outcome": .string("update_available"),
+                ])
                 return .updateAvailable(release)
             }
+            var properties: [String: TelemetryValue] = [
+                "action": .string("manual_check"),
+                "update_channel": .string(channel),
+                "outcome": .string("up_to_date"),
+            ]
+            if let latestVersion = release?.version, !latestVersion.isEmpty {
+                properties["target_version"] = .string(latestVersion)
+            }
+            TelemetryManager.shared.track(.updatePrompt, properties: properties)
             return .upToDate(currentVersion: localVersion, latestVersion: release?.version)
         case .failure(let error):
             let message = (error as? LocalizedError)?.errorDescription
                 ?? AppUpdateError.unavailable.errorDescription
                 ?? String(localized: "更新服务暂时不可用，请稍后重试")
             lastError = message
+            TelemetryManager.shared.track(.updatePrompt, properties: [
+                "action": .string("manual_check"),
+                "update_channel": .string(channel),
+                "outcome": .string("failed"),
+            ])
             return .failed(message)
         }
     }
@@ -118,6 +139,12 @@ public final class AppUpdateManager: ObservableObject {
         userDefaults.set(trimmed, forKey: Self.skippedVersionDefaultsKey)
         skippedVersion = trimmed
         pendingLaunchUpdate = nil
+        TelemetryManager.shared.track(.updatePrompt, properties: [
+            "action": .string("skipped"),
+            "target_version": .string(trimmed),
+            "update_channel": .string(TelemetrySanitizer.normalizedUpdateChannel(distributionChannelProvider())),
+            "outcome": .string("skipped"),
+        ])
     }
 
     public func clearSkippedVersion() {

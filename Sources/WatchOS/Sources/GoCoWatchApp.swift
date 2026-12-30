@@ -67,6 +67,7 @@ struct GoCoWatchApp: App {
                     router.handleDeepLink(url, coordinator: coordinator)
                 }
                 .task {
+                    recordTelemetryLaunch()
                     Task { await AppUpdateManager.shared.checkOnLaunch() }
                     await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
                     await FeedbackDeviceMessageManager.shared.checkMessages()
@@ -82,12 +83,32 @@ struct GoCoWatchApp: App {
                     case .active:
                         companionClient.refreshSessionState()
                         coordinator.handleAppBecameActive()
-                    case .inactive, .background:
+                        TelemetryManager.shared.recordForeground()
+                    case .inactive:
                         coordinator.saveLocalCheckpointNow()
+                    case .background:
+                        coordinator.saveLocalCheckpointNow()
+                        TelemetryManager.shared.recordBackground()
                     @unknown default:
                         break
                     }
                 }
         }
+    }
+
+    private func recordTelemetryLaunch() {
+        let pluginIDs = Set(companionClient.pluginCatalog.sources.map(\.pluginID).filter { !$0.isEmpty })
+        let officialIDs = Set(companionClient.builtInPluginFeed.entries.map(\.id))
+        let officialCount = pluginIDs.intersection(officialIDs).count
+        let customCount = pluginIDs.count - officialCount
+        TelemetryManager.shared.recordLaunch(
+            watchPaired: nil,
+            watchAppInstalled: nil,
+            iCloudSyncEnabled: CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled,
+            connectedPlatforms: accountStore.signedInProviders.map(\.rawValue),
+            installedPluginCount: pluginIDs.count,
+            officialPluginCount: officialCount,
+            customPluginCount: customCount
+        )
     }
 }

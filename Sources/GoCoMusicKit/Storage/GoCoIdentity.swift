@@ -76,6 +76,7 @@ public enum GoCoIdentity {
 
     public static let defaultFeedbackEndpointURL = URL(string: "https://feedback.goco.iodevo.com/v1/feedback")!
     public static let defaultUpdateEndpointURL = URL(string: "https://feedback.goco.iodevo.com/v1/updates/latest")!
+    public static let defaultTelemetryEndpointURL = URL(string: "https://feedback.goco.iodevo.com/v1/telemetry/events")!
 
     /// Validates a configured feedback endpoint URL. Only HTTPS is allowed;
     /// under DEBUG builds HTTP is also permitted for `127.0.0.1` and `localhost`.
@@ -135,6 +136,33 @@ public enum GoCoIdentity {
             ?? derivedUpdateEndpointURL(from: feedbackEndpointURL)
     }
 
+    public static func derivedTelemetryEndpointURL(from feedbackURL: URL) -> URL {
+        guard var components = URLComponents(url: feedbackURL, resolvingAgainstBaseURL: false),
+              components.scheme != nil,
+              components.host != nil else {
+            return defaultTelemetryEndpointURL
+        }
+        while components.path.hasSuffix("/") {
+            components.path.removeLast()
+        }
+        if components.path.hasSuffix("/v1/feedback") {
+            components.path = String(components.path.dropLast("/v1/feedback".count))
+        }
+        while components.path.hasSuffix("/") {
+            components.path.removeLast()
+        }
+        components.path += "/v1/telemetry/events"
+        components.query = nil
+        components.fragment = nil
+        return components.url ?? defaultTelemetryEndpointURL
+    }
+
+    /// Endpoint for submitting anonymous telemetry events over HTTPS.
+    public static var telemetryEndpointURL: URL {
+        validatedFeedbackEndpointURL(configuredString("GoCoTelemetryEndpoint"))
+            ?? derivedTelemetryEndpointURL(from: feedbackEndpointURL)
+    }
+
     /// Optional build-time HMAC signing secret for feedback requests.
     public static var feedbackSigningSecret: String? {
         guard let raw = configuredString("GoCoFeedbackSigningSecret"),
@@ -142,6 +170,15 @@ public enum GoCoIdentity {
             return nil
         }
         return raw
+    }
+
+    /// Optional build-time HMAC signing secret for telemetry requests; falls back to feedbackSigningSecret.
+    public static var telemetrySigningSecret: String? {
+        if let raw = configuredString("GoCoTelemetrySigningSecret"),
+           !raw.contains("$(") {
+            return raw
+        }
+        return feedbackSigningSecret
     }
 
     private static func configuredString(_ key: String) -> String? {

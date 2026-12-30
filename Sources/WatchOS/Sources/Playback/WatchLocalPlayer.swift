@@ -126,6 +126,30 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         let quality: AudioQuality?
         let bitrate: Int?
         let sourceName: String?
+        let deliveryMode: String
+        let unblockSource: String?
+        let pluginID: String?
+        let requestedQuality: AudioQuality?
+    }
+
+    private struct ItemMetadata {
+        let isOffline: Bool
+        let quality: AudioQuality?
+        let sourceName: String?
+        let deliveryMode: String
+        let unblockSource: String?
+        let pluginID: String?
+        let requestedQuality: AudioQuality?
+    }
+
+    private struct ActiveTelemetryPlayback {
+        let trackID: Int
+        let sourcePlatform: String
+        let deliveryMode: String
+        let unblockSource: String?
+        let pluginID: String?
+        let pluginOrigin: String
+        let servedQuality: String?
     }
 
     private struct QishuiPrepKey: Hashable {
@@ -220,7 +244,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private var preloadedItem: AVPlayerItem?
     private var preloadedTrackIndex: Int?
     private var retainedLeases: [ObjectIdentifier: TrackLease] = [:]
-    private var itemMetadata: [ObjectIdentifier: (isOffline: Bool, quality: AudioQuality?, sourceName: String?)] = [:]
+    private var itemMetadata: [ObjectIdentifier: ItemMetadata] = [:]
     private var qishuiPreparing: [QishuiPrepKey: Int] = [:]
     private var pendingSeekPosition: TimeInterval?
 
@@ -242,6 +266,10 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private var networkRetryAttempt = 0
     private var networkRetryTask: Task<Void, Never>?
     private var activeNeteaseSession: PlaybackHistoryReporter.Session?
+    private var activeTelemetryPlayback: ActiveTelemetryPlayback?
+    private var lastAttemptedDeliveryMode: String?
+    private var lastAttemptedPluginID: String?
+    private var lastAttemptedUnblockSource: String?
     private var playSource: PlaySource = .none
     private(set) var playsOfflineOnly = false
 
@@ -547,8 +575,16 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     // MARK: - 4-Tier Audio Source Resolution
 
     private func resolveAudio(for track: Track, isPreload: Bool) async throws -> ResolvedPlaybackItem {
+        if !isPreload {
+            lastAttemptedDeliveryMode = nil
+            lastAttemptedPluginID = nil
+            lastAttemptedUnblockSource = nil
+        }
+
         // Tier 1: Local offline file via WatchOfflineManager (works offline, zero network).
         if let offlineLease = await WatchOfflineManager.shared.acquireOfflinePlayback(for: track) {
+            let mode = track.isGoCoLocal ? "local" : "offline"
+            if !isPreload { lastAttemptedDeliveryMode = mode }
             GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=offline quality=\(offlineLease.descriptor.identity.quality)")
             return ResolvedPlaybackItem(
                 url: offlineLease.url,
@@ -556,16 +592,22 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 isOffline: true,
                 quality: AudioQuality(rawValue: offlineLease.descriptor.identity.quality),
                 bitrate: nil,
-                sourceName: track.isGoCoLocal ? "本地文件" : "离线缓存"
+                sourceName: track.isGoCoLocal ? "本地文件" : "离线缓存",
+                deliveryMode: mode,
+                unblockSource: nil,
+                pluginID: nil,
+                requestedQuality: nil
             )
         }
 
         // An imported file has no platform behind it: without its stored copy
         // there is nothing to stream, and no network request would help.
         if track.isGoCoLocal {
+            if !isPreload { lastAttemptedDeliveryMode = "local" }
             throw WatchLocalPlaybackError.localFileNotOnWatch
         }
         if playsOfflineOnly {
+            if !isPreload { lastAttemptedDeliveryMode = "offline" }
             throw WatchLocalPlaybackError.offlineUnavailable
         }
 
@@ -578,6 +620,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         // actual stream request below.
         let connection = freshNetworkState()
         if connection == .cellular, !policy.allowCellularStreaming {
+            if !isPreload { lastAttemptedDeliveryMode = "stream_official" }
             throw WatchLocalPlaybackError.cellularStreamingDisabled
         }
 
@@ -592,6 +635,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         var officialError: Error?
 
         // Tier 2: Official platform stream with network-aware quality.
+        if !isPreload { lastAttemptedDeliveryMode = "stream_official" }
         do {
             if let official = try await resolveOfficialStream(for: track, quality: requestedQuality) {
                 GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=official network=\(connection.rawValue) quality=\(official.quality?.rawValue ?? requestedQuality.rawValue) source=\(official.sourceName)")
@@ -607,8 +651,14 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         // Plugin code and credentials live on iPhone. The phone resolves the
         // stream in the plugin's scoped runtime; watchOS only plays the URL.
         var attemptedPluginProxy = false
-        if PluginSourceDirectory.shared.descriptor(for: track.provider) != nil {
+        var pluginID: String?
+        if let descriptor = PluginSourceDirectory.shared.descriptor(for: track.provider) {
             attemptedPluginProxy = true
+            pluginID = descriptor.pluginID
+            if !isPreload {
+                lastAttemptedDeliveryMode = "stream_plugin_proxy"
+                lastAttemptedPluginID = descriptor.pluginID
+            }
             do {
                 let proxy = try await WatchCompanionClient.shared.requestPluginStream(
                     for: track,
@@ -624,7 +674,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     isOffline: false,
                     quality: proxy.quality ?? requestedQuality,
                     bitrate: proxy.bitrate,
-                    sourceName: proxy.sourceName ?? track.provider.name
+                    sourceName: proxy.sourceName ?? track.provider.name,
+                    deliveryMode: "stream_plugin_proxy",
+                    unblockSource: nil,
+                    pluginID: pluginID,
+                    requestedQuality: requestedQuality
                 )
             } catch is CancellationError {
                 throw CancellationError()
@@ -644,6 +698,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         try Task.checkCancellation()
 
         if let source = resolution.source {
+            if !isPreload {
+                lastAttemptedDeliveryMode = "stream_unblock"
+                lastAttemptedPluginID = nil
+                lastAttemptedUnblockSource = source.id.rawValue
+            }
             if let localQishui = QishuiAudio.localURL(source.url) {
                 let leaseURL = try createQishuiTempLease(from: localQishui)
                 GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=unblock-local network=\(connection.rawValue) source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? requestedQuality.rawValue)")
@@ -653,7 +712,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     isOffline: false,
                     quality: source.quality ?? requestedQuality,
                     bitrate: source.bitrate,
-                    sourceName: source.displayName
+                    sourceName: source.displayName,
+                    deliveryMode: "stream_unblock",
+                    unblockSource: source.id.rawValue,
+                    pluginID: nil,
+                    requestedQuality: requestedQuality
                 )
             }
             if isAllowedRemotePlaybackURL(source.url) {
@@ -664,13 +727,20 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     isOffline: false,
                     quality: source.quality ?? requestedQuality,
                     bitrate: source.bitrate,
-                    sourceName: source.displayName
+                    sourceName: source.displayName,
+                    deliveryMode: "stream_unblock",
+                    unblockSource: source.id.rawValue,
+                    pluginID: nil,
+                    requestedQuality: requestedQuality
                 )
             }
         }
 
         // Tier 4: Optional iPhone online proxy custom-unblock when Watch is reachable to iPhone.
         if !isPreload, !attemptedPluginProxy, WatchCompanionClient.shared.isReachable {
+            lastAttemptedDeliveryMode = "stream_unblock"
+            lastAttemptedPluginID = nil
+            lastAttemptedUnblockSource = "iphone_proxy"
             if let proxy = try? await WatchCompanionClient.shared.requestCustomUnblock(
                 for: track,
                 quality: requestedQuality
@@ -682,10 +752,20 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     isOffline: false,
                     quality: proxy.quality ?? requestedQuality,
                     bitrate: proxy.bitrate,
-                    sourceName: proxy.sourceName ?? "iPhone 代理音源"
+                    sourceName: proxy.sourceName ?? "iPhone 代理音源",
+                    deliveryMode: "stream_unblock",
+                    unblockSource: "iphone_proxy",
+                    pluginID: nil,
+                    requestedQuality: requestedQuality
                 )
             }
             GoCoRunLog.debug(.watch, "resolve-tier-failed trackID=\(track.id) tier=iphone-proxy")
+        }
+
+        if !isPreload {
+            lastAttemptedDeliveryMode = attemptedPluginProxy ? "stream_plugin_proxy" : "stream_official"
+            lastAttemptedPluginID = attemptedPluginProxy ? pluginID : nil
+            lastAttemptedUnblockSource = nil
         }
 
         // Every tier failed. Only blame the network when the monitor still
@@ -726,7 +806,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 isOffline: false,
                 quality: data.resolvedAudioQuality ?? quality,
                 bitrate: data.br > 0 ? data.br : nil,
-                sourceName: provider.name
+                sourceName: provider.name,
+                deliveryMode: "stream_official",
+                unblockSource: nil,
+                pluginID: nil,
+                requestedQuality: quality
             )
 
         case .qq, .kugou, .bodian, .bilibili:
@@ -748,7 +832,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     isOffline: false,
                     quality: data.resolvedAudioQuality ?? quality,
                     bitrate: data.br > 0 ? data.br : nil,
-                    sourceName: provider.name
+                    sourceName: provider.name,
+                    deliveryMode: "stream_official",
+                    unblockSource: nil,
+                    pluginID: nil,
+                    requestedQuality: quality
                 )
             }
             guard let url = track.remotePlaybackURL(address) else {
@@ -760,7 +848,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 isOffline: false,
                 quality: data.resolvedAudioQuality ?? quality,
                 bitrate: data.br > 0 ? data.br : nil,
-                sourceName: provider.name
+                sourceName: provider.name,
+                deliveryMode: "stream_official",
+                unblockSource: nil,
+                pluginID: nil,
+                requestedQuality: quality
             )
 
         default:
@@ -794,7 +886,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 isOffline: false,
                 quality: resource.level,
                 bitrate: resource.bitrate,
-                sourceName: MusicProvider.qishui.name
+                sourceName: MusicProvider.qishui.name,
+                deliveryMode: "stream_official",
+                unblockSource: nil,
+                pluginID: nil,
+                requestedQuality: quality
             )
         }
 
@@ -805,7 +901,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             isOffline: false,
             quality: resource.level,
             bitrate: resource.bitrate,
-            sourceName: MusicProvider.qishui.name
+            sourceName: MusicProvider.qishui.name,
+            deliveryMode: "stream_official",
+            unblockSource: nil,
+            pluginID: nil,
+            requestedQuality: quality
         )
     }
 
@@ -886,7 +986,15 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 let item = self.makePlayerItem(for: resolved.url)
                 let identifier = ObjectIdentifier(item)
                 self.retainedLeases[identifier] = resolved.lease
-                self.itemMetadata[identifier] = (resolved.isOffline, resolved.quality, resolved.sourceName)
+                self.itemMetadata[identifier] = ItemMetadata(
+                    isOffline: resolved.isOffline,
+                    quality: resolved.quality,
+                    sourceName: resolved.sourceName,
+                    deliveryMode: resolved.deliveryMode,
+                    unblockSource: resolved.unblockSource,
+                    pluginID: resolved.pluginID,
+                    requestedQuality: resolved.requestedQuality
+                )
                 unclaimedLease = nil
 
                 self.selectedItem = item
@@ -949,7 +1057,15 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 guard self.player.canInsert(item, after: selectedItem) else { return }
                 let identifier = ObjectIdentifier(item)
                 self.retainedLeases[identifier] = resolved.lease
-                self.itemMetadata[identifier] = (resolved.isOffline, resolved.quality, resolved.sourceName)
+                self.itemMetadata[identifier] = ItemMetadata(
+                    isOffline: resolved.isOffline,
+                    quality: resolved.quality,
+                    sourceName: resolved.sourceName,
+                    deliveryMode: resolved.deliveryMode,
+                    unblockSource: resolved.unblockSource,
+                    pluginID: resolved.pluginID,
+                    requestedQuality: resolved.requestedQuality
+                )
                 unclaimedLease = nil
 
                 self.preloadedItem = item
@@ -1252,7 +1368,8 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         didRetry = false
         loadGeneration = UUID()
 
-        if let meta = itemMetadata[ObjectIdentifier(item)] {
+        let meta = itemMetadata[ObjectIdentifier(item)]
+        if let meta {
             currentTrackIsOffline = meta.isOffline
             resolvedQuality = meta.quality
             resolvedSourceName = meta.sourceName
@@ -1270,7 +1387,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 isOffline: currentTrackIsOffline,
                 quality: resolvedQuality,
                 bitrate: nil,
-                sourceName: resolvedSourceName
+                sourceName: resolvedSourceName,
+                deliveryMode: meta?.deliveryMode ?? (track.isGoCoLocal ? "local" : (currentTrackIsOffline ? "offline" : "stream_official")),
+                unblockSource: meta?.unblockSource,
+                pluginID: meta?.pluginID,
+                requestedQuality: meta?.requestedQuality
             )
         )
 
@@ -1346,6 +1467,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 "playback-failed trackID=\(trackID) reason=\(error.map(GoCoRunLog.describe) ?? "unknown")"
             )
         }
+        trackPlaybackError(error, isWaitingForNetwork: shouldWait)
         // The path monitor does not always flip back to `.satisfied` on its
         // own (it can stay on a stale Wi-Fi sample for minutes). A bounded
         // retry keeps Wi-Fi-only playback recoverable without polling.
@@ -1471,6 +1593,43 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         } else {
             activeNeteaseSession = nil
         }
+
+        if didRetry, activeTelemetryPlayback?.trackID == track.id {
+            return
+        }
+        let sourcePlatform = track.isGoCoLocal ? "local" : track.provider.rawValue
+        let pluginOrigin = Self.telemetryPluginOrigin(forPluginID: resolved.pluginID)
+        let active = ActiveTelemetryPlayback(
+            trackID: track.id,
+            sourcePlatform: sourcePlatform,
+            deliveryMode: resolved.deliveryMode,
+            unblockSource: resolved.unblockSource,
+            pluginID: resolved.pluginID,
+            pluginOrigin: pluginOrigin,
+            servedQuality: resolved.quality?.rawValue
+        )
+        activeTelemetryPlayback = active
+
+        var properties: [String: TelemetryValue] = [
+            "source_platform": .string(sourcePlatform),
+            "delivery_mode": .string(resolved.deliveryMode),
+            "plugin_origin": .string(pluginOrigin),
+            "watch_route": .string("local"),
+            "audio_output": .string(telemetryAudioOutput),
+        ]
+        if let unblockSource = resolved.unblockSource, !unblockSource.isEmpty {
+            properties["unblock_source"] = .string(unblockSource)
+        }
+        if let pluginID = resolved.pluginID, !pluginID.isEmpty {
+            properties["plugin_id"] = .string(pluginID)
+        }
+        if let requestedQuality = resolved.requestedQuality?.rawValue {
+            properties["requested_quality"] = .string(requestedQuality)
+        }
+        if let servedQuality = resolved.quality?.rawValue {
+            properties["served_quality"] = .string(servedQuality)
+        }
+        TelemetryManager.shared.track(.playbackStart, properties: properties)
     }
 
     private func finishActiveReporting(completed: Bool) {
@@ -1484,6 +1643,106 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 completed: completed
             )
         }
+        guard let active = activeTelemetryPlayback else { return }
+        activeTelemetryPlayback = nil
+        let reportedSeconds = (completed && duration > 0)
+            ? duration
+            : (elapsed > 0 ? elapsed : duration)
+        let durationMs = max(0, Int((reportedSeconds * 1_000).rounded()))
+        var properties: [String: TelemetryValue] = [
+            "source_platform": .string(active.sourcePlatform),
+            "delivery_mode": .string(active.deliveryMode),
+            "completed": .bool(completed),
+            "duration_bucket": .string(TelemetryBuckets.duration(ms: durationMs)),
+        ]
+        if let servedQuality = active.servedQuality, !servedQuality.isEmpty {
+            properties["served_quality"] = .string(servedQuality)
+        }
+        TelemetryManager.shared.track(.playbackComplete, properties: properties)
+    }
+
+    private func trackPlaybackError(_ error: Error?, isWaitingForNetwork: Bool) {
+        let active = activeTelemetryPlayback
+        let sourcePlatform = active?.sourcePlatform
+            ?? currentTrack.map { $0.isGoCoLocal ? "local" : $0.provider.rawValue }
+        let deliveryMode = active?.deliveryMode
+            ?? lastAttemptedDeliveryMode
+            ?? currentTrack.map { $0.isGoCoLocal ? "local" : (currentTrackIsOffline ? "offline" : "stream_official") }
+            ?? "stream_official"
+        let unblockSource = active?.unblockSource ?? lastAttemptedUnblockSource
+        let pluginID = active?.pluginID ?? lastAttemptedPluginID
+        let pluginOrigin = active?.pluginOrigin ?? Self.telemetryPluginOrigin(forPluginID: pluginID)
+        let errorCategory = isWaitingForNetwork
+            ? "network"
+            : Self.classifyWatchPlaybackError(error)
+        let isTerminal = !isWaitingForNetwork
+        let retryCount = isWaitingForNetwork ? networkRetryAttempt : (didRetry ? 1 : 0)
+
+        var properties: [String: TelemetryValue] = [
+            "delivery_mode": .string(deliveryMode),
+            "plugin_origin": .string(pluginOrigin),
+            "error_category": .string(errorCategory),
+            "is_terminal": .bool(isTerminal),
+            "retry_count": .int(retryCount),
+            "watch_route": .string("local"),
+        ]
+        if let sourcePlatform, !sourcePlatform.isEmpty {
+            properties["source_platform"] = .string(sourcePlatform)
+        }
+        if let unblockSource, !unblockSource.isEmpty {
+            properties["unblock_source"] = .string(unblockSource)
+        }
+        if let pluginID, !pluginID.isEmpty {
+            properties["plugin_id"] = .string(pluginID)
+        }
+        TelemetryManager.shared.track(.playbackError, properties: properties)
+
+        if isTerminal {
+            activeTelemetryPlayback = nil
+        }
+    }
+
+    private var telemetryAudioOutput: String {
+        if hasExternalAudioOutput {
+            return "bluetooth_external"
+        }
+        if activeAudioSessionPolicy == .speakerCompat {
+            return "speaker_compat"
+        }
+        return "speaker_longform"
+    }
+
+    private static func telemetryPluginOrigin(forPluginID pluginID: String?) -> String {
+        guard let pluginID = pluginID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !pluginID.isEmpty else {
+            return "none"
+        }
+        let isOfficial = WatchCompanionClient.shared.builtInPluginFeed.entries.contains {
+            $0.id == pluginID
+        }
+        return isOfficial ? "official" : "custom"
+    }
+
+    private static func classifyWatchPlaybackError(_ error: Error?) -> String {
+        if let localError = error as? WatchLocalPlaybackError {
+            switch localError {
+            case .offlineUnavailable: return "network"
+            case .localFileNotOnWatch: return "local_missing"
+            case .cellularStreamingDisabled: return "cellular_disabled"
+            case .unplayable(let reason):
+                if let reason, !reason.isEmpty {
+                    let temp = NSError(
+                        domain: "WatchLocalPlaybackError",
+                        code: 0,
+                        userInfo: [NSLocalizedDescriptionKey: reason]
+                    )
+                    let classified = TelemetryErrorClassifier.classifyPlayback(temp)
+                    return classified == "other" ? "no_stream" : classified
+                }
+                return "no_stream"
+            }
+        }
+        return TelemetryErrorClassifier.classifyPlayback(error)
     }
 
     // MARK: - MPNowPlayingInfoCenter & MPRemoteCommandCenter

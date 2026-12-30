@@ -25,6 +25,14 @@
       "id": "566ec189144a432095eca3fb89eb0827"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "TELEMETRY_DB",
+      "database_name": "goco-telemetry",
+      "database_id": "78add125-f11c-4a27-9234-484c3bbaa562",
+      "migrations_dir": "migrations"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

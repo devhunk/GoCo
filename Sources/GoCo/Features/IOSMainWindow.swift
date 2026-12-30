@@ -725,6 +725,20 @@ public struct IOSMainWindow: View {
                 await PluginManager.shared.bootstrap()
                 await DownloadManager.shared.start()
                 await account.bootstrap()
+                let installedPlugins = PluginManager.shared.plugins
+                let officialPluginCount = installedPlugins.filter {
+                    TelemetryPluginOriginHelper.origin(for: $0.origin) == "official"
+                }.count
+                let connectedPlatforms = Array(Set(MusicAccountManager.shared.accounts.map { $0.provider.rawValue })).sorted()
+                TelemetryManager.shared.recordLaunch(
+                    watchPaired: WatchCompanionBridge.shared.isPaired,
+                    watchAppInstalled: WatchCompanionBridge.shared.isWatchAppInstalled,
+                    iCloudSyncEnabled: CloudSyncEngine.shared.isEnabled && WatchCompanionBridge.shared.syncConfig.iCloudAutoSyncEnabled,
+                    connectedPlatforms: connectedPlatforms,
+                    installedPluginCount: installedPlugins.count,
+                    officialPluginCount: officialPluginCount,
+                    customPluginCount: max(0, installedPlugins.count - officialPluginCount)
+                )
                 await WatchCompanionBridge.shared.syncDirtyPlaylists()
                 await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
                 await FeedbackDeviceMessageManager.shared.checkMessages()

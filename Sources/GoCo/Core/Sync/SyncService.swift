@@ -532,6 +532,20 @@ final class SyncService: ObservableObject {
         guard enabled, connected, self.connectionID == connectionID, !Task.isCancelled else { return SyncRequest() }
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         GoCoRunLog.debug(.sync, "domains-sync refresh=[\(refreshList)] publish=[\(publishList)] failures=\(failures.count) elapsedMs=\(elapsedMS)")
+        let nonCancelledFailures = failures.filter { !($0 is CancellationError) }
+        let syncedDomainCount = request.refreshDomains.union(request.publicationDomains).count
+        if failures.isEmpty || !nonCancelledFailures.isEmpty {
+            var properties: [String: TelemetryValue] = [
+                "sync_type": .string("folder_sync"),
+                "direction": .string("bidirectional"),
+                "outcome": .string(nonCancelledFailures.isEmpty ? "success" : "failed"),
+                "item_count_bucket": .string(TelemetryBuckets.count(syncedDomainCount)),
+            ]
+            if let firstError = nonCancelledFailures.first {
+                properties["error_category"] = .string(TelemetryErrorClassifier.classifyNetwork(firstError))
+            }
+            TelemetryManager.shared.track(.syncResult, properties: properties)
+        }
         let message =
             failures.isEmpty ? nil : Set(failures.map(\.localizedDescription)).sorted().joined(separator: "\n")
         if failures.contains(where: {

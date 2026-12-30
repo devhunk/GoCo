@@ -10,6 +10,16 @@ final class SearchViewModel: ObservableObject {
         case playlists = "歌单"
 
         var id: String { rawValue }
+
+        var telemetryName: String {
+            switch self {
+            case .all: return "all"
+            case .songs: return "songs"
+            case .artists: return "artists"
+            case .albums: return "albums"
+            case .playlists: return "playlists"
+            }
+        }
     }
 
     static func supports(_ tab: Tab, provider: MusicProvider) -> Bool {
@@ -67,12 +77,21 @@ final class SearchViewModel: ObservableObject {
     @Published private var cardErrors: [Tab: String] = [:]
     private let search: Loader
     private let supports: @MainActor (MusicServiceFeature) -> Bool
+    private let telemetryScope: String
+    private let telemetryTargetPlatform: @MainActor () -> String?
+    private let failedProviderCount: @MainActor () -> Int
 
     init(query: String, supports: @escaping @MainActor (MusicServiceFeature) -> Bool = { MusicProviderContext.shared.current.supports($0) },
-         search: @escaping Loader = { try await NeteaseAPI.search($0, type: $1, limit: $2, offset: $3) }) {
+         search: @escaping Loader = { try await NeteaseAPI.search($0, type: $1, limit: $2, offset: $3) },
+         telemetryScope: String = "single_platform",
+         telemetryTargetPlatform: @escaping @MainActor () -> String? = { MusicProviderContext.shared.current.rawValue },
+         failedProviderCount: @escaping @MainActor () -> Int = { 0 }) {
         self.query = query
         self.supports = supports
         self.search = search
+        self.telemetryScope = telemetryScope
+        self.telemetryTargetPlatform = telemetryTargetPlatform
+        self.failedProviderCount = failedProviderCount
     }
 
     func setQuery(_ newQuery: String) {
@@ -120,6 +139,7 @@ final class SearchViewModel: ObservableObject {
         generation = request
         isLoading = true
         errorMessage = nil
+        let startedAt = Date()
         defer { if generation == request { isLoading = false } }
         do {
             switch tab {
@@ -163,10 +183,54 @@ final class SearchViewModel: ObservableObject {
             }
             snapshots[tab] = Snapshot(songs: songs, artists: artists, albums: albums, playlists: playlists, songOffset: songOffset, hasMoreSongs: hasMoreSongs, cardPages: cardPages)
             loadedTabs.insert(tab)
+            let hasResults: Bool
+            switch tab {
+            case .all:
+                hasResults = !songs.isEmpty || !artists.isEmpty || !albums.isEmpty || !playlists.isEmpty
+            case .songs:
+                hasResults = !songs.isEmpty
+            case .artists:
+                hasResults = !artists.isEmpty
+            case .albums:
+                hasResults = !albums.isEmpty
+            case .playlists:
+                hasResults = !playlists.isEmpty
+            }
+            emitSearchTelemetry(
+                tab: tab,
+                status: hasResults ? "hit" : "empty",
+                failedCount: max(0, failedProviderCount()),
+                startedAt: startedAt
+            )
         } catch {
             guard !Task.isCancelled, generation == request else { return }
             errorMessage = error.localizedDescription
+            emitSearchTelemetry(
+                tab: tab,
+                status: "error",
+                failedCount: max(1, failedProviderCount()),
+                startedAt: startedAt
+            )
         }
+    }
+
+    private func emitSearchTelemetry(
+        tab: Tab,
+        status: String,
+        failedCount: Int,
+        startedAt: Date
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "scope": .string(telemetryScope),
+            "search_tab": .string(tab.telemetryName),
+            "result_status": .string(status),
+            "failed_provider_count": .int(failedCount),
+            "latency_bucket": .string(TelemetryBuckets.latency(ms: GoCoRunLog.elapsedMS(since: startedAt))),
+        ]
+        if let target = telemetryTargetPlatform(), !target.isEmpty {
+            properties["target_platform"] = .string(target)
+        }
+        TelemetryManager.shared.track(.searchExecuted, properties: properties)
     }
 
     private func updateSongPage(_ result: NeteaseAPI.SearchResult, limit: Int) {
@@ -290,20 +354,39 @@ final class SearchSession: ObservableObject {
 
     init(query: String) {
         self.query = query
-        single = SearchViewModel(query: query)
+        single = SearchViewModel(
+            query: query,
+            telemetryScope: "single_platform",
+            telemetryTargetPlatform: { MusicProviderContext.shared.current.rawValue },
+            failedProviderCount: { 0 }
+        )
         let aggregate = aggregate
-        merged = SearchViewModel(query: query, supports: { feature in
-            AggregateMode.shared.searchProviders.contains { $0.supports(feature) }
-        }, search: { try await aggregate.search($0, $1, $2, $3) })
+        merged = SearchViewModel(
+            query: query,
+            supports: { feature in
+                AggregateMode.shared.searchProviders.contains { $0.supports(feature) }
+            },
+            search: { try await aggregate.search($0, $1, $2, $3) },
+            telemetryScope: "all",
+            telemetryTargetPlatform: { nil },
+            failedProviderCount: { aggregate.failedProviders.count }
+        )
     }
 
     func model(aggregating: Bool) -> SearchViewModel {
         guard aggregating else { return single }
         guard case .platform(let provider) = scope else { return merged }
         if let model = platforms[provider] { return model }
-        let model = SearchViewModel(query: query, supports: { provider.supports($0) }, search: { keyword, type, limit, offset in
-            try await AggregateSearch.request(provider, keyword, type, limit, offset)
-        })
+        let model = SearchViewModel(
+            query: query,
+            supports: { provider.supports($0) },
+            search: { keyword, type, limit, offset in
+                try await AggregateSearch.request(provider, keyword, type, limit, offset)
+            },
+            telemetryScope: "single_platform",
+            telemetryTargetPlatform: { provider.rawValue },
+            failedProviderCount: { 0 }
+        )
         platforms[provider] = model
         return model
     }

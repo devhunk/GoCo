@@ -444,21 +444,34 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     public func requestAccountSync() async {
         guard WCSession.isSupported() else {
             lastAccountSyncError = CompanionError.unsupported.localizedDescription
+            Self.trackAccountSyncResult(outcome: "failed", errorCategory: "unavailable")
             return
         }
         let session = WCSession.default
         session.delegate = self
 
         guard session.activationState == .activated else {
+            let timedOut: Bool
             if let started = activationStartedAt,
                Date().timeIntervalSince(started) >= Self.activationTimeoutSeconds {
                 lastAccountSyncError = CompanionError.activationTimedOut.localizedDescription
+                timedOut = true
             } else {
                 lastAccountSyncError = CompanionError.notActivated.localizedDescription
+                timedOut = false
             }
             activate()
             if await WatchAccountStore.shared.syncFromCloud() {
                 lastAccountSyncError = nil
+                Self.trackAccountSyncResult(
+                    outcome: "success",
+                    itemCount: WatchAccountStore.shared.accounts.count
+                )
+            } else {
+                Self.trackAccountSyncResult(
+                    outcome: "failed",
+                    errorCategory: timedOut ? "timeout" : "unavailable"
+                )
             }
             return
         }
@@ -480,15 +493,28 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 case .accountBundle(let bundle):
                     _ = try WatchAccountStore.shared.applyAccountBundle(bundle, force: true)
                     lastAccountSyncError = nil
+                    Self.trackAccountSyncResult(
+                        outcome: "success",
+                        itemCount: bundle.accounts.count
+                    )
                 case .accountTransfer(let transfer):
                     _ = try WatchAccountStore.shared.applyLegacyTransfer(transfer, force: true)
                     lastAccountSyncError = nil
+                    Self.trackAccountSyncResult(
+                        outcome: "success",
+                        itemCount: WatchAccountStore.shared.accounts.count
+                    )
                 case .ack(let ack) where !ack.saved && ack.accountCount == 0:
                     lastAccountSyncError = CompanionError.emptyIPhoneAccounts.localizedDescription
+                    Self.trackAccountSyncResult(outcome: "failed", errorCategory: "other")
                 case .remoteState(let state):
                     applyRemoteState(state)
                     if processContextIfPresent(session.receivedApplicationContext) {
                         lastAccountSyncError = nil
+                        Self.trackAccountSyncResult(
+                            outcome: "success",
+                            itemCount: WatchAccountStore.shared.accounts.count
+                        )
                     }
                 default:
                     break
@@ -497,8 +523,16 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             } catch {
                 if await fallbackAccountSync(from: session) {
                     lastAccountSyncError = nil
+                    Self.trackAccountSyncResult(
+                        outcome: "success",
+                        itemCount: WatchAccountStore.shared.accounts.count
+                    )
                 } else {
                     lastAccountSyncError = error.localizedDescription
+                    Self.trackAccountSyncResult(
+                        outcome: "failed",
+                        errorCategory: TelemetryErrorClassifier.classifyNetwork(error)
+                    )
                 }
                 return
             }
@@ -508,8 +542,13 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         // applicationContext may already hold the synced account bundle.
         if await fallbackAccountSync(from: session) {
             lastAccountSyncError = nil
+            Self.trackAccountSyncResult(
+                outcome: "success",
+                itemCount: WatchAccountStore.shared.accounts.count
+            )
         } else {
             lastAccountSyncError = CompanionError.unreachable.localizedDescription
+            Self.trackAccountSyncResult(outcome: "failed", errorCategory: "unavailable")
         }
     }
 
@@ -904,6 +943,68 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         }
     }
 
+    private static func telemetryFailureReason(
+        kind: WatchOfflineReceipt.FailureKind,
+        error: Error? = nil
+    ) -> String {
+        switch kind {
+        case .insufficientSpace:
+            return "insufficient_space"
+        case .unreadable:
+            return "unreadable"
+        case .other:
+            return TelemetryErrorClassifier.classifyTransferFailure(error?.localizedDescription)
+        }
+    }
+
+    private static func trackAccountSyncResult(
+        outcome: String,
+        errorCategory: String? = nil,
+        itemCount: Int? = nil
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "sync_type": .string("watch_accounts"),
+            "direction": .string("pull"),
+            "outcome": .string(outcome),
+        ]
+        if let errorCategory, !errorCategory.isEmpty {
+            properties["error_category"] = .string(errorCategory)
+        }
+        if let itemCount {
+            properties["item_count_bucket"] = .string(TelemetryBuckets.count(itemCount))
+        }
+        TelemetryManager.shared.track(.syncResult, properties: properties)
+    }
+
+    private static func trackConnectivityTransferResult(
+        manifest: WatchOfflineTransferManifest?,
+        outcome: String,
+        failureReason: String? = nil
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "channel": .string("watch_connectivity"),
+            "outcome": .string(outcome),
+        ]
+        if let manifest {
+            let sourcePlatform = (manifest.sourceName == LocalTrackSource.sourceName || manifest.track.isGoCoLocal)
+                ? "local"
+                : manifest.provider.rawValue
+            properties["source_platform"] = .string(sourcePlatform)
+            properties["encoding"] = .string(manifest.format.rawValue)
+            if manifest.byteCount > 0 {
+                properties["size_bucket"] = .string(TelemetryBuckets.bytes(manifest.byteCount))
+            }
+            if manifest.duration.isFinite, manifest.duration > 0 {
+                let durationMs = Int((manifest.duration * 1_000).rounded())
+                properties["duration_bucket"] = .string(TelemetryBuckets.duration(ms: durationMs))
+            }
+        }
+        if let failureReason, !failureReason.isEmpty {
+            properties["failure_reason"] = .string(failureReason)
+        }
+        TelemetryManager.shared.track(.watchTransferResult, properties: properties)
+    }
+
     private func applyRemoteState(_ state: WatchRemotePlaybackState) {
         remotePlaybackState = state
         onRemoteStateUpdate?(state)
@@ -1107,14 +1208,19 @@ extension WatchCompanionClient: WCSessionDelegate {
         } catch {
             let trackID = Self.trackID(fromRawMetadata: file.metadata)
             GoCoRunLog.error(.watch, "manifest-unreadable trackID=\(trackID.map(String.init) ?? "unknown") reason=\(GoCoRunLog.describe(error))")
-            if let trackID {
-                Task { @MainActor in
+            Task { @MainActor in
+                if let trackID {
                     sendFailureReceipt(
                         trackID: trackID,
                         sourceName: "unknown",
                         reason: String(localized: "手表无法读取传输文件"),
                         kind: .unreadable)
                 }
+                Self.trackConnectivityTransferResult(
+                    manifest: nil,
+                    outcome: "failed",
+                    failureReason: "unreadable"
+                )
             }
             return
         }
@@ -1127,6 +1233,11 @@ extension WatchCompanionClient: WCSessionDelegate {
                     assetHash: manifest.assetHash,
                     reason: String(localized: "手表无法读取传输文件"),
                     kind: .unreadable)
+                Self.trackConnectivityTransferResult(
+                    manifest: manifest,
+                    outcome: "failed",
+                    failureReason: "unreadable"
+                )
             }
             return
         }
@@ -1147,6 +1258,10 @@ extension WatchCompanionClient: WCSessionDelegate {
                 // The receipt names the version actually stored.
                 sendOfflineReceipt(WatchOfflineReceipt(
                     manifest: manifest, status: .stored, byteCount: manifest.byteCount))
+                Self.trackConnectivityTransferResult(
+                    manifest: manifest,
+                    outcome: "stored"
+                )
             } catch {
                 GoCoRunLog.error(
                     .watch,
@@ -1158,11 +1273,22 @@ extension WatchCompanionClient: WCSessionDelegate {
                     sendFailureReceipt(trackID: manifest.track.id, sourceName: manifest.sourceName,
                                        assetHash: manifest.assetHash,
                                        reason: String(localized: "该曲目正在手表上播放并被删除，本次传输未保存"))
+                    Self.trackConnectivityTransferResult(
+                        manifest: manifest,
+                        outcome: "failed",
+                        failureReason: "other"
+                    )
                 } else {
+                    let kind = Self.failureKind(for: error)
                     sendFailureReceipt(trackID: manifest.track.id, sourceName: manifest.sourceName,
                                        assetHash: manifest.assetHash,
                                        reason: error.localizedDescription,
-                                       kind: Self.failureKind(for: error))
+                                       kind: kind)
+                    Self.trackConnectivityTransferResult(
+                        manifest: manifest,
+                        outcome: "failed",
+                        failureReason: Self.telemetryFailureReason(kind: kind, error: error)
+                    )
                 }
             }
             if let inventory = await WatchOfflineManager.shared.inventorySummary() {

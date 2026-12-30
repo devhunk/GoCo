@@ -14,6 +14,7 @@ struct WatchAppSettingsView: View {
     @State private var isPlaybackExpanded = false
     @State private var hapticTrigger = 0
     @ObservedObject private var updateManager = AppUpdateManager.shared
+    @ObservedObject private var telemetry = TelemetryManager.shared
     private let aboutInfo = AppAboutInfo()
 
     private var pluginsBadgeText: String {
@@ -36,6 +37,7 @@ struct WatchAppSettingsView: View {
             playbackSection
             syncSection
             storageSection
+            privacySection
             aboutSection
         }
         .watchLibraryBackground()
@@ -279,6 +281,28 @@ struct WatchAppSettingsView: View {
             .pickerStyle(.navigationLink)
             .accessibilityLabel("存储配额上限")
             .accessibilityValue(offlineManager.config.storageLimit.displayName)
+        }
+    }
+
+    // MARK: - Privacy
+
+    private var privacySection: some View {
+        Section {
+            Toggle(
+                "匿名使用统计",
+                isOn: Binding(
+                    get: { telemetry.isEnabled },
+                    set: { enabled in
+                        hapticTrigger += 1
+                        telemetry.setEnabled(enabled)
+                    }
+                )
+            )
+            .accessibilityHint("关闭后将停止采集、清空本地队列并重置匿名标识")
+        } footer: {
+            Text(TelemetryManager.privacyNoticeSummary)
+                .font(.caption2)
+                .foregroundStyle(WatchTheme.secondaryText)
         }
     }
 

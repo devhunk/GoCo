@@ -194,6 +194,7 @@ struct WatchAggregatedSearchView: View {
         isSearching = true
         errorMessage = nil
         results = []
+        let startedAt = Date()
         defer {
             if !Task.isCancelled { isSearching = false }
         }
@@ -202,12 +203,43 @@ struct WatchAggregatedSearchView: View {
             let tracks = try await catalog.search(query: query, provider: provider)
             guard !Task.isCancelled else { return }
             results = tracks
+            let latencyMs = max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
+            let failedCount = provider == nil ? catalog.searchFailedProviders.count : 0
+            trackSearchExecuted(
+                resultStatus: tracks.isEmpty ? "empty" : "hit",
+                failedProviderCount: failedCount,
+                latencyMs: latencyMs
+            )
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
+            let latencyMs = max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
+            trackSearchExecuted(
+                resultStatus: "error",
+                failedProviderCount: provider == nil ? max(catalog.searchFailedProviders.count, 1) : 1,
+                latencyMs: latencyMs
+            )
         }
+    }
+
+    private func trackSearchExecuted(
+        resultStatus: String,
+        failedProviderCount: Int,
+        latencyMs: Int
+    ) {
+        var properties: [String: TelemetryValue] = [
+            "scope": .string(provider == nil ? "all" : "single_platform"),
+            "search_tab": .string("songs"),
+            "result_status": .string(resultStatus),
+            "failed_provider_count": .int(max(0, failedProviderCount)),
+            "latency_bucket": .string(TelemetryBuckets.latency(ms: latencyMs)),
+        ]
+        if let provider {
+            properties["target_platform"] = .string(provider.rawValue)
+        }
+        TelemetryManager.shared.track(.searchExecuted, properties: properties)
     }
 }
 

@@ -2,6 +2,12 @@ import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
 import { handlePushRequest } from "./push-notifications.js";
 import { deleteLogAttachment, handleLogAttachmentRequest, storeLogAttachment } from "./log-attachment.js";
 import { handleAppUpdateRequest } from "./app-updates.js";
+import {
+  TELEMETRY_RATE_LIMIT_INSTALL_HOURLY,
+  TELEMETRY_RATE_LIMIT_IP_DAILY,
+  TELEMETRY_RATE_LIMIT_IP_HOURLY,
+  handleTelemetryRequest,
+} from "./telemetry.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_MESSAGE_LENGTH = 2000;
@@ -758,6 +764,154 @@ export class FeedbackRateLimiter {
     return { status: 200, body: { ok: true } };
   }
 
+  _telemetryCheckWithSql(input) {
+    this._ensureSchema();
+    const sql = this.ctx.storage.sql;
+    const nowSeconds = input.nowSeconds;
+    const hourBucket = Math.floor(nowSeconds / HOUR_SECONDS);
+    const dayBucket = Math.floor(nowSeconds / DAY_SECONDS);
+    const installHourKey = `tl:ins:h:${input.installHash}:${hourBucket}`;
+    const ipHourKey = `tl:ip:h:${input.ipHash}:${hourBucket}`;
+    const ipDayKey = `tl:ip:d:${input.ipHash}:${dayBucket}`;
+    const hourExpiry = (hourBucket + 1) * HOUR_SECONDS;
+    const dayExpiry = (dayBucket + 1) * DAY_SECONDS;
+
+    sql.exec("DELETE FROM counters WHERE expires_at <= ?", nowSeconds);
+
+    const installHourCount = parseCounter(
+      this._sqlReadSingle("SELECT count FROM counters WHERE key = ?", installHourKey)?.count,
+    );
+    const ipHourCount = parseCounter(
+      this._sqlReadSingle("SELECT count FROM counters WHERE key = ?", ipHourKey)?.count,
+    );
+    const ipDayCount = parseCounter(
+      this._sqlReadSingle("SELECT count FROM counters WHERE key = ?", ipDayKey)?.count,
+    );
+
+    if (installHourCount >= TELEMETRY_RATE_LIMIT_INSTALL_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, hourExpiry - nowSeconds),
+          error: "安装上报频率已达每小时上限",
+        },
+      };
+    }
+
+    if (ipHourCount >= TELEMETRY_RATE_LIMIT_IP_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, hourExpiry - nowSeconds),
+          error: "IP 上报频率已达每小时上限",
+        },
+      };
+    }
+
+    if (ipDayCount >= TELEMETRY_RATE_LIMIT_IP_DAILY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, dayExpiry - nowSeconds),
+          error: "IP 上报频率已达每日上限",
+        },
+      };
+    }
+
+    sql.exec(
+      "INSERT OR REPLACE INTO counters (key, count, expires_at) VALUES (?, ?, ?)",
+      installHourKey,
+      installHourCount + 1,
+      hourExpiry,
+    );
+    sql.exec(
+      "INSERT OR REPLACE INTO counters (key, count, expires_at) VALUES (?, ?, ?)",
+      ipHourKey,
+      ipHourCount + 1,
+      hourExpiry,
+    );
+    sql.exec(
+      "INSERT OR REPLACE INTO counters (key, count, expires_at) VALUES (?, ?, ?)",
+      ipDayKey,
+      ipDayCount + 1,
+      dayExpiry,
+    );
+
+    return { status: 200, body: { ok: true } };
+  }
+
+  async _telemetryCheckWithStorage(input) {
+    const storage = this.ctx.storage;
+    const nowSeconds = input.nowSeconds;
+    const hourBucket = Math.floor(nowSeconds / HOUR_SECONDS);
+    const dayBucket = Math.floor(nowSeconds / DAY_SECONDS);
+    const installHourKey = `tl:ins:h:${input.installHash}:${hourBucket}`;
+    const ipHourKey = `tl:ip:h:${input.ipHash}:${hourBucket}`;
+    const ipDayKey = `tl:ip:d:${input.ipHash}:${dayBucket}`;
+    const hourExpiry = (hourBucket + 1) * HOUR_SECONDS;
+    const dayExpiry = (dayBucket + 1) * DAY_SECONDS;
+
+    const [installHourEntry, ipHourEntry, ipDayEntry] = await Promise.all([
+      this._getActiveEntry(storage, installHourKey, nowSeconds),
+      this._getActiveEntry(storage, ipHourKey, nowSeconds),
+      this._getActiveEntry(storage, ipDayKey, nowSeconds),
+    ]);
+
+    const installHourCount = parseCounter(installHourEntry?.count);
+    const ipHourCount = parseCounter(ipHourEntry?.count);
+    const ipDayCount = parseCounter(ipDayEntry?.count);
+
+    if (installHourCount >= TELEMETRY_RATE_LIMIT_INSTALL_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, hourExpiry - nowSeconds),
+          error: "安装上报频率已达每小时上限",
+        },
+      };
+    }
+
+    if (ipHourCount >= TELEMETRY_RATE_LIMIT_IP_HOURLY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, hourExpiry - nowSeconds),
+          error: "IP 上报频率已达每小时上限",
+        },
+      };
+    }
+
+    if (ipDayCount >= TELEMETRY_RATE_LIMIT_IP_DAILY) {
+      return {
+        status: 429,
+        body: {
+          ok: false,
+          reason: "rate_limit",
+          retryAfter: Math.max(1, dayExpiry - nowSeconds),
+          error: "IP 上报频率已达每日上限",
+        },
+      };
+    }
+
+    await Promise.all([
+      storage.put(installHourKey, { count: installHourCount + 1, expiresAt: hourExpiry }),
+      storage.put(ipHourKey, { count: ipHourCount + 1, expiresAt: hourExpiry }),
+      storage.put(ipDayKey, { count: ipDayCount + 1, expiresAt: dayExpiry }),
+    ]);
+
+    return { status: 200, body: { ok: true } };
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method !== "POST") {
@@ -794,6 +948,27 @@ export class FeedbackRateLimiter {
       }
       const result = await this._withConcurrencyLock(() =>
         this._hasSql() ? this._rollbackWithSql(payload) : this._rollbackWithStorage(payload),
+      );
+      return jsonResponse(result.body, result.status);
+    }
+
+    if (url.pathname === "/telemetry-check") {
+      if (
+        !isPlainObject(payload)
+        || typeof payload.ipHash !== "string"
+        || !payload.ipHash
+        || typeof payload.installHash !== "string"
+        || !payload.installHash
+      ) {
+        return jsonResponse({ ok: false, error: "invalid telemetry-check payload" }, 400);
+      }
+      const input = {
+        ipHash: payload.ipHash,
+        installHash: payload.installHash,
+        nowSeconds: Number.isFinite(payload.nowSeconds) ? Math.floor(payload.nowSeconds) : Math.floor(Date.now() / 1000),
+      };
+      const result = await this._withConcurrencyLock(() =>
+        this._hasSql() ? this._telemetryCheckWithSql(input) : this._telemetryCheckWithStorage(input),
       );
       return jsonResponse(result.body, result.status);
     }
@@ -1079,6 +1254,9 @@ export default {
 
     const ticketResponse = await handleFeedbackTicketRequest(request, env);
     if (ticketResponse) return ticketResponse;
+
+    const telemetryResponse = await handleTelemetryRequest(request, env);
+    if (telemetryResponse) return telemetryResponse;
 
     if (url.pathname !== "/v1/feedback") {
       return jsonResponse({ ok: false, error: "接口不存在" }, 404);
