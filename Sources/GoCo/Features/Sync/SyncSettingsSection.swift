@@ -36,11 +36,15 @@ struct SyncSettingsSection: View {
                 #if os(macOS)
                 .controlSize(.small)
                 #endif
+                .transition(.opacity)
             }
             if let error = errorMessage {
                 Text(error).font(Theme.Typography.caption).foregroundStyle(.red)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: !sync.connected && (sync.enabled || errorMessage != nil))
+        .animation(.easeInOut(duration: 0.25), value: errorMessage)
     }
 
     private func pickDirectory() {

@@ -142,8 +142,12 @@ struct PluginsView: View {
                 Text("刷新失败：\(error)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .transition(.opacity)
             }
-            if flow.isWorking { ProgressView("正在读取插件…") }
+            if flow.isWorking {
+                ProgressView("正在读取插件…")
+                    .transition(.opacity)
+            }
         } header: {
             HStack {
                 Text(index.name)
@@ -151,11 +155,13 @@ struct PluginsView: View {
                 Button {
                     Task { await manager.refreshIndexes() }
                 } label: {
-                    if manager.isRefreshingIndex {
+                    ZStack {
                         ProgressView().controlSize(.small)
-                    } else {
+                            .opacity(manager.isRefreshingIndex ? 1 : 0)
                         Text("刷新")
+                            .opacity(manager.isRefreshingIndex ? 0 : 1)
                     }
+                    .animation(.easeInOut(duration: 0.2), value: manager.isRefreshingIndex)
                 }
                 .textCase(nil)
                 .buttonStyle(.borderless)
@@ -166,6 +172,9 @@ struct PluginsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        .animation(.easeInOut(duration: 0.22), value: index.entries.isEmpty)
+        .animation(.easeInOut(duration: 0.22), value: flow.isWorking)
+        .animation(.easeInOut(duration: 0.22), value: manager.indexError != nil)
     }
 
     private func entryRow(_ entry: PluginIndex.Entry, index: PluginIndex) -> some View {
@@ -180,10 +189,18 @@ struct PluginsView: View {
                 }
             }
             Spacer()
-            Button(action) { flow.install(entry, from: index) }
-                .buttonStyle(.borderless)
-                .disabled(sameVersion || flow.isWorking || manager.isRefreshingIndex)
+            if sameVersion {
+                Text(action)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            } else {
+                Button(action) { flow.install(entry, from: index) }
+                    .buttonStyle(.borderless)
+                    .disabled(flow.isWorking || manager.isRefreshingIndex)
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: sameVersion)
     }
 }
 

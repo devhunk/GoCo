@@ -19,6 +19,7 @@ struct GoCoAddToPlaylistSheet: View {
     @State private var newName = ""
     @State private var isLoading = true
     @State private var isSaving = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var filtered: [GoCoPlaylist] {
         playlists.filter {
@@ -74,14 +75,14 @@ struct GoCoAddToPlaylistSheet: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if containsCurrentTrack(playlist) {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.tint)
-                                }
+                                SelectionCheckmarkIcon(isSelected: containsCurrentTrack(playlist), size: 22,
+                                                       selectedColor: .accentColor)
+                                    .opacity(containsCurrentTrack(playlist) ? 1 : 0)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .animation(reduceMotion ? nil : AppAnimation.snappy, value: containsCurrentTrack(playlist))
                         .disabled(member == nil || isSaving)
                         .accessibilityLabel(containsCurrentTrack(playlist)
                             ? "从 \(playlist.name) 移除"
@@ -113,8 +114,15 @@ struct GoCoAddToPlaylistSheet: View {
                 }
             }
             .overlay {
-                if isSaving { ProgressView().controlSize(.regular) }
+                if isSaving {
+                    ProgressView().controlSize(.regular)
+                        .padding(16)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
             }
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: isSaving)
+            .loadingCrossfade(isLoading)
             .task {
                 await load()
             }
@@ -170,7 +178,9 @@ struct GoCoAddToPlaylistSheet: View {
             } else {
                 bridge.markPlaylistDirty(created.id)
             }
-            playlists.insert(created, at: 0)
+            withAnimation(reduceMotion ? nil : AppAnimation.standard) {
+                playlists.insert(created, at: 0)
+            }
             newName = ""
             isSaving = false
             NotificationCenter.default.post(name: .gocoPlaylistsDidChange, object: nil)
@@ -193,7 +203,9 @@ struct GoCoAddToPlaylistSheet: View {
                     [member]
                 )
             if let updated, let index = playlists.firstIndex(where: { $0.id == updated.id }) {
-                playlists[index] = updated
+                withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
+                    playlists[index] = updated
+                }
             }
             if let updated {
                 let bridge = WatchCompanionBridge.shared

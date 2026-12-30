@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct WatchTransferTabView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var bridge = WatchCompanionBridge.shared
     @StateObject private var fileImporter = FilePicker()
     @State private var localRecords: [LocalTrackRecord] = []
@@ -173,6 +174,7 @@ struct WatchTransferTabView: View {
                 Text("等待 Apple Watch 同步容量与曲库状态。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .transition(.opacity)
             }
 
             if bridge.isPaired && bridge.isWatchAppInstalled {
@@ -181,8 +183,11 @@ struct WatchTransferTabView: View {
                 } label: {
                     Label("清理手表可回收缓存", systemImage: "trash.slash")
                 }
+                .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: bridge.watchInventory != nil)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: bridge.isPaired && bridge.isWatchAppInstalled)
     }
 
     @ViewBuilder
@@ -218,8 +223,10 @@ struct WatchTransferTabView: View {
                         if !item.isFinished {
                             ProgressView(value: item.progress)
                                 .tint(Theme.accent)
+                                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: item.progress)
                         }
                     }
+                    .animation(reduceMotion ? nil : AppAnimation.standard, value: item.isFinished)
                     .padding(.vertical, 2)
                 }
 

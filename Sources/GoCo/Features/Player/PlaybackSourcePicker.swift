@@ -15,6 +15,7 @@ struct PlaybackSourcePicker: View {
     @State private var plugins: [AudioSourceID] = []
     @State private var pluginTiers: [AudioSourceID: PluginTiers] = [:]
     @State private var reloadID = UUID()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum PluginTiers: Sendable {
         case loaded([AudioQualityOption])
@@ -94,8 +95,10 @@ struct PlaybackSourcePicker: View {
                     ProgressView("正在切换音源…")
                         .padding(16)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
+            .animation(reduceMotion ? nil : AppAnimation.snappy, value: player.isSwitchingAudioQuality)
         }
         #if os(macOS)
         .frame(minWidth: 520, idealWidth: 560, minHeight: 560, idealHeight: 680)
@@ -182,6 +185,7 @@ struct PlaybackSourcePicker: View {
         } header: {
             Text("官方音源 · \(track.provider.name)")
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: officialState)
     }
 
     private func loadOfficial() async {

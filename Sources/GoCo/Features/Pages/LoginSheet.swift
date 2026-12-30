@@ -8,8 +8,9 @@ struct NeteaseLoginSheet: View {
     @Binding var isBusy: Bool
     /// Called once the account is saved; nil dismisses the presenting sheet.
     var onDone: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Phase: Equatable {
+    private enum Phase: Hashable {
         case loading
         case waiting          // 801
         case scanned(String)  // 802, nickname
@@ -150,8 +151,10 @@ struct NeteaseLoginSheet: View {
                     }
                     .padding(Theme.Spacing.control)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: overlayVisible)
 
             Group {
                 switch phase {
@@ -171,6 +174,9 @@ struct NeteaseLoginSheet: View {
             }
             .font(Theme.Typography.caption)
             .foregroundStyle(.secondary)
+            .id(phase)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: phase)
 
             #if os(iOS)
             Text("只有一台设备？截图二维码，到网易云音乐 App 的扫一扫里选择相册识别，然后回到这里即可")

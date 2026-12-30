@@ -24,6 +24,7 @@ struct AddToPlaylistContent: View {
     @FocusState private var isNameFocused: Bool
     @State private var isSaving = false
     @State private var included: Set<Int> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var foreground: Color { isPlayerPanel ? .white : .primary }
     private var secondaryForeground: Color { isPlayerPanel ? .white.opacity(0.6) : .secondary }
@@ -68,12 +69,16 @@ struct AddToPlaylistContent: View {
                     .submitLabel(.search)
                     #endif
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    Button {
+                        withAnimation(reduceMotion ? nil : AppAnimation.quick) { query = "" }
+                    } label: { Image(systemName: "xmark.circle.fill") }
                         .accessibilityLabel("清除搜索")
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .foregroundStyle(secondaryForeground)
             .padding(Theme.Spacing.control)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: query.isEmpty)
             .modifier(PlaylistControlSurface(isPlayerPanel: isPlayerPanel,
                 playerFill: .black.opacity(0.18), shape: Capsule()))
 
@@ -89,9 +94,11 @@ struct AddToPlaylistContent: View {
                         Text(query.isEmpty ? "还没有创建歌单" : "没有找到匹配的歌单")
                             .foregroundStyle(secondaryForeground)
                             .frame(maxWidth: .infinity, minHeight: 100)
+                            .transition(.opacity)
                     }
                 }
             }
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: playlists.isEmpty)
             #if os(iOS)
             .scrollDismissesKeyboard(.interactively)
             #endif
@@ -105,7 +112,8 @@ struct AddToPlaylistContent: View {
         .modifier(PlayerPanelKeyboardInset(enabled: isPlayerPanel))
         #endif
         .disabled(isSaving)
-        .overlay { if isSaving { ProgressView().tint(foreground) } }
+        .overlay { if isSaving { ProgressView().tint(foreground).transition(.opacity) } }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: isSaving)
         .task(id: account.authenticatedAccountID) { await loadMembership() }
         .onDisappear { isNameFocused = false }
     }
@@ -114,8 +122,10 @@ struct AddToPlaylistContent: View {
         HStack(spacing: Theme.Spacing.component) {
             Button {
                 if !showsCreate { newName = "" }
-                showsCreate = true
-                isNameFocused = true
+                withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
+                    showsCreate = true
+                    isNameFocused = true
+                }
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 25, weight: .medium))
@@ -141,8 +151,10 @@ struct AddToPlaylistContent: View {
                     .onAppear { isNameFocused = true }
                 Button {
                     isNameFocused = false
-                    showsCreate = false
-                    newName = ""
+                    withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
+                        showsCreate = false
+                        newName = ""
+                    }
                 } label: {
                     actionIcon("PlaylistClose", size: 24)
                         .frame(width: 44, height: 44)
@@ -159,7 +171,7 @@ struct AddToPlaylistContent: View {
             } else {
                 Button {
                     newName = ""
-                    showsCreate = true
+                    withAnimation(reduceMotion ? nil : AppAnimation.snappy) { showsCreate = true }
                 } label: {
                     Text("新建歌单并收藏")
                         .font(Theme.Typography.body.weight(.semibold))
@@ -169,6 +181,7 @@ struct AddToPlaylistContent: View {
             }
         }
         .foregroundStyle(Theme.accent)
+        .animation(reduceMotion ? nil : AppAnimation.snappy, value: showsCreate)
         .buttonStyle(PlaylistCreationButtonStyle())
         .padding(.vertical, Theme.Spacing.control)
     }
@@ -218,11 +231,13 @@ struct AddToPlaylistContent: View {
                         .font(.system(size: 25, weight: .regular))
                         .foregroundStyle(Theme.accent)
                         .frame(width: 44, height: 44)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .padding(.vertical, Theme.Spacing.control)
             .contentShape(Rectangle())
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: contains)
         .accessibilityValue(contains ? "已包含这首歌" : "未收藏")
     }
 

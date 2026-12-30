@@ -17,11 +17,14 @@ struct ReplaceableDestination<Content: View>: View {
     let destination: Destination
     @ViewBuilder let content: (Destination) -> Content
     @State private var replacement: Destination?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shown = replacement ?? destination
         content(shown)
             .id(shown)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: shown)
             .environment(\.replaceDestination) { replacement = $0 }
     }
 }
@@ -32,6 +35,7 @@ struct PlatformPageMenu: View {
     let replace: (Destination) -> Void
     @ObservedObject private var mode = AggregateMode.shared
     @ObservedObject private var pages = PlatformPages.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let providers = pages.providers(for: page)
@@ -50,6 +54,8 @@ struct PlatformPageMenu: View {
                 }
             } label: {
                 Label(pages.switchingTo == nil ? "切换平台" : "切换平台（切换中…）", systemImage: "arrow.triangle.2.circlepath")
+                    .contentTransition(.opacity)
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: pages.switchingTo == nil)
             }
             .disabled(pages.switchingTo != nil)
             .accessibilityIdentifier("pagePlatformMenu")

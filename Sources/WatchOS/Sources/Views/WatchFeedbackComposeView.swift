@@ -22,6 +22,7 @@ struct WatchFeedbackComposeView: View {
     @State private var submittedTicket: FeedbackTicket?
     @State private var errorMessage: String?
     @State private var didTrackOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var composedDetail: String {
         FeedbackMessageComposer.compose(
@@ -42,12 +43,15 @@ struct WatchFeedbackComposeView: View {
         Group {
             if let submittedTicket {
                 successView(ticket: submittedTicket)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95)))
             } else {
                 form
+                    .transition(.opacity)
             }
         }
         .watchLibraryBackground()
         .navigationTitle(category.title)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: submittedTicket != nil)
         .onAppear {
             guard !didTrackOpen else { return }
             didTrackOpen = true
@@ -84,10 +88,12 @@ struct WatchFeedbackComposeView: View {
                 ForEach(category.quickPrompts, id: \.self) { prompt in
                     let selected = selectedPrompts.contains(prompt)
                     Button {
-                        if selected {
-                            selectedPrompts.remove(prompt)
-                        } else {
-                            selectedPrompts.insert(prompt)
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            if selected {
+                                selectedPrompts.remove(prompt)
+                            } else {
+                                selectedPrompts.insert(prompt)
+                            }
                         }
                     } label: {
                         HStack(spacing: 8) {
@@ -95,6 +101,9 @@ struct WatchFeedbackComposeView: View {
                                 .foregroundStyle(
                                     selected ? tint(for: category) : WatchTheme.secondaryText
                                 )
+                                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                                .symbolEffectsRemoved(reduceMotion)
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selected)
                             Text(prompt)
                                 .font(.footnote.weight(selected ? .semibold : .regular))
                                 .foregroundStyle(WatchTheme.primaryText)
@@ -103,6 +112,7 @@ struct WatchFeedbackComposeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selected)
                 }
             }
 
@@ -121,6 +131,7 @@ struct WatchFeedbackComposeView: View {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2)
                         .foregroundStyle(.red)
+                        .transition(.opacity)
                 }
                 Button {
                     Task { await submitFeedback() }
@@ -129,6 +140,7 @@ struct WatchFeedbackComposeView: View {
                         Spacer(minLength: 0)
                         if isSubmitting {
                             ProgressView()
+                                .transition(.opacity)
                             Text("正在提交…")
                         } else {
                             Text("提交反馈")
@@ -136,6 +148,7 @@ struct WatchFeedbackComposeView: View {
                         }
                         Spacer(minLength: 0)
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSubmitting)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(WatchTheme.accent)
@@ -175,15 +188,17 @@ struct WatchFeedbackComposeView: View {
                     dismiss()
                 }
                 Button("再提一条") {
-                    submittedTicket = nil
-                    selectedPrompts.removeAll()
-                    detail = ""
-                    title = ""
-                    reproductionSteps = ""
-                    expectedBehavior = ""
-                    actualBehavior = ""
-                    extraContext = ""
-                    errorMessage = nil
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                        submittedTicket = nil
+                        selectedPrompts.removeAll()
+                        detail = ""
+                        title = ""
+                        reproductionSteps = ""
+                        expectedBehavior = ""
+                        actualBehavior = ""
+                        extraContext = ""
+                        errorMessage = nil
+                    }
                 }
             }
         }
@@ -205,7 +220,11 @@ struct WatchFeedbackComposeView: View {
         guard canSubmit else { return }
         isSubmitting = true
         errorMessage = nil
-        defer { isSubmitting = false }
+        defer {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isSubmitting = false
+            }
+        }
 
         let platforms = accountStore.signedInProviders
             .map(\.rawValue)
@@ -235,7 +254,9 @@ struct WatchFeedbackComposeView: View {
             await FeedbackPushManager.shared.prepareForFeedbackUpdates()
             WatchCompanionClient.shared.pushFeedbackSnapshot()
         } catch {
-            errorMessage = error.localizedDescription
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

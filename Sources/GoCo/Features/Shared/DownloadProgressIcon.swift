@@ -65,9 +65,12 @@ struct DownloadButtonIcon: View {
             } else {
                 Image(systemName: "arrow.down")
                     .font(.system(size: symbolSize, weight: .medium))
+                    .transition(reduceMotion ? .identity : .scale(scale: 0.35).combined(with: .opacity))
             }
         }
         .frame(width: size, height: size)
+        .animation(reduceMotion ? nil : AppAnimation.spring, value: isActive)
+        .animation(reduceMotion ? nil : AppAnimation.spring, value: isComplete)
         .onChange(of: isActive) { active in
             if active { sawActive = true }
         }

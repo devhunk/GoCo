@@ -129,6 +129,7 @@ struct BilibiliVideoPlayerView: View {
     let title: String
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = BilibiliVideoPlayerModel()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -148,9 +149,11 @@ struct BilibiliVideoPlayerView: View {
                         .lineLimit(1)
                         .padding(.horizontal, 32)
                 }
+                .transition(.opacity)
             case .ready:
                 BilibiliPlayerController(player: model.player)
                     .ignoresSafeArea()
+                    .transition(.opacity)
             case .failed(let message):
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle")
@@ -164,8 +167,10 @@ struct BilibiliVideoPlayerView: View {
                     Button("重试") { model.load(reference: reference) }
                         .buttonStyle(.borderedProminent)
                 }
+                .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.smooth, value: model.phase)
         .overlay(alignment: .topLeading) {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")

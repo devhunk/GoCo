@@ -42,6 +42,7 @@ struct HorizontalPagingScrollView<Content: View, Placeholder: View>: View {
     @State private var viewport = CGRect.zero
     @State private var nearEnd = false
     @State private var coordinateSpace = UUID()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(itemCount: Int, resetKey: AnyHashable, pageSize: Int = 12,
          horizontalInset: CGFloat = Theme.Layout.contentInset,
@@ -86,13 +87,17 @@ struct HorizontalPagingScrollView<Content: View, Placeholder: View>: View {
                         .allowsHitTesting(false)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("正在加载更多")
+                        .transition(.opacity)
                 } else if loading.error != nil {
                     Button("加载更多失败，点击重试") {
                         Task { await loading.loadMore?() }
                     }
                     .padding(.leading, spacing)
+                    .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: loading.isLoading)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: loading.error != nil)
             .padding(.horizontal, horizontalInset)
         }
         .coordinateSpace(name: coordinateSpace)

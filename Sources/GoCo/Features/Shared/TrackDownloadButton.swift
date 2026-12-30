@@ -10,6 +10,7 @@ struct TrackDownloadButton: View {
     @State private var isSubmitting = false
     @State private var confirmRemoval = false
     @State private var isRemoving = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(track: Track, isVisible: Bool = true) {
         self.track = track
@@ -38,6 +39,9 @@ struct TrackDownloadButton: View {
         .buttonStyle(.pressable)
         .focused($isFocused)
         .opacity(showsControl ? 1 : 0)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: showsControl)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: isDownloaded)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: isSubmitting)
         .allowsHitTesting(showsControl)
         .accessibilityHidden(!showsControl)
         .disabled(isSubmitting || isRemoving)

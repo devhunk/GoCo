@@ -193,18 +193,21 @@ struct PlayerPlayPauseButton: View {
     var tint: Color = PlayerControlAppearance.tint
     var height: CGFloat = 64
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             ZStack {
-                if isLoading {
-                    ProgressView().tint(tint)
-                } else {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: size, weight: .semibold))
-                        .modifier(PlayerSymbolTransition(symbol: isPlaying ? "pause.fill" : "play.fill"))
-                }
+                ProgressView()
+                    .tint(tint)
+                    .opacity(isLoading ? 1 : 0)
+                    .scaleEffect(isLoading ? 1 : 0.6)
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: size, weight: .semibold))
+                    .modifier(PlayerSymbolTransition(symbol: isPlaying ? "pause.fill" : "play.fill"))
+                    .opacity(isLoading ? 0 : 1)
             }
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: isLoading)
             .frame(width: width, height: height)
             .contentShape(Rectangle())
             .foregroundStyle(tint)

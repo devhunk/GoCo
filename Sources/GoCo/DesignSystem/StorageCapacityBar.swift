@@ -6,11 +6,13 @@ struct StorageCapacityBar: View {
     let capacity: DeviceStorageCapacity
     let appBytes: Int64
     @ScaledMetric(relativeTo: .body) private var height: CGFloat = 18
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             ProgressView(value: Double(capacity.used), total: Double(max(1, capacity.total)))
-                .progressViewStyle(SegmentedStorageProgressStyle(fractions: capacity.fractions(appBytes: appBytes), height: height))
+                .progressViewStyle(SegmentedStorageProgressStyle(fractions: capacity.fractions(appBytes: appBytes), height: height,
+                                                                 animated: !reduceMotion))
                 .accessibilityLabel("设备存储占用")
                 .accessibilityValue(Text("已用 \(format(capacity.used))，共 \(format(capacity.total))"))
             ViewThatFits(in: .horizontal) {
@@ -41,6 +43,7 @@ struct StorageCapacityBar: View {
 private struct SegmentedStorageProgressStyle: ProgressViewStyle {
     let fractions: [Double]
     let height: CGFloat
+    let animated: Bool
     private let colors: [Color] = [.red, .gray.opacity(0.45), .primary.opacity(0.04)]
 
     func makeBody(configuration: Configuration) -> some View {
@@ -58,6 +61,7 @@ private struct SegmentedStorageProgressStyle: ProgressViewStyle {
             }
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+            .animation(animated ? .easeInOut(duration: 0.35) : nil, value: fractions)
         }
         .frame(height: height)
     }

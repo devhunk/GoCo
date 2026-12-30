@@ -14,6 +14,7 @@ struct CurrentPlaybackDeviceButton: View {
     var tint: Color = .white.opacity(0.85)
     @State private var deviceName = ""
     @State private var deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if targetEnvironment(simulator)
     @State private var showsSimulatorRouteNotice = false
     #endif
@@ -23,6 +24,7 @@ struct CurrentPlaybackDeviceButton: View {
             Image(systemName: deviceSymbol)
                 .frame(width: 24)
                 .font(.system(size: 19, weight: .medium))
+                .modifier(PlayerSymbolTransition(symbol: deviceSymbol))
                 // Balance visible gaps beside the wider transport glyphs.
                 .offset(x: showsName ? 0 : 4)
             if showsName {
@@ -30,9 +32,13 @@ struct CurrentPlaybackDeviceButton: View {
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .id(deviceName)
+                    .transition(.opacity)
             }
         }
         .foregroundStyle(tint)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: deviceSymbol)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: deviceName)
         .padding(.horizontal, showsName ? 8 : 0)
         .frame(minWidth: 44, maxWidth: showsName ? nil : 44, minHeight: 44)
         .accessibilityHidden(true)

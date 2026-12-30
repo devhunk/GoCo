@@ -88,6 +88,7 @@ struct WatchLibraryView: View {
     @State private var errorMessage: String?
     @State private var loadedAccountSignature: String?
     @State private var refreshNonce = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hapticTrigger = 0
 
     private var accountSignature: String {
@@ -168,6 +169,8 @@ struct WatchLibraryView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentlyAddedItems.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
         .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)|\(refreshNonce)") {
             await loadPlaylists()
         }
@@ -226,22 +229,34 @@ struct WatchLibraryView: View {
     private func loadPlaylists() async {
         let signature = accountSignature
         if loadedAccountSignature != signature {
-            library = .empty
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                library = .empty
+            }
             loadedAccountSignature = signature
         }
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            isLoading = true
+            errorMessage = nil
+        }
+        defer {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                isLoading = false
+            }
+        }
 
         do {
             let loaded = try await catalog.fetchPinnedAndLibraryPlaylists()
             guard !Task.isCancelled else { return }
-            library = loaded
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                library = loaded
+            }
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }
@@ -253,6 +268,7 @@ struct WatchRadioView: View {
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var busyKind: FeedKind?
     @State private var errorMessage: String?
@@ -346,19 +362,29 @@ struct WatchRadioView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: busyKind)
     }
 
     private func runFeed(_ kind: FeedKind, action: @escaping () async -> Void) {
         hapticTrigger += 1
-        errorMessage = nil
-        busyKind = kind
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            errorMessage = nil
+            busyKind = kind
+        }
         Task {
-            defer { busyKind = nil }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    busyKind = nil
+                }
+            }
             await action()
             if coordinator.currentTrack != nil {
                 router.openNowPlaying(subPage: .controls)
             } else {
-                errorMessage = coordinator.errorMessage
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    errorMessage = coordinator.errorMessage
+                }
             }
         }
     }
@@ -406,6 +432,7 @@ struct WatchPlaylistsDirectoryView: View {
     @State private var errorMessage: String?
     @State private var loadedAccountSignature: String?
     @State private var refreshNonce = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var accountSignature: String {
         accountStore.accounts.map { "\($0.provider.rawValue):\($0.userID)" }.sorted().joined(separator: ",")
@@ -502,6 +529,9 @@ struct WatchPlaylistsDirectoryView: View {
         .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)|\(refreshNonce)") {
             await loadPlaylists()
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: library.pinnedPlaylists.count)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: library.allPlaylists.count)
     }
 
     private func playlistLink(_ playlist: WatchProviderPlaylist) -> some View {
@@ -516,22 +546,34 @@ struct WatchPlaylistsDirectoryView: View {
     private func loadPlaylists() async {
         let signature = accountSignature
         if loadedAccountSignature != signature {
-            library = .empty
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                library = .empty
+            }
             loadedAccountSignature = signature
         }
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            isLoading = true
+            errorMessage = nil
+        }
+        defer {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                isLoading = false
+            }
+        }
 
         do {
             let loaded = try await catalog.fetchPinnedAndLibraryPlaylists()
             guard !Task.isCancelled else { return }
-            library = loaded
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                library = loaded
+            }
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }
@@ -539,6 +581,7 @@ struct WatchPlaylistsDirectoryView: View {
 // MARK: - Playlist Row
 
 struct WatchPlaylistSummaryRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let playlist: WatchProviderPlaylist
     let isPinned: Bool
 
@@ -574,9 +617,11 @@ struct WatchPlaylistSummaryRow: View {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 10))
                     .foregroundStyle(WatchTheme.accent)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.6)))
                     .accessibilityHidden(true)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isPinned)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(playlist.name)，\(playlist.provider.name)，共 \(playlist.trackCount) 首\(isPinned ? "，已置顶" : "")")
         .accessibilityHint("轻点查看歌单详情")
@@ -600,6 +645,7 @@ struct WatchPlaylistDetailView: View {
     @State private var refreshNonce = 0
     @State private var hapticTrigger = 0
     @State private var boundaryHapticTrigger = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var offlineCountInPlaylist: Int {
         tracks.filter { offlineManager.isOffline($0) }.count
@@ -659,11 +705,14 @@ struct WatchPlaylistDetailView: View {
                             .accessibilityLabel("随机播放歌单")
                         }
                         .padding(.top, 2)
+                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
                 .listRowBackground(Color.clear)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tracks.count)
             }
 
             if !tracks.isEmpty {
@@ -680,19 +729,24 @@ struct WatchPlaylistDetailView: View {
                                 Text("\(batch.completed)/\(batch.total)")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(WatchTheme.secondaryText)
+                                    .contentTransition(reduceMotion ? .opacity : .numericText())
                             } else if offlineCountInPlaylist > 0 {
                                 Text("已存 \(offlineCountInPlaylist)")
                                     .font(.caption2)
                                     .foregroundStyle(WatchTheme.secondaryText)
+                                    .contentTransition(reduceMotion ? .opacity : .numericText())
                             }
                         }
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: downloader.activePlaylistDownloads[playlist.id]?.completed)
                     }
                     .disabled(downloader.activePlaylistDownloads[playlist.id] != nil)
                     .accessibilityLabel("下载歌单到手表")
 
                     Button {
                         hapticTrigger += 1
-                        catalog.togglePinned(playlistID: playlist.id)
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            catalog.togglePinned(playlistID: playlist.id)
+                        }
                     } label: {
                         let pinned = catalog.isPinned(playlistID: playlist.id)
                         Label(pinned ? "取消置顶" : "置顶到主页", systemImage: pinned ? "pin.slash" : "pin")
@@ -703,6 +757,7 @@ struct WatchPlaylistDetailView: View {
                     Text(status)
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
+                        .transition(.opacity)
                 }
             }
 
@@ -752,6 +807,10 @@ struct WatchPlaylistDetailView: View {
             }
         }
         .watchLibraryBackground()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: downloader.lastStatusMessage)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: errorMessage)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
         .navigationTitle(playlist.name)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -761,18 +820,28 @@ struct WatchPlaylistDetailView: View {
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
         .task(id: refreshNonce) {
-            isLoading = true
-            errorMessage = nil
-            defer { isLoading = false }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isLoading = true
+                errorMessage = nil
+            }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isLoading = false
+                }
+            }
             do {
                 let loaded = try await catalog.fetchPlaylistTracks(playlist)
                 guard !Task.isCancelled else { return }
-                tracks = loaded
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    tracks = loaded
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -786,6 +855,7 @@ struct WatchPlaylistByIDDetailView: View {
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
     @ObservedObject private var downloader = WatchOfflineDownloadCoordinator.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let playlistID: Int
 
@@ -827,14 +897,16 @@ struct WatchPlaylistByIDDetailView: View {
                             .foregroundStyle(WatchTheme.accent)
                     }
                 }
+                .transition(.opacity)
             }
 
             if isLoading {
-                ProgressView().frame(maxWidth: .infinity)
+                ProgressView().frame(maxWidth: .infinity).transition(.opacity)
             } else if let errorMessage {
                 Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             } else {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                     Button {
@@ -859,6 +931,9 @@ struct WatchPlaylistByIDDetailView: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: errorMessage)
         .watchLibraryBackground()
         .navigationTitle("歌单")
         .toolbar {
@@ -867,13 +942,26 @@ struct WatchPlaylistByIDDetailView: View {
             }
         }
         .task(id: playlistID) {
-            isLoading = true
-            errorMessage = nil
-            defer { isLoading = false }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isLoading = true
+                errorMessage = nil
+            }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isLoading = false
+                }
+            }
             do {
-                tracks = try await catalog.fetchPlaylistTracks(playlistID: playlistID)
+                let loaded = try await catalog.fetchPlaylistTracks(playlistID: playlistID)
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    tracks = loaded
+                }
             } catch {
-                errorMessage = error.localizedDescription
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }

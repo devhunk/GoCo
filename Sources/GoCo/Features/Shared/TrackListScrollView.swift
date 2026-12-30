@@ -309,9 +309,11 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
             if let searchText, let searchFocused {
                 if isLoading {
                     SkeletonView(cornerRadius: 22).frame(minHeight: Theme.Layout.controlHeight)
+                        .transition(.opacity)
                 } else {
                     PlaylistSearchBar(text: searchText, isFocused: searchFocused,
                                           placeholder: searchPlaceholder)
+                        .transition(.opacity)
                 }
             }
             if hasPlaylistActions {
@@ -335,6 +337,7 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
                 }
             }
         }
+        .loadingCrossfade(isLoading)
         .foregroundStyle(.primary)
         .padding(.horizontal, inset)
         .pageHeaderTopPadding(16)
@@ -391,8 +394,10 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
         Group {
             if isLoading {
                 SkeletonView(cornerRadius: 16)
+                    .transition(.opacity)
             } else {
                 loadedArtworkImage
+                    .transition(.opacity)
             }
         }
         .frame(width: artworkSize, height: artworkSize)
@@ -423,8 +428,10 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
                 SkeletonView(cornerRadius: 4).frame(maxWidth: 220).frame(height: 24)
                 SkeletonView(cornerRadius: 4).frame(width: 120, height: 14)
             }
+            .transition(.opacity)
         } else {
             loadedInformation
+                .transition(.opacity)
         }
     }
 
@@ -468,19 +475,24 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
             if isLoading {
                 if hasPlaylistActions {
                     actions()
+                        .transition(.opacity)
                 } else {
                     SkeletonView(cornerRadius: 22).frame(width: 240, height: 44)
+                        .transition(.opacity)
                 }
             } else if hasPlaylistActions {
                 actions()
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
             } else if let actionColumns {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.small),
                                          count: max(1, actionColumns)), spacing: Theme.Spacing.small) {
                     actions()
                 }
+                .transition(.opacity)
             } else {
                 PlaylistActionLayout(spacing: Theme.Spacing.small) { actions() }
+                    .transition(.opacity)
             }
         }
         .font(Theme.Typography.body.weight(.semibold))

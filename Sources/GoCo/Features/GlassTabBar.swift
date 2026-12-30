@@ -164,6 +164,7 @@ struct GlassTabBar: View {
                          : AnyShapeStyle(Color.primary.opacity(0.8)))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: isSelected)
     }
 
     /// The sliding indicator — a bar-height capsule with Telegram's faint tint.
@@ -192,7 +193,9 @@ struct GlassTabBar: View {
                 }
                 dragX = value.location.x
                 let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
-                if tab != selection { selection = tab }   // live switch, pill tracks finger
+                if tab != selection {
+                    withAnimation(reduceMotion ? nil : AppAnimation.quick) { selection = tab }
+                }
             }
             .onEnded { value in
                 guard isDragging, !items.isEmpty else { return }
@@ -230,6 +233,7 @@ struct IOSMiniPlayerBar: View {
 
     @EnvironmentObject private var player: PlayerService
     let presentation: Presentation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         playerBarSurface
@@ -298,6 +302,7 @@ struct IOSMiniPlayerBar: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
 
                 // The compact inline accessory has room for the title only.
                 if !presentation.isInline {
@@ -305,9 +310,11 @@ struct IOSMiniPlayerBar: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .contentTransition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: player.currentTrack?.id)
         }
         .contentShape(Rectangle())
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -416,6 +423,7 @@ struct LandscapeChromeBar: View {
     let onSelect: (LandscapeShortcut) -> Void
 
     private let side: CGFloat = 44
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -442,12 +450,14 @@ struct LandscapeChromeBar: View {
                         .frame(width: side, height: side)
                         .compatGlass(interactive: true, in: Circle())
                         .contentShape(Circle())
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: isCurrent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel(item.title)
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: current)
     }
 
     private struct TransitionSource: ViewModifier {

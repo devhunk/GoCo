@@ -50,6 +50,7 @@ struct SwitcherCard: View {
     var isReordering = false
 
     private static let avatarSize: CGFloat = 40
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
 
@@ -76,14 +77,20 @@ struct SwitcherCard: View {
                 }
             }
             Spacer(minLength: 0)
-            if isReordering {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 22, height: 22)
-                    .accessibilityHidden(true)
-            } else {
-                MusicAccountCardSwitchMark(isOn: isOn, size: 22)
+            Group {
+                if isReordering {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                } else {
+                    MusicAccountCardSwitchMark(isOn: isOn, size: 22)
+                        .transition(.opacity)
+                }
             }
+            .frame(width: 22, height: 22)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: isReordering)
         }
         .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
         .padding(.horizontal, Theme.Spacing.control)

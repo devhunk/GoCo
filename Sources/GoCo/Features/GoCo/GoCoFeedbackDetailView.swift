@@ -12,6 +12,7 @@ struct GoCoFeedbackDetailView: View {
     @State private var isSendingComment = false
     @State private var commentDraft = ""
     @State private var errorMessage: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var currentStatus: FeedbackTicketStatus {
         snapshot?.status ?? ticket.lastKnownStatus
@@ -68,11 +69,13 @@ struct GoCoFeedbackDetailView: View {
                 Button {
                     Task { await refresh() }
                 } label: {
-                    if isLoading {
+                    ZStack {
                         ProgressView()
-                    } else {
+                            .opacity(isLoading ? 1 : 0)
                         Image(systemName: "arrow.clockwise")
+                            .opacity(isLoading ? 0 : 1)
                     }
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: isLoading)
                 }
                 .disabled(isLoading)
                 .accessibilityLabel("刷新工单")
@@ -94,6 +97,7 @@ struct GoCoFeedbackDetailView: View {
                 Image(systemName: currentStatus.systemImage)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(statusColor)
+                    .modifier(PlayerSymbolTransition(symbol: currentStatus.systemImage))
                     .frame(width: 36, height: 36)
                     .background(statusColor.opacity(0.12), in: Circle())
 
@@ -101,6 +105,8 @@ struct GoCoFeedbackDetailView: View {
                     Text(currentStatus.title)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(statusColor)
+                        .contentTransition(reduceMotion ? .identity : .opacity)
+                        .animation(reduceMotion ? nil : AppAnimation.standard, value: currentStatus)
                     Text(currentTitle)
                         .font(.headline)
                         .fixedSize(horizontal: false, vertical: true)
@@ -187,11 +193,14 @@ struct GoCoFeedbackDetailView: View {
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: isLoading)
 
             if timelineEvents.isEmpty {
                 Text(isLoading ? "正在读取最新进展…" : "暂无评论或状态动态。")
+                    .transition(.opacity)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 8)
@@ -216,6 +225,8 @@ struct GoCoFeedbackDetailView: View {
             Theme.LikedMusic.surface(colorScheme),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: timelineEvents.isEmpty)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: timelineEvents.count)
     }
 
     private func commentRow(_ comment: FeedbackComment) -> some View {
@@ -323,14 +334,19 @@ struct GoCoFeedbackDetailView: View {
                 HStack(spacing: 6) {
                     if isSendingComment {
                         ProgressView()
+                            .transition(.opacity)
                     }
                     Text(isSendingComment ? "正在发送…" : "发送评论")
+                        .transition(.opacity)
                         .fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity, minHeight: 40)
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.accent)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: isSendingComment)
+            .animation(reduceMotion ? nil : AppAnimation.quick,
+                       value: commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .disabled(
                 commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || isSendingComment

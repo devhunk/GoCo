@@ -6,7 +6,9 @@ struct WatchFeedbackView: View {
     @ObservedObject private var deviceMessages = FeedbackDeviceMessageManager.shared
     @ObservedObject private var push = FeedbackPushManager.shared
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var didTrackOpen = false
+    @State private var refreshIconRotation: Double = 0
 
     var body: some View {
         List {
@@ -31,20 +33,24 @@ struct WatchFeedbackView: View {
                     } label: {
                         Label("开启工单推送", systemImage: "bell.badge")
                     }
+                    .transition(.opacity)
                 case .denied:
                     Text("请在 Apple Watch 的“设置 > 通知”中允许 GoCo 通知。")
                         .font(.caption)
                         .foregroundStyle(WatchTheme.secondaryText)
+                        .transition(.opacity)
                 case .authorized, .provisional:
                     if push.isRemotePushActive {
                         Label("工单推送已开启", systemImage: "bell.badge.fill")
                             .foregroundStyle(.green)
+                            .transition(.opacity)
                     } else {
                         Button {
                             Task { await push.prepareForFeedbackUpdates() }
                         } label: {
                             Label("正在开启，点此重试", systemImage: "bell.badge")
                         }
+                        .transition(.opacity)
                     }
                 }
             }
@@ -54,6 +60,8 @@ struct WatchFeedbackView: View {
                     Text(model.isRefreshing ? "正在刷新…" : "暂无反馈记录")
                         .font(.caption)
                         .foregroundStyle(WatchTheme.secondaryText)
+                        .contentTransition(.opacity)
+                        .transition(.opacity)
                 } else {
                     ForEach(model.tickets) { ticket in
                         NavigationLink {
@@ -61,18 +69,34 @@ struct WatchFeedbackView: View {
                         } label: {
                             WatchFeedbackTicketRow(ticket: ticket)
                         }
+                        .transition(.opacity)
                     }
                 }
             }
         }
         .watchLibraryBackground()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: push.authorizationStatus)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: push.isRemotePushActive)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isRefreshing)
         .navigationTitle("反馈助手")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.count)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await model.refreshAll() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .rotationEffect(.degrees(refreshIconRotation))
+                        .animation(
+                            model.isRefreshing && !reduceMotion
+                                ? .linear(duration: 1.1).repeatForever(autoreverses: false)
+                                : .default,
+                            value: refreshIconRotation
+                        )
+                        .onChange(of: model.isRefreshing && !reduceMotion) { _, active in
+                            refreshIconRotation = active ? 360 : 0
+                        }
                 }
                 .disabled(model.isRefreshing || model.tickets.isEmpty)
                 .accessibilityLabel("刷新反馈")

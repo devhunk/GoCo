@@ -118,9 +118,11 @@ private struct WatchLyricsContent: View, Equatable {
                     Image(systemName: "arrow.down.to.line")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
+                        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                 }
                 .buttonStyle(.borderless)
                 .buttonBorderShape(.circle)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.75)))
                 .accessibilityLabel("回到当前歌词")
             }
 
@@ -140,48 +142,62 @@ private struct WatchLyricsContent: View, Equatable {
         .padding(.horizontal, 6)
         .padding(.top, 2)
         .padding(.bottom, 2)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manualLineIndex != nil)
     }
 
     // MARK: - Apple Music Live Lyrics Stream
 
     @ViewBuilder
     private var lyricsBody: some View {
-        if track == nil {
-            emptyState(text: "播放歌曲后显示实时歌词")
-        } else if lyrics.isLoading {
-            VStack(spacing: 6) {
-                ProgressView()
-                Text("正在载入歌词…")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .combine)
-        } else if let errorMessage = lyrics.errorMessage {
-            VStack(spacing: 8) {
-                Text(errorMessage)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button("重试") {
-                    lyrics.load(
-                        for: track,
-                        catalog: coordinator.catalog,
-                        playbackTime: coordinator.elapsed
-                    )
+        Group {
+            if track == nil {
+                emptyState(text: "播放歌曲后显示实时歌词")
+            } else if lyrics.isLoading {
+                VStack(spacing: 6) {
+                    ProgressView()
+                    Text("正在载入歌词…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                .font(.caption2.weight(.semibold))
-                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityElement(children: .combine)
+            } else if let errorMessage = lyrics.errorMessage {
+                VStack(spacing: 8) {
+                    Text(errorMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("重试") {
+                        lyrics.load(
+                            for: track,
+                            catalog: coordinator.catalog,
+                            playbackTime: coordinator.elapsed
+                        )
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .buttonStyle(.bordered)
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if lyrics.isInstrumental {
+                emptyState(text: "纯音乐，请欣赏")
+            } else if lyrics.lines.isEmpty {
+                emptyState(text: "这首歌暂无同步歌词")
+            } else {
+                karaokeScrollView
             }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if lyrics.isInstrumental {
-            emptyState(text: "纯音乐，请欣赏")
-        } else if lyrics.lines.isEmpty {
-            emptyState(text: "这首歌暂无同步歌词")
-        } else {
-            karaokeScrollView
         }
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: lyricsStateKey)
+    }
+
+    private var lyricsStateKey: String {
+        if track == nil { return "no-track" }
+        if lyrics.isLoading { return "loading" }
+        if lyrics.errorMessage != nil { return "error" }
+        if lyrics.isInstrumental { return "instrumental" }
+        if lyrics.lines.isEmpty { return "empty" }
+        return "lyrics"
     }
 
     private var karaokeScrollView: some View {
@@ -332,13 +348,21 @@ private struct WatchLyricsContent: View, Equatable {
     private func resumeFollowing() {
         lockResetTask?.cancel()
         lockResetTask = nil
-        manualLineIndex = nil
+        if reduceMotion {
+            manualLineIndex = nil
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                manualLineIndex = nil
+            }
+        }
     }
 }
 
 // MARK: - Apple Music Word-by-Word Karaoke Line Row
 
 private struct WatchKaraokeLyricLineRow: View, Equatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     fileprivate static let lyricFont = Font.headline.weight(.semibold)
 
     let line: TimedLyricLine
@@ -389,14 +413,18 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
                             coordinator: coordinator,
                             controller: controller
                         )
+                        .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isActive)
 
             if let romaji {
                 Text(romaji)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(WatchTheme.primaryText.opacity(isActive ? 0.74 : 0.42))
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isActive)
             }
 
             if let translation {
@@ -404,9 +432,15 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.primaryText.opacity(isActive ? 0.74 : 0.42))
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isActive)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isActive)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isPast)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: romaji)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: translation)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityValue(isActive ? "当前唱句" : "")

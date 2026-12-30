@@ -48,14 +48,17 @@ struct WatchDiscoverView: View {
         List {
             if let track = coordinator.currentTrack {
                 nowPlayingRow(track)
+                    .transition(.opacity)
             } else if let checkpoint = coordinator.restorableCheckpoint {
                 checkpointRow(checkpoint)
+                    .transition(.opacity)
             }
 
             quickEntriesSection
 
             if !pinnedPlaylists.isEmpty {
                 pinnedPlaylistsSection
+                    .transition(.opacity)
             }
 
             recentHistorySection
@@ -68,6 +71,11 @@ struct WatchDiscoverView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: coordinator.currentTrack != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: coordinator.restorableCheckpoint?.currentTrack.id)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentRecords.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoadingContent)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: pinnedPlaylists.isEmpty)
         .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)") {
             await reloadDiscoverContent()
         }
@@ -105,6 +113,7 @@ struct WatchDiscoverView: View {
                         ProgressView(value: progress)
                             .progressViewStyle(.circular)
                             .frame(width: 16, height: 16)
+                            .transition(.opacity)
                     } else {
                         let isWaveformAnimating = coordinator.isPlaying
                             && !isLuminanceReduced
@@ -152,6 +161,8 @@ struct WatchDiscoverView: View {
             .accessibilityLabel("\(coordinator.isPlaying ? "正在播放" : "已暂停") \(track.name)\(track.artistNames.isEmpty ? "" : "，\(track.artistNames)")")
             .accessibilityHint("轻点打开正在播放控制界面，左滑查看更多选项")
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isPlaying)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineManager.activeDownloads[track.id] != nil)
     }
 
     private func checkpointRow(_ checkpoint: WatchPlaybackCheckpoint) -> some View {
@@ -275,8 +286,12 @@ struct WatchDiscoverView: View {
                 Text(quickActionError)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: quickActionError)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: combinedPlaylistCount)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineManager.items.count)
     }
 
     private func finishQuickAction() {
@@ -309,6 +324,7 @@ struct WatchDiscoverView: View {
             if isLoadingContent && recentRecords.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity)
+                    .transition(.opacity)
                     .accessibilityLabel("正在载入最近播放")
             } else if recentRecords.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -316,6 +332,7 @@ struct WatchDiscoverView: View {
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
                 }
+                .transition(.opacity)
                 if accountStore.accounts.isEmpty {
                     NavigationLink(value: WatchLibraryDestination.accounts) {
                         WatchLibraryRow(title: "账号管理", systemImage: "person.crop.circle")
@@ -353,17 +370,29 @@ struct WatchDiscoverView: View {
 
     private func runQuickAction(_ kind: QuickActionKind, operation: @escaping () async -> Void) {
         hapticTrigger += 1
-        quickActionError = nil
-        busyQuickAction = kind
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            quickActionError = nil
+            busyQuickAction = kind
+        }
         Task {
-            defer { busyQuickAction = nil }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    busyQuickAction = nil
+                }
+            }
             await operation()
         }
     }
 
     private func reloadDiscoverContent() async {
-        isLoadingContent = true
-        defer { isLoadingContent = false }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            isLoadingContent = true
+        }
+        defer {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                isLoadingContent = false
+            }
+        }
 
         async let historyTask = catalog.fetchRecentHistory(limit: 20)
         async let playlistsTask = try? catalog.fetchPinnedAndLibraryPlaylists()
@@ -371,17 +400,19 @@ struct WatchDiscoverView: View {
         let (history, library) = await (historyTask, playlistsTask)
         guard !Task.isCancelled else { return }
 
-        recentRecords = history
-        if let library {
-            totalPlaylistCount = library.allPlaylists.count
-            if !library.pinnedPlaylists.isEmpty {
-                pinnedPlaylists = Array(library.pinnedPlaylists.prefix(4))
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            recentRecords = history
+            if let library {
+                totalPlaylistCount = library.allPlaylists.count
+                if !library.pinnedPlaylists.isEmpty {
+                    pinnedPlaylists = Array(library.pinnedPlaylists.prefix(4))
+                } else {
+                    pinnedPlaylists = Array(library.likedPlaylists.prefix(2))
+                }
             } else {
-                pinnedPlaylists = Array(library.likedPlaylists.prefix(2))
+                totalPlaylistCount = 0
+                pinnedPlaylists = []
             }
-        } else {
-            totalPlaylistCount = 0
-            pinnedPlaylists = []
         }
     }
 }

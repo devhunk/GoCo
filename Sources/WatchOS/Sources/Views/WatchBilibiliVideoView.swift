@@ -306,6 +306,14 @@ struct WatchBilibiliVideoView: View {
         !isLuminanceReduced && scenePhase == .active
     }
 
+    private var phaseAnimationKey: String {
+        switch model.phase {
+        case .loading: return "loading"
+        case .failed: return "failed"
+        case .ready: return "ready"
+        }
+    }
+
     private var canAnimateDanmaku: Bool {
         isSceneActive && !reduceMotion
     }
@@ -315,12 +323,16 @@ struct WatchBilibiliVideoView: View {
             switch model.phase {
             case .loading:
                 loadingView
+                    .transition(.opacity)
             case .failed(let message):
                 failureView(message)
+                    .transition(.opacity)
             case .ready:
                 readyContent
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: phaseAnimationKey)
         .navigationTitle(barVisible ? title : "")
         .toolbar(barVisible ? .visible : .hidden, for: .navigationBar)
         .toolbar {
@@ -412,6 +424,7 @@ struct WatchBilibiliVideoView: View {
                     }
                 )
                 .animation(reduceMotion ? nil : .smooth, value: zoom)
+                .animation(reduceMotion ? nil : .smooth, value: zoomOffset)
                 .onChange(of: isFullScreen) { _, _ in
                     zoomOffset = clampedOffset(zoomOffset, in: bounds)
                     dragStart = zoomOffset

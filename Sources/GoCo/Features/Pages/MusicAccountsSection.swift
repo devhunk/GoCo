@@ -354,17 +354,17 @@ private struct AccountSettingsRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if isReordering {
+            ZStack {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22))
-                    .foregroundStyle(isOn ? Theme.accent : Color.secondary.opacity(0.35))
-                    .accessibilityHidden(true)
+                    .opacity(isReordering ? 1 : 0)
+                SelectionCheckmarkIcon(isSelected: isOn, size: 22, unselectedColor: Color.secondary.opacity(0.35))
+                    .opacity(isReordering ? 0 : 1)
             }
+            .frame(width: 24, height: 24)
+            .animation(.easeInOut(duration: 0.2), value: isReordering)
+            .accessibilityHidden(true)
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())

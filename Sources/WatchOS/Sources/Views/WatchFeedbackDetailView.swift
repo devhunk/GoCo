@@ -10,6 +10,7 @@ struct WatchFeedbackTicketDetailView: View {
     @State private var isSending = false
     @State private var comment = ""
     @State private var errorMessage: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var currentStatus: FeedbackTicketStatus {
         snapshot?.status ?? ticket.lastKnownStatus
@@ -45,6 +46,7 @@ struct WatchFeedbackTicketDetailView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: currentStatus.systemImage)
                         .foregroundStyle(statusColor)
+                        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(currentStatus.title)
                             .font(.caption.weight(.semibold))
@@ -53,6 +55,7 @@ struct WatchFeedbackTicketDetailView: View {
                             .font(.footnote.weight(.medium))
                     }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: currentStatus)
                 if let date = snapshot?.updatedAt ?? ticket.lastKnownUpdatedAt {
                     Text(date.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption2)
@@ -62,6 +65,7 @@ struct WatchFeedbackTicketDetailView: View {
                     Text(errorMessage)
                         .font(.caption2)
                         .foregroundStyle(.red)
+                        .transition(.opacity)
                 }
             }
 
@@ -84,6 +88,8 @@ struct WatchFeedbackTicketDetailView: View {
                     Text(isLoading ? "正在刷新…" : "暂无评论或状态动态")
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
+                        .contentTransition(.opacity)
+                        .transition(.opacity)
                 } else {
                     ForEach(timeline) { event in
                         switch event {
@@ -133,10 +139,14 @@ struct WatchFeedbackTicketDetailView: View {
                     Task { await sendComment() }
                 } label: {
                     HStack(spacing: 6) {
-                        if isSending { ProgressView() }
+                        if isSending {
+                            ProgressView()
+                                .transition(.opacity)
+                        }
                         Text(isSending ? "发送中…" : "发送")
                             .fontWeight(.semibold)
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSending)
                 }
                 .disabled(
                     comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -154,7 +164,11 @@ struct WatchFeedbackTicketDetailView: View {
             }
         }
         .watchLibraryBackground()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: timeline.count)
         .navigationTitle("工单 #\(ticket.issueNumber)")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSending)
         .task {
             if snapshot == nil { await refresh() }
         }

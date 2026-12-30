@@ -58,6 +58,7 @@ struct QQMusicBrowseView: View {
             .padding(.horizontal, Theme.Layout.contentInset)
             .pageHeaderTopPadding(Theme.Spacing.component)
         }
+        .loadingCrossfade(loading && playlists.isEmpty && tracks.isEmpty)
         .appRootNavigationTitle(title)
         // Opened from QQ songs, which may play beside other platforms.
         .task { await MusicProviderContext.scope(.qq) { await load() } }

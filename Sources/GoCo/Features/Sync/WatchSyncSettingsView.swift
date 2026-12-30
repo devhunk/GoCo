@@ -3,6 +3,7 @@ import GoCoMusicKit
 import SwiftUI
 
 struct WatchSyncSettingsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var bridge = WatchCompanionBridge.shared
     @ObservedObject private var cloud = CloudSyncEngine.shared
     @ObservedObject private var account = AccountStore.shared
@@ -161,7 +162,9 @@ struct WatchSyncSettingsView: View {
                         $0.rawPlaylistID == Int64(entry.playlist.id)
                     }
                     Button {
-                        togglePinnedPlaylist(entry.playlist, provider: entry.provider)
+                        withAnimation(AppAnimation.snappy) {
+                            togglePinnedPlaylist(entry.playlist, provider: entry.provider)
+                        }
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -173,8 +176,7 @@ struct WatchSyncSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                            SelectionCheckmarkIcon(isSelected: isSelected, size: 20)
                         }
                     }
                 }
@@ -190,6 +192,7 @@ struct WatchSyncSettingsView: View {
                     Spacer()
                     if bridge.isPushingOfflineTracks {
                         ProgressView()
+                            .transition(.opacity)
                     }
                 }
             }
@@ -276,11 +279,13 @@ struct WatchSyncSettingsView: View {
                             // Only a receipt from the watch may read as done.
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
+                                .modifier(PlayerSymbolTransition(symbol: "checkmark.circle.fill"))
                         } else if item.isFinished {
                             // Handed to the system, not yet confirmed on the
                             // watch; the receipt is still on its way.
                             Image(systemName: "clock.badge.checkmark")
                                 .foregroundStyle(.secondary)
+                                .modifier(PlayerSymbolTransition(symbol: "clock.badge.checkmark"))
                         } else {
                             Button(role: .destructive) {
                                 bridge.cancelTransfer(id: item.id)
@@ -294,6 +299,7 @@ struct WatchSyncSettingsView: View {
 
                     if !item.isFinished {
                         ProgressView(value: item.progress)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: item.progress)
                     } else if let err = failureReason(for: item) {
                         Text(err)
                             .font(.caption2)
@@ -305,6 +311,9 @@ struct WatchSyncSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .animation(reduceMotion ? nil : AppAnimation.standard, value: item.isFinished)
+                .animation(reduceMotion ? nil : AppAnimation.standard, value: item.isStored)
+                .animation(reduceMotion ? nil : AppAnimation.standard, value: failureReason(for: item))
                 .padding(.vertical, 2)
             }
 

@@ -1039,6 +1039,8 @@ struct TrackListView: View {
         return String(tracks[index].id)
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private func rows(in range: Range<Int>) -> some View {
         ForEach(range.map { (index: $0, id: rowID(at: $0)) }, id: \.id) { index, _ in
             row(at: index)
@@ -1069,13 +1071,13 @@ struct TrackListView: View {
             if let selection {
                 let selected = selection.wrappedValue.contains(track.id)
                 Button {
-                    if selected { selection.wrappedValue.remove(track.id) }
-                    else { selection.wrappedValue.insert(track.id) }
+                    withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
+                        if selected { selection.wrappedValue.remove(track.id) }
+                        else { selection.wrappedValue.insert(track.id) }
+                    }
                 } label: {
                     HStack(spacing: 0) {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20))
-                            .foregroundStyle(selected ? Theme.accent : Color.secondary)
+                        SelectionCheckmarkIcon(isSelected: selected, size: 20, unselectedColor: Color.secondary)
                             .frame(width: 32)
                         row.disabled(true).allowsHitTesting(false).accessibilityHidden(true)
                     }

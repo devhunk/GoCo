@@ -78,6 +78,7 @@ struct SourceOptionLabel: View {
     var isAvailable = true
     var isBest = false
     var isCurrent = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -90,20 +91,27 @@ struct SourceOptionLabel: View {
                             .foregroundStyle(Theme.accent)
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Theme.accent.opacity(0.12), in: Capsule())
+                            .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                     }
                 }
+                .animation(reduceMotion ? nil : AppAnimation.snappy, value: isBest)
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
             Spacer(minLength: 8)
-            if isLoading {
+            ZStack {
                 ProgressView().controlSize(.small)
-            } else if isCurrent {
+                    .opacity(isLoading ? 1 : 0)
                 Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
-            } else if isAvailable {
+                    .opacity(!isLoading && isCurrent ? 1 : 0)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .opacity(!isLoading && !isCurrent && isAvailable ? 1 : 0)
             }
+            .frame(width: 20, height: 20)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: isLoading)
+            .animation(reduceMotion ? nil : AppAnimation.snappy, value: isCurrent)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: isAvailable)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

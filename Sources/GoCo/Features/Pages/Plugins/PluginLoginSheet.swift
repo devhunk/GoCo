@@ -11,6 +11,7 @@ struct PluginLoginSheet: View {
     var onDone: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var pluginInterface = PluginInterface.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Method: String, CaseIterable, Identifiable {
         case qr, sms, web
@@ -71,21 +72,28 @@ struct PluginLoginSheet: View {
                 .padding(.horizontal)
             }
 
-            if adapter == nil {
-                Text("插件未启用，请先在设置 › 插件中启用它。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            } else if methods.isEmpty {
-                Text("此插件没有提供登录方式。").foregroundStyle(.secondary)
-            } else {
-                content
+            Group {
+                if adapter == nil {
+                    Text("插件未启用，请先在设置 › 插件中启用它。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                } else if methods.isEmpty {
+                    Text("此插件没有提供登录方式。").foregroundStyle(.secondary)
+                } else {
+                    content
+                        .id(method)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing)))
+                }
             }
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: method)
             if let error {
                 Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
                     .padding(.horizontal)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: error)
         .task {
             guard let adapter else { return }
             signingIn = adapter
@@ -167,12 +175,19 @@ struct PluginLoginSheet: View {
                     }
                     .disabled(isWorking)
                 }
-                if let qrImage {
-                    LoginQRCodeFrame(image: qrImage) { EmptyView() }
-                } else {
-                    ProgressView().frame(width: 180, height: 180)
+                ZStack {
+                    if let qrImage {
+                        LoginQRCodeFrame(image: qrImage) { EmptyView() }
+                            .transition(.opacity.combined(with: reduceMotion ? .identity : .scale(scale: 0.96)))
+                    } else {
+                        ProgressView().frame(width: 180, height: 180)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(reduceMotion ? nil : AppAnimation.standard, value: qrImage != nil)
                 Text(status).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .contentTransition(reduceMotion ? .identity : .opacity)
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: status)
                 #if os(iOS)
                 if let hint = activeChannel?.singleDeviceHint, !hint.isEmpty {
                     Text(hint)
@@ -180,6 +195,7 @@ struct PluginLoginSheet: View {
                         .foregroundStyle(.tertiary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, Theme.Layout.contentInset)
+                        .transition(.opacity)
                 }
                 #endif
                 Button("刷新二维码") { Task { await startQR() } }

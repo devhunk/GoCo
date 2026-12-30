@@ -7,6 +7,7 @@ struct WatchOfflineManagementView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var hapticTrigger = 0
     @State private var playlistToDelete: Int?
@@ -83,6 +84,9 @@ struct WatchOfflineManagementView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.activeDownloads.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: playlistGroups.map(\.id))
         .confirmationDialog(
             "删除此歌单下的离线缓存？",
             isPresented: Binding(
@@ -125,6 +129,7 @@ struct WatchOfflineManagementView: View {
                 if let quotaFraction {
                     ProgressView(value: quotaFraction)
                         .tint(WatchTheme.accent)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction)
                 }
 
                 Text("共 \(offlineManager.items.count) 首 · 上限 \(offlineManager.config.storageLimit.displayName)")
@@ -169,8 +174,10 @@ struct WatchOfflineManagementView: View {
                     }
                     ProgressView(value: progress)
                         .tint(WatchTheme.accent)
+                        .animation(reduceMotion ? nil : .linear(duration: 0.2), value: progress)
                 }
                 .accessibilityElement(children: .combine)
+                .transition(.opacity)
             }
         }
     }
@@ -245,6 +252,7 @@ struct WatchAccountsSyncView: View {
     @EnvironmentObject private var accountStore: WatchAccountStore
     @EnvironmentObject private var companionClient: WatchCompanionClient
     @EnvironmentObject private var offlineManager: WatchOfflineManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isSyncingIPhone = false
     @State private var showRemoveConfirm = false
@@ -260,14 +268,22 @@ struct WatchAccountsSyncView: View {
                     Text(companionClient.isReachable ? "已连接" : (companionClient.isActivated ? "待机" : "未激活"))
                         .font(.caption2)
                         .foregroundStyle(companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
+                        .contentTransition(.opacity)
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
                 .accessibilityElement(children: .combine)
 
                 Button {
                     hapticTrigger += 1
-                    isSyncingIPhone = true
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        isSyncingIPhone = true
+                    }
                     Task {
-                        defer { isSyncingIPhone = false }
+                        defer {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                isSyncingIPhone = false
+                            }
+                        }
                         await companionClient.requestAccountSync()
                     }
                 } label: {
@@ -276,10 +292,12 @@ struct WatchAccountsSyncView: View {
                         Spacer()
                         if isSyncingIPhone {
                             ProgressView()
+                                .transition(.opacity)
                         }
                     }
                 }
                 .disabled(isSyncingIPhone)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSyncingIPhone)
                 .accessibilityHint("通过 WatchConnectivity 从 iPhone 拉取全部平台账号")
 
                 if CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled {
@@ -292,10 +310,12 @@ struct WatchAccountsSyncView: View {
                             Spacer()
                             if accountStore.isSyncing {
                                 ProgressView()
+                                    .transition(.opacity)
                             }
                         }
                     }
                     .disabled(accountStore.isSyncing)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.isSyncing)
                     .accessibilityHint("通过 iCloud 钥匙串同步多平台音乐账号")
                 }
 
@@ -303,6 +323,7 @@ struct WatchAccountsSyncView: View {
                     Text(error)
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
+                        .transition(.opacity)
                 }
             }
 
@@ -344,19 +365,24 @@ struct WatchAccountsSyncView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.caption)
                                     .foregroundStyle(WatchTheme.connected)
+                                    .transition(.opacity)
                                     .accessibilityHidden(true)
                             } else if pluginSource != nil {
                                 Image(systemName: "puzzlepiece.extension")
                                     .font(.caption)
                                     .foregroundStyle(WatchTheme.secondaryText)
+                                    .transition(.opacity)
                                     .accessibilityHidden(true)
                             } else {
                                 Image(systemName: "circle")
                                     .font(.caption)
                                     .foregroundStyle(WatchTheme.secondaryText.opacity(0.50))
+                                    .transition(.opacity)
                                     .accessibilityHidden(true)
                             }
                         }
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: account != nil)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: pluginSource != nil)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(
                             account.map { "\(provider.name)，已登录 \($0.nickname)" }
@@ -400,16 +426,21 @@ struct WatchAccountsSyncView: View {
                         showRemoveConfirm = true
                     }
                 }
+                .transition(.opacity)
             }
 
             if let removalError {
                 Text(removalError)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             }
         }
         .watchLibraryBackground()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.lastAccountSyncError ?? accountStore.statusMessage)
         .navigationTitle("账号管理")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.accounts.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: removalError)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()

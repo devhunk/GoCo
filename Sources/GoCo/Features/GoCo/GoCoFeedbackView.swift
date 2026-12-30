@@ -24,6 +24,7 @@ struct GoCoFeedbackView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var didTrackOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         List {
@@ -59,6 +60,7 @@ struct GoCoFeedbackView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 18)
+                    .transition(.opacity)
                 } else {
                     ForEach(model.tickets) { ticket in
                         NavigationLink {
@@ -66,9 +68,12 @@ struct GoCoFeedbackView: View {
                         } label: {
                             FeedbackTicketRow(ticket: ticket)
                         }
+                        .transition(.opacity)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button(role: .destructive) {
-                                model.deleteTicket(ticket)
+                                withAnimation(reduceMotion ? nil : AppAnimation.standard) {
+                                    model.deleteTicket(ticket)
+                                }
                             } label: {
                                 Label("从列表移除", systemImage: "trash")
                             }
@@ -79,22 +84,28 @@ struct GoCoFeedbackView: View {
                 HStack {
                     Text("我的反馈")
                     Spacer()
-                    if model.isRefreshing {
+                    ZStack {
                         ProgressView()
                             .controlSize(.small)
-                    } else if !model.tickets.isEmpty {
-                        Button {
-                            Task { await model.refreshAll() }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
+                            .opacity(model.isRefreshing ? 1 : 0)
+                        if !model.isRefreshing && !model.tickets.isEmpty {
+                            Button {
+                                Task { await model.refreshAll() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            .buttonStyle(.borderless)
+                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                            .accessibilityLabel("刷新反馈")
                         }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("刷新反馈")
                     }
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: model.isRefreshing)
                 }
+                .textCase(nil)
             }
 
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: model.tickets.isEmpty)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Theme.LikedMusic.groupedBackground(colorScheme).ignoresSafeArea())

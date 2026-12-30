@@ -25,6 +25,7 @@ struct ToplistsView: View {
             .padding(.top, Theme.Layout.contentInset)
         }
         .navigationTitle("排行榜")
+        .contentCrossfade(on: model.toplistsByProvider.count)
         .panelRefresh(key: "aggregate-toplists:\(providers.map(\.rawValue).joined(separator: "|"))") { force in
             await model.loadToplists(of: providers, force: force)
         }
@@ -50,6 +51,7 @@ struct ToplistsView: View {
         } else {
             Text("暂无内容").foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120)
+                .transition(.opacity)
         }
     }
 }
@@ -103,6 +105,7 @@ struct ProviderToplistsView: View {
             .padding(.top, Theme.Layout.contentInset)
         }
         .navigationTitle(provider.name)
+        .loadingCrossfade(model.toplistsByProvider[provider] == nil)
         .panelRefresh(key: "aggregate-toplists:\(providers.map(\.rawValue).joined(separator: "|"))") { force in
             await model.loadToplists(of: providers, force: force)
         }

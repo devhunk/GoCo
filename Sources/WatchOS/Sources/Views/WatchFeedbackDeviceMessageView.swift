@@ -7,6 +7,7 @@ struct WatchFeedbackDeviceMessageView: View {
     @State private var selections: [String: Set<String>] = [:]
     @State private var otherText: [String: String] = [:]
     @State private var confirmsDecline = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var canSubmit: Bool {
         !manager.isSubmitting && message.questions.allSatisfy { question in
@@ -46,11 +47,18 @@ struct WatchFeedbackDeviceMessageView: View {
                                                 ? WatchTheme.accent
                                                 : WatchTheme.secondaryText
                                         )
+                                        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                                        .symbolEffectsRemoved(reduceMotion)
+                                        .animation(
+                                            reduceMotion ? nil : .easeInOut(duration: 0.2),
+                                            value: selections[question.id, default: []].contains(option.id)
+                                        )
                                     Text(option.label)
                                         .font(.caption)
                                         .foregroundStyle(WatchTheme.primaryText)
                                     Spacer(minLength: 0)
                                 }
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selections[question.id, default: []])
                             }
                             .buttonStyle(.plain)
                         }
@@ -74,18 +82,23 @@ struct WatchFeedbackDeviceMessageView: View {
                     Text(error)
                         .font(.caption2)
                         .foregroundStyle(.red)
+                        .transition(.opacity)
                 }
                 if !manager.isClosed {
                     Button {
                         Task { await submit() }
                     } label: {
                         HStack(spacing: 6) {
-                            if manager.isSubmitting { ProgressView() }
+                            if manager.isSubmitting {
+                                ProgressView()
+                                    .transition(.opacity)
+                            }
                             Text(manager.isSubmitting
                                 ? "发送中…"
                                 : (message.questions.isEmpty ? "知道了" : "提交回答"))
                                 .fontWeight(.semibold)
                         }
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manager.isSubmitting)
                     }
                     .disabled(!canSubmit)
                 }
@@ -109,22 +122,26 @@ struct WatchFeedbackDeviceMessageView: View {
                 Task { await manager.declineCurrentMessage() }
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manager.isClosed)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manager.errorMessage)
     }
 
     private func toggle(_ optionID: String, for question: FeedbackSurveyQuestion) {
-        if question.type == .singleSelect {
-            selections[question.id] = selections[question.id] == [optionID]
-                ? []
-                : [optionID]
-            otherText[question.id] = ""
-        } else {
-            var selected = selections[question.id, default: []]
-            if selected.contains(optionID) {
-                selected.remove(optionID)
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            if question.type == .singleSelect {
+                selections[question.id] = selections[question.id] == [optionID]
+                    ? []
+                    : [optionID]
+                otherText[question.id] = ""
             } else {
-                selected.insert(optionID)
+                var selected = selections[question.id, default: []]
+                if selected.contains(optionID) {
+                    selected.remove(optionID)
+                } else {
+                    selected.insert(optionID)
+                }
+                selections[question.id] = selected
             }
-            selections[question.id] = selected
         }
     }
 

@@ -365,15 +365,26 @@ struct PlayerSymbolTransition: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 17.0, macOS 14.0, *) {
+        if reduceMotion {
             content
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace, options: .speed(1.6)))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: symbol)
+                .contentTransition(.opacity)
+                .animation(AppAnimation.quick, value: symbol)
+        } else if #available(iOS 17.0, macOS 14.0, watchOS 10.0, *) {
+            content
+                .contentTransition(.symbolEffect(.replace, options: .speed(1.6)))
+                .animation(.easeInOut(duration: 0.22), value: symbol)
         } else {
             content
-                .contentTransition(reduceMotion ? .identity : .opacity)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: symbol)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.18), value: symbol)
         }
+    }
+}
+
+extension View {
+    /// Cross-fades SF Symbols on watchOS and iOS with a Reduce Motion fallback.
+    func symbolTransition(_ symbol: String) -> some View {
+        modifier(PlayerSymbolTransition(symbol: symbol))
     }
 }
 

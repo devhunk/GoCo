@@ -66,10 +66,17 @@ struct AggregateLibrarySections: View {
     var insetsHeaders = true
     @State private var creatingFor: MusicProvider?
     @State private var newPlaylistName = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ForEach(mode.providers) { provider in platformSection(provider) }
-        if !collections.albums.isEmpty { albumSection }
+        Group {
+            ForEach(mode.providers) { provider in platformSection(provider) }
+            if !collections.albums.isEmpty {
+                albumSection
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: !collections.albums.isEmpty)
     }
 
     /// The latest saves; the header opens the whole wall.
@@ -96,39 +103,48 @@ struct AggregateLibrarySections: View {
                 openDestination(.platformPlaylists(provider))
             }
             .padding(.horizontal, insetsHeaders ? Theme.Layout.contentInset : 0)
-            if items.isEmpty {
-                Group {
-                    if mode.loadingProviders.contains(provider) {
-                        ProgressView()
-                    } else if let error {
-                        HStack(spacing: Theme.Spacing.small) {
-                            Text(error).lineLimit(2)
-                            Button("重试") { Task { await mode.refresh(force: true) } }
+            Group {
+                if items.isEmpty {
+                    Group {
+                        if mode.loadingProviders.contains(provider) {
+                            ProgressView()
+                        } else if let error {
+                            HStack(spacing: Theme.Spacing.small) {
+                                Text(error).lineLimit(2)
+                                Button("重试") { Task { await mode.refresh(force: true) } }
+                            }
+                        } else {
+                            Text("暂无歌单")
                         }
-                    } else {
-                        Text("暂无歌单")
-                    }
-                }
-                .font(Theme.Typography.secondary)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                HomeCoverShelf(items: items, cardWidth: Theme.Layout.cardSize, rows: 1) { playlist in
-                    Button { openDestination(.playlist(playlist.id)) } label: {
-                        PlaylistCoverCard(playlist: playlist,
-                                          subtitle: String(localized: "\(playlist.trackCount) 首歌曲"))
-                    }
-                    .buttonStyle(.interactiveCard)
-                }
-                if let error {
-                    HStack(spacing: Theme.Spacing.small) {
-                        Text(error).lineLimit(2).foregroundStyle(.secondary)
-                        Button("重试") { Task { await mode.refresh(force: true) } }
                     }
                     .font(Theme.Typography.secondary)
-                    .padding(.horizontal, insetsHeaders ? Theme.Layout.contentInset : 0)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+                    .transition(.opacity)
+                } else {
+                    Group {
+                        HomeCoverShelf(items: items, cardWidth: Theme.Layout.cardSize, rows: 1) { playlist in
+                            Button { openDestination(.playlist(playlist.id)) } label: {
+                                PlaylistCoverCard(playlist: playlist,
+                                                  subtitle: String(localized: "\(playlist.trackCount) 首歌曲"))
+                            }
+                            .buttonStyle(.interactiveCard)
+                        }
+                        if let error {
+                            HStack(spacing: Theme.Spacing.small) {
+                                Text(error).lineLimit(2).foregroundStyle(.secondary)
+                                Button("重试") { Task { await mode.refresh(force: true) } }
+                            }
+                            .font(Theme.Typography.secondary)
+                            .padding(.horizontal, insetsHeaders ? Theme.Layout.contentInset : 0)
+                            .transition(.opacity)
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: items.isEmpty)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: error != nil)
         }
         .accessibilityElement(children: .contain)
         .alert("新建歌单", isPresented: Binding(get: { creatingFor == provider },

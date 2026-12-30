@@ -46,6 +46,7 @@ struct WatchGoCoPlaylistDetailView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let playlistID: Int
 
     @State private var hapticTrigger = 0
@@ -111,6 +112,7 @@ struct WatchGoCoPlaylistDetailView: View {
                             .accessibilityLabel("随机播放已存的歌曲")
                         }
                         .padding(.top, 2)
+                        .transition(.opacity)
                     }
 
                     if let status, readyCount < status.memberCount {
@@ -118,17 +120,21 @@ struct WatchGoCoPlaylistDetailView: View {
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                             .multilineTextAlignment(.center)
+                            .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
                 .listRowBackground(Color.clear)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: readyCount)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: status)
             }
 
             if let startError {
                 Text(startError)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             }
 
             Section("歌曲") {
@@ -142,10 +148,13 @@ struct WatchGoCoPlaylistDetailView: View {
                     Text(manifest == nil ? "这张歌单已移除" : "歌单里还没有歌曲")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
+                        .transition(.opacity)
                 }
             }
 
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: startError)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: manifest?.members.count)
         .watchLibraryBackground()
         .navigationTitle(manifest?.name ?? "歌单")
         .toolbar {
@@ -170,6 +179,7 @@ struct WatchGoCoPlaylistDetailView: View {
                 )
             }
             .buttonStyle(.plain)
+            .transition(.opacity)
             .watchTrackOfflineActions(
                 track: track,
                 playlistID: playlistID,
@@ -210,6 +220,7 @@ struct WatchGoCoPlaylistDetailView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(member.title)，\(member.artistNames)，\(status == nil ? "核对中" : "离线音频尚未就绪")")
+            .transition(.opacity)
         }
     }
 

@@ -15,6 +15,7 @@ struct WatchAppSettingsView: View {
     @State private var hapticTrigger = 0
     @ObservedObject private var updateManager = AppUpdateManager.shared
     @ObservedObject private var telemetry = TelemetryManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let aboutInfo = AppAboutInfo()
 
     private var pluginsBadgeText: String {
@@ -95,7 +96,7 @@ struct WatchAppSettingsView: View {
         Section {
             Button {
                 hapticTrigger += 1
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                     isPlaybackExpanded.toggle()
                 }
             } label: {
@@ -114,6 +115,7 @@ struct WatchAppSettingsView: View {
                                 .font(.caption2)
                                 .foregroundStyle(WatchTheme.secondaryText)
                                 .lineLimit(1)
+                                .transition(.opacity)
                         }
                     }
 
@@ -124,6 +126,7 @@ struct WatchAppSettingsView: View {
                         .foregroundStyle(WatchTheme.secondaryText)
                         .rotationEffect(.degrees(isPlaybackExpanded ? 180 : 0))
                         .accessibilityHidden(true)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isPlaybackExpanded)
                 }
             }
             .buttonStyle(.plain)
@@ -131,44 +134,50 @@ struct WatchAppSettingsView: View {
             .accessibilityValue(isPlaybackExpanded ? "已展开" : "已折叠")
             .accessibilityHint(isPlaybackExpanded ? "轻点收起外放设置" : "轻点展开外放设置")
 
-            if isPlaybackExpanded {
-                Picker(
-                    "扬声器外放",
-                    selection: Binding(
-                        get: { coordinator.speakerPlaybackMode },
-                        set: { mode in
-                            hapticTrigger += 1
-                            coordinator.speakerPlaybackMode = mode
-                        }
-                    )
-                ) {
-                    ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.navigationLink)
-                .accessibilityLabel("扬声器外放策略")
-                .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
-
-                if coordinator.speakerPlaybackMode != .systemOnly {
-                    Toggle(
-                        "外放息屏保活",
-                        isOn: Binding(
-                            get: { coordinator.speakerKeepAliveEnabled },
-                            set: { enabled in
+            Group {
+                if isPlaybackExpanded {
+                    Picker(
+                        "扬声器外放",
+                        selection: Binding(
+                            get: { coordinator.speakerPlaybackMode },
+                            set: { mode in
                                 hapticTrigger += 1
-                                coordinator.speakerKeepAliveEnabled = enabled
+                                coordinator.speakerPlaybackMode = mode
                             }
                         )
-                    )
-                    .accessibilityHint("开启后在兼容外放模式下尽量保持息屏不断播，单次最长约 1 小时")
+                    ) {
+                        ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .accessibilityLabel("扬声器外放策略")
+                    .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
+
+                    if coordinator.speakerPlaybackMode != .systemOnly {
+                        Toggle(
+                            "外放息屏保活",
+                            isOn: Binding(
+                                get: { coordinator.speakerKeepAliveEnabled },
+                                set: { enabled in
+                                    hapticTrigger += 1
+                                    coordinator.speakerKeepAliveEnabled = enabled
+                                }
+                            )
+                        )
+                        .accessibilityHint("开启后在兼容外放模式下尽量保持息屏不断播，单次最长约 1 小时")
+                    }
                 }
             }
+            .transition(.opacity)
         } footer: {
-            if isPlaybackExpanded {
-                Text("\(coordinator.speakerPlaybackMode.summary)。息屏保活仅在兼容外放时生效，单次最长约 1 小时。")
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
+            Group {
+                if isPlaybackExpanded {
+                    Text("\(coordinator.speakerPlaybackMode.summary)。息屏保活仅在兼容外放时生效，单次最长约 1 小时。")
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                        .transition(.opacity)
+                }
             }
         }
     }
@@ -193,20 +202,30 @@ struct WatchAppSettingsView: View {
                 .foregroundStyle(
                     companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
             .accessibilityElement(children: .combine)
 
             Button {
                 hapticTrigger += 1
-                isSyncingIPhone = true
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isSyncingIPhone = true
+                }
                 Task {
-                    defer { isSyncingIPhone = false }
+                    defer {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            isSyncingIPhone = false
+                        }
+                    }
                     await companionClient.requestAccountSync()
                 }
             } label: {
                 HStack {
                     Label("从 iPhone 同步账号", systemImage: "arrow.triangle.2.circlepath")
                     Spacer()
-                    if isSyncingIPhone { ProgressView() }
+                    if isSyncingIPhone {
+                        ProgressView()
+                            .transition(.opacity)
+                    }
                 }
             }
             .disabled(isSyncingIPhone)
@@ -220,7 +239,10 @@ struct WatchAppSettingsView: View {
                     HStack {
                         Label("从 iCloud 同步", systemImage: "icloud.and.arrow.down")
                         Spacer()
-                        if accountStore.isSyncing { ProgressView() }
+                        if accountStore.isSyncing {
+                            ProgressView()
+                                .transition(.opacity)
+                        }
                     }
                 }
                 .disabled(accountStore.isSyncing)
@@ -230,8 +252,11 @@ struct WatchAppSettingsView: View {
                 Text(message)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.isSyncing)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.lastAccountSyncError ?? accountStore.statusMessage)
     }
 
     // MARK: - Offline Storage
@@ -251,6 +276,7 @@ struct WatchAppSettingsView: View {
                 if let quotaFraction {
                     ProgressView(value: quotaFraction)
                         .tint(WatchTheme.accent)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction)
                 }
 
                 Text(
@@ -340,6 +366,7 @@ struct WatchAppSettingsView: View {
 struct WatchPluginsManagementView: View {
     @EnvironmentObject private var companionClient: WatchCompanionClient
     @EnvironmentObject private var router: WatchNavigationRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var hapticTrigger = 0
     @State private var statusMessage: String?
@@ -369,6 +396,7 @@ struct WatchPluginsManagementView: View {
                         Text(statusMessage)
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
                     }
                 }
             }
@@ -450,6 +478,8 @@ struct WatchPluginsManagementView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: statusMessage)
         .onAppear {
             companionClient.refreshSessionState()
         }
@@ -497,10 +527,12 @@ struct WatchPluginsManagementView: View {
                     Spacer()
                     if companionClient.isRefreshingPluginFeed {
                         ProgressView()
+                            .transition(.opacity)
                     }
                 }
             }
             .disabled(companionClient.isRefreshingPluginFeed || installingPluginID != nil)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isRefreshingPluginFeed)
         } footer: {
             Text(PluginIndex.builtInURLString)
                 .font(.caption2)
@@ -528,13 +560,20 @@ struct WatchPluginsManagementView: View {
             Spacer(minLength: 4)
             if isInstalling {
                 ProgressView()
+                    .transition(.opacity)
             } else if installed == nil || needsUpdate {
                 Button(needsUpdate ? "更新" : "安装") {
                     hapticTrigger += 1
                     statusMessage = nil
-                    installingPluginID = entry.id
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        installingPluginID = entry.id
+                    }
                     Task {
-                        defer { installingPluginID = nil }
+                        defer {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                installingPluginID = nil
+                            }
+                        }
                         do {
                             try await companionClient.requestPluginInstall(pluginID: entry.id)
                         } catch {
@@ -549,8 +588,10 @@ struct WatchPluginsManagementView: View {
                 Text("已安装")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.connected)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: installed != nil)
     }
 
     private var connectionStatusRow: some View {
@@ -593,6 +634,7 @@ struct WatchAboutView: View {
     @State private var presentedManualUpdate: AppReleaseInfo?
     @State private var manualCheckMessage: String?
     @State private var didDeferLaunchUpdate = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -640,21 +682,26 @@ struct WatchAboutView: View {
                         Spacer(minLength: 4)
                         if updateManager.isChecking {
                             ProgressView()
+                                .transition(.opacity)
                         } else if let update = updateManager.availableUpdate {
                             Text("v\(update.version)")
                                 .font(.caption2.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(WatchTheme.accent)
+                                .transition(.opacity)
                         }
                     }
                 }
                 .disabled(updateManager.isChecking)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: updateManager.isChecking)
 
                 if let manualCheckMessage {
                     Text(manualCheckMessage)
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manualCheckMessage)
 
             Section {
                 infoRow(title: "开源仓库", value: info.repository)

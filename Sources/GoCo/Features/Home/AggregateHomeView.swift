@@ -284,6 +284,18 @@ private struct AggregateSectionView: View {
     let section: AggregateSection
     @Environment(\.openDestination) private var openDestination
 
+    private var contentKey: String {
+        switch section.content {
+        case .failure: return "failure"
+        case .loading: return "loading"
+        case .songs: return "songs"
+        case .scenes: return "scenes"
+        case .playlists: return "playlists"
+        case .albums: return "albums"
+        case .artists: return "artists"
+        }
+    }
+
     private var home: AggregateProviderHome { section.home }
     private var provider: MusicProvider { home.provider }
 
@@ -301,6 +313,8 @@ private struct AggregateSectionView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .contentCrossfade(on: contentKey)
+        .transition(.opacity)
     }
 
     private func sceneShelf(_ scenes: [QishuiListeningScene]) -> some View {

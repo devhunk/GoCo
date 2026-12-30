@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct LocalMusicView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private enum SortOrder: String, CaseIterable, Identifiable {
         case recent
         case title
@@ -72,12 +73,14 @@ struct LocalMusicView: View {
                         .foregroundStyle(.secondary)
                 }
                 .listRowSeparator(.hidden)
+                .transition(.opacity)
             }
 
             if records.isEmpty {
                 emptyState
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
+                    .transition(.opacity)
             } else if filteredRecords.isEmpty {
                 VStack(spacing: Theme.Spacing.small) {
                     Image(systemName: "magnifyingglass")
@@ -91,6 +94,7 @@ struct LocalMusicView: View {
                 .padding(.vertical, 48)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
+                .transition(.opacity)
             } else {
                 headerRow
                     .listRowSeparator(.hidden)
@@ -107,6 +111,9 @@ struct LocalMusicView: View {
             }
         }
         .listStyle(.plain)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: importStatus != nil)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: records.isEmpty)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: filteredRecords.isEmpty)
         .navigationTitle("本地音乐")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "搜索歌曲、歌手或专辑")

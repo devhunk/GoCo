@@ -8,6 +8,7 @@ struct WatchQueueOutputView: View {
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
     @StateObject private var audioRouteMonitor = WatchAudioOutputRouteMonitor()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var actionHapticTrigger = 0
     @State private var boundaryHapticTrigger = 0
@@ -53,6 +54,7 @@ struct WatchQueueOutputView: View {
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .tint(coordinator.isShuffleEnabled ? WatchTheme.accent : WatchTheme.secondaryText)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isShuffleEnabled)
                 .accessibilityLabel("随机播放")
                 .accessibilityValue(coordinator.isShuffleEnabled ? "已开启" : "已关闭")
 
@@ -65,10 +67,12 @@ struct WatchQueueOutputView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: repeatModeLabel)
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .tint(coordinator.repeatMode != .off ? WatchTheme.accent : WatchTheme.secondaryText)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.repeatMode != .off)
                 .accessibilityLabel("循环模式：\(repeatModeLabel)")
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -102,37 +106,43 @@ struct WatchQueueOutputView: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
 
-            if coordinator.route == .local {
-                Button {
-                    actionHapticTrigger += 1
-                    Task { await coordinator.handoffToIPhone() }
-                } label: {
-                    HStack {
-                        Label("接力到 iPhone", systemImage: "iphone.and.arrow.forward")
-                        Spacer()
-                        if coordinator.isHandingOff {
-                            ProgressView()
+            Group {
+                if coordinator.route == .local {
+                    Button {
+                        actionHapticTrigger += 1
+                        Task { await coordinator.handoffToIPhone() }
+                    } label: {
+                        HStack {
+                            Label("接力到 iPhone", systemImage: "iphone.and.arrow.forward")
+                            Spacer()
+                            if coordinator.isHandingOff {
+                                ProgressView()
+                                    .transition(.opacity)
+                            }
                         }
                     }
-                }
-                .disabled(coordinator.currentTrack == nil || coordinator.isHandingOff)
-                .accessibilityLabel("接力到 iPhone")
-            } else {
-                Button {
-                    actionHapticTrigger += 1
-                    Task { await coordinator.handoffToWatch() }
-                } label: {
-                    HStack {
-                        Label("接力到手表", systemImage: "applewatch.and.arrow.forward")
-                        Spacer()
-                        if coordinator.isHandingOff {
-                            ProgressView()
+                    .disabled(coordinator.currentTrack == nil || coordinator.isHandingOff)
+                    .accessibilityLabel("接力到 iPhone")
+                } else {
+                    Button {
+                        actionHapticTrigger += 1
+                        Task { await coordinator.handoffToWatch() }
+                    } label: {
+                        HStack {
+                            Label("接力到手表", systemImage: "applewatch.and.arrow.forward")
+                            Spacer()
+                            if coordinator.isHandingOff {
+                                ProgressView()
+                                    .transition(.opacity)
+                            }
                         }
                     }
+                    .disabled(coordinator.isHandingOff)
+                    .accessibilityLabel("接力到手表")
                 }
-                .disabled(coordinator.isHandingOff)
-                .accessibilityLabel("接力到手表")
             }
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isHandingOff)
 
             Button {
                 actionHapticTrigger += 1
@@ -145,6 +155,8 @@ struct WatchQueueOutputView: View {
                 HStack(spacing: 8) {
                     Image(systemName: audioRouteMonitor.currentOutputSymbol)
                         .foregroundStyle(WatchTheme.accent)
+                        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: audioRouteMonitor.currentOutputSymbol)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("AirPlay / AirPods")
@@ -157,17 +169,23 @@ struct WatchQueueOutputView: View {
                     Spacer()
                     if audioRouteMonitor.isPresentingPicker {
                         ProgressView()
+                            .transition(.opacity)
                     }
                 }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("音频输出设备，当前为 \(outputSubtitle)")
 
-            if let feedback = audioRouteMonitor.pickerFeedback {
-                Text(feedback)
-                    .font(.caption2)
-                    .foregroundStyle(WatchTheme.secondaryText)
+            Group {
+                if let feedback = audioRouteMonitor.pickerFeedback {
+                    Text(feedback)
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                        .transition(.opacity)
+                }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: audioRouteMonitor.isPresentingPicker)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: audioRouteMonitor.pickerFeedback)
 
             if coordinator.route == .remoteIPhone {
                 VStack(alignment: .leading, spacing: 2) {
@@ -189,10 +207,12 @@ struct WatchQueueOutputView: View {
                     )
                     .tint(WatchTheme.accent)
                 }
+                .transition(.opacity)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("iPhone 音量")
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: coordinator.route)
     }
 
     private var outputSubtitle: String {
@@ -218,6 +238,7 @@ struct WatchQueueOutputView: View {
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
         .tint(selected ? WatchTheme.accent : WatchTheme.secondaryText)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(selected ? "已选中" : "未选中")
@@ -232,12 +253,15 @@ struct WatchQueueOutputView: View {
                 Text("队列为空")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             } else {
                 ForEach(Array(coordinator.queue.enumerated()), id: \.offset) { index, track in
                     Button {
                         actionHapticTrigger += 1
                         coordinator.jump(to: index)
-                        router.nowPlayingSubPage = .controls
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            router.nowPlayingSubPage = .controls
+                        }
                     } label: {
                         WatchTrackRowView(
                             track: track,
@@ -252,9 +276,11 @@ struct WatchQueueOutputView: View {
                             boundaryHapticTrigger += 1
                         }
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.currentIndex)
                 }
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.queue.isEmpty)
     }
 
 }

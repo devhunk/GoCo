@@ -4,6 +4,7 @@ import SwiftUI
 struct SleepTimerMenu: View {
     @ObservedObject private var player: PlayerService
     @ObservedObject private var sleepTimer: SleepTimer
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(player: PlayerService) {
         _player = ObservedObject(wrappedValue: player)
@@ -39,7 +40,14 @@ struct SleepTimerMenu: View {
                 }
             }
         } label: {
-            Label(menuTitle, systemImage: sleepTimer.state.isActive ? "timer.circle.fill" : "timer")
+            Label {
+                Text(menuTitle)
+                    .contentTransition(reduceMotion ? .identity : .opacity)
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: menuTitle)
+            } icon: {
+                Image(systemName: sleepTimer.state.isActive ? "timer.circle.fill" : "timer")
+                    .modifier(PlayerSymbolTransition(symbol: sleepTimer.state.isActive ? "timer.circle.fill" : "timer"))
+            }
         }
         .disabled(!player.hasCurrentTrack && !sleepTimer.state.isActive)
     }

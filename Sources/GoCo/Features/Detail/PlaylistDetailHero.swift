@@ -182,6 +182,7 @@ struct PlaylistDetailHero<Actions: View>: View {
         .frame(maxWidth: .infinity)
         .padding(.top, Theme.Spacing.section)
         .padding(.bottom, bottomPadding)
+        .loadingCrossfade(isLoading)
         .modifier(LegacyAvailableWidthReader(availableWidth: $availableWidth))
     }
 
@@ -306,25 +307,36 @@ struct PlaylistPrimaryActions<More: View>: View {
     @ViewBuilder var more: () -> More
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var saveBounceTrigger = 0
 
     var body: some View {
         HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
             if showsSaveButton {
-                Button(action: onToggleSaved) {
+                Button(action: {
+                    saveBounceTrigger &+= 1
+                    onToggleSaved()
+                }) {
                     Group {
                         if let leadingIcon {
                             Image(systemName: leadingIcon)
+                                .modifier(PlayerSymbolTransition(symbol: leadingIcon))
                         } else {
                             CollectionStarIcon(isSelected: isSaved)
                         }
                     }
+                        .modifier(PlayerSymbolBounce(trigger: saveBounceTrigger))
                         .font(.title2.weight(.semibold))
                         .frame(width: PlaylistActionMetrics.height, height: PlaylistActionMetrics.height)
                         .compatGlass(interactive: true, in: Circle())
+                        .scaleEffect(isSaving && !reduceMotion ? 0.92 : 1)
                         // The legacy glass background does not participate in hit testing.
                         // Make the entire visible control tappable, including empty icon space.
                         .contentShape(Circle())
                 }
+                .buttonStyle(.pressable)
+                .animation(reduceMotion ? nil : AppAnimation.snappy, value: isSaving)
+                .animation(reduceMotion ? nil : AppAnimation.standard, value: isSaved)
                 .disabled(!canSave || isSaving)
                 .accessibilityLabel(saveAccessibilityLabel
                     ?? (isSaved ? String(localized: "取消收藏歌单") : String(localized: "收藏歌单")))
@@ -347,12 +359,16 @@ struct PlaylistPrimaryActions<More: View>: View {
                     }
                 }
                     .font(Theme.Typography.cardTitle)
+                    .animation(reduceMotion ? nil : AppAnimation.standard, value: primaryTitle)
                     .frame(minWidth: 116, maxWidth: .infinity)
                     .frame(height: PlaylistActionMetrics.height)
                     .foregroundStyle(colorScheme == .dark ? .black : .white)
                     .background(colorScheme == .dark ? Color.white : Color.black, in: Capsule())
             }
+            .buttonStyle(.pressable)
             .disabled(!canPlay)
+            .opacity(canPlay ? 1 : 0.45)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: canPlay)
 
             more()
                 #if os(macOS)

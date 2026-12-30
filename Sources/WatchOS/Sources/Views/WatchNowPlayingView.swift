@@ -5,6 +5,7 @@ import WatchKit
 struct WatchNowPlayingView: View {
     @EnvironmentObject private var router: WatchNavigationRouter
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showMoreSheet = false
 
     private var showsControls: Bool {
@@ -31,10 +32,18 @@ struct WatchNowPlayingView: View {
                         if showsControls {
                             router.dismissNowPlaying()
                         } else {
-                            router.nowPlayingSubPage = .controls
+                            if reduceMotion {
+                                router.nowPlayingSubPage = .controls
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    router.nowPlayingSubPage = .controls
+                                }
+                            }
                         }
                     } label: {
                         Image(systemName: showsControls ? "xmark" : "chevron.backward")
+                            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsControls)
                     }
                     .accessibilityLabel(showsControls ? "关闭正在播放" : "返回播放控制")
                 }
@@ -47,6 +56,8 @@ struct WatchNowPlayingView: View {
                             // Apple Music shows the current audio route here and
                             // opens the track's actions from the same button.
                             Image(systemName: routeSymbol)
+                                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: routeSymbol)
                         }
                         .accessibilityLabel("音频输出与更多选项")
                         .accessibilityValue(routeName)
@@ -75,6 +86,7 @@ private struct WatchNowPlayingControlsPage: View {
     @ObservedObject private var downloader = WatchOfflineDownloadCoordinator.shared
     @StateObject private var audioRouteMonitor = WatchAudioOutputRouteMonitor()
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var skipHapticTrigger = 0
     @State private var playPauseHapticTrigger = 0
@@ -130,6 +142,11 @@ private struct WatchNowPlayingControlsPage: View {
                                     cornerRadiusRatio: 0.12
                                 )
                                 .contentShape(.rect(cornerRadius: artworkSize * 0.12))
+                                .scaleEffect(!isLuminanceReduced && !reduceMotion && !coordinator.isPlaying ? 0.92 : 1)
+                                .animation(
+                                    reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78),
+                                    value: coordinator.isPlaying
+                                )
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("专辑封面")
@@ -159,6 +176,7 @@ private struct WatchNowPlayingControlsPage: View {
                         cgImage: coordinator.artworkImage,
                         bleed: 40
                     )
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: track.album.picUrl)
                 }
                 // The backdrop must reach the very bottom of the screen, so the
                 // page itself extends past the safe area instead of ending at it.
@@ -170,6 +188,7 @@ private struct WatchNowPlayingControlsPage: View {
         // The backdrop is artwork, dimmed: the page always reads as dark,
         // whatever appearance the watch is set to.
         .environment(\.colorScheme, .dark)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: coordinator.currentTrack?.id)
         .sensoryFeedback(.impact(weight: .medium), trigger: skipHapticTrigger)
         .sensoryFeedback(.selection, trigger: playPauseHapticTrigger)
         .sensoryFeedback(.success, trigger: actionHapticTrigger)
@@ -221,25 +240,33 @@ private struct WatchNowPlayingControlsPage: View {
                 .font(.headline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
+                .contentTransition(.interpolate)
             Text(coordinator.errorMessage ?? coordinator.handoffMessage ?? track.artistNames)
                 .font(.caption)
                 .foregroundStyle(.primary.opacity(0.72))
+                .contentTransition(.opacity)
         }
         .lineLimit(1)
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: track.name)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.errorMessage ?? coordinator.handoffMessage)
     }
 
     @ViewBuilder
     private var playbackProgress: some View {
-        if coordinator.duration.isFinite, coordinator.duration > 0 {
-            let elapsed = coordinator.elapsed.isFinite ? coordinator.elapsed : 0
-            ProgressView(value: min(max(0, elapsed), coordinator.duration), total: coordinator.duration)
-                .progressViewStyle(.linear)
-                .tint(.white)
-                .accessibilityLabel("播放进度")
-                .accessibilityValue("\(WatchFormatters.timestamp(elapsed)) / \(WatchFormatters.timestamp(coordinator.duration))")
+        Group {
+            if coordinator.duration.isFinite, coordinator.duration > 0 {
+                let elapsed = coordinator.elapsed.isFinite ? coordinator.elapsed : 0
+                ProgressView(value: min(max(0, elapsed), coordinator.duration), total: coordinator.duration)
+                    .progressViewStyle(.linear)
+                    .tint(.white)
+                    .transition(.opacity)
+                    .accessibilityLabel("播放进度")
+                    .accessibilityValue("\(WatchFormatters.timestamp(elapsed)) / \(WatchFormatters.timestamp(coordinator.duration))")
+            }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.duration.isFinite && coordinator.duration > 0)
     }
 
     @ViewBuilder
@@ -274,14 +301,20 @@ private struct WatchNowPlayingControlsPage: View {
                         ProgressView()
                             .tint(.white)
                             .accessibilityHidden(true)
+                            .transition(.opacity)
                     } else {
                         Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(.white)
+                            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                            .symbolEffectsRemoved(reduceMotion)
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: PlayerMetrics.transportHeight, height: PlayerMetrics.transportHeight)
                 .watchLiquidGlassCircle(interactive: true)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isPlaying)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isBuffering)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(coordinator.isPlaying ? "暂停" : "播放")
@@ -311,6 +344,7 @@ private struct WatchNowPlayingControlsPage: View {
                 .foregroundStyle(.white.opacity(isEnabled ? 1 : 0.35))
                 .frame(width: 40, height: 40)
                 .watchLiquidGlassCircle(interactive: isEnabled, fallbackOpacity: isEnabled ? 0.22 : 0.10)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isEnabled)
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
@@ -364,6 +398,8 @@ private struct WatchNowPlayingControlsPage: View {
                         Image(systemName: routeDisplaySymbol)
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(WatchTheme.primaryText)
+                            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: routeDisplaySymbol)
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -399,6 +435,9 @@ private struct WatchNowPlayingControlsPage: View {
                         Image(systemName: "shuffle")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(coordinator.isShuffleEnabled ? WatchTheme.accent : WatchTheme.primaryText)
+                            .symbolEffect(.bounce, options: .nonRepeating, value: coordinator.isShuffleEnabled)
+                            .symbolEffectsRemoved(reduceMotion)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isShuffleEnabled)
                     }
                 }
                 .accessibilityLabel("随机播放")
@@ -419,6 +458,10 @@ private struct WatchNowPlayingControlsPage: View {
                             Image(systemName: coordinator.isFavorite ? "star.fill" : "star")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(coordinator.isFavorite ? WatchTheme.accent : WatchTheme.primaryText)
+                            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                            .symbolEffect(.bounce, options: .nonRepeating, value: coordinator.isFavorite)
+                            .symbolEffectsRemoved(reduceMotion)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isFavorite)
                         }
                     }
                     .accessibilityLabel(coordinator.isFavorite ? "取消喜爱" : "喜爱")
@@ -523,6 +566,8 @@ private struct WatchNowPlayingControlsPage: View {
                         Image(systemName: coordinator.repeatMode == .one ? "repeat.1" : "repeat")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(coordinator.repeatMode == .off ? WatchTheme.primaryText : WatchTheme.accent)
+                            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.repeatMode)
                     }
                 }
                 .accessibilityLabel("循环播放，\(repeatModeText)")
@@ -574,8 +619,10 @@ private struct WatchNowPlayingControlsPage: View {
                 Text(actionError)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: actionError)
         .navigationTitle("选项")
         .listStyle(.plain)
     }
@@ -756,11 +803,21 @@ private struct WatchNowPlayingControlsPage: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                        .transition(.opacity)
                 }
             }
             .buttonStyle(.bordered)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.handoffMessage ?? coordinator.errorMessage)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isLoadingQuickStart)
+            .overlay(alignment: .topTrailing) {
+                if isLoadingQuickStart {
+                    ProgressView()
+                        .padding(8)
+                        .transition(.opacity)
+                }
+            }
         }
     }
 
@@ -799,6 +856,7 @@ private struct WatchArtworkZoomView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geometry in
@@ -824,17 +882,21 @@ private struct WatchArtworkZoomView: View {
                         .frame(width: side * 0.86, height: side * 0.86)
                         .clipShape(.rect(cornerRadius: side * 0.07, style: .continuous))
                         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                        .transition(.opacity)
                 } else {
                     AsyncImage(url: artworkURL) { phase in
                         if let image = phase.image {
                             image
                                 .resizable()
                                 .scaledToFit()
+                                .transition(.opacity)
                         } else {
                             ProgressView()
                                 .tint(.white)
+                                .transition(.opacity)
                         }
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: artworkURL)
                     .frame(width: side * 0.86, height: side * 0.86)
                     .clipShape(.rect(cornerRadius: side * 0.07, style: .continuous))
                     .shadow(color: .black.opacity(0.45), radius: 14, y: 6)

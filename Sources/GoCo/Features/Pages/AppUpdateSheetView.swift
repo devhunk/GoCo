@@ -11,6 +11,7 @@ struct AppUpdateSheetView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var didTrackShown = false
 
     private var actionLinks: [AppUpdateActionLink] {
@@ -84,6 +85,7 @@ struct AppUpdateSheetView: View {
                 Text("发布于 \(dateText)")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
+                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity)
@@ -107,6 +109,7 @@ struct AppUpdateSheetView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
+                .transition(.opacity)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -114,6 +117,7 @@ struct AppUpdateSheetView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color(uiColor: .secondarySystemGroupedBackground))
         )
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: notesText)
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
@@ -136,6 +140,7 @@ struct AppUpdateSheetView: View {
 
     private var actionFooter: some View {
         VStack(spacing: 10) {
+            // Action buttons follow the release's available channels.
             if actionLinks.isEmpty {
                 Text("请前往 TestFlight 更新至最新版本")
                     .font(Theme.Typography.caption)
@@ -209,6 +214,7 @@ struct AppUpdateSheetView: View {
             }
             .padding(.top, 2)
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: actionLinks.map(\.id))
     }
 
     private func trackUpdatePrompt(action: String, channel: String) {

@@ -8,6 +8,7 @@ struct WatchAggregatedSearchView: View {
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
     @ObservedObject private var downloader = WatchOfflineDownloadCoordinator.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var inputText = ""
     @State private var submittedQuery = ""
@@ -24,25 +25,36 @@ struct WatchAggregatedSearchView: View {
         List {
             if !submittedQuery.isEmpty {
                 searchResultsSection
+                    .transition(.opacity)
             } else {
-                if !catalog.searchHistory.isEmpty {
-                    historyChipsSection
-                }
-                if !hotKeywords.isEmpty {
-                    hotKeywordsSection
-                }
-                if catalog.searchHistory.isEmpty && hotKeywords.isEmpty && hasLoadedHotKeywords {
-                    Section {
-                        Text("轻点上方搜索框，支持听写、涂鸦与键盘输入")
-                            .font(.footnote)
-                            .foregroundStyle(WatchTheme.secondaryText)
-                            .listRowBackground(Color.clear)
+                Group {
+                    if !catalog.searchHistory.isEmpty {
+                        historyChipsSection
+                            .transition(.opacity)
+                    }
+                    if !hotKeywords.isEmpty {
+                        hotKeywordsSection
+                            .transition(.opacity)
+                    }
+                    if catalog.searchHistory.isEmpty && hotKeywords.isEmpty && hasLoadedHotKeywords {
+                        Section {
+                            Text("轻点上方搜索框，支持听写、涂鸦与键盘输入")
+                                .font(.footnote)
+                                .foregroundStyle(WatchTheme.secondaryText)
+                                .listRowBackground(Color.clear)
+                        }
+                        .transition(.opacity)
                     }
                 }
             }
         }
         .watchLibraryBackground()
         .navigationTitle(provider?.name ?? "搜索")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: submittedQuery.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isSearching)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: results.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: catalog.searchHistory.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: hotKeywords.isEmpty)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
@@ -56,9 +68,11 @@ struct WatchAggregatedSearchView: View {
             let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 if !submittedQuery.isEmpty || !results.isEmpty || errorMessage != nil {
-                    submittedQuery = ""
-                    results = []
-                    errorMessage = nil
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        submittedQuery = ""
+                        results = []
+                        errorMessage = nil
+                    }
                 }
                 return
             }
@@ -92,7 +106,9 @@ struct WatchAggregatedSearchView: View {
 
             Button("清空搜索历史", role: .destructive) {
                 hapticTrigger += 1
-                catalog.clearSearchHistory()
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    catalog.clearSearchHistory()
+                }
             }
             .font(.caption2)
         } header: {
@@ -127,11 +143,13 @@ struct WatchAggregatedSearchView: View {
             if isSearching {
                 ProgressView()
                     .frame(maxWidth: .infinity)
+                    .transition(.opacity)
                     .accessibilityLabel("正在聚合搜索")
             } else if let errorMessage {
                 Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
                 Button("重试") {
                     searchNonce += 1
                 }
@@ -139,6 +157,7 @@ struct WatchAggregatedSearchView: View {
                 Text("未找到与「\(submittedQuery)」相关的歌曲")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             } else {
                 ForEach(Array(results.enumerated()), id: \.element.id) { index, track in
                     Button {
@@ -178,31 +197,43 @@ struct WatchAggregatedSearchView: View {
         if submittedQuery == trimmed {
             searchNonce += 1
         } else {
-            submittedQuery = trimmed
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                submittedQuery = trimmed
+            }
         }
     }
 
     private func performSearch() async {
         let query = submittedQuery
         guard !query.isEmpty else {
-            results = []
-            errorMessage = nil
-            isSearching = false
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                results = []
+                errorMessage = nil
+                isSearching = false
+            }
             return
         }
 
-        isSearching = true
-        errorMessage = nil
-        results = []
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            isSearching = true
+            errorMessage = nil
+            results = []
+        }
         let startedAt = Date()
         defer {
-            if !Task.isCancelled { isSearching = false }
+            if !Task.isCancelled {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isSearching = false
+                }
+            }
         }
 
         do {
             let tracks = try await catalog.search(query: query, provider: provider)
             guard !Task.isCancelled else { return }
-            results = tracks
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                results = tracks
+            }
             let latencyMs = max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
             let failedCount = provider == nil ? catalog.searchFailedProviders.count : 0
             trackSearchExecuted(
@@ -214,7 +245,9 @@ struct WatchAggregatedSearchView: View {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                errorMessage = error.localizedDescription
+            }
             let latencyMs = max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
             trackSearchExecuted(
                 resultStatus: "error",

@@ -547,9 +547,12 @@ private struct HomeToplistPreview: View, Equatable {
             } else {
                 ProgressView("正在加载榜单")
                     .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, minHeight: reservedHeight, alignment: .topLeading)
+        .contentCrossfade(on: tracks != nil)
+        .contentCrossfade(on: failed)
     }
 }
 #endif

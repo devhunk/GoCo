@@ -10,6 +10,7 @@ struct NowPlayingQualityControl: View {
     @State private var externalQualities: [AudioQualityOption] = []
     @State private var loading = false
     @State private var failed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var currentQuality: AudioQuality? {
         player.servedQuality.flatMap(AudioQuality.init(rawValue:))
@@ -90,6 +91,7 @@ struct NowPlayingQualityControl: View {
             // Keep the trigger separate from the scrubber gesture.
             if !title.isEmpty { qualityMenu }
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: title.isEmpty)
         .task(id: "\(player.currentTrack?.id ?? 0):\(account.offlineScope):\(player.currentUnblockSourceID?.rawValue ?? "")") {
             await loadQualities()
         }
@@ -102,16 +104,21 @@ struct NowPlayingQualityControl: View {
             HStack(spacing: 4) {
                 if player.isSwitchingAudioQuality {
                     ProgressView().controlSize(.mini).tint(.white)
+                        .transition(.opacity)
                 } else if let badgeQuality,
                           [AudioQuality.lossless, .hires, .jyeffect, .sky, .jymaster].contains(badgeQuality) {
                     QualityWaveMark()
                         .stroke(style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
                         .frame(width: 15, height: 11)
+                        .transition(.opacity)
                 }
                 Text(title)
                     .lineLimit(1)
+                    .contentTransition(reduceMotion ? .identity : .opacity)
+                    .animation(reduceMotion ? nil : AppAnimation.standard, value: title)
             }
             .font(.system(size: 10.5, weight: .medium))
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: player.isSwitchingAudioQuality)
             .foregroundStyle(.white.opacity(0.70))
             .padding(.horizontal, 7)
             .frame(height: 21)

@@ -199,6 +199,8 @@ struct PlaylistDetailView: View {
                 playlistContents
             }
             .loadingCrossfade(displayedDetail == nil && model.isLoading)
+            .contentCrossfade(on: !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .contentCrossfade(on: model.sortOrder.rawValue)
             .id("playlistTop")
         }
         .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
@@ -230,7 +232,8 @@ struct PlaylistDetailView: View {
                 .frame(height: 52)
                 .padding(.horizontal, isCompact ? 8 : Theme.Layout.contentInset - 8)
                 .padding(.top, Theme.Spacing.small)
-                .transition(.opacity)
+                .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)),
+                                        removal: .opacity.combined(with: .move(edge: .top))))
             }
 
             if supportsPlaylistSearch && !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -238,17 +241,21 @@ struct PlaylistDetailView: View {
                     Text("找到 \(filteredTracks.count) 首匹配歌曲")
                     if !isSearchActive {
                         Spacer()
-                        Button("清空搜索") { model.filter = "" }
+                        Button("清空搜索") {
+                            withAnimation(AppAnimation.standard) { model.filter = "" }
+                        }
                     }
                 }
                 .font(Theme.Typography.secondary)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Theme.Layout.contentInset)
+                .transition(.opacity)
 
                 if filteredTracks.isEmpty && !model.isLoading && !model.isLoadingMore && model.errorMessage == nil {
                     EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
                                    subtitle: "试试其他歌名、歌手或专辑")
                         .frame(minHeight: 180)
+                        .transition(.opacity)
                 }
             }
             #endif

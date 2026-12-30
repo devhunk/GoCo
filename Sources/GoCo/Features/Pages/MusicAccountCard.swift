@@ -5,6 +5,7 @@ import SwiftUI
 struct MusicAccountCardSwitchMark: View {
     let isOn: Bool
     var size: CGFloat = 24
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Image(systemName: isOn ? "checkmark" : "minus")
@@ -12,6 +13,8 @@ struct MusicAccountCardSwitchMark: View {
             .foregroundStyle(isOn ? Theme.accent : .white)
             .frame(width: size, height: size)
             .background(isOn ? Color.white : .black.opacity(0.2), in: Circle())
+            .modifier(PlayerSymbolTransition(symbol: isOn ? "checkmark" : "minus"))
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: isOn)
             .accessibilityHidden(true)
     }
 }

@@ -249,8 +249,11 @@ struct SettingsView: View {
             } else if storageModel.isLoading {
                 ProgressView()
                     .controlSize(.small)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: storageModel.isLoading)
+        .animation(.easeInOut(duration: 0.2), value: storageModel.snapshot != nil)
     }
     #endif
 
@@ -269,6 +272,8 @@ struct PluginSettingsLabel: View {
                 Text("\(manager.plugins.count) 个").foregroundStyle(.secondary)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: manager.updates.count)
+        .animation(.easeInOut(duration: 0.2), value: manager.plugins.count)
     }
 }
 

@@ -83,6 +83,7 @@ struct CoverFlowPlayButton: View {
     @State private var isPlaying = PlayerService.shared.isPlaying
     @State private var source = PlayerService.shared.source
     @State private var trackID = PlayerService.shared.currentTrack?.id
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isCurrent: Bool { target.isCurrent(source: source, trackID: trackID) }
     private var size: CGFloat { max(36, min(48, side * 0.17)) }
@@ -95,21 +96,27 @@ struct CoverFlowPlayButton: View {
             ZStack {
                 Circle().fill(.black.opacity(0.45))
                 Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.5)
-                if playback.loading == target {
-                    ProgressView().tint(.white).controlSize(.small)
-                } else {
-                    Image(systemName: pauses ? "pause.fill" : "play.fill")
-                        .font(.system(size: size * 0.42, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .offset(x: pauses ? 0 : size * 0.03)
+                Group {
+                    if playback.loading == target {
+                        ProgressView().tint(.white).controlSize(.small)
+                            .transition(.opacity)
+                    } else {
+                        Image(systemName: pauses ? "pause.fill" : "play.fill")
+                            .font(.system(size: size * 0.42, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .modifier(PlayerSymbolTransition(symbol: pauses ? "pause.fill" : "play.fill"))
+                            .offset(x: pauses ? 0 : size * 0.03)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: playback.loading == target)
             }
             .frame(width: size, height: size)
             // Easier to hit than it looks.
             .padding(8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .accessibilityLabel(pauses ? "暂停" : "播放")
         .accessibilityIdentifier("coverFlowPlay")
         .onReceive(PlayerService.shared.$isPlaying.removeDuplicates()) { isPlaying = $0 }

@@ -3,6 +3,7 @@ import GoCoMusicKit
 import SwiftUI
 
 struct GoCoDeviceMessageView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let message: FeedbackDeviceMessage
     @ObservedObject var manager: FeedbackDeviceMessageManager
     @State private var selections: [String: Set<String>] = [:]
@@ -41,14 +42,7 @@ struct GoCoDeviceMessageView: View {
                                 toggle(option.id, for: question)
                             } label: {
                                 HStack(alignment: .top, spacing: 10) {
-                                    Image(systemName: isSelected(option.id, for: question)
-                                        ? "checkmark.circle.fill"
-                                        : (question.type == .multiSelect ? "circle" : "circle"))
-                                        .foregroundStyle(
-                                            isSelected(option.id, for: question)
-                                                ? Theme.accent
-                                                : .secondary
-                                        )
+                                    SelectionCheckmarkIcon(isSelected: isSelected(option.id, for: question), size: 20)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(option.label)
                                             .foregroundStyle(.primary)
@@ -138,6 +132,11 @@ struct GoCoDeviceMessageView: View {
     }
 
     private func toggle(_ optionID: String, for question: FeedbackSurveyQuestion) {
+        guard !reduceMotion else { applyToggle(optionID, for: question); return }
+        withAnimation(AppAnimation.snappy) { applyToggle(optionID, for: question) }
+    }
+
+    private func applyToggle(_ optionID: String, for question: FeedbackSurveyQuestion) {
         if question.type == .singleSelect {
             if selections[question.id] == [optionID] {
                 selections[question.id] = []

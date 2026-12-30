@@ -81,10 +81,13 @@ struct StorageSpaceSections: View {
                 StorageCapacityBar(capacity: capacity, appBytes: model.snapshot?.appBytes ?? 0)
             } else if model.isLoading {
                 HStack { ProgressView(); Text("正在计算存储空间…").foregroundStyle(.secondary) }
+                    .transition(.opacity)
             } else {
                 Text("暂时无法读取设备容量").foregroundStyle(.secondary)
+                    .transition(.opacity)
             }
         }
+        .loadingCrossfade(model.snapshot?.device == nil)
         .padding(.vertical, Theme.Spacing.tight)
 
         LabeledContent {
@@ -237,14 +240,17 @@ struct StorageSpaceSections: View {
             if item.isDeletable {
                 if isClearing(item) {
                     ProgressView().controlSize(.small)
+                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
                 } else {
                     Button("删除", role: .destructive) { pendingDeletion = item }
                         .buttonStyle(.borderless)
                         .disabled(busy || (size ?? 0) == 0)
                         .accessibilityLabel(Text("删除\(item.title)"))
+                        .transition(.opacity)
                 }
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: isClearing(item))
         .accessibilityElement(children: .contain)
     }
 }

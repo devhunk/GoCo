@@ -25,6 +25,7 @@ struct ExploreShelves: View {
             }
         }
         .task(id: ExploreCatalog.refreshKey) { await catalog.load() }
+        .contentCrossfade(on: aggregate.browsingProviders.isEmpty)
     }
 }
 
@@ -101,6 +102,7 @@ private struct ExploreCategoryShelf: View {
                 }
             }
         }
+        .contentCrossfade(on: model.items.isEmpty && model.isSettled)
         .accessibilityIdentifier("exploreShelf-\(category.title)")
         .task(id: ExploreCategoryModel.refreshKey(of: category)) { await model.refresh(category) }
     }
@@ -161,6 +163,7 @@ struct ExploreCategoryView: View {
             }
         }
         .navigationTitle(LocalizedStringKey(title))
+        .loadingCrossfade(model.items.isEmpty && model.isLoading)
         .task { await catalog.load() }
         .task(id: ExploreCategoryModel.refreshKey(of: category)) { await model.refresh(category) }
     }

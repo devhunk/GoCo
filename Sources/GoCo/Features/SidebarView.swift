@@ -20,6 +20,9 @@ struct AccountDetailsView: View {
     @State private var recordError: String?
     @State private var detail: NeteaseAPI.UserDetailResponse?
     @State private var detailFailed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsLibrary: Bool { rankingOnly ? isTargetSignedIn : aggregate.hasLibrary }
 
     private let rankingOnly: Bool
     private let targetProvider: MusicProvider?
@@ -49,7 +52,7 @@ struct AccountDetailsView: View {
 
     var body: some View {
         Group {
-            if rankingOnly ? isTargetSignedIn : aggregate.hasLibrary {
+            if showsLibrary {
                 ProfileDetailPage(artworkBackdropURL: rankingOnly ? targetAvatarURL : libraryEntries.first?.avatarURL,
                                   usesArtworkBackdrop: true) {
                     if !rankingOnly {
@@ -72,6 +75,7 @@ struct AccountDetailsView: View {
                 }
                 .id(rankingOnly ? "\(activeProvider.rawValue):\(statisticsUserID ?? 0)" : libraryEntries.map(\.provider.rawValue).joined())
                 .accessibilityIdentifier("accountProfileScroll")
+                .transition(.opacity)
             } else {
                 ProfileDetailPage(usesArtworkBackdrop: true) {
                     PlaylistDetailHero(artworkURL: nil, title: String(localized: "音乐库"),
@@ -85,8 +89,10 @@ struct AccountDetailsView: View {
                     }
                     PlayerClearanceSpacer()
                 }
+                .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: showsLibrary)
         .navigationTitle(rankingOnly ? (activeProvider.isBuiltIn ? "播放排行" : "\(activeProvider.name)听歌统计") : "")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: .panelDataChanged)) { _ in
@@ -120,21 +126,27 @@ struct AccountDetailsView: View {
 
     @ViewBuilder
     private var pluginStatistics: some View {
-        if let detail {
-            VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-                Text(targetDisplayName).font(.headline)
-                if let count = detail.listenSongs { LabeledContent("累计听歌", value: "\(count) 首") }
-                if let level = detail.level { LabeledContent("等级", value: "\(level)") }
-                if let count = detail.profile?.playlistCount { LabeledContent("歌单", value: "\(count)") }
-                if let count = detail.profile?.follows { LabeledContent("关注", value: "\(count)") }
-                if let count = detail.profile?.followeds { LabeledContent("粉丝", value: "\(count)") }
+        Group {
+            if let detail {
+                VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+                    Text(targetDisplayName).font(.headline)
+                    if let count = detail.listenSongs { LabeledContent("累计听歌", value: "\(count) 首") }
+                    if let level = detail.level { LabeledContent("等级", value: "\(level)") }
+                    if let count = detail.profile?.playlistCount { LabeledContent("歌单", value: "\(count)") }
+                    if let count = detail.profile?.follows { LabeledContent("关注", value: "\(count)") }
+                    if let count = detail.profile?.followeds { LabeledContent("粉丝", value: "\(count)") }
+                }
+                .monospacedDigit()
+                .transition(.opacity)
+            } else if detailFailed {
+                Button("听歌统计加载失败，重试") { Task { await loadDetail() } }
+                    .transition(.opacity)
+            } else {
+                ProgressView("正在加载统计")
+                    .transition(.opacity)
             }
-            .monospacedDigit()
-        } else if detailFailed {
-            Button("听歌统计加载失败，重试") { Task { await loadDetail() } }
-        } else {
-            ProgressView("正在加载统计")
         }
+        .contentCrossfade(on: "\(detail != nil)|\(detailFailed)")
     }
 
     /// Every enabled account side by side, in the user's platform order.

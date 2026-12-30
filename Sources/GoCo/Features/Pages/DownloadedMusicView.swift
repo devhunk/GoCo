@@ -296,6 +296,7 @@ private struct DownloadTaskRow: View {
                     Spacer(minLength: 8)
                     if [.queued, .resolving, .downloading].contains(job.status) {
                         control("pause.fill", title: "暂停下载") { Task { await manager.pause(job.id) } }
+                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     }
                     control("xmark", title: "取消下载") { Task { await manager.cancel(job.id) } }
                 }
@@ -303,8 +304,10 @@ private struct DownloadTaskRow: View {
                 let received = value?.received ?? job.receivedBytes
                 let expected = value?.expected ?? job.expectedBytes
                 if [.downloading, .waitingNetwork, .paused].contains(job.status), expected > 0 {
-                    ProgressView(value: min(1, Double(received) / Double(expected)))
+                    ProgressView(value: min(1.0, Double(received) / Double(max(1, expected))))
                         .tint(Theme.accent).controlSize(.small)
+                        .animation(.easeOut(duration: 0.2), value: received)
+                        .transition(.opacity)
                 }
                 HStack {
                     Text(job.errorMessage ?? (waitsForWiFi ? String(localized: "等待 Wi-Fi") : job.status.label))
@@ -320,6 +323,7 @@ private struct DownloadTaskRow: View {
         .background(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
             .fill(isHovering ? Color.primary.opacity(0.06) : .clear))
         .onHover { isHovering = $0 }
+        .animation(.easeInOut(duration: 0.2), value: job.status)
         .accessibilityElement(children: .contain)
     }
 

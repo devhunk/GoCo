@@ -100,6 +100,9 @@ struct ArtistDetailView: View {
             PlayerClearanceSpacer()
         }
         .loadingCrossfade(artist == nil && isLoading)
+        .contentCrossfade(on: hotSongs.isEmpty)
+        .contentCrossfade(on: albums.isEmpty)
+        .contentCrossfade(on: similar.isEmpty)
         .musicLibraryNavigationTitle(artist?.name ?? String(localized: "歌手"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -353,10 +356,12 @@ struct ArtistSectionView: View {
                 } else if songs.isEmpty && albums.isEmpty && artists.isEmpty {
                     Text("暂无内容").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
+                        .transition(.opacity)
                 }
                 PlayerClearanceSpacer()
             }.padding(.top, Theme.Spacing.component)
         }
+        .loadingCrossfade(isLoading && !didLoad)
         .navigationTitle(section.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

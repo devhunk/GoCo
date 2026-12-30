@@ -78,6 +78,8 @@ struct WatchArtworkView: View {
         return URL(string: urlString)
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Group {
             if let cgImage {
@@ -90,15 +92,18 @@ struct WatchArtworkView: View {
                         image
                             .resizable()
                             .scaledToFill()
+                            .transition(.opacity)
                     } else {
                         placeholder
                     }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: urlString)
             }
         }
         .frame(width: width, height: height)
         .clipShape(.rect(cornerRadius: min(width, height) * cornerRadiusRatio, style: .continuous))
         .accessibilityHidden(true)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: urlString)
     }
 
     private var placeholder: some View {
@@ -217,6 +222,8 @@ struct WatchNowPlayingToolbarButton: View {
 // MARK: - Home List Row
 
 struct WatchHomeListRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     var subtitle: String? = nil
     let systemImage: String
@@ -233,13 +240,16 @@ struct WatchHomeListRow: View {
                     ProgressView()
                         .tint(tint)
                         .scaleEffect(0.75)
+                        .transition(.opacity)
                 } else {
                     Image(systemName: systemImage)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(tint)
+                        .transition(.opacity)
                 }
             }
             .frame(width: 28, height: 28)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isLoading)
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -262,16 +272,20 @@ struct WatchHomeListRow: View {
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
         .padding(.vertical, 2)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: detail)
     }
 }
 
 // MARK: - Track Row
 
 struct WatchTrackRowView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let track: Track
     var isCurrent: Bool = false
     var showsProvider: Bool = false
@@ -317,6 +331,7 @@ struct WatchTrackRowView: View {
                     .font(.headline)
                     .lineLimit(1)
                     .foregroundStyle(isCurrent ? WatchTheme.accent : WatchTheme.primaryText)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isCurrent)
 
                 if !subtitle.isEmpty {
                     Text(subtitle)
@@ -337,19 +352,28 @@ struct WatchTrackRowView: View {
 
     @ViewBuilder
     private var trailingBadge: some View {
-        if let progress = downloadProgress {
-            ProgressView(value: progress)
-                .progressViewStyle(.circular)
-                .frame(width: 16, height: 16)
-        } else if isCurrent {
-            Image(systemName: "waveform")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(WatchTheme.accent)
-        } else if isOffline {
-            Image(systemName: "arrow.down.circle.fill")
-                .font(.caption2)
-                .foregroundStyle(WatchTheme.secondaryText)
+        ZStack {
+            if downloadProgress != nil {
+                ProgressView(value: downloadProgress)
+                    .progressViewStyle(.circular)
+                    .frame(width: 16, height: 16)
+                    .transition(.opacity)
+            } else if isCurrent {
+                Image(systemName: "waveform")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(WatchTheme.accent)
+                    .transition(.opacity)
+            } else if isOffline {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
+            }
         }
+        .frame(minWidth: downloadProgress == nil && !isCurrent && !isOffline ? 0 : 16)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: downloadProgress != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isCurrent)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isOffline)
     }
 }
 

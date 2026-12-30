@@ -5,6 +5,7 @@ import SwiftUI
 
 struct WatchArtistsDirectoryView: View {
     @EnvironmentObject private var catalog: WatchMusicCatalogService
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var artists: [WatchLibraryArtist] = []
     @State private var isLoading = true
@@ -16,16 +17,19 @@ struct WatchArtistsDirectoryView: View {
             if isLoading {
                 ProgressView()
                     .frame(maxWidth: .infinity)
+                    .transition(.opacity)
                     .accessibilityLabel("正在载入艺人")
             } else if let errorMessage {
                 Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
                 Button("重试") { refreshNonce += 1 }
             } else if artists.isEmpty {
                 Text("还没有关注的艺人")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             } else {
                 ForEach(artists) { artist in
                     NavigationLink(value: WatchLibraryDestination.artist(id: artist.id, name: artist.name)) {
@@ -42,17 +46,29 @@ struct WatchArtistsDirectoryView: View {
             }
         }
         .task(id: refreshNonce) {
-            isLoading = true
-            errorMessage = nil
-            defer { isLoading = false }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isLoading = true
+                errorMessage = nil
+            }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isLoading = false
+                }
+            }
 
             let loaded = await catalog.fetchFollowedArtists()
             guard !Task.isCancelled else { return }
-            artists = loaded
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                artists = loaded
+            }
             if loaded.isEmpty, catalog.signedInProviders.isEmpty {
-                errorMessage = WatchCatalogError.signInRequired.localizedDescription
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    errorMessage = WatchCatalogError.signInRequired.localizedDescription
+                }
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: artists)
     }
 }
 
@@ -86,6 +102,7 @@ private struct WatchArtistSummaryRow: View {
 
 struct WatchAlbumsDirectoryView: View {
     @EnvironmentObject private var catalog: WatchMusicCatalogService
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var albums: [WatchLibraryAlbum] = []
     @State private var isLoading = true
@@ -97,16 +114,19 @@ struct WatchAlbumsDirectoryView: View {
             if isLoading {
                 ProgressView()
                     .frame(maxWidth: .infinity)
+                    .transition(.opacity)
                     .accessibilityLabel("正在载入专辑")
             } else if let errorMessage {
                 Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
                 Button("重试") { refreshNonce += 1 }
             } else if albums.isEmpty {
                 Text("还没有收藏的专辑")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             } else {
                 ForEach(albums) { album in
                     NavigationLink(value: WatchLibraryDestination.album(id: album.id, name: album.name)) {
@@ -127,17 +147,29 @@ struct WatchAlbumsDirectoryView: View {
             }
         }
         .task(id: refreshNonce) {
-            isLoading = true
-            errorMessage = nil
-            defer { isLoading = false }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isLoading = true
+                errorMessage = nil
+            }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isLoading = false
+                }
+            }
 
             let loaded = await catalog.fetchCollectedAlbums()
             guard !Task.isCancelled else { return }
-            albums = loaded
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                albums = loaded
+            }
             if loaded.isEmpty, catalog.signedInProviders.isEmpty {
-                errorMessage = WatchCatalogError.signInRequired.localizedDescription
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    errorMessage = WatchCatalogError.signInRequired.localizedDescription
+                }
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: albums)
     }
 }
 
@@ -211,6 +243,7 @@ struct WatchArtistDetailView: View {
     @EnvironmentObject private var catalog: WatchMusicCatalogService
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let artistID: Int
     let artistName: String
@@ -240,11 +273,13 @@ struct WatchArtistDetailView: View {
                             play(startingAt: index, shuffled: shuffled)
                         }
                         .padding(.top, 2)
+                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
                 .listRowBackground(Color.clear)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
             }
 
             Section("歌曲") {
@@ -280,10 +315,14 @@ struct WatchArtistDetailView: View {
                         }
                     }
                 }
+                .transition(.opacity)
             }
         }
         .watchLibraryBackground()
         .navigationTitle(artistName)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: albums.isEmpty)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
@@ -291,25 +330,37 @@ struct WatchArtistDetailView: View {
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .task(id: "\(artistID)|\(refreshNonce)") {
-            isLoading = true
-            errorMessage = nil
-            defer { isLoading = false }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isLoading = true
+                errorMessage = nil
+            }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isLoading = false
+                }
+            }
             do {
                 let response = try await catalog.fetchArtistDetail(id: artistID)
                 guard !Task.isCancelled else { return }
-                artist = response.artist
-                tracks = response.hotSongs
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    artist = response.artist
+                    tracks = response.hotSongs
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    errorMessage = error.localizedDescription
+                }
             }
             // The artist album list is optional: a platform without it still
             // shows the songs above.
             if let loaded = try? await catalog.fetchArtistAlbums(id: artistID) {
                 guard !Task.isCancelled else { return }
-                albums = loaded
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    albums = loaded
+                }
             }
         }
     }
@@ -351,6 +402,7 @@ struct WatchAlbumDetailView: View {
     @EnvironmentObject private var catalog: WatchMusicCatalogService
     @EnvironmentObject private var offlineManager: WatchOfflineManager
     @EnvironmentObject private var router: WatchNavigationRouter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let albumID: Int
     let albumName: String
@@ -388,11 +440,13 @@ struct WatchAlbumDetailView: View {
                             play(startingAt: index, shuffled: shuffled)
                         }
                         .padding(.top, 2)
+                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
                 .listRowBackground(Color.clear)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
             }
 
             Section("歌曲") {
@@ -418,6 +472,8 @@ struct WatchAlbumDetailView: View {
         }
         .watchLibraryBackground()
         .navigationTitle(albumName)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
@@ -425,19 +481,29 @@ struct WatchAlbumDetailView: View {
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .task(id: "\(albumID)|\(refreshNonce)") {
-            isLoading = true
-            errorMessage = nil
-            defer { isLoading = false }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isLoading = true
+                errorMessage = nil
+            }
+            defer {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isLoading = false
+                }
+            }
             do {
                 let response = try await catalog.fetchAlbumDetail(id: albumID)
                 guard !Task.isCancelled else { return }
-                album = response.album
-                tracks = response.songs
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    album = response.album
+                    tracks = response.songs
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                errorMessage = error.localizedDescription
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }

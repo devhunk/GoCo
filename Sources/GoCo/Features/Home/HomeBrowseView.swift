@@ -76,6 +76,8 @@ struct HomeBrowseView: View {
             }
             .padding(.top, Theme.Layout.contentInset)
         }
+        .loadingCrossfade(isLoading && albums.isEmpty && artists.isEmpty)
+        .contentCrossfade(on: isLoading)
         .navigationTitle(kind.title)
         .task {
             guard !didLoad else { return }

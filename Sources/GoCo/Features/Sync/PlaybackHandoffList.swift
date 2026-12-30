@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PlaybackHandoffList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var sync = SyncService.shared
     @ObservedObject private var account = AccountStore.shared
 
@@ -10,6 +11,7 @@ struct PlaybackHandoffList: View {
     }
 
     var body: some View {
+        Group {
         if !availableSessions.isEmpty {
             VStack(spacing: Theme.Spacing.small) {
                 ForEach(availableSessions) { record in
@@ -48,10 +50,14 @@ struct PlaybackHandoffList: View {
                                     .background(Theme.accent.opacity(0.12), in: Capsule())
                                     .opacity(sync.resumingDeviceID == record.id ? 0 : 1)
                                     .overlay {
-                                        if sync.resumingDeviceID == record.id { ProgressView().controlSize(.small) }
+                                        if sync.resumingDeviceID == record.id {
+                                            ProgressView().controlSize(.small)
+                                                .transition(.opacity)
+                                        }
                                     }
                             }
                             .buttonStyle(.plain)
+                            .animation(reduceMotion ? nil : AppAnimation.quick, value: sync.resumingDeviceID)
                             .disabled(sync.resumingDeviceID == record.id)
                         }
                         .padding(.horizontal, Theme.Spacing.control)
@@ -60,6 +66,9 @@ struct PlaybackHandoffList: View {
                     }
                 }
             }
+            .transition(.opacity)
         }
+        }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: !availableSessions.isEmpty)
     }
 }

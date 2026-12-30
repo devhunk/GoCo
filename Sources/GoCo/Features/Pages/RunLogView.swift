@@ -112,17 +112,23 @@ struct RunLogView: View {
             }
 
             Section {
+                Group {
                 if model.isLoading && model.entries.isEmpty {
                     ProgressView().frame(maxWidth: .infinity)
+                        .transition(.opacity)
                 } else if matching.isEmpty {
                     Text("暂无记录")
                         .foregroundStyle(.secondary)
+                        .transition(.opacity)
                 } else {
                     let shown = Array(matching.suffix(Self.shownLimit).reversed())
                     ForEach(shown) { entry in
                         RunLogRow(entry: entry)
                     }
                 }
+                }
+                .animation(.easeInOut(duration: 0.2), value: model.isLoading && model.entries.isEmpty)
+                .animation(.easeInOut(duration: 0.2), value: matching.isEmpty)
             } header: {
                 HStack {
                     Text(matching.count > Self.shownLimit

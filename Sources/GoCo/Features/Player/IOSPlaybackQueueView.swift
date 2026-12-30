@@ -7,6 +7,8 @@ struct IOSInlinePlaybackQueueView: View {
     @EnvironmentObject private var player: PlayerService
     @Environment(\.nowPlayingFlushPanelEdges) private var flushPanelEdges
     @State private var rows: [InlineQueueItem] = []
+    @State private var didMount = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.component) {
@@ -66,7 +68,10 @@ struct IOSInlinePlaybackQueueView: View {
         .padding(.horizontal, flushPanelEdges ? 0 : Theme.Layout.trackListInset)
         .padding(.top, flushPanelEdges ? 0 : Theme.Spacing.component)
         .accessibilityIdentifier("inlinePlaybackQueue")
-        .onAppear { reconcile(player.upcomingTracks) }
+        .onAppear {
+            reconcile(player.upcomingTracks)
+            didMount = true
+        }
         .onChange(of: player.upcomingTracks) { reconcile($0) }
     }
 
@@ -74,14 +79,21 @@ struct IOSInlinePlaybackQueueView: View {
     /// so native drag reordering moves the same row throughout the gesture.
     private func reconcile(_ tracks: [Track]) {
         var available = Dictionary(grouping: rows, by: { $0.track.id })
-        rows = tracks.map { track in
-            if var matches = available[track.id], !matches.isEmpty {
-                var item = matches.removeFirst()
-                available[track.id] = matches
-                item.track = track
-                return item
+        let update = {
+            self.rows = tracks.map { track in
+                if var matches = available[track.id], !matches.isEmpty {
+                    var item = matches.removeFirst()
+                    available[track.id] = matches
+                    item.track = track
+                    return item
+                }
+                return InlineQueueItem(track: track)
             }
-            return InlineQueueItem(track: track)
+        }
+        if didMount {
+            withAnimation(reduceMotion ? nil : AppAnimation.standard) { update() }
+        } else {
+            update()
         }
     }
 

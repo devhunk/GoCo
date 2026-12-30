@@ -214,17 +214,23 @@ enum SidebarResources {
 struct PanelRefreshFailure: View {
     let message: String?
     let retry: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        if let message {
-            HStack(spacing: 12) {
-                Label(message, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                    .font(.caption)
-                    .lineLimit(2)
-                Spacer()
-                Button("重试", action: retry)
+        Group {
+            if let message {
+                HStack(spacing: 12) {
+                    Label(message, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                        .font(.caption)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("重试", action: retry)
+                }
+                .padding(12)
+                .background(.regularMaterial)
+                .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
             }
-            .padding(12)
-            .background(.regularMaterial)
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: message != nil)
     }
 }

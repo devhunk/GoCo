@@ -228,6 +228,7 @@ struct PlayOverlayButton: View {
     var visible: Bool
     var size: CGFloat = 40
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         #if os(macOS)
@@ -241,8 +242,8 @@ struct PlayOverlayButton: View {
         }
         .buttonStyle(.pressable)
         .opacity(visible ? 1 : 0)
-        .scaleEffect(visible ? 1 : 0.7)
-        .animation(AppAnimation.spring, value: visible)
+        .scaleEffect(visible || reduceMotion ? 1 : 0.7)
+        .animation(reduceMotion ? nil : AppAnimation.spring, value: visible)
         // Opacity alone leaves it clickable while invisible.
         .allowsHitTesting(visible)
         #else
@@ -491,17 +492,44 @@ struct PlayerArtworkFrame: ViewModifier {
 /// Lucide star for available subscriptions; native checkmark when selected.
 struct CollectionStarIcon: View {
     let isSelected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if isSelected {
-            Image(systemName: "checkmark")
-        } else {
+        ZStack {
             Image("CollectionStar")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 24, height: 24)
-
+                .opacity(isSelected ? 0 : 1)
+                .scaleEffect(isSelected && !reduceMotion ? 0.6 : 1)
+            Image(systemName: "checkmark")
+                .opacity(isSelected ? 1 : 0)
+                .scaleEffect(isSelected || reduceMotion ? 1 : 0.5)
         }
+        .animation(reduceMotion ? AppAnimation.quick : .spring(response: 0.28, dampingFraction: 0.65), value: isSelected)
+    }
+}
+
+/// Shared circle ↔ checkmark selection mark for multi-select, playlists and survey options.
+struct SelectionCheckmarkIcon: View {
+    let isSelected: Bool
+    var size: CGFloat = 20
+    var selectedColor: Color = Theme.accent
+    var unselectedColor: Color = Color.secondary.opacity(0.5)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Image(systemName: "circle")
+                .opacity(isSelected ? 0 : 1)
+            Image(systemName: "checkmark.circle.fill")
+                .opacity(isSelected ? 1 : 0)
+                .scaleEffect(isSelected || reduceMotion ? 1 : 0.7)
+        }
+        .font(.system(size: size))
+        .foregroundStyle(isSelected ? selectedColor : unselectedColor)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: isSelected)
+        .accessibilityHidden(true)
     }
 }
 
