@@ -505,6 +505,7 @@ struct P1ApiUnblockRegressionTests {
         } catch {
             Issue.record("Unexpected waiter1 error: \(error)")
         }
+        try? await Task.sleep(nanoseconds: 10_000_000)
         #expect(store.statuses[source.id] == .loading)
 
         waiter2.cancel()
