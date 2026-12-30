@@ -348,7 +348,7 @@ final class AggregateMode: ObservableObject {
     func toggleLike(trackID: Int, on provider: MusicProvider) async {
         guard provider.supportsFavoriteChanges else { return }
         guard libraries[provider] != nil else {
-            ToastCenter.shared.show(String(localized: "启用\(provider.name)账号后即可收藏歌曲"))
+            ToastCenter.shared.show(String(localized: "启用 \(provider.name) 账户后即可收藏歌曲"))
             return
         }
         guard pendingLikes.insert(trackID).inserted else { return }

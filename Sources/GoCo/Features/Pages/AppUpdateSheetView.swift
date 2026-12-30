@@ -48,7 +48,7 @@ struct AppUpdateSheetView: View {
                     .padding(.top, 14)
                     .padding(.bottom, 16)
             }
-            .navigationTitle("发现新版本")
+            .navigationTitle("有可用更新")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -76,7 +76,7 @@ struct AppUpdateSheetView: View {
                 .frame(width: 68, height: 68)
                 .accessibilityHidden(true)
 
-            Text("发现新版本")
+            Text("有可用更新")
                 .font(.title3.weight(.bold))
 
             Text("v\(currentVersion) → v\(release.version)")
@@ -144,7 +144,7 @@ struct AppUpdateSheetView: View {
         VStack(spacing: 10) {
             // Action buttons follow the release's available channels.
             if actionLinks.isEmpty {
-                Text("请前往 TestFlight 更新至最新版本")
+                Text("请前往 TestFlight 更新至最新版本。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -154,7 +154,7 @@ struct AppUpdateSheetView: View {
                     trackUpdatePrompt(action: "clicked_update", channel: "testflight")
                     openURL(AppReleaseInfo.testFlightAppURL) { accepted in
                         if !accepted {
-                            ToastCenter.shared.show(String(localized: "请手动打开 TestFlight 更新 GoCo"))
+                            ToastCenter.shared.show(String(localized: "请打开 TestFlight 更新 GoCo"))
                         }
                     }
                 } label: {
@@ -197,7 +197,7 @@ struct AppUpdateSheetView: View {
             }
 
             HStack(spacing: 20) {
-                Button("稍后提醒") {
+                Button("稍后") {
                     trackUpdatePrompt(action: "postponed", channel: distributionChannel)
                     onPostpone()
                     dismiss()

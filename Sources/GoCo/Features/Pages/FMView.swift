@@ -100,7 +100,7 @@ struct FMView: View {
                             VIPBadge()
                         }
                     }
-                    Text(track?.artistNames ?? String(localized: "根据你的口味漫游好音乐"))
+                    Text(track?.artistNames ?? String(localized: "根据你的收听偏好持续播放"))
                         .font(Theme.Typography.secondary)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -193,7 +193,7 @@ struct FMView: View {
                 .foregroundStyle(.tertiary)
             Text("登录后开启私人漫游")
                 .font(Theme.Typography.cardTitle)
-            Text("网易云会根据你的听歌口味推荐音乐")
+            Text("网易云音乐会根据你的收听偏好推荐音乐。")
                 .font(Theme.Typography.secondary)
                 .foregroundStyle(.secondary)
             Button("登录") { openLogin() }

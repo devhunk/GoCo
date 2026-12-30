@@ -6,6 +6,7 @@ import SwiftUI
 /// platform; the disclaimer sheet is hosted on the Form by the caller.
 struct AboutSections<LicensesRoute: Hashable>: View {
     let licensesRoute: LicensesRoute
+    @Binding var showsGuide: Bool
     @Binding var showsDisclaimer: Bool
     @Binding var showsSponsor: Bool
     @Binding var manualUpdateRelease: AppReleaseInfo?
@@ -37,7 +38,7 @@ struct AboutSections<LicensesRoute: Hashable>: View {
                         manualCheckMessage = nil
                         manualUpdateRelease = release
                     case .upToDate:
-                        manualCheckMessage = String(localized: "当前已是最新版本（v\(info.version)）")
+                        manualCheckMessage = String(localized: "当前已是最新版本（\(info.version)）")
                     case .failed(let message):
                         manualCheckMessage = message
                     }
@@ -51,7 +52,7 @@ struct AboutSections<LicensesRoute: Hashable>: View {
                         ProgressView()
                             .controlSize(.small)
                     } else if let update = updateManager.availableUpdate {
-                        Text("新版本 v\(update.version)")
+                        Text("新版本 \(update.version)")
                             .font(.subheadline)
                             .foregroundStyle(Theme.accent)
                             .monospacedDigit()
@@ -90,7 +91,7 @@ struct AboutSections<LicensesRoute: Hashable>: View {
 
             Button {
                 Platform.copyToPasteboard(string: info.qqGroup)
-                ToastCenter.shared.show(String(localized: "已复制 QQ 群号：\(info.qqGroup)"))
+                ToastCenter.shared.show(String(localized: "已拷贝 QQ 群号：\(info.qqGroup)"))
                 withAnimation { copiedQQGroup = true }
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -101,7 +102,7 @@ struct AboutSections<LicensesRoute: Hashable>: View {
                     Label("QQ 交流群", systemImage: "bubble.left.and.bubble.right")
                     Spacer(minLength: 8)
                     if copiedQQGroup {
-                        Label("已复制", systemImage: "checkmark")
+                        Label("已拷贝", systemImage: "checkmark")
                             .font(.subheadline)
                             .foregroundStyle(.green)
                     } else {
@@ -151,9 +152,19 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             .accessibilityIdentifier("about.sponsor")
 
             Button {
+                showsGuide = true
+            } label: {
+                Label("使用指南", systemImage: "sparkles.rectangle.stack")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("about.guide")
+
+            Button {
                 showsDisclaimer = true
             } label: {
-                Label("查看完整免责声明", systemImage: "exclamationmark.shield")
+                Label("免责声明", systemImage: "exclamationmark.shield")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -192,8 +203,8 @@ struct SponsorView: View {
 
         var tip: String {
             switch self {
-            case .wechat: String(localized: "保存图片或在微信中扫一扫识别赞赏码")
-            case .alipay: String(localized: "保存图片或在支付宝中扫一扫识别收款码")
+            case .wechat: String(localized: "存储图片，或在微信中扫描赞赏码。")
+            case .alipay: String(localized: "存储图片，或在支付宝中扫描赞赏码。")
             }
         }
 
@@ -236,7 +247,7 @@ struct SponsorView: View {
                         Text(channel.tip)
                             .font(Theme.Typography.secondary)
                             .foregroundStyle(.secondary)
-                        Text("感谢支持 GoCo 的持续开发与维护")
+                        Text("感谢支持 GoCo 的持续开发与维护。")
                             .font(Theme.Typography.caption)
                             .foregroundStyle(.tertiary)
                     }
@@ -246,7 +257,7 @@ struct SponsorView: View {
                     if let uiImage = UIImage(named: channel.assetName) {
                         let shareImage = Image(uiImage: uiImage)
                         ShareLink(item: shareImage, preview: SharePreview(channel.shareTitle, image: shareImage)) {
-                            Label("保存 / 分享赞赏码", systemImage: "square.and.arrow.up")
+                            Label("存储或共享赞赏码", systemImage: "square.and.arrow.up")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)

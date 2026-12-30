@@ -69,12 +69,12 @@ struct LikedSongsView: View {
                 if isLoading && provider == nil {
                     MusicLibraryHeaderSkeleton(showsSaveButton: false)
                 } else {
-                    MusicLibraryHeader(title: String(localized: "我喜欢的音乐"), icon: "heart.fill",
+                    MusicLibraryHeader(title: String(localized: "喜爱歌曲"), icon: "heart.fill",
                                        tracks: tracks, subtitle: provider?.name ?? String(localized: "全部平台"),
                                        filter: $filter, sort: $sort,
                                        historySource: $selection, historyProviders: lists.map(\.provider),
                                        historyAll: (String(localized: "全部平台"), "heart.fill",
-                                                    String(localized: "红心来源"), "likedSourceMenu")) {
+                                                    String(localized: "喜爱来源"), "likedSourceMenu")) {
                         if let single {
                             player.play(tracks: queue, source: .playlist(single.summary.id),
                                         context: .playlist(id: single.summary.id, name: single.summary.name))
@@ -85,14 +85,14 @@ struct LikedSongsView: View {
                 }
 
                 if lists.isEmpty {
-                    EmptyStateView(icon: "heart", title: "暂无喜欢的音乐", subtitle: "登录音乐平台后，可在这里查看各平台的红心歌曲")
+                    EmptyStateView(icon: "heart", title: "无喜爱歌曲", subtitle: "登录音乐平台后，可在这里查看各平台的喜爱歌曲。")
                         .frame(minHeight: 300)
                 } else if isLoading {
                     MusicLibraryLoadingView()
                 } else if !error.isEmpty, tracks.isEmpty {
                     ErrorStateView(message: error) { Task { await load(shown) } }
                 } else if tracks.isEmpty {
-                    EmptyStateView(icon: "heart", title: "还没有喜欢的歌曲")
+                    EmptyStateView(icon: "heart", title: "尚无喜爱歌曲")
                         .frame(minHeight: 300)
                 }
             }
@@ -110,11 +110,11 @@ struct LikedSongsView: View {
         }
         .environment(\.trackVersions, provider == nil && shown.count > 1 ? Self.platforms(tracks) : [:])
         .loadingCrossfade(isLoading)
-        .phoneCoverFlow(title: String(localized: "我喜欢的音乐"), tracks: queue, isLoading: isLoading, cover: nil,
+        .phoneCoverFlow(title: String(localized: "喜爱歌曲"), tracks: queue, isLoading: isLoading, cover: nil,
                         source: single.map { .playlist($0.summary.id) } ?? .none,
                         context: single.map { .playlist(id: $0.summary.id, name: $0.summary.name) })
         .musicLibraryArtworkBackground(tracks.first?.album.picUrl)
-        .musicLibraryNavigationTitle(String(localized: "我喜欢的音乐"), enabled: trackLayout.usesPanel)
+        .musicLibraryNavigationTitle(String(localized: "喜爱歌曲"), enabled: trackLayout.usesPanel)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

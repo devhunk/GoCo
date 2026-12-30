@@ -126,7 +126,7 @@ final class PlaybackPlatforms: ObservableObject {
             player.continueCurrent(as: version)
         } catch is CancellationError {
         } catch Failure.notFound {
-            ToastCenter.shared.show(String(localized: "\(provider.name)没有找到这首歌"))
+            ToastCenter.shared.show(String(localized: "\(provider.name) 中未找到这首歌"))
         } catch {
             ToastCenter.shared.show(error.localizedDescription)
         }

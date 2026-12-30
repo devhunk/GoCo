@@ -68,10 +68,61 @@ import os.log
     /// Last latency check of each loaded script; not stored.
     @Published public private(set) var latencies: [String: Latency] = [:]
 
+    private final class CapabilityWaiter: @unchecked Sendable {
+        let id = UUID()
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<LXScriptRuntime.Capabilities, Error>?
+        private var pendingResult: Result<LXScriptRuntime.Capabilities, Error>?
+        private var resolved = false
+
+        func attach(_ continuation: CheckedContinuation<LXScriptRuntime.Capabilities, Error>) {
+            let immediate: Result<LXScriptRuntime.Capabilities, Error>? = lock.withLock {
+                if let pendingResult {
+                    resolved = true
+                    self.pendingResult = nil
+                    return pendingResult
+                }
+                if resolved {
+                    return .failure(CancellationError())
+                }
+                self.continuation = continuation
+                return nil
+            }
+            if let immediate {
+                continuation.resume(with: immediate)
+            }
+        }
+
+        func resume(with result: Result<LXScriptRuntime.Capabilities, Error>) {
+            let target: CheckedContinuation<LXScriptRuntime.Capabilities, Error>? = lock.withLock {
+                guard !resolved else { return nil }
+                resolved = true
+                if let continuation {
+                    self.continuation = nil
+                    return continuation
+                }
+                pendingResult = result
+                return nil
+            }
+            target?.resume(with: result)
+        }
+    }
+
+    private final class LoadingEntry {
+        let token: UUID
+        let task: Task<LXScriptRuntime.Capabilities, Error>
+        var waiters: [UUID: CapabilityWaiter] = [:]
+
+        init(token: UUID, task: Task<LXScriptRuntime.Capabilities, Error>) {
+            self.token = token
+            self.task = task
+        }
+    }
+
     private var measurements: [String: Task<Void, Never>] = [:]
     private var runtimes: [String: LXScriptRuntime] = [:]
-    /// Finishes only once the runtime is registered, so every waiter can use it.
-    private var loading: [String: (token: UUID, task: Task<LXScriptRuntime.Capabilities, Error>)] = [:]
+    /// Finishes only once the runtime is registered, while allowing individual callers to cancel promptly.
+    private var loading: [String: LoadingEntry] = [:]
     private let fileURL: URL
 
      public init(
@@ -299,7 +350,10 @@ import os.log
 
     @discardableResult
     private func capabilities(of id: String) async throws -> LXScriptRuntime.Capabilities {
-        if let pending = loading[id] { return try await pending.task.value }
+        try Task.checkCancellation()
+        if let pending = loading[id] {
+            return try await wait(on: pending, sourceID: id)
+        }
         guard let source = sources.first(where: { $0.id == id }) else { throw LXScriptRuntime.RuntimeError.notLoaded }
         if runtimes[id] != nil { return source.capabilities ?? [:] }
 
@@ -310,8 +364,47 @@ import os.log
         statuses[id] = .loading
         let token = UUID()
         let task = Task { try await self.load(source, into: runtime, token: token) }
-        loading[id] = (token, task)
-        return try await task.value
+        let entry = LoadingEntry(token: token, task: task)
+        loading[id] = entry
+        return try await wait(on: entry, sourceID: id)
+    }
+
+    private func wait(on entry: LoadingEntry, sourceID id: String) async throws -> LXScriptRuntime.Capabilities {
+        let waiter = CapabilityWaiter()
+        entry.waiters[waiter.id] = waiter
+        let token = entry.token
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiter.attach(continuation)
+            }
+        } onCancel: {
+            waiter.resume(with: .failure(CancellationError()))
+            Task { @MainActor [weak self] in
+                self?.cancelWaiter(waiter.id, for: id, token: token)
+            }
+        }
+    }
+
+    private func cancelWaiter(_ waiterID: UUID, for id: String, token: UUID) {
+        guard let entry = loading[id], entry.token == token else { return }
+        entry.waiters.removeValue(forKey: waiterID)
+        if entry.waiters.isEmpty {
+            loading[id] = nil
+            entry.task.cancel()
+            if runtimes[id] == nil {
+                statuses[id] = .idle
+            }
+        }
+    }
+
+    private func finishLoading(id: String, token: UUID, result: Result<LXScriptRuntime.Capabilities, Error>) {
+        guard let entry = loading[id], entry.token == token else { return }
+        loading[id] = nil
+        let waiters = Array(entry.waiters.values)
+        entry.waiters.removeAll()
+        for waiter in waiters {
+            waiter.resume(with: result)
+        }
     }
 
     private func load(_ source: CustomSource, into runtime: LXScriptRuntime, token: UUID) async throws -> LXScriptRuntime.Capabilities {
@@ -319,22 +412,28 @@ import os.log
         do {
             let capabilities = try await runtime.load(script: source.script, info: source.info)
             // A newer import, reload or removal replaced this load while it ran.
-            guard loading[id]?.token == token else { throw LXScriptRuntime.RuntimeError.notLoaded }
-            loading[id] = nil
+            guard loading[id]?.token == token, !Task.isCancelled else { throw CancellationError() }
             runtimes[id] = runtime
             statuses[id] = capabilities.isEmpty ? .failed(String(localized: "脚本没有声明可用的平台")) : .ready
             if let index = sources.firstIndex(where: { $0.id == id }), sources[index].capabilities != capabilities {
                 sources[index].capabilities = capabilities
                 save()
             }
+            finishLoading(id: id, token: token, result: .success(capabilities))
             return capabilities
         } catch {
             runtime.close()
             if loading[id]?.token == token {
-                loading[id] = nil
-                statuses[id] = .failed(error.localizedDescription)
+                if error is CancellationError {
+                    statuses[id] = .idle
+                } else {
+                    statuses[id] = .failed(error.localizedDescription)
+                }
+                finishLoading(id: id, token: token, result: .failure(error))
             }
-            Self.log.error("load script=\(source.name, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            if !(error is CancellationError) {
+                Self.log.error("load script=\(source.name, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            }
             throw error
         }
     }
@@ -342,8 +441,14 @@ import os.log
     private func unload(_ id: String) {
         measurements.removeValue(forKey: id)?.cancel()
         latencies[id] = nil
-        loading[id]?.task.cancel()
-        loading[id] = nil
+        if let pending = loading.removeValue(forKey: id) {
+            pending.task.cancel()
+            let waiters = Array(pending.waiters.values)
+            pending.waiters.removeAll()
+            for waiter in waiters {
+                waiter.resume(with: .failure(CancellationError()))
+            }
+        }
         runtimes.removeValue(forKey: id)?.close()
         statuses[id] = .idle
         updateNotices[id] = nil

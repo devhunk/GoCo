@@ -58,13 +58,13 @@ struct MusicAccountsSection: View {
         Section {
             if AccountCardEntry.all.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("尚未安装音乐平台插件，所有账号均通过插件管理。")
+                    Text("尚未安装音乐平台插件。所有账户均通过插件管理。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     NavigationLink {
                         PluginsView()
                     } label: {
-                        Label("前往插件管理", systemImage: "puzzlepiece.extension")
+                        Label("打开插件", systemImage: "puzzlepiece.extension")
                     }
                 }
                 .padding(.vertical, 4)
@@ -86,7 +86,7 @@ struct MusicAccountsSection: View {
             }
         } header: {
             HStack {
-                Text("账号管理")
+                Text("账户")
                 Spacer()
                 #if os(macOS)
                 Button(isReordering ? "完成" : "排序") { setReordering(!isReordering) }
@@ -97,7 +97,7 @@ struct MusicAccountsSection: View {
                 #endif
             }
         } footer: {
-            if isReordering { Text("拖动调整平台顺序，同一平台的账号一起移动。") }
+            if isReordering { Text("拖动以调整平台顺序，同一平台的账户会一并移动。") }
         }
         .task(id: "\(manager.currentID ?? "guest")|\(manager.accounts.map { "\($0.id):\($0.credentials.hashValue)" }.sorted().joined(separator: "|"))") {
             do { try manager.rememberCurrent() } catch { presentation.errorMessage = error.localizedDescription }
@@ -116,7 +116,7 @@ struct MusicAccountsSection: View {
                         let loginProviders = aggregate.order.filter { $0.supports(.login) }
                         presentation.addingProvider = loginProviders.first { !signedIn.contains($0) } ?? loginProviders.first
                     } label: {
-                        actionLabel("登录账号", systemImage: "person.badge.plus")
+                        actionLabel("登录账户", systemImage: "person.badge.plus")
                     }
                     .modifier(AccountActionStyle())
                     .disabled(manager.isSwitching)
@@ -127,7 +127,7 @@ struct MusicAccountsSection: View {
                     Button {
                         Task { await syncAccountsToWatch() }
                     } label: {
-                        actionLabel(isSyncingWatchAccounts ? "正在同步…" : "同步到 Apple Watch", systemImage: "applewatch")
+                        actionLabel(isSyncingWatchAccounts ? "正在同步…" : "同步至 Apple Watch", systemImage: "applewatch")
                     }
                     .modifier(AccountActionStyle())
                     .disabled(manager.isSwitching || isSyncingWatchAccounts)
@@ -141,9 +141,9 @@ struct MusicAccountsSection: View {
                 }
                 #endif
             }
-            if manager.isSwitching { ProgressView("正在更新账号…") }
+            if manager.isSwitching { ProgressView("正在更新账户…") }
         } footer: {
-            Text("轻点启用或关闭平台：已登录的平台聚合歌单与首页推荐，未登录的平台以游客身份聚合推荐与探索；搜索始终包含全部平台，无需登录。平台顺序决定首页和音乐库歌单的顺序；播放歌曲时优先使用排在前面、有这首歌的平台。\(Self.reorderHint)每个平台同时启用一个账号，\(Self.menuHint)可移除账号。")
+            Text("轻点以启用或停用平台：已登录的平台将汇总播放列表与主页推荐，未登录的平台将以游客身份汇总主页与浏览内容；搜索始终涵盖全部平台，无需登录。平台顺序决定主页与资料库中播放列表的排列顺序；播放时优先使用排名靠前且包含该歌曲的平台。\(Self.reorderHint)每个平台同时仅启用一个账户，\(Self.menuHint)可移除账户。")
         }
     }
 
@@ -156,8 +156,8 @@ struct MusicAccountsSection: View {
         do {
             let result = try await WatchCompanionBridge.shared.syncAccountsToWatch(transfer: manager.watchAccountTransfer())
             watchAccountSyncStatus = result.confirmed
-                ? "Apple Watch 已保存 \(result.count) 个平台账号"
-                : "已排队同步 \(result.count) 个平台账号，等待手表接收"
+                ? "Apple Watch 已保存 \(result.count) 个平台账户"
+                : "已排队同步 \(result.count) 个平台账户，等待 Apple Watch 接收"
         } catch {
             presentation.errorMessage = error.localizedDescription
         }
@@ -166,9 +166,9 @@ struct MusicAccountsSection: View {
 
     #if os(iOS)
     private static let reorderHint = "按住拖动可调整顺序。"
-    private static let menuHint = "长按或左滑"
+    private static let menuHint = "按住或向左轻扫"
     #else
-    private static let reorderHint = "轻点「排序」调整。"
+    private static let reorderHint = "点按“排序”以调整。"
     private static let menuHint = "右键点按"
     #endif
 
@@ -209,13 +209,13 @@ struct MusicAccountsSection: View {
             }
             #endif
             .contextMenu(isReordering ? nil : ContextMenu {
-                Button(isOn ? "关闭账号" : "启用账号", systemImage: isOn ? "minus" : "checkmark") { toggle(item) }
+                Button(isOn ? "停用账户" : "启用账户", systemImage: isOn ? "minus" : "checkmark") { toggle(item) }
                 moveButtons(item.provider)
-                Button("移除账号", systemImage: "minus.circle", role: .destructive) { presentation.pendingRemoval = item }
+                Button("移除账户", systemImage: "minus.circle", role: .destructive) { presentation.pendingRemoval = item }
             })
-            .accessibilityValue(isOn ? "已启用" : "已关闭")
-            .accessibilityHint(isReordering ? "使用操作调整顺序" : isOn ? "轻点关闭此账号" : "轻点启用此账号")
-            .accessibilityAction(named: "移除账号") { presentation.pendingRemoval = item }
+            .accessibilityValue(isOn ? "已启用" : "已停用")
+            .accessibilityHint(isReordering ? "使用操作调整顺序" : isOn ? "停用此账户" : "启用此账户")
+            .accessibilityAction(named: "移除账户") { presentation.pendingRemoval = item }
     }
 
     /// A card for a platform with no account: tapping it switches guest browsing on or off.
@@ -223,14 +223,14 @@ struct MusicAccountsSection: View {
         let isOn = aggregate.isUsingGuest(provider)
         return cardButton(.guest(provider), isOn: isOn, entry: entry) { aggregate.toggleGuest(provider) }
             .contextMenu(isReordering ? nil : ContextMenu {
-                Button(isOn ? "关闭平台" : "启用平台", systemImage: isOn ? "minus" : "checkmark") { aggregate.toggleGuest(provider) }
+                Button(isOn ? "停用平台" : "启用平台", systemImage: isOn ? "minus" : "checkmark") { aggregate.toggleGuest(provider) }
                 if provider.supports(.login) {
                     Button("登录\(provider.name)", systemImage: "person.badge.plus") { presentation.addingProvider = provider }
                 }
                 moveButtons(provider)
             })
-            .accessibilityValue(isOn ? "已启用" : "已关闭")
-            .accessibilityHint(isReordering ? "使用操作调整顺序" : isOn ? "轻点关闭此平台" : "轻点以游客身份启用此平台")
+            .accessibilityValue(isOn ? "已启用" : "已停用")
+            .accessibilityHint(isReordering ? "使用操作调整顺序" : isOn ? "停用此平台" : "以游客身份启用此平台")
             .accessibilityActions {
                 if provider.supports(.login) { Button("登录\(provider.name)") { presentation.addingProvider = provider } }
             }
@@ -514,12 +514,12 @@ struct MusicAccountsPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $presentation.addingProvider) { LoginSheet(addingProvider: $0) }
-            .alert("账号操作失败", isPresented: Binding(get: { presentation.errorMessage != nil }, set: { if !$0 { presentation.errorMessage = nil } })) {
+            .alert("无法完成账户操作", isPresented: Binding(get: { presentation.errorMessage != nil }, set: { if !$0 { presentation.errorMessage = nil } })) {
                 Button("好", role: .cancel) { presentation.errorMessage = nil }
             } message: { Text(presentation.errorMessage ?? "") }
-            .confirmationDialog("移除此账号？", isPresented: Binding(get: { presentation.pendingRemoval != nil }, set: { if !$0 { presentation.pendingRemoval = nil } }), titleVisibility: .visible) {
+            .confirmationDialog("要移除此账户吗？", isPresented: Binding(get: { presentation.pendingRemoval != nil }, set: { if !$0 { presentation.pendingRemoval = nil } }), titleVisibility: .visible) {
                 if let item = presentation.pendingRemoval {
-                    Button("移除账号", role: .destructive) {
+                    Button("移除账户", role: .destructive) {
                         Task {
                             do { try await manager.remove(item) } catch { presentation.errorMessage = error.localizedDescription }
                             presentation.pendingRemoval = nil
@@ -527,7 +527,7 @@ struct MusicAccountsPresenter: ViewModifier {
                     }
                 }
                 Button("取消", role: .cancel) { presentation.pendingRemoval = nil }
-            } message: { Text("移除本机保存的登录凭证，之后可以重新登录。") }
+            } message: { Text("将移除本机保存的登录凭据，之后可重新登录。") }
     }
 }
 
@@ -544,11 +544,14 @@ struct LoginSheet: View {
     private var addsAccount: Bool { addingProvider != nil }
 
     var body: some View {
+        let preferred = addingProvider ?? account.provider
+        let loginProviders = MusicProvider.allCases.filter { $0.supports(.login) }
+        let initial = loginProviders.contains(preferred) ? preferred : (loginProviders.first ?? preferred)
         VStack(spacing: Theme.Spacing.section) {
-            Text(addsAccount ? "添加音乐平台账号" : "登录音乐平台")
+            Text(addsAccount ? "添加音乐平台账户" : "登录音乐平台")
                 .font(Theme.Typography.sectionTitle)
                 .padding(.top, Theme.Spacing.section)
-            PlatformLoginPanel(initialProvider: addingProvider ?? account.provider, addsAccount: addsAccount, isBusy: $isBusy)
+            PlatformLoginPanel(initialProvider: initial, addsAccount: addsAccount, isBusy: $isBusy)
             Button("取消") { dismiss() }
                 .buttonStyle(.plain).font(Theme.Typography.caption).foregroundStyle(.secondary)
                 .padding(.bottom, Theme.Spacing.section).disabled(isBusy)
@@ -570,20 +573,24 @@ struct PlatformLoginPanel: View {
     var onDone: (() -> Void)? = nil
     @State private var selection: MusicProvider?
 
-    private var provider: MusicProvider { selection ?? initialProvider }
+    private func resolvedProvider(in loginProviders: [MusicProvider]) -> MusicProvider {
+        let candidate = selection ?? initialProvider
+        return loginProviders.contains(candidate) ? candidate : (loginProviders.first ?? candidate)
+    }
 
     var body: some View {
         let loginProviders = MusicProvider.allCases.filter { $0.supports(.login) }
+        let provider = resolvedProvider(in: loginProviders)
         VStack(spacing: Theme.Spacing.section) {
             if loginProviders.isEmpty {
                 EmptyStateView(
                     icon: "puzzlepiece.extension",
-                    title: "暂无支持登录的插件",
-                    subtitle: "所有音乐平台账号均通过插件管理，请先在「设置 › 插件」安装插件。"
+                    title: "无支持登录的插件",
+                    subtitle: "所有音乐平台账户均通过插件管理。请先在“设置”>“插件”中安装插件。"
                 )
                 .padding(.horizontal)
             } else {
-                switcher
+                switcher(in: loginProviders, selected: provider)
                 Group {
                     if !provider.isBuiltIn {
                         PluginLoginSheet(provider: provider, addsAccount: addsAccount, isBusy: $isBusy, onDone: onDone)
@@ -599,9 +606,9 @@ struct PlatformLoginPanel: View {
         }
     }
 
-    private var switcher: some View {
+    private func switcher(in loginProviders: [MusicProvider], selected provider: MusicProvider) -> some View {
         HStack(spacing: 4) {
-            ForEach(MusicProvider.allCases.filter { $0.supports(.login) }) { item in
+            ForEach(loginProviders) { item in
                 let selected = item == provider
                 Button {
                     guard item != provider else { return }
@@ -634,7 +641,7 @@ struct PlatformLoginPanel: View {
         case .qq: return "QQ 音乐"
         case .kugou: return "酷狗"
         case .qishui: return "汽水"
-        case .bilibili: return "B站"
+        case .bilibili: return "B 站"
         case .bodian: return "波点"
         default: return PluginSourceDirectory.shared.descriptor(for: provider)?.shortName ?? provider.name
         }

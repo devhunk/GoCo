@@ -861,7 +861,7 @@ struct NowPlayingView: View {
             VStack(spacing: Theme.Spacing.control) {
                 Image(systemName: "quote.bubble")
                     .font(.system(size: 32, weight: .light))
-                Text("暂无歌词")
+                Text("无歌词")
                     .font(.subheadline)
             }
             .foregroundStyle(.white.opacity(0.5))
@@ -1035,7 +1035,7 @@ struct NowPlayingView: View {
                     playlistTrack = nil
                 }
                 .disabled(player.currentTrack == nil)
-                iPadPanelButton("list.bullet", label: "播放队列", selected: iPadPanel == .queue && playlistTrack == nil) {
+                iPadPanelButton("list.bullet", label: "待播清单", selected: iPadPanel == .queue && playlistTrack == nil) {
                     iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
                     playlistTrack = nil
                 }
@@ -1280,7 +1280,7 @@ struct NowPlayingView: View {
             artworkSurface(size: size, cornerRadius: cornerRadius)
         }
         .accessibilityLabel(opensAlbum ? "打开专辑：\(album?.name ?? "")" : "专辑封面")
-        .accessibilityHint("左右滑动切换上一首或下一首")
+        .accessibilityHint("向左或向右轻扫以切换歌曲")
     }
     #endif
 
@@ -1343,14 +1343,14 @@ struct NowPlayingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if player.lyrics != nil {
-            Text("暂无歌词")
+            Text("无歌词")
                 .foregroundStyle(.white.opacity(0.6))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: Theme.Spacing.control) {
                 #if os(iOS)
                 if player.lyricsLoadFailed {
-                    Text("歌词加载失败")
+                    Text("无法载入歌词")
                         .foregroundStyle(.white.opacity(0.6))
                     Button("重新加载") {
                         Task { await player.loadCurrentLyricsIfNeeded() }
@@ -1581,7 +1581,7 @@ private struct NowPlayingTrackInfoRow: View {
         }
         .buttonStyle(.pressable)
         .accessibilityAddTraits((playlistPanelSelected || showAddToPlaylist) ? .isSelected : [])
-        .accessibilityLabel("添加到歌单")
+        .accessibilityLabel("添加到播放列表")
         .accessibilityValue(track.provider.name)
         .accessibilityIdentifier("iPadAddToPlaylistButton")
     }
@@ -1666,7 +1666,7 @@ struct NowPlayingTrackMoreMenu: View {
                     Button {
                         player.activePanel = player.activePanel == .queue ? nil : .queue
                         showsMorePopover = false
-                    } label: { Label("播放列表", systemImage: "list.bullet") }
+                    } label: { Label("待播清单", systemImage: "list.bullet") }
                     .disabled(player.isFMMode)
                     Divider()
                 }
@@ -1680,7 +1680,7 @@ struct NowPlayingTrackMoreMenu: View {
             .menuIndicator(.hidden)
             .labelStyle(.titleAndIcon)
         }
-        .accessibilityLabel("更多操作")
+        .accessibilityLabel("更多")
         .accessibilityIdentifier(accessibilityID)
         #else
         Menu {
@@ -1690,11 +1690,12 @@ struct NowPlayingTrackMoreMenu: View {
         }
         .menuOrder(.fixed)
         .tint(.white)
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
         .buttonStyle(.pressable)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
-        .accessibilityLabel("更多操作")
+        .accessibilityLabel("更多")
         .accessibilityIdentifier(accessibilityID)
         #endif
     }
@@ -1736,7 +1737,7 @@ struct NowPlayingTrackMoreMenu: View {
         Button {
             showsGoCoPlaylistSheet = true
         } label: {
-            Label("加入 GoCo 歌单", systemImage: "music.note.list")
+            Label("添加到 GoCo 播放列表", systemImage: "music.note.list")
         }
         .accessibilityIdentifier("addToGoCoPlaylist")
         Divider()
@@ -1746,14 +1747,14 @@ struct NowPlayingTrackMoreMenu: View {
         if track.album.id != 0 {
             let album = track.album
             Button { onOpenDestination?(.album(album.id)) } label: {
-                Label("前往专辑：" + album.name, systemImage: "music.note.list")
+                Label("前往专辑" + album.name, systemImage: "music.note.list")
             }
         }
         Menu {
             ForEach(track.artists.filter { $0.id != 0 }) { artist in
                 Button(artist.name) { onOpenDestination?(.artist(artist.id)) }
             }
-        } label: { Label("前往歌手", systemImage: "music.mic") }
+        } label: { Label("前往艺人", systemImage: "music.mic") }
         Divider()
         if let url = track.musicShareURL {
             ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
@@ -1791,7 +1792,7 @@ struct NowPlayingTrackMoreMenu: View {
             #endif
             MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(track: track)
         } label: {
-            Label("音源优选", systemImage: "slider.horizontal.3")
+            Label("音源偏好", systemImage: "slider.horizontal.3")
         }
         .disabled(player.currentTrack?.id != track.id)
         .accessibilityIdentifier("playbackSourcePicker")
@@ -1805,12 +1806,12 @@ struct NowPlayingTrackMoreMenu: View {
         }
         Button {
             Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
-            ToastCenter.shared.show(String(localized: "链接已复制"))
+            ToastCenter.shared.show(String(localized: "已拷贝链接"))
             #if os(macOS)
             showsMorePopover = false
             #endif
         } label: {
-            Label("复制链接", systemImage: "link")
+            Label("拷贝链接", systemImage: "link")
         }
 
         #if os(iOS)
@@ -1818,7 +1819,7 @@ struct NowPlayingTrackMoreMenu: View {
         Button {
             showsGoCoPlaylistSheet = true
         } label: {
-            Label("加入 GoCo 歌单", systemImage: "music.note.list")
+            Label("添加到 GoCo 播放列表", systemImage: "music.note.list")
         }
         .accessibilityIdentifier("addToGoCoPlaylist")
         Divider()
@@ -1857,7 +1858,7 @@ struct NowPlayingTrackMoreMenu: View {
             }
             #endif
             Button { player.cycleRepeatMode() } label: {
-                Label(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环"),
+                Label(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "关闭循环" : "列表循环"),
                       systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
             }
         }
@@ -1865,7 +1866,7 @@ struct NowPlayingTrackMoreMenu: View {
         Button {
             player.activePanel = player.activePanel == .queue ? nil : .queue
         } label: {
-            Label("播放列表", systemImage: "list.bullet")
+            Label("待播清单", systemImage: "list.bullet")
         }
         .disabled(player.isFMMode)
         #endif
@@ -1930,7 +1931,7 @@ struct NowPlayingTrackMoreMenu: View {
             } label: {
                 lyricsTimingLabel("-0.2s", image: "LyricsTimingEarlier")
             }
-            .accessibilityLabel("歌词快了，延后零点二秒")
+            .accessibilityLabel("歌词延后 0.2 秒")
 
             Button {
                 player.setLyricsTiming(steps: 0)
@@ -1944,7 +1945,7 @@ struct NowPlayingTrackMoreMenu: View {
             } label: {
                 lyricsTimingLabel("+0.2s", image: "LyricsTimingLater")
             }
-            .accessibilityLabel("歌词慢了，提前零点二秒")
+            .accessibilityLabel("歌词提前 0.2 秒")
         }
         .disabled(player.lyrics?.isEmpty != false || player.currentTrack?.id != track.id)
     }
@@ -2010,9 +2011,17 @@ struct NowPlayingScrubber: View {
     @State private var tick: UInt = 0
 
     private var updatesContinuously: Bool {
+        #if os(iOS)
+        // Inside the pre-iOS 18 OverFullScreenCover, iPadOS 16 can leave
+        // scenePhase stale at `.background`; MainWindowVisibility tracks UIApplication directly.
+        player.isPlaying && !player.isBuffering && !isDragging
+            && !controlsCollapsed
+            && windowVisibility.isVisible
+        #else
         player.isPlaying && !player.isBuffering && !isDragging
             && !controlsCollapsed
             && windowVisibility.isVisible && scenePhase != .background
+        #endif
     }
 
     var body: some View {
@@ -2165,7 +2174,7 @@ private struct PlaybackPlatformMenu: View {
                         if provider == track.provider {
                             Label(provider.name, systemImage: "checkmark")
                         } else {
-                            Text(missing ? String(localized: "\(provider.name)（暂无此歌曲）") : provider.name)
+                            Text(missing ? String(localized: "\(provider.name)（无此歌曲）") : provider.name)
                         }
                     }
                     .disabled(missing)
@@ -2186,7 +2195,7 @@ private struct LyricsSourceMenu: View {
 
     private var selectedSourceTitle: String {
         let mode = LyricsSource.saved(for: player.currentTrack?.id ?? 0)
-        if mode == .automatic && player.lyricsSourceLoading { return "自动优选中…" }
+        if mode == .automatic && player.lyricsSourceLoading { return "正在自动选择…" }
         guard let source = player.resolvedLyricsSource else { return "" }
         let wordTimed = player.lyrics?.lines.contains { ($0.words?.count ?? 0) > 1 } == true
         let format = player.lyrics?.isInstrumental == true ? "纯音乐" : (wordTimed ? "逐字歌词" : "逐行歌词")
@@ -2284,7 +2293,7 @@ private struct DesktopPlayerHandle: View {
             )
             .accessibilityElement()
             .accessibilityLabel("收起播放页")
-            .accessibilityHint("向下拖动或点按以收起")
+            .accessibilityHint("向下轻扫或轻点以收起")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { close() }
     }

@@ -257,7 +257,7 @@ final class AccountStore: ObservableObject {
         // An expired login says so; other failures keep the generic retry hint.
         let errors: [Error?] = [albumResult.failure, artistResult.failure]
         let expired = errors.contains { $0 is QQMusicSessionError }
-        sublistsError = success ? nil : expired ? QQMusicSessionError.expired.localizedDescription : String(localized: "收藏加载失败，请重试")
+        sublistsError = success ? nil : expired ? QQMusicSessionError.expired.localizedDescription : String(localized: "无法载入收藏，请重试")
         likedAlbums = fetchedAlbums ?? likedAlbums
         likedArtists = fetchedArtists ?? likedArtists
     }
@@ -467,7 +467,7 @@ final class AccountStore: ObservableObject {
             let id = PlatformMusicAPI.identifier(provider: provider, kind: "account", value: userID)
             return try? PlatformMusicAPI.decode(UserProfile.self, [
                 "userId": id,
-                "nickname": adapter.sessionNickname ?? "\(provider.name)用户",
+                "nickname": adapter.sessionNickname ?? "\(provider.name) 用户",
                 "avatarUrl": adapter.sessionAvatar ?? "",
             ])
         }
@@ -482,7 +482,7 @@ final class AccountStore: ObservableObject {
         }
         let vip = provider == .kugou ? KugouMusicAuth.shared.vipType : 0
         let id = PlatformMusicAPI.identifier(provider: provider, kind: "account", value: userID)
-        var object: [String: Any] = ["userId": id, "nickname": nickname.isEmpty ? "\(provider.name)用户 \(userID)" : nickname, "vipType": vip]
+        var object: [String: Any] = ["userId": id, "nickname": nickname.isEmpty ? "\(provider.name) 用户 \(userID)" : nickname, "vipType": vip]
         object["avatarUrl"] = avatar
         return try? PlatformMusicAPI.decode(UserProfile.self, object)
     }

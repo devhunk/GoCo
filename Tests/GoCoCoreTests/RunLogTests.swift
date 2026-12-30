@@ -184,4 +184,14 @@ struct RunLogTests {
         let line = "netease-ok host=interface.music.163.com path=/eapi/song/lyric status=200 elapsedMs=42"
         #expect(GoCoLogRedactor.redact(line) == line)
     }
+
+    @Test func parseNormalizesLegacyWatchCategories() {
+        let legacy = """
+        01-01 00:00:00.000 [传表][信息] start trackID=1
+        01-01 00:00:01.000 [回执][信息] ack trackID=1
+        01-01 00:00:02.000 [库存][信息] sync count=3
+        """
+        let entries = GoCoRunLog.parse(legacy)
+        #expect(entries.map(\.category) == ["手表传输", "传输确认", "手表曲库"])
+    }
 }

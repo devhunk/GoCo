@@ -276,14 +276,14 @@ private struct NowPlayingRectangularView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("GoCo")
                         .font(.caption.weight(.semibold))
-                    Text("轻点开始听歌")
+                    Text("轻点以开始播放")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("GoCo，当前未在播放，轻点打开播放器")
+            .accessibilityLabel("GoCo，未在播放")
         }
     }
 
@@ -468,7 +468,7 @@ private struct NowPlayingInlineView: View {
                 .accessibilityLabel(snapshot.accessibilitySummary)
         } else {
             Label("GoCo", systemImage: "music.note")
-                .accessibilityLabel("GoCo，轻点打开")
+                .accessibilityLabel("GoCo")
         }
     }
 }

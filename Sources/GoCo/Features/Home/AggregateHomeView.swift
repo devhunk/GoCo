@@ -50,7 +50,7 @@ struct AggregateHomeView: View {
         }
         .environment(\.denseTrackRows, true)
         .background(Theme.LikedMusic.background(colorScheme))
-        .appTabRootNavigationTitle(String(localized: "推荐"))
+        .appTabRootNavigationTitle(String(localized: "主页"))
         .task(id: likedKey) {
             for home in model.homes { await home.loadSuggestions(force: false) }
         }
@@ -66,13 +66,13 @@ struct AggregateHomeView: View {
         VStack(spacing: Theme.Spacing.component) {
             if mode.order.isEmpty {
                 EmptyStateView(icon: "puzzlepiece.extension", title: "尚未安装音乐源插件",
-                               subtitle: "在「音乐库 › 设置 › 插件」安装插件后，这里会聚合展示各平台推荐内容；无需账号也可在「传输」导入本地音频到 Apple Watch")
+                               subtitle: "在“资料库”>“设置”>“插件”中安装插件后，这里会显示各平台的推荐内容。无需账户也可在“传输”中将本地音频导入 Apple Watch。")
             } else {
                 EmptyStateView(icon: "square.stack.3d.up.slash", title: "还没有启用的平台",
-                               subtitle: "在账号管理中启用平台后，这里会展示它的推荐；未登录的平台以游客身份浏览")
+                               subtitle: "在“账户”中启用平台后，这里会显示其推荐内容；未登录的平台将以游客身份浏览。")
             }
             #if os(macOS)
-            Button("前往账号管理") { openDestination(.sidebar(.settings)) }
+            Button("管理账户") { openDestination(.sidebar(.settings)) }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
             #endif
@@ -95,7 +95,7 @@ private struct AggregateFeaturedRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-            Text("专属精选推荐")
+            Text("为你精选")
                 .font(Theme.Typography.sectionTitle.bold())
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, phoneLayout.contentInset)
@@ -110,7 +110,7 @@ private struct AggregateFeaturedRow: View {
                             SkeletonView(cornerRadius: Theme.Radius.cover)
                                 .frame(width: FeaturedCard.width, height: FeaturedCard.height)
                                 .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("正在加载推荐卡片")
+                                .accessibilityLabel("正在载入推荐内容")
                         }
                     }
                 }
@@ -250,7 +250,7 @@ private struct AggregateSection: Identifiable {
             switch module {
             case .similar:
                 let tracks = home.suggestions.likedTracks
-                content = tracks.isEmpty ? nil : .songs(tracks, title: String(localized: "根据你喜爱的歌曲推荐"),
+                content = tracks.isEmpty ? nil : .songs(tracks, title: String(localized: "因你喜爱"),
                                                         page: .liked(home.provider))
             case .scenes:
                 content = .scenes(home.scenes)
@@ -273,8 +273,8 @@ private struct AggregateSection: Identifiable {
         }
         if !discovery.failedSlots.isEmpty, !discovery.isLoading, discovery.contents.isEmpty {
             result.append(.init(id: "failed:\(home.id)", home: home,
-                                content: .failure(title: String(localized: "推荐"),
-                                                  message: String(localized: "推荐加载失败，请重试"))))
+                                content: .failure(title: String(localized: "主页"),
+                                                  message: String(localized: "无法载入推荐内容，请重试。"))))
         }
         return result
     }
@@ -358,7 +358,7 @@ private struct AggregateSectionView: View {
 
     private func artistShelf(_ artists: [ArtistSummary]) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            AggregateSectionHeader(provider: provider, title: String(localized: "推荐歌手")) {
+            AggregateSectionHeader(provider: provider, title: String(localized: "推荐艺人")) {
                 openDestination(.aggregate(.artists(provider)))
             }
             ProfileDetailCoverShelf(itemCount: artists.count, resetKey: artists.first?.id,
@@ -533,7 +533,7 @@ private struct AggregateSongsPage: View {
         case .daily: return home?.dailyError
         case .liked: return home?.suggestions.likedError
         case .discovery(_, let slot):
-            return home?.discovery.failedSlots.contains(slot) == true ? String(localized: "推荐加载失败，请重试") : nil
+            return home?.discovery.failedSlots.contains(slot) == true ? String(localized: "无法载入推荐内容，请重试。") : nil
         case .albums, .artists: return nil
         }
     }
@@ -551,10 +551,10 @@ private struct AggregateSongsPage: View {
                         ErrorStateView(message: error) { Task { await home?.load(force: true) } }
                             .frame(minHeight: 300)
                     } else if tracks.isEmpty {
-                        EmptyStateView(icon: "music.note.list", title: "暂无推荐歌曲").frame(minHeight: 300)
+                        EmptyStateView(icon: "music.note.list", title: "无推荐歌曲").frame(minHeight: 300)
                     } else if displayed.isEmpty {
-                        EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
-                                       subtitle: "试试其他歌名、歌手或专辑")
+                        EmptyStateView(icon: "magnifyingglass", title: "没有结果",
+                                       subtitle: "请尝试搜索其他歌曲、艺人或专辑。")
                             .frame(minHeight: 180)
                     } else {
                         MusicTrackPanel(
@@ -592,7 +592,7 @@ private struct AggregateSongsPage: View {
             avatarURL: nil,
             metadataText: dailyNote.map { "\(tracks.count) 首歌曲 · \($0)" } ?? "\(tracks.count) 首歌曲",
             filter: $filter, searchFocused: $searchFocused,
-            searchPlaceholder: String(localized: "在推荐中搜索")
+            searchPlaceholder: String(localized: "在每日推荐中搜索")
         ) {
             PlaylistPrimaryActions(
                 isSaved: false, canSave: false, canPlay: !displayed.isEmpty, isSaving: false,
@@ -613,7 +613,7 @@ private struct AggregateSongsPage: View {
                     DownloadCollectionButton(tracks: tracks, owner: "aggregate:\(page):\(SidebarResources.dailyPeriod())",
                                              name: page.title, enabled: !tracks.isEmpty, menuPresentation: true)
                 } label: { PlaylistMoreLabel() }
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel("更多")
             }
         }
     }

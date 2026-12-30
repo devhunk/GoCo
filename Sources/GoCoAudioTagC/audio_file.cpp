@@ -7,6 +7,7 @@
 #include <flacfile.h>
 #include <id3v2header.h>
 #include <mp4file.h>
+#include <mp4itemfactory.h>
 #include <mpegfile.h>
 #include <mpegheader.h>
 #include <opusfile.h>
@@ -46,13 +47,56 @@ public:
     bool save() override { return false; }
 };
 
+// TagLib's default MP4::ItemFactory::renderFreeForm splits on every ':' and
+// drops custom keys containing ':'. Split only on the first two delimiters so
+// mean and name (including colons in custom names) round-trip intact.
+class GoCoMp4ItemFactory final : public TagLib::MP4::ItemFactory {
+public:
+    ByteVector renderItem(const TagLib::String &itemName,
+                          const TagLib::MP4::Item &item) const override {
+        if (!itemName.startsWith("----:")) {
+            return TagLib::MP4::ItemFactory::renderItem(itemName, item);
+        }
+        const int secondColon = itemName.find(":", 5);
+        if (secondColon <= 5 || static_cast<unsigned int>(secondColon + 1) >= itemName.size()) {
+            return ByteVector();
+        }
+        const auto mean = itemName.substr(5, static_cast<unsigned int>(secondColon - 5));
+        const auto name = itemName.substr(static_cast<unsigned int>(secondColon + 1));
+        ByteVector data;
+        data.append(renderAtom("mean", ByteVector::fromUInt(0) + mean.data(TagLib::String::UTF8)));
+        data.append(renderAtom("name", ByteVector::fromUInt(0) + name.data(TagLib::String::UTF8)));
+        TagLib::MP4::AtomDataType type = item.atomDataType();
+        if (type == TagLib::MP4::TypeUndefined) {
+            type = !item.toStringList().isEmpty() ? TagLib::MP4::TypeUTF8 : TagLib::MP4::TypeImplicit;
+        }
+        if (type == TagLib::MP4::TypeUTF8) {
+            for (const auto &value : item.toStringList()) {
+                data.append(renderAtom("data", ByteVector::fromUInt(type) +
+                                               ByteVector(4, '\0') +
+                                               value.data(TagLib::String::UTF8)));
+            }
+        } else {
+            for (const auto &value : item.toByteVectorList()) {
+                data.append(renderAtom("data", ByteVector::fromUInt(type) +
+                                               ByteVector(4, '\0') + value));
+            }
+        }
+        return renderAtom("----", data);
+    }
+};
+
 // TagLib clamps a truncated RIFF chunk to EOF when reading. Appending an ID3
 // chunk there would put it inside the old chunk on every subsequent read.
 class WritableWave final : public TagLib::RIFF::WAV::File {
 public:
     WritableWave(IOStream *stream, bool properties, TagLib::AudioProperties::ReadStyle style)
         : TagLib::RIFF::WAV::File(stream, properties, style) {
-        if (!isValid() || !chunkCount()) return;
+        if (!isValid()) return;
+        if (!chunkCount()) {
+            setValid(false);
+            return;
+        }
         const auto last = chunkCount() - 1;
         stream->seek(chunkOffset(last) - 4);
         const auto size = stream->readBlock(4);
@@ -142,7 +186,14 @@ std::unique_ptr<File> openAudioFile(IOStream *stream, bool readAudioProperties, 
                         : parse<TagLib::RIFF::WAV::File>(stream, readAudioProperties);
     }
     if (head.containsAt("ftyp", 4)) {
-        return parse<TagLib::MP4::File>(stream, readAudioProperties);
+        static GoCoMp4ItemFactory mp4ItemFactory;
+        stream->seek(0);
+        auto file = std::make_unique<TagLib::MP4::File>(
+            stream, readAudioProperties, TagLib::AudioProperties::Average, &mp4ItemFactory);
+        if (!file->isValid() || !file->tag()) {
+            return nullptr;
+        }
+        return file;
     }
     if (head.startsWith("OggS")) {
         return openOgg(stream, head, 0, readAudioProperties);

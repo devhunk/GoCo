@@ -53,7 +53,10 @@ import Foundation
      public func kugouAPI() -> KugouMusicAPI {
         let credentials = credentials(for: .kugou)
         if let kugou, kugou.credentials == credentials { return kugou.api }
-        let api = KugouMusicAPI(playbackCredentials: credentials)
+        // Never nil: a nil authentication falls back to KugouMusicAuth.shared,
+        // and nil credentials would enable persistence and read the shared login.
+        let auth = KugouMusicAuth(credentials: credentials ?? [:])
+        let api = KugouMusicAPI(playbackCredentials: credentials, authentication: auth)
         kugou = (credentials, api)
         return api
     }

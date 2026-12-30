@@ -59,11 +59,11 @@ public final class CloudSyncEngine: ObservableObject {
             case .unavailable:
                 return "iCloud 同步当前不可用，请检查 iCloud 登录状态。"
             case .encodingFailed:
-                return "云端同步数据编码失败。"
+                return "无法编码云端同步数据。"
             case .storageFailed(let status):
-                return "iCloud 钥匙串写入失败（\(status)）。"
+                return "无法写入 iCloud 钥匙串（\(status)）。"
             case .cloudKitFailed(let message):
-                return "iCloud 同步失败：\(message)"
+                return "无法完成 iCloud 同步：\(message)"
             }
         }
     }
@@ -147,7 +147,7 @@ public final class CloudSyncEngine: ObservableObject {
             let status = try await container.accountStatus()
             let available = status == .available
             isCloudAvailable = available
-            GoCoRunLog.debug(.sync, "cloudkit-availability status=\(status.rawValue) available=\(available)")
+            GoCoRunLog.debug(.sync, "检查 iCloud 可用性 status=\(status.rawValue) available=\(available)")
             if available {
                 await ensurePrivateDatabaseSubscription(container: container)
             }
@@ -155,7 +155,7 @@ public final class CloudSyncEngine: ObservableObject {
         } catch {
             isCloudAvailable = false
             if !(error is CancellationError) {
-                GoCoRunLog.warning(.sync, "cloudkit-availability-failed reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.warning(.sync, "检查 iCloud 可用性失败 reason=\(GoCoRunLog.describe(error))")
             }
             return false
         }
@@ -212,7 +212,7 @@ public final class CloudSyncEngine: ObservableObject {
         if keychainSaved || cloudSaved {
             lastSyncDate = Date()
             lastErrorMessage = nil
-            GoCoRunLog.debug(.sync, "push-accounts-ok keychain=\(keychainSaved) cloud=\(cloudSaved) bytes=\(data.count)")
+            GoCoRunLog.debug(.sync, "上传账户同步成功 keychain=\(keychainSaved) cloud=\(cloudSaved) bytes=\(data.count)")
             TelemetryManager.shared.track(.syncResult, properties: [
                 "sync_type": .string("icloud_accounts"),
                 "direction": .string("push"),
@@ -222,7 +222,7 @@ public final class CloudSyncEngine: ObservableObject {
         } else {
             let resolved = firstError ?? CloudSyncError.unavailable
             lastErrorMessage = resolved.localizedDescription
-            GoCoRunLog.warning(.sync, "push-accounts-failed reason=\(GoCoRunLog.describe(resolved))")
+            GoCoRunLog.warning(.sync, "上传账户同步失败 reason=\(GoCoRunLog.describe(resolved))")
             TelemetryManager.shared.track(.syncResult, properties: [
                 "sync_type": .string("icloud_accounts"),
                 "direction": .string("push"),
@@ -262,7 +262,7 @@ public final class CloudSyncEngine: ObservableObject {
         }
 
         guard let newest = candidates.max(by: { $0.updatedAt < $1.updatedAt }) else {
-            GoCoRunLog.debug(.sync, "pull-accounts empty")
+            GoCoRunLog.debug(.sync, "获取账户同步为空")
             if let cloudFetchError {
                 TelemetryManager.shared.track(.syncResult, properties: [
                     "sync_type": .string("icloud_accounts"),
@@ -280,7 +280,7 @@ public final class CloudSyncEngine: ObservableObject {
             }
             return nil
         }
-        GoCoRunLog.debug(.sync, "pull-accounts-ok candidates=\(candidates.count)")
+        GoCoRunLog.debug(.sync, "获取账户同步成功 candidates=\(candidates.count)")
 
         lastSyncDate = Date()
         lastErrorMessage = nil
@@ -582,9 +582,9 @@ public final class CloudSyncEngine: ObservableObject {
         let startedAt = Date()
         do {
             _ = try await db.save(record)
-            GoCoRunLog.debug(.sync, "cloudkit-save-ok type=\(type) name=\(name) bytes=\(payload.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.debug(.sync, "保存 iCloud 记录成功 type=\(type) name=\(name) bytes=\(payload.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
         } catch {
-            GoCoRunLog.warning(.sync, "cloudkit-save-failed type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.warning(.sync, "保存 iCloud 记录失败 type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             throw CloudSyncError.cloudKitFailed(error.localizedDescription)
         }
     }
@@ -598,13 +598,13 @@ public final class CloudSyncEngine: ObservableObject {
             let record = try await db.record(for: recordID)
             guard record.recordType == type else { return nil }
             let data = Self.readPayload(from: record)
-            GoCoRunLog.debug(.sync, "cloudkit-fetch-ok type=\(type) name=\(name) bytes=\(data?.count ?? 0) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.debug(.sync, "读取 iCloud 记录成功 type=\(type) name=\(name) bytes=\(data?.count ?? 0) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             return data
         } catch let ckError as CKError where ckError.code == .unknownItem {
-            GoCoRunLog.debug(.sync, "cloudkit-fetch-miss type=\(type) name=\(name) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.debug(.sync, "未找到 iCloud 记录 type=\(type) name=\(name) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             return nil
         } catch {
-            GoCoRunLog.warning(.sync, "cloudkit-fetch-failed type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.warning(.sync, "读取 iCloud 记录失败 type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             throw CloudSyncError.cloudKitFailed(error.localizedDescription)
         }
     }
@@ -615,9 +615,9 @@ public final class CloudSyncEngine: ObservableObject {
         let startedAt = Date()
         do {
             _ = try await container.privateCloudDatabase.deleteRecord(withID: recordID)
-            GoCoRunLog.debug(.sync, "cloudkit-delete-ok name=\(name) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.debug(.sync, "删除 iCloud 记录成功 name=\(name) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
         } catch {
-            GoCoRunLog.warning(.sync, "cloudkit-delete-failed name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.warning(.sync, "删除 iCloud 记录失败 name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
         }
     }
 

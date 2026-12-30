@@ -1874,7 +1874,7 @@ extension PlatformMusicAPI {
         }
         _ = try await userPlaylists()
         guard let item = catalog.playlists.values.first(where: { $0.source == .kugou && $0.ownerID == owner && $0.isOwned == true && isFavoritesPlaylist($0) }) else {
-            throw ProviderRequestError.unknown("未找到酷狗「我喜欢」歌单，请刷新音乐库后重试")
+            throw ProviderRequestError.unknown("未找到酷狗音乐“喜爱歌曲”播放列表，请刷新资料库后重试")
         }
         return item
     }
@@ -1885,7 +1885,7 @@ extension PlatformMusicAPI {
         if Int(item.id) == nil {
             let candidates = try await KugouMusicAPI.shared.searchArtists(keyword: item.name)
             guard let resolved = candidates.first(where: { $0.name.localizedCaseInsensitiveCompare(item.name) == .orderedSame && Int($0.id) != nil }) else {
-                throw ProviderRequestError.unknown("未能确定酷狗歌手编号，请从搜索结果打开歌手页")
+                throw ProviderRequestError.unknown("未能确定酷狗音乐艺人编号，请从搜索结果打开艺人页")
             }
             item = resolved
             catalog.artists[id] = resolved
@@ -1932,7 +1932,7 @@ extension PlatformMusicAPI {
                 let source = try await api.collectionSource(item)
                 try MusicProviderContext.shared.check(ticket)
                 guard let match = Self.matchingKugouCollection(source: source, lists: lists, ownerID: KugouMusicAuth.shared.userId) else {
-                    throw ProviderRequestError.unknown("未找到已收藏的酷狗歌单，请刷新歌单列表")
+                    throw ProviderRequestError.unknown("未找到已收藏的酷狗音乐播放列表，请刷新播放列表")
                 }
                 saved = match
             }
@@ -2034,7 +2034,7 @@ extension PlatformMusicAPI {
 
      public func subscribeQQPlaylist(id: Int, subscribe: Bool) async throws {
         guard provider == .qq, let item = catalog.playlists[id], item.source == .qq, item.isQQRadio != true, !catalog.charts.contains(id), item.id > 0 else { throw MusicProviderError.missingTrack }
-        guard item.isOwned != true else { throw ProviderRequestError.unknown("不能收藏自己创建的歌单") }
+        guard item.isOwned != true else { throw ProviderRequestError.unknown("无法收藏自己创建的播放列表") }
         let ticket = MusicProviderContext.shared.ticket
         try await QQMusicAPI.shared.subscribePlaylist(id: item.id, subscribe: subscribe)
         try MusicProviderContext.shared.check(ticket)

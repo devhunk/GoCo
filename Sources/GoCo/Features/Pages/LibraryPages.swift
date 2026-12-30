@@ -83,13 +83,13 @@ private struct RecentsList: View {
                     MusicLibraryLoadingView()
                 } else if error != nil && records.isEmpty {
                     VStack(spacing: Theme.Spacing.control) {
-                        EmptyStateView(icon: "wifi.exclamationmark", title: "最近播放加载失败")
+                        EmptyStateView(icon: "wifi.exclamationmark", title: "无法载入最近播放")
                         Button("重试") { Task { await load() } }
                             .buttonStyle(.borderedProminent)
                     }
                     .frame(maxWidth: .infinity, minHeight: 300)
                 } else if records.isEmpty {
-                    EmptyStateView(icon: "clock", title: "暂无播放记录")
+                    EmptyStateView(icon: "clock", title: "无播放记录")
                         .frame(minHeight: 300)
                 }
             }
@@ -117,10 +117,10 @@ private struct RecentsList: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .panelRefresh(key: "recents:\(provider?.rawValue ?? "local"):\(userID)") { await load(force: $0) }
-        .alert("清空本地播放记录？", isPresented: $confirmsClear) {
+        .alert("要清空本地播放记录吗？", isPresented: $confirmsClear) {
             Button("清空", role: .destructive) { local.clear() }
             Button("取消", role: .cancel) {}
-        } message: { Text("各音乐平台账号中的播放记录不受影响。") }
+        } message: { Text("各音乐平台账户中的播放记录不受影响。") }
         .safeAreaInset(edge: .top) {
             PanelRefreshFailure(message: records.isEmpty ? nil : error) { Task { await load() } }
         }
@@ -247,16 +247,16 @@ private struct CloudList: View {
                 }
 
                 if drives.isEmpty {
-                    EmptyStateView(icon: "icloud", title: "暂无可用的云盘",
-                                   subtitle: "登录网易云音乐、QQ音乐或酷狗音乐后，可在这里查看云盘")
+                    EmptyStateView(icon: "icloud", title: "无可用云盘",
+                                   subtitle: "登录网易云音乐、QQ 音乐或酷狗音乐后，可在这里查看云盘。")
                         .frame(minHeight: 300)
                 } else if isLoading && isEmpty {
                     MusicLibraryLoadingView()
                 } else if let error, isEmpty {
                     ErrorStateView(message: error) { Task { await load() } }
                 } else if isEmpty {
-                    EmptyStateView(icon: "icloud", title: "云盘还没有歌曲",
-                                   subtitle: uploadTargets.isEmpty ? "在音乐平台客户端上传后，可在这里刷新查看" : "在更多操作中上传，将本地音乐添加到云盘")
+                    EmptyStateView(icon: "icloud", title: "云盘中没有歌曲",
+                                   subtitle: uploadTargets.isEmpty ? "在音乐平台 App 中上传后，可在这里刷新查看。" : "在“更多”中上传本地音乐至云盘。")
                         .frame(minHeight: 300)
                 }
             }
@@ -276,7 +276,7 @@ private struct CloudList: View {
                     HStack {
                         Label(item.songName ?? String(localized: "云盘文件"), systemImage: "doc")
                         Spacer()
-                        Text("未匹配曲库").foregroundStyle(.secondary)
+                        Text("未匹配").foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                     .padding(.vertical, Theme.Spacing.control)
@@ -294,20 +294,20 @@ private struct CloudList: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .filePickerHost(filePicker)
-        .alert("从云盘中删除？", isPresented: $showsDeleteConfirmation, presenting: pendingDeletion) { track in
+        .alert("要从云盘中删除吗？", isPresented: $showsDeleteConfirmation, presenting: pendingDeletion) { track in
             Button("删除", role: .destructive) { Task { await delete(track) } }
             Button("取消", role: .cancel) { pendingDeletion = nil }
         } message: { track in
-            Text("将从云盘中删除「\(track.name)」，此操作无法撤销。")
+            Text("将从云盘中删除“\(track.name)”，此操作无法撤销。")
         }
-        .alert("云盘操作失败", isPresented: Binding(get: { operationError != nil }, set: { if !$0 { operationError = nil } })) {
+        .alert("无法完成云盘操作", isPresented: Binding(get: { operationError != nil }, set: { if !$0 { operationError = nil } })) {
             Button("好", role: .cancel) { operationError = nil }
         } message: { Text(operationError ?? "") }
         .overlay(alignment: .bottom) {
             if let uploadingProvider {
                 HStack(spacing: Theme.Spacing.control) {
                     ProgressView().controlSize(.small)
-                    Text("正在上传音乐到\(uploadingProvider.name)，请保持应用打开…").font(Theme.Typography.caption)
+                    Text("正在上传至 \(uploadingProvider.name)，请保持 App 打开…").font(Theme.Typography.caption)
                 }
                 .padding().background(.regularMaterial, in: Capsule())
                 .padding(.bottom, 90)

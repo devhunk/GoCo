@@ -107,7 +107,7 @@ final class PlaylistContent: ObservableObject {
             loaded = applyingRecommendations(to: .init(detail: loaded, privileges: [:])).detail
             // A truncated membership response cannot remove the tail of a saved list.
             if loaded.trackIds.count < loaded.trackCount, !tracks.isEmpty {
-                errorMessage = String(localized: "歌单数据不完整，请重试")
+                errorMessage = String(localized: "播放列表数据不完整，请重试")
                 return
             }
             if !removedTrackIDs.isEmpty {
@@ -127,7 +127,7 @@ final class PlaylistContent: ObservableObject {
         } catch {
             guard await current(generation, scope: scope, token: token, background: background) else { return }
             errorMessage = error is OfflineAudioError
-                ? String(localized: "无法加载歌单，请重试") : error.localizedDescription
+                ? String(localized: "无法载入播放列表，请重试") : error.localizedDescription
         }
     }
 

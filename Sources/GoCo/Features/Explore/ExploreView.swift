@@ -49,7 +49,7 @@ struct ToplistsView: View {
         } else if model.toplistsByProvider[provider] == nil {
             ProgressView().frame(maxWidth: .infinity, minHeight: 120)
         } else {
-            Text("暂无内容").foregroundStyle(.secondary)
+            Text("无内容").foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .transition(.opacity)
         }

@@ -15,7 +15,7 @@ import Foundation
 
     /// The song and each thing that was tried, one per line.
     public func message(for track: Track) -> String {
-        ([String(localized: "《\(track.name)》无法播放")] + lines).joined(separator: "\n")
+        ([String(localized: "无法播放“\(track.name)”")] + lines).joined(separator: "\n")
     }
 
     public var lines: [String] {
@@ -69,7 +69,7 @@ import Foundation
  public enum NeteaseRefusal {
     public static func describe(code: Int?, fee: Int) -> String {
         switch fee {
-        case 1: return String(localized: "VIP 专属，当前账号没有播放权限")
+        case 1: return String(localized: "需要会员，当前账户无播放权限")
         case 4: return String(localized: "付费专辑，需要购买")
         default: break
         }
@@ -77,7 +77,7 @@ import Foundation
         case 404, -110, -105: return String(localized: "无版权或已下架")
         case 301: return String(localized: "需要登录")
         case let code? where code != 200: return String(localized: "播放请求被拒绝（\(code)）")
-        default: return String(localized: "没有返回播放地址")
+        default: return String(localized: "未获取到播放地址")
         }
     }
 }

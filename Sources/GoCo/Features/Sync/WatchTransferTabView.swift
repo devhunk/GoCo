@@ -3,6 +3,10 @@ import GoCoMusicKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension Notification.Name {
+    static let gocoLocalLibraryDidChange = Notification.Name("goco.localLibrary.didChange")
+}
+
 @MainActor
 struct WatchTransferTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -61,10 +65,10 @@ struct WatchTransferTabView: View {
             if bridge.hasLegacyDecodeError {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("检测到旧版同步记录格式异常，已暂停自动覆盖清理", systemImage: "exclamationmark.triangle.fill")
+                        Label("旧版同步记录格式异常，已暂停自动清理。", systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.orange)
-                        Button("重置异常状态并恢复同步") {
+                        Button("重置并恢复同步") {
                             bridge.clearLegacyDecodeGuardAndResync()
                         }
                         .font(.footnote.weight(.semibold))
@@ -115,7 +119,7 @@ struct WatchTransferTabView: View {
                     } label: {
                         Image(systemName: "slider.horizontal.3")
                     }
-                    .accessibilityLabel("传表设置")
+                    .accessibilityLabel("传输设置")
                     .accessibilityIdentifier("goco.transfer.settings")
                 }
             }
@@ -130,7 +134,7 @@ struct WatchTransferTabView: View {
                     }
             }
         }
-        .alert("导入提示", isPresented: Binding(
+        .alert("无法导入", isPresented: Binding(
             get: { importError != nil },
             set: { if !$0 { importError = nil } }
         )) {
@@ -143,12 +147,18 @@ struct WatchTransferTabView: View {
             bridge.activate()
             await reloadData()
         }
+        .onAppear {
+            Task { localRecords = await LocalTrackLibrary.shared.all() }
+        }
         .refreshable {
             await bridge.syncDirtyPlaylists()
             await reloadData()
         }
         .onReceive(NotificationCenter.default.publisher(for: .gocoPlaylistsDidChange).receive(on: DispatchQueue.main)) { _ in
             Task { await reloadData() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gocoLocalLibraryDidChange).receive(on: DispatchQueue.main)) { _ in
+            Task { localRecords = await LocalTrackLibrary.shared.all() }
         }
     }
 
@@ -171,7 +181,7 @@ struct WatchTransferTabView: View {
                     }
                 }
             } else {
-                Text("等待 Apple Watch 同步容量与曲库状态。")
+                Text("正在等待 Apple Watch 同步容量与资料库状态…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .transition(.opacity)
@@ -208,7 +218,7 @@ struct WatchTransferTabView: View {
                                     .lineLimit(1)
                             }
                             Spacer()
-                            Text(item.isFinished ? "等待入库确认" : "\(Int(item.progress * 100))%")
+                            Text(item.isFinished ? "等待 Apple Watch 确认" : "\(Int(item.progress * 100))%")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(Theme.accent)
                             Button {
@@ -218,7 +228,7 @@ struct WatchTransferTabView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("取消传输\(item.trackTitle)")
+                            .accessibilityLabel("取消传输“\(item.trackTitle)”")
                         }
                         if !item.isFinished {
                             ProgressView(value: item.progress)
@@ -304,7 +314,7 @@ struct WatchTransferTabView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("尚未导入本地音频")
                         .font(.subheadline.weight(.medium))
-                    Text("支持 MP3、M4A、FLAC。无需账号即可播放并传到 Apple Watch 离线收听。")
+                    Text("支持 MP3、M4A 或 FLAC 文件，无需账户即可播放并传输至 Apple Watch 离线收听。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: presentImport) {
@@ -341,7 +351,7 @@ struct WatchTransferTabView: View {
                         Button {
                             Task {
                                 await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
-                                ToastCenter.shared.show(String(localized: "已将「\(record.track.name)」加入传表队列"))
+                                ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))
                             }
                         } label: {
                             Image(systemName: "applewatch.and.arrow.forward")
@@ -349,7 +359,7 @@ struct WatchTransferTabView: View {
                                 .foregroundStyle(Theme.accent)
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("传到手表：\(record.track.name)")
+                        .accessibilityLabel("传输至 Apple Watch：\(record.track.name)")
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("删除", role: .destructive) {
@@ -363,11 +373,11 @@ struct WatchTransferTabView: View {
                 Text(localRecords.isEmpty ? "本地音乐" : "本地音乐（\(localRecords.count) 首）")
                 Spacer()
                 if !localRecords.isEmpty {
-                    Button("全部传表") {
+                    Button("全部传输") {
                         let tracks = localRecords.map(\.track)
                         Task {
                             await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
-                            ToastCenter.shared.show(String(localized: "已将 \(tracks.count) 首本地歌曲加入传表队列"))
+                            ToastCenter.shared.show(String(localized: "已将 \(tracks.count) 首本地歌曲加入 Apple Watch 传输队列"))
                         }
                     }
                     .font(.caption.weight(.semibold))
@@ -381,7 +391,7 @@ struct WatchTransferTabView: View {
     @ViewBuilder
     private var watchPlaylistsSection: some View {
         if !watchPlaylists.isEmpty {
-            Section("手表歌单（\(watchPlaylists.count) 个）") {
+            Section("Apple Watch 播放列表（\(watchPlaylists.count)）") {
                 ForEach(watchPlaylists) { playlist in
                     let readyCount = bridge.playlistStatuses[playlist.id]?.readyCount
                     HStack(spacing: 12) {
@@ -390,11 +400,11 @@ struct WatchTransferTabView: View {
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
                             if let readyCount {
-                                Text("已入库 \(readyCount)/\(playlist.members.count) 首")
+                                Text("已同步 \(readyCount)/\(playlist.members.count) 首")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             } else {
-                                Text("\(playlist.members.count) 首歌曲 · 等待手表回执")
+                                Text("\(playlist.members.count) 首歌曲 · 等待 Apple Watch 确认")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -403,14 +413,14 @@ struct WatchTransferTabView: View {
                         Button {
                             Task {
                                 await WatchCompanionBridge.shared.pushPlaylistToWatch(playlist, includeAudio: true)
-                                ToastCenter.shared.show(String(localized: "已推送歌单「\(playlist.name)」"))
+                                ToastCenter.shared.show(String(localized: "已传输播放列表“\(playlist.name)”"))
                             }
                         } label: {
                             Image(systemName: "arrow.up.circle")
                                 .foregroundStyle(Theme.accent)
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("推送到手表：\(playlist.name)")
+                        .accessibilityLabel("传输至 Apple Watch：\(playlist.name)")
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("删除", role: .destructive) {
@@ -425,7 +435,7 @@ struct WatchTransferTabView: View {
     private var storedTracksSection: some View {
         Section("手表已存歌曲（\(storedRows.count) 首）") {
             if storedRows.isEmpty {
-                Text("手表上还没有确认入库的歌曲。")
+                Text("Apple Watch 上尚无已确认同步的歌曲。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -497,14 +507,15 @@ struct WatchTransferTabView: View {
                 let imported = try await importer.importFile(at: url)
                 await LocalTrackLibrary.shared.recordImport(imported, format: format)
                 importedCount += 1
-                GoCoRunLog.info(.importing, "stored trackID=\(imported.track.id) format=\(format.rawValue)")
+                GoCoRunLog.info(.importing, "已导入本地音频 trackID=\(imported.track.id) format=\(format.rawValue)")
             } catch {
-                GoCoRunLog.error(.importing, "failed reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.error(.importing, "导入本地音频失败 reason=\(GoCoRunLog.describe(error))")
                 failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
             }
         }
         await reloadData()
         if importedCount > 0 {
+            NotificationCenter.default.post(name: .gocoLocalLibraryDidChange, object: nil)
             ToastCenter.shared.show(String(localized: "已导入 \(importedCount) 首本地音乐"))
         }
         if !failures.isEmpty {
@@ -516,6 +527,7 @@ struct WatchTransferTabView: View {
         do {
             try await LocalTrackLibrary.shared.remove(trackID: record.track.id)
             WatchCompanionBridge.shared.cancelQueuedTransfers(trackIDs: [record.track.id])
+            NotificationCenter.default.post(name: .gocoLocalLibraryDidChange, object: nil)
             await reloadData()
         } catch {
             importError = error.localizedDescription

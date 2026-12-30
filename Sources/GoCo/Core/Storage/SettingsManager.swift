@@ -35,7 +35,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .auto: return String(localized: "跟随系统")
+        case .auto: return String(localized: "自动")
         case .light: return String(localized: "浅色")
         case .dark: return String(localized: "深色")
         }

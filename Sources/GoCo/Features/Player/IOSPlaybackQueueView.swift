@@ -39,7 +39,7 @@ struct IOSInlinePlaybackQueueView: View {
                     }
                 }
                 if rows.isEmpty && player.upcomingTracks.isEmpty {
-                    Text(player.currentTrack == nil ? "播放队列是空的" : "没有待播歌曲")
+                    Text(player.currentTrack == nil ? "待播清单为空" : "没有待播歌曲")
                         .font(Theme.Typography.body)
                         .foregroundStyle(.white.opacity(0.55))
                         .frame(maxWidth: .infinity, minHeight: 140)

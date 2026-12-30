@@ -26,7 +26,7 @@ struct WatchArtistsDirectoryView: View {
                     .transition(.opacity)
                 Button("重试") { refreshNonce += 1 }
             } else if artists.isEmpty {
-                Text("还没有关注的艺人")
+                Text("尚无关注的艺人")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
                     .transition(.opacity)
@@ -94,7 +94,7 @@ private struct WatchArtistSummaryRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(artist.name)，\(artist.provider.name)")
-        .accessibilityHint("轻点查看艺人详情")
+        .accessibilityHint("查看艺人详情")
     }
 }
 
@@ -123,7 +123,7 @@ struct WatchAlbumsDirectoryView: View {
                     .transition(.opacity)
                 Button("重试") { refreshNonce += 1 }
             } else if albums.isEmpty {
-                Text("还没有收藏的专辑")
+                Text("尚无收藏的专辑")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
                     .transition(.opacity)
@@ -199,7 +199,7 @@ private struct WatchAlbumArtworkRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(subtitle.isEmpty ? name : "\(name)，\(subtitle)")
-        .accessibilityHint("轻点查看专辑详情")
+        .accessibilityHint("查看专辑详情")
     }
 }
 
@@ -460,7 +460,7 @@ struct WatchAlbumDetailView: View {
                         .foregroundStyle(WatchTheme.secondaryText)
                     Button("重试") { refreshNonce += 1 }
                 } else if tracks.isEmpty {
-                    Text("专辑里没有歌曲")
+                    Text("此专辑无歌曲")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
                 } else {

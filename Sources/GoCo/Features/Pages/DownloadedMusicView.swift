@@ -54,7 +54,7 @@ struct DownloadedMusicView: View {
                     EmptyStateView(icon: "exclamationmark.triangle", title: "无法读取下载", subtitle: LocalizedStringKey(error))
                         .frame(minHeight: 300)
                 } else if displayed.isEmpty {
-                    EmptyStateView(icon: "arrow.down.circle", title: "还没有下载歌曲")
+                    EmptyStateView(icon: "arrow.down.circle", title: "尚无已下载的歌曲")
                         .frame(minHeight: 300)
                 }
             }
@@ -101,10 +101,10 @@ struct DownloadedMusicView: View {
             selectedIDs.formIntersection(ids)
             if ids.isEmpty { isSelecting = false }
         }
-        .alert("移除所选的 \(pendingRemoval.count) 首下载？", isPresented: $confirmRemoval) {
+        .alert("要移除所选的 \(pendingRemoval.count) 首已下载歌曲吗？", isPresented: $confirmRemoval) {
             Button("移除下载", role: .destructive) { removeSelection() }
             Button("取消", role: .cancel) {}
-        } message: { Text("歌曲仍会保留在歌单中。") }
+        } message: { Text("歌曲仍会保留在播放列表中。") }
     }
 
     private func selectionHeader(tracks: [Track]) -> some View {
@@ -144,7 +144,7 @@ struct DownloadedMusicView: View {
             let succeeded = await downloads.deleteLocalAudio(trackIDs: ids)
             selectedIDs.subtract(ids)
             pendingRemoval = []
-            if !succeeded { ToastCenter.shared.show(String(localized: "部分下载未能移除，请重试")) }
+            if !succeeded { ToastCenter.shared.show(String(localized: "部分已下载歌曲未能移除，请重试")) }
         }
     }
 
@@ -223,7 +223,7 @@ struct DownloadTasksView: View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 HStack(spacing: Theme.Spacing.small) {
-                    Text("任务：\(downloads.pendingJobs.count)")
+                    Text("\(downloads.pendingJobs.count) 个任务")
                         .font(Theme.Typography.caption).foregroundStyle(.secondary)
                     Spacer()
                     taskButton("全部暂停", icon: "pause.fill", enabled: downloads.pendingJobs.contains { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
@@ -237,7 +237,7 @@ struct DownloadTasksView: View {
                 .pageHeaderTopPadding(Theme.Spacing.control)
 
                 if downloads.pendingJobs.isEmpty {
-                    EmptyStateView(icon: "arrow.down.circle", title: "暂无下载任务")
+                    EmptyStateView(icon: "arrow.down.circle", title: "无下载任务")
                         .frame(minHeight: 300)
                 } else {
                     LazyVStack(spacing: Theme.Spacing.small) {
@@ -252,7 +252,7 @@ struct DownloadTasksView: View {
         }
         .navigationTitle("下载任务")
         .task { await downloads.start() }
-        .alert("取消未完成的下载？", isPresented: $confirmCancelAll) {
+        .alert("要取消未完成的下载吗？", isPresented: $confirmCancelAll) {
             Button("取消下载", role: .destructive) {
                 Task { await downloads.cancelAll() }
             }
@@ -402,10 +402,10 @@ struct DownloadCollectionButton: View {
         !tracks.isEmpty && Set(tracks.map(\.id)).count == downloadedIDs.count
     }
     private var removalTitle: String {
-        owner.hasPrefix("album:") ? String(localized: "要移除此专辑的所有下载吗？") : String(localized: "要移除此歌单的所有下载吗？")
+        owner.hasPrefix("album:") ? String(localized: "要移除此专辑的所有下载内容吗？") : String(localized: "要移除此播放列表的所有下载内容吗？")
     }
     private var removalAction: String {
-        owner.hasPrefix("album:") ? String(localized: "移除专辑下载") : String(localized: "移除歌单下载")
+        owner.hasPrefix("album:") ? String(localized: "移除专辑下载") : String(localized: "移除播放列表下载")
     }
     private var isActive: Bool { collectionJobs.contains { $0.status.isInProgress } }
     private var canResume: Bool { collectionJobs.contains { $0.status.canResume && $0.status != .waitingNetwork } }
@@ -462,7 +462,7 @@ struct DownloadCollectionButton: View {
             Button("移除下载", role: .destructive) { removeDownloads() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("其他歌单中的相同歌曲也会移除下载。")
+            Text("其他播放列表中的相同歌曲也会一并移除下载。")
         }
         .contextMenu {
             if !menuPresentation { auxiliaryActions }
@@ -513,7 +513,7 @@ struct DownloadCollectionButton: View {
             defer { isRemoving = false }
             let succeeded = await downloads.deleteLocalAudio(trackIDs: ids)
             pendingRemoval = []
-            if !succeeded { ToastCenter.shared.show(String(localized: "部分下载未能移除，请重试")) }
+            if !succeeded { ToastCenter.shared.show(String(localized: "部分已下载歌曲未能移除，请重试")) }
         }
     }
 }

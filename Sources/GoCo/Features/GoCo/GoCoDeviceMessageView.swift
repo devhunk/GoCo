@@ -96,7 +96,7 @@ struct GoCoDeviceMessageView: View {
                             if manager.isSubmitting {
                                 ProgressView()
                             }
-                            Text(manager.isSubmitting ? "正在发送…" : (message.questions.isEmpty ? "知道了" : "提交回答"))
+                            Text(manager.isSubmitting ? "正在发送…" : (message.questions.isEmpty ? "好" : "提交回答"))
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
@@ -114,12 +114,12 @@ struct GoCoDeviceMessageView: View {
                     .disabled(manager.isSubmitting)
                 }
             } footer: {
-                Text("发送后这条留言会自动关闭；“稍后再说”会保留到下次启动。")
+                Text("发送后此留言将自动关闭；轻点“稍后再说”会保留至下次启动。")
             }
         }
         .navigationTitle("开发者留言")
         .interactiveDismissDisabled()
-        .alert("关闭这条留言且不回答？", isPresented: $confirmsDecline) {
+        .alert("要关闭此留言且不回答吗？", isPresented: $confirmsDecline) {
             Button("取消", role: .cancel) {}
             Button("不再回答", role: .destructive) {
                 Task { await manager.declineCurrentMessage() }

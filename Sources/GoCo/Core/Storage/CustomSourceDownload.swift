@@ -11,7 +11,7 @@ enum CustomSourceDownload {
 
         var errorDescription: String? {
             switch self {
-            case .noSource: return String(localized: "请先在设置中导入并启用自定义音源")
+            case .noSource: return String(localized: "请先在“设置”中导入并启用自定义音源")
             case .unsupportedFormat: return String(localized: "音源返回的音频格式不支持下载")
             }
         }
@@ -37,7 +37,7 @@ enum CustomSourceDownload {
     static func resource(track: Track, pin: CustomSourcePin, accountScope: String) async throws -> OfflineAudioResource {
         guard track.id != 0, track.duration > 0 else { throw OfflineAudioError.unavailable }
         guard await CustomSourceStore.shared.sources.contains(where: { $0.id == pin.sourceID }) else {
-            throw UnblockMiss.noStream(String(localized: "音源「\(pin.sourceName)」已被删除"))
+            throw UnblockMiss.noStream(String(localized: "音源“\(pin.sourceName)”已被删除"))
         }
         let (runtime, _) = try await CustomSourceStore.shared.runtime(for: pin.sourceID)
         guard let info = try await CustomUnblockSource.musicInfo(platform: pin.platform, query: UnblockQuery(track: track)) else {

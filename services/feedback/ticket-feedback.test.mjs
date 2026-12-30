@@ -6,16 +6,20 @@ const encoder = new TextEncoder();
 
 function memoryKV() {
   const store = new Map();
+  const meta = new Map();
   return {
     store,
+    meta,
     async get(key) {
       return store.has(key) ? store.get(key) : null;
     },
-    async put(key, value) {
+    async put(key, value, options) {
       store.set(key, String(value));
+      meta.set(key, options);
     },
     async delete(key) {
       store.delete(key);
+      meta.delete(key);
     },
   };
 }
@@ -480,5 +484,195 @@ describe("GoCo ticket feedback protocol", () => {
     );
     const responseData = await responses.json();
     assert.equal(responseData.responses[0].answers[0].selected_option_ids[0], "iphone");
+  });
+
+  it("rolls back dedup/rate limits and returns 502 JSON when GitHub throws or fails", async () => {
+    const kv = memoryKV();
+    const env = {
+      GITHUB_TOKEN: "github-secret",
+      FEEDBACK_CHALLENGE_SECRET: "server-secret",
+      FEEDBACK_POW_BITS: "4",
+      RATE_LIMIT_KV: kv,
+    };
+    const user = identity("e");
+    user.deviceID = await hexDigestBytes(user.token);
+    activeDeviceID = user.deviceID;
+    const payload = {
+      device_id: user.deviceID,
+      type: "bug",
+      category: "playback",
+      title: "网络异常回滚测试",
+      detail: "验证失败后可以立即重试",
+      environment: { platform: "ios", appVersion: "1.0.1", appBuild: "2" },
+    };
+
+    // 1. Thrown network error -> 502 JSON + dedup & rate keys rolled back
+    globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
+    const failedNet = await worker.fetch(
+      await signedRequest(env, "/v1/feedback/issues", "POST", payload, user, await challenge(env), Math.floor(Date.now() / 1000)),
+      env,
+    );
+    assert.equal(failedNet.status, 502);
+    assert.equal(Array.from(kv.store.keys()).filter((k) => k.startsWith("goco:feedback:dedup:")).length, 0);
+    assert.equal(Array.from(kv.store.keys()).filter((k) => k.startsWith("goco:feedback:rate:")).length, 0);
+
+    // 2. HTTP 500 -> 502 JSON + dedup & rate keys rolled back
+    globalThis.fetch = async () => new Response("boom", { status: 500 });
+    const failedHttp = await worker.fetch(
+      await signedRequest(env, "/v1/feedback/issues", "POST", payload, user, await challenge(env), Math.floor(Date.now() / 1000)),
+      env,
+    );
+    assert.equal(failedHttp.status, 502);
+    assert.equal(Array.from(kv.store.keys()).filter((k) => k.startsWith("goco:feedback:dedup:")).length, 0);
+
+    // 3. Immediate retry with identical payload succeeds once GitHub recovers
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      number: 123,
+      html_url: "https://github.com/devhunk/GoCo/issues/123",
+    }), { status: 201, headers: { "content-type": "application/json" } });
+    const retryOk = await worker.fetch(
+      await signedRequest(env, "/v1/feedback/issues", "POST", payload, user, await challenge(env), Math.floor(Date.now() / 1000)),
+      env,
+    );
+    assert.equal(retryOk.status, 201);
+    const { ticket_token: ticketToken } = await retryOk.json();
+
+    // 4. Status and comment endpoints return 502 JSON on thrown GitHub errors
+    globalThis.fetch = async () => { throw new TypeError("network down"); };
+    const statusFail = await worker.fetch(
+      request(`/v1/feedback/issues/123?ticket_token=${ticketToken}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${user.token}`, "X-GoCo-Device-ID": user.deviceID },
+      }),
+      env,
+    );
+    assert.equal(statusFail.status, 502);
+    const commentFail = await worker.fetch(
+      await signedRequest(
+        env,
+        "/v1/feedback/issues/123/comments",
+        "POST",
+        { body: "重试评论" },
+        user,
+        await challenge(env),
+        Math.floor(Date.now() / 1000),
+        `?ticket_token=${ticketToken}`,
+      ),
+      env,
+    );
+    assert.equal(commentFail.status, 502);
+    assert.equal(Array.from(kv.store.keys()).filter((k) => k.startsWith("goco:feedback:comment-rate:")).length, 0);
+  });
+
+  it("throttles comments and validates/TTLs device message replies", async () => {
+    const kv = memoryKV();
+    const env = {
+      GITHUB_TOKEN: "github-secret",
+      FEEDBACK_CHALLENGE_SECRET: "server-secret",
+      FEEDBACK_ADMIN_TOKEN: "admin-secret",
+      FEEDBACK_POW_BITS: "0",
+      RATE_LIMIT_KV: kv,
+    };
+    const user = identity("f");
+    user.deviceID = await hexDigestBytes(user.token);
+    activeDeviceID = user.deviceID;
+    const headers = { Authorization: `Bearer ${user.token}`, "X-GoCo-Device-ID": user.deviceID };
+
+    // Create issue to get valid ticket_token
+    const createdIssue = await worker.fetch(
+      await signedRequest(
+        env,
+        "/v1/feedback/issues",
+        "POST",
+        {
+          device_id: user.deviceID,
+          type: "bug",
+          category: "playback",
+          title: "评论限流测试",
+          detail: "验证单工单限流",
+          environment: { platform: "ios", appVersion: "1.0.1", appBuild: "2" },
+        },
+        user,
+        await challenge(env),
+        Math.floor(Date.now() / 1000),
+      ),
+      env,
+    );
+    const { ticket_token: ticketToken } = await createdIssue.json();
+    for (let i = 0; i < 15; i += 1) {
+      const ok = await worker.fetch(
+        await signedRequest(
+          env,
+          "/v1/feedback/issues/123/comments",
+          "POST",
+          { body: `评论 ${i}` },
+          user,
+          await challenge(env),
+          Math.floor(Date.now() / 1000),
+          `?ticket_token=${ticketToken}`,
+        ),
+        env,
+      );
+      assert.equal(ok.status, 200);
+    }
+    const throttledComment = await worker.fetch(
+      await signedRequest(
+        env,
+        "/v1/feedback/issues/123/comments",
+        "POST",
+        { body: "超限评论" },
+        user,
+        await challenge(env),
+        Math.floor(Date.now() / 1000),
+        `?ticket_token=${ticketToken}`,
+      ),
+      env,
+    );
+    assert.equal(throttledComment.status, 429);
+    assert.ok(Number(throttledComment.headers.get("retry-after")) >= 1);
+
+    // Device message reply structure validation + TTL
+    const createdMsg = await worker.fetch(
+      request("/v1/admin/device-messages", {
+        method: "POST",
+        headers: { "X-GoCo-Admin-Token": "admin-secret" },
+        body: {
+          device_id: user.deviceID,
+          key: "msg-ttl",
+          title: "验证结构与 TTL",
+          questions: [{
+            id: "q1",
+            question: "选择",
+            type: "single_select",
+            required: true,
+            options: [{ id: "opt1", label: "选项1" }],
+          }],
+        },
+      }),
+      env,
+    );
+    assert.equal(createdMsg.status, 201);
+    assert.equal(kv.meta.get(`goco:dm:${user.deviceID}`)?.expirationTtl, 90 * 24 * 60 * 60);
+
+    const badOption = await worker.fetch(
+      request("/v1/device-messages/msg-ttl/responses", {
+        method: "POST",
+        headers,
+        body: { answers: [{ question_id: "q1", selected_option_ids: ["invalid-opt"] }] },
+      }),
+      env,
+    );
+    assert.equal(badOption.status, 400);
+
+    const validReply = await worker.fetch(
+      request("/v1/device-messages/msg-ttl/responses", {
+        method: "POST",
+        headers,
+        body: { answers: [{ question_id: "q1", selected_option_ids: ["opt1"], other_text: "" }] },
+      }),
+      env,
+    );
+    assert.equal(validReply.status, 200);
+    assert.equal(kv.meta.get(`goco:dm-responses:${user.deviceID}`)?.expirationTtl, 180 * 24 * 60 * 60);
   });
 });

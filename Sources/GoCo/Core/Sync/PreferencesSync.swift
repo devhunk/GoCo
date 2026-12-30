@@ -84,10 +84,29 @@ final class PreferencesSync {
     private func captureLocalEdits(clock: SyncRevisionClock) throws {
         let currentPreferences = settingsManager.syncPreferences
         guard currentPreferences != localPreferences.lastObservedValues else { return }
-        for (key, value) in currentPreferences where localPreferences.lastObservedValues[key] != value {
+        let changedKeys = currentPreferences.keys
+            .filter { localPreferences.lastObservedValues[$0] != currentPreferences[$0] }
+            .sorted { lhs, rhs in
+                let lhsRank = Self.editOrderRank(for: lhs)
+                let rhsRank = Self.editOrderRank(for: rhs)
+                return lhsRank == rhsRank ? lhs < rhs : lhsRank < rhsRank
+            }
+        for key in changedKeys {
+            guard let value = currentPreferences[key] else { continue }
             localPreferences.mergedPreferences.fields[key] = PreferenceEdit(value: value, revision: try clock.nextRevision())
         }
         localPreferences.lastObservedValues = currentPreferences
+    }
+
+    private static func editOrderRank(for key: String) -> Int {
+        switch key {
+        case SettingsManager.Keys.quality, SettingsManager.Keys.highestQuality:
+            return 0
+        case SettingsManager.Keys.wifiQuality, SettingsManager.Keys.cellularQuality:
+            return 1
+        default:
+            return 2
+        }
     }
 
     private func persistLocalEdits(clock: SyncRevisionClock) throws {

@@ -84,7 +84,7 @@ import os.log
 
         GoCoRunLog.debug(
             .unblock,
-            "start trackID=\(track.id) origin=\(origin?.rawValue ?? "-") quality=\(quality.rawValue) purpose=\(purpose == .prefetch ? "prefetch" : "playback") candidates=[\(ordered.map(\.id.rawValue).joined(separator: ","))] excludedCount=\(excluded.count)"
+            "开始匹配替代音源 trackID=\(track.id) origin=\(origin?.rawValue ?? "-") quality=\(quality.rawValue) purpose=\(purpose == .prefetch ? "prefetch" : "playback") candidates=[\(ordered.map(\.id.rawValue).joined(separator: ","))] excludedCount=\(excluded.count)"
         )
 
         var attempted = Set<AudioSourceID>()
@@ -97,7 +97,7 @@ import os.log
                 attempted.insert(winner.id)
                 GoCoRunLog.debug(
                     .unblock,
-                    "won trackID=\(track.id) winner=\(winner.id.rawValue) quality=\(winner.quality?.rawValue ?? "-") bitrate=\(winner.bitrate.map(String.init) ?? "-") attempted=\(attempted.count) failed=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                    "匹配替代音源成功 trackID=\(track.id) winner=\(winner.id.rawValue) quality=\(winner.quality?.rawValue ?? "-") bitrate=\(winner.bitrate.map(String.init) ?? "-") attempted=\(attempted.count) failed=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
                 )
                 return Resolution(source: winner, attemptedSources: attempted, failures: failures)
             }
@@ -111,7 +111,7 @@ import os.log
                 let winner = ResolvedAudioSource(id: lastSource.id, stream: stream)
                 GoCoRunLog.debug(
                     .unblock,
-                    "won trackID=\(track.id) winner=\(winner.id.rawValue) quality=\(winner.quality?.rawValue ?? "-") bitrate=\(winner.bitrate.map(String.init) ?? "-") attempted=\(attempted.count) failed=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                    "匹配替代音源成功 trackID=\(track.id) winner=\(winner.id.rawValue) quality=\(winner.quality?.rawValue ?? "-") bitrate=\(winner.bitrate.map(String.init) ?? "-") attempted=\(attempted.count) failed=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
                 )
                 return Resolution(source: winner, attemptedSources: attempted, failures: failures)
             case .failed(let reason):
@@ -123,12 +123,12 @@ import os.log
             let summary = failures.prefix(6).map { "\($0.source.rawValue):\($0.reason)" }.joined(separator: "; ")
             GoCoRunLog.warning(
                 .unblock,
-                "all-failed trackID=\(track.id) origin=\(origin?.rawValue ?? "-") quality=\(quality.rawValue) count=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt)) detail=\(summary)"
+                "全部替代音源均失败 trackID=\(track.id) origin=\(origin?.rawValue ?? "-") quality=\(quality.rawValue) count=\(failures.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt)) detail=\(summary)"
             )
         } else {
             GoCoRunLog.debug(
                 .unblock,
-                "no-source trackID=\(track.id) origin=\(origin?.rawValue ?? "-") attempted=\(attempted.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                "无可用替代音源 trackID=\(track.id) origin=\(origin?.rawValue ?? "-") attempted=\(attempted.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
             )
         }
         return Resolution(source: nil, attemptedSources: attempted, failures: failures)
@@ -142,7 +142,7 @@ import os.log
         guard id != AudioSourceID(platform: query.origin),
               let source = (sources + [lastSource]).first(where: { $0.id == id }),
               await source.isAvailable(), !Task.isCancelled else {
-            GoCoRunLog.debug(.unblock, "single-unavailable trackID=\(track.id) source=\(id.rawValue)")
+            GoCoRunLog.debug(.unblock, "指定音源不可用 trackID=\(track.id) source=\(id.rawValue)")
             return Resolution(source: nil, attemptedSources: [])
         }
         let timeout = await Self.timeout(for: source)
@@ -150,14 +150,14 @@ import os.log
         case .found(let stream):
             GoCoRunLog.debug(
                 .unblock,
-                "single-hit trackID=\(track.id) source=\(id.rawValue) quality=\(stream.quality?.rawValue ?? "-") elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                "指定音源匹配成功 trackID=\(track.id) source=\(id.rawValue) quality=\(stream.quality?.rawValue ?? "-") elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
             )
             return Resolution(source: ResolvedAudioSource(id: id, stream: stream), attemptedSources: [id])
         case .failed(let reason):
             if !Task.isCancelled {
                 GoCoRunLog.warning(
                     .unblock,
-                    "single-failed trackID=\(track.id) source=\(id.rawValue) reason=\(reason) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                    "指定音源匹配失败 trackID=\(track.id) source=\(id.rawValue) reason=\(reason) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
                 )
             }
             return Resolution(source: nil, attemptedSources: [id], failures: [.init(source: id, reason: reason)])
@@ -263,7 +263,7 @@ import os.log
         let remembers = !source.id.isImported
         let startedAt = Date()
         if remembers, let reason = await UnblockFailureMemory.shared.reason(source.id, query) {
-            GoCoRunLog.debug(.unblock, "cache-miss-hit source=\(source.id.rawValue) reason=\(reason)")
+            GoCoRunLog.debug(.unblock, "命中音源失败缓存 source=\(source.id.rawValue) reason=\(reason)")
             return .failed(reason)
         }
         do {
@@ -271,7 +271,7 @@ import os.log
             guard let stream else { throw UnblockMiss.noMatch }
             GoCoRunLog.debug(
                 .unblock,
-                "source-hit source=\(source.id.rawValue) quality=\(stream.quality?.rawValue ?? "-") bitrate=\(stream.bitrate.map(String.init) ?? "-") elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                "音源返回有效结果 source=\(source.id.rawValue) quality=\(stream.quality?.rawValue ?? "-") bitrate=\(stream.bitrate.map(String.init) ?? "-") elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
             )
             return .found(stream)
         } catch {
@@ -284,7 +284,7 @@ import os.log
                 log.error("source=\(source.id.rawValue, privacy: .public) operation=resolve error=\(reason, privacy: .public)")
                 GoCoRunLog.warning(
                     .unblock,
-                    "source-failed source=\(source.id.rawValue) reason=\(reason) elapsedMs=\(elapsedMS)"
+                    "音源匹配失败 source=\(source.id.rawValue) reason=\(reason) elapsedMs=\(elapsedMS)"
                 )
             }
             return .failed(reason)
@@ -369,7 +369,7 @@ import os.log
 
      public var errorDescription: String? {
         switch self {
-        case .noMatch: return String(localized: "没有找到同一首歌")
+        case .noMatch: return String(localized: "未找到匹配的歌曲")
         case .noStream(let reason): return reason
         }
     }

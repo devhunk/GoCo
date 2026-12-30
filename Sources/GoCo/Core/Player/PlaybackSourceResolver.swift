@@ -28,7 +28,7 @@ enum PlaybackSourceResolver {
 
     /// An imported file stands in for the platform's own answer.
     struct LocalFileError: LocalizedError {
-        var errorDescription: String? { String(localized: "本地文件已不存在，请重新导入") }
+        var errorDescription: String? { String(localized: "找不到本地文件，请重新导入") }
     }
 
     static func official(_ track: Track) async -> Official {
@@ -54,14 +54,14 @@ enum PlaybackSourceResolver {
             let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
             GoCoRunLog.debug(
                 .playback,
-                "official trackID=\(track.id) provider=\(track.provider.rawValue) quality=\(settings.preferredPlaybackQuality.rawValue) hasURL=\(data?.url != nil) trial=\(data?.freeTrialInfo != nil) served=\(data?.resolvedAudioQuality?.rawValue ?? data?.level ?? "-") br=\(data?.br ?? 0) elapsedMs=\(elapsedMS)"
+                "官方音源响应 trackID=\(track.id) provider=\(track.provider.rawValue) quality=\(settings.preferredPlaybackQuality.rawValue) hasURL=\(data?.url != nil) trial=\(data?.freeTrialInfo != nil) served=\(data?.resolvedAudioQuality?.rawValue ?? data?.level ?? "-") br=\(data?.br ?? 0) elapsedMs=\(elapsedMS)"
             )
             return Official(data: data, error: nil)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
                 GoCoRunLog.warning(
                     .playback,
-                    "official-failed trackID=\(track.id) provider=\(track.provider.rawValue) quality=\(settings.preferredPlaybackQuality.rawValue) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                    "获取官方音源失败 trackID=\(track.id) provider=\(track.provider.rawValue) quality=\(settings.preferredPlaybackQuality.rawValue) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
                 )
             }
             return Official(error: error)
@@ -89,13 +89,13 @@ enum PlaybackSourceResolver {
         if let url, official.data?.freeTrialInfo == nil {
             GoCoRunLog.debug(
                 .playback,
-                "resolve trackID=\(track.id) provider=\(track.provider.rawValue) outcome=official served=\(official.data?.resolvedAudioQuality?.rawValue ?? official.data?.level ?? "-")"
+                "解析播放源完成（官方） trackID=\(track.id) provider=\(track.provider.rawValue) outcome=official served=\(official.data?.resolvedAudioQuality?.rawValue ?? official.data?.level ?? "-")"
             )
             return Resolution(url: url, data: official.data, failure: failure)
         }
         GoCoRunLog.debug(
             .unblock,
-            "resolve-fallback trackID=\(track.id) provider=\(track.provider.rawValue) officialReason=\(failure.official ?? "none") excludedCount=\(excluded.count)"
+            "回退至替代音源匹配 trackID=\(track.id) provider=\(track.provider.rawValue) officialReason=\(failure.official ?? "none") excludedCount=\(excluded.count)"
         )
         let replacement = await UnblockResolver.resolve(
             track, quality: SettingsManager.shared.preferredPlaybackQuality,
@@ -104,14 +104,14 @@ enum PlaybackSourceResolver {
         if let source = replacement.source {
             GoCoRunLog.debug(
                 .playback,
-                "resolve trackID=\(track.id) provider=\(track.provider.rawValue) outcome=unblock source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? "-") attempted=\(replacement.attemptedSources.count) failed=\(replacement.failures.count)"
+                "解析播放源完成（替代音源） trackID=\(track.id) provider=\(track.provider.rawValue) outcome=unblock source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? "-") attempted=\(replacement.attemptedSources.count) failed=\(replacement.failures.count)"
             )
             return Resolution(url: source.url, unblock: source,
                               attemptedSources: replacement.attemptedSources, failure: failure)
         }
         GoCoRunLog.debug(
             .playback,
-            "resolve trackID=\(track.id) provider=\(track.provider.rawValue) outcome=\(url == nil ? "none" : "trial-fallback") attempted=\(replacement.attemptedSources.count) failed=\(replacement.failures.count)"
+            "解析播放源结束 trackID=\(track.id) provider=\(track.provider.rawValue) outcome=\(url == nil ? "none" : "trial-fallback") attempted=\(replacement.attemptedSources.count) failed=\(replacement.failures.count)"
         )
         return Resolution(url: url, data: url == nil ? nil : official.data,
                           attemptedSources: replacement.attemptedSources, failure: failure)
@@ -139,6 +139,6 @@ enum PlaybackSourceResolver {
         if track.platformSong == nil {
             return NeteaseRefusal.describe(code: official.data?.code, fee: official.data?.fee ?? 0)
         }
-        return String(localized: "没有返回播放地址")
+        return String(localized: "未获取到播放地址")
     }
 }

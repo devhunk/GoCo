@@ -188,7 +188,7 @@ struct WatchSyncAndOfflineTests {
     @Test("Built-in plugin feed constants and Watch install envelopes round-trip")
     func builtInPluginFeedAndInstallEnvelopeRoundTrip() throws {
         #expect(PluginIndex.builtInURLString == "https://plugins.iodevo.com/index.json")
-        #expect(PluginIndex.builtInDefaultName == "GoCo插件源")
+        #expect(PluginIndex.builtInDefaultName == "GoCo 插件源")
 
         let legacySource = try JSONDecoder().decode(
             WatchPluginSource.self,

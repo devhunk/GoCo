@@ -74,12 +74,12 @@ struct PluginLoginSheet: View {
 
             Group {
                 if adapter == nil {
-                    Text("插件未启用，请先在设置 › 插件中启用它。")
+                    Text("插件未启用。请先在“设置”>“插件”中启用。")
                         .font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                 } else if methods.isEmpty {
-                    Text("此插件没有提供登录方式。").foregroundStyle(.secondary)
+                    Text("此插件未提供登录方式。").foregroundStyle(.secondary)
                 } else {
                     content
                         .id(method)
@@ -215,7 +215,7 @@ struct PluginLoginSheet: View {
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         #endif
-                    Button(resendSeconds > 0 ? "\(resendSeconds)s" : "发送验证码") {
+                    Button(resendSeconds > 0 ? "\(resendSeconds) 秒" : "发送验证码") {
                         Task { await sendCode() }
                     }
                     .disabled(resendSeconds > 0 || phone.trimmingCharacters(in: .whitespaces).isEmpty || isWorking)
@@ -227,7 +227,7 @@ struct PluginLoginSheet: View {
             .padding(.horizontal)
         case .web:
             VStack(spacing: Theme.Spacing.component) {
-                Text("将打开 \(provider.name) 的网页登录，由插件读取登录结果。")
+                Text("将打开 \(provider.name) 的登录网页，并由插件读取登录结果。")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("打开网页登录") { Task { await webLogin() } }
                     .buttonStyle(.borderedProminent)
@@ -284,7 +284,7 @@ struct PluginLoginSheet: View {
                     case "waiting":
                         status = value["prompt"]?.string ?? activeChannel?.prompt ?? "等待扫码"
                     case "scanned":
-                        status = "已扫码，请在官方 App 中确认"
+                        status = "已扫码，请在对应 App 中确认"
                     case "expired":
                         status = "二维码已过期，请刷新"
                         qrKey = nil

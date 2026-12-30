@@ -15,7 +15,7 @@ struct SyncedLoginButtons: View {
                     } label: {
                         HStack {
                             Image(systemName: "icloud")
-                            Text("以\(login.nickname)登录").lineLimit(1)
+                            Text("以 \(login.nickname) 身份登录").lineLimit(1)
                             if sync.importingLogin { ProgressView().controlSize(.small) }
                         }
                     }

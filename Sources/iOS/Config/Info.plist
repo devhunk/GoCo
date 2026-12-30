@@ -109,6 +109,11 @@
                 <key>NSIncludesSubdomains</key>
                 <false/>
             </dict>
+            <key>103.236.75.83</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key>
+                <true/>
+            </dict>
         </dict>
     </dict>
     <!-- Custom keys cannot come from INFOPLIST_KEY_ build settings (Xcode only

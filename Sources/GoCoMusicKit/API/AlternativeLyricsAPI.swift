@@ -52,7 +52,7 @@ public struct LyricsSource: RawRepresentable, CaseIterable, Identifiable, Hashab
      public var id: String { rawValue }
      public var title: String {
         switch self {
-        case .automatic: return "自动优选"
+        case .automatic: return "自动选择"
         case .amll: return "AMLL TTML"
         case .netease: return "网易云音乐"
         case .qqMusic: return "QQ 音乐"
@@ -85,10 +85,10 @@ extension LyricsSource {
             return String(localized: "\(title)：\(error.localizedDescription)")
         }
         guard userInitiated else { return nil }
-        if self == .automatic { return String(localized: "未找到这首歌的同步歌词") }
+        if self == .automatic { return String(localized: "未找到此歌曲的同步歌词") }
         return keptLyrics
-            ? String(localized: "\(title)没有这首歌的歌词，已保留当前歌词")
-            : String(localized: "\(title)没有这首歌的歌词，可尝试其他来源")
+            ? String(localized: "\(title) 未提供此歌曲的歌词，已保留当前歌词")
+            : String(localized: "\(title) 未提供此歌曲的歌词，可尝试其他来源")
     }
 }
 
@@ -97,7 +97,7 @@ extension LyricsSource {
         case noMatch, invalidResponse
          public var errorDescription: String? {
             switch self {
-            case .noMatch: return "此来源没有找到匹配的同步歌词，请尝试其他来源。"
+            case .noMatch: return "此来源未找到匹配的同步歌词，请尝试其他来源。"
             case .invalidResponse: return "歌词来源暂时不可用，请稍后重试或切换来源。"
             }
         }
@@ -110,10 +110,10 @@ extension LyricsSource {
         if source == .automatic {
             let revision = LyricsSource.currentRevision
             if let cached = await LyricsSelectionCache.shared.value(for: track) {
-                GoCoRunLog.debug(.lyrics, "resolve trackID=\(track.id) source=automatic cacheHit=true winner=\(cached.source.rawValue)")
+                GoCoRunLog.debug(.lyrics, "解析歌词（命中缓存） trackID=\(track.id) source=automatic cacheHit=true winner=\(cached.source.rawValue)")
                 return cached
             }
-            GoCoRunLog.debug(.lyrics, "resolve-start trackID=\(track.id) provider=\(track.provider.rawValue) source=automatic cacheHit=false")
+            GoCoRunLog.debug(.lyrics, "开始解析歌词 trackID=\(track.id) provider=\(track.provider.rawValue) source=automatic cacheHit=false")
             do {
                 let selection = try await automatic(track: track, onUpdate: onUpdate) { source in
                     try await candidates(track: track, source: source)
@@ -124,33 +124,33 @@ extension LyricsSource {
                 }
                 GoCoRunLog.debug(
                     .lyrics,
-                    "resolve-ok trackID=\(track.id) source=automatic winner=\(selection.source.rawValue) wordTimed=\(selection.response.yrc != nil) hasTrans=\(selection.response.tlyric?.lyric?.isEmpty == false) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                    "解析歌词成功 trackID=\(track.id) source=automatic winner=\(selection.source.rawValue) wordTimed=\(selection.response.yrc != nil) hasTrans=\(selection.response.tlyric?.lyric?.isEmpty == false) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
                 )
                 return selection
             } catch {
                 if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
                     if (error as? Failure) == .noMatch {
-                        GoCoRunLog.debug(.lyrics, "resolve-nomatch trackID=\(track.id) source=automatic elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                        GoCoRunLog.debug(.lyrics, "未匹配到歌词 trackID=\(track.id) source=automatic elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
                     } else {
-                        GoCoRunLog.warning(.lyrics, "resolve-failed trackID=\(track.id) source=automatic reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                        GoCoRunLog.warning(.lyrics, "解析歌词失败 trackID=\(track.id) source=automatic reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
                     }
                 }
                 throw error
             }
         }
-        GoCoRunLog.debug(.lyrics, "resolve-start trackID=\(track.id) provider=\(track.provider.rawValue) source=\(source.rawValue)")
+        GoCoRunLog.debug(.lyrics, "开始解析歌词 trackID=\(track.id) provider=\(track.provider.rawValue) source=\(source.rawValue)")
         do {
             let results = try await candidates(track: track, source: source)
             try Task.checkCancellation()
             guard let selection = LyricsMatching.best(results, for: track) else { throw Failure.noMatch }
             GoCoRunLog.debug(
                 .lyrics,
-                "resolve-ok trackID=\(track.id) source=\(source.rawValue) winner=\(selection.source.rawValue) candidates=\(results.count) wordTimed=\(selection.response.yrc != nil) hasTrans=\(selection.response.tlyric?.lyric?.isEmpty == false) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+                "解析歌词成功 trackID=\(track.id) source=\(source.rawValue) winner=\(selection.source.rawValue) candidates=\(results.count) wordTimed=\(selection.response.yrc != nil) hasTrans=\(selection.response.tlyric?.lyric?.isEmpty == false) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
             )
             return selection
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.lyrics, "resolve-failed trackID=\(track.id) source=\(source.rawValue) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.lyrics, "解析歌词失败 trackID=\(track.id) source=\(source.rawValue) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
@@ -182,12 +182,12 @@ extension LyricsSource {
             for await (source, candidates, elapsedMS, timedOut) in group {
                 GoCoRunLog.debug(
                     .lyrics,
-                    "provider trackID=\(track.id) source=\(source.rawValue) count=\(candidates.count) timedOut=\(timedOut) elapsedMs=\(elapsedMS)"
+                    "歌词源响应 trackID=\(track.id) source=\(source.rawValue) count=\(candidates.count) timedOut=\(timedOut) elapsedMs=\(elapsedMS)"
                 )
                 all.append(contentsOf: candidates)
                 if !Task.isCancelled, let best = LyricsMatching.best(all, for: track), best.source != previousSource {
                     previousSource = best.source
-                    GoCoRunLog.debug(.lyrics, "best-switch trackID=\(track.id) winner=\(best.source.rawValue)")
+                    GoCoRunLog.debug(.lyrics, "切换至更优歌词源 trackID=\(track.id) winner=\(best.source.rawValue)")
                     await onUpdate?(best)
                 }
             }
@@ -372,25 +372,25 @@ extension LyricsSource {
             (data, response) = try await URLSession.shared.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.lyrics, "http-error host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.lyrics, "歌词请求出错 host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
         try Task.checkCancellation()
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse else {
-            GoCoRunLog.warning(.lyrics, "http-invalid host=\(host) path=\(path) detail=non-http elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.lyrics, "歌词响应无效（非 HTTP） host=\(host) path=\(path) elapsedMs=\(elapsedMS)")
             throw Failure.invalidResponse
         }
         if http.statusCode == 404 {
-            GoCoRunLog.debug(.lyrics, "http-404 host=\(host) path=\(path) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.debug(.lyrics, "歌词资源不存在（404） host=\(host) path=\(path) elapsedMs=\(elapsedMS)")
             throw Failure.noMatch
         }
         guard (200..<300).contains(http.statusCode) else {
-            GoCoRunLog.warning(.lyrics, "http-failed host=\(host) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.lyrics, "歌词请求失败 host=\(host) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
             throw Failure.invalidResponse
         }
-        GoCoRunLog.debug(.lyrics, "http-ok host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.lyrics, "歌词请求成功 host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         let json = try JSONSerialization.jsonObject(with: data)
         if let object = json as? [String: Any] { return object }
         if let list = json as? [[String: Any]] { return ["results": list] }

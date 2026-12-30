@@ -17,6 +17,17 @@ import Foundation
     case kugouDeluxe = "豪华VIP"
     case kugouSuper = "超级VIP"
 
+     public var displayName: String {
+        switch self {
+        case .neteaseVIP: return "黑胶 VIP"
+        case .neteaseSVIP: return "黑胶 SVIP"
+        case .kugouVIP: return "VIP 会员"
+        case .kugouDeluxe: return "豪华 VIP"
+        case .kugouSuper: return "超级 VIP"
+        default: return rawValue
+        }
+    }
+
      public var isMember: Bool { self != .unknown && self != .none }
 
      public static func netease(_ response: [String: Any], now: Date = Date()) -> Self {

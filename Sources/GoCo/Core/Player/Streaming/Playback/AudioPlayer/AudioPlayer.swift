@@ -139,6 +139,8 @@ open class AudioPlayer {
 
     /// Keeps track of the player's state before being paused.
     private var stateBeforePaused: InternalState = .initial
+    /// Tracks the entry suspended by `pause()` so `resume()` wakes the same entry.
+    private weak var pausedEntry: AudioEntry?
 
     /// The underlying `AVAudioEngine` object
     private let audioEngine: AVAudioEngine
@@ -232,9 +234,16 @@ open class AudioPlayer {
             unit.deallocateRenderResources()
             unit.outputProvider = nil
         }
-        playerContext.audioReadingEntry?.delegate = nil
-        playerContext.audioReadingEntry?.close()
-        playerContext.audioPlayingEntry?.close()
+        let (readingEntry, playingEntry) = playerContext.entriesLock.withLock {
+            let pair = (playerContext.audioReadingEntry, playerContext.audioPlayingEntry)
+            playerContext.audioReadingEntry = nil
+            playerContext.audioPlayingEntry = nil
+            pausedEntry = nil
+            return pair
+        }
+        readingEntry?.delegate = nil
+        readingEntry?.close()
+        playingEntry?.close()
         fileStreamProcessor.closeFileStreamIfNeeded()
         clearQueue()
         rendererContext.clean()
@@ -292,6 +301,7 @@ open class AudioPlayer {
 
         serializationQueue.sync {
             clearQueue()
+            playerContext.entriesLock.withLock { pausedEntry = nil }
             entriesQueue.enqueue(item: audioEntry, type: .upcoming)
             playerContext.setInternalState(to: .pendingNext)
             do {
@@ -432,9 +442,12 @@ open class AudioPlayer {
         checkRenderWaitingAndNotifyIfNeeded()
         sourceQueue.async { [weak self] in
             guard let self = self else { return }
-            self.playerContext.audioReadingEntry?.delegate = nil
-            self.playerContext.audioReadingEntry?.close()
-            if let playingEntry = self.playerContext.audioPlayingEntry {
+            let (readingEntry, playingEntry) = self.playerContext.entriesLock.withLock {
+                (self.playerContext.audioReadingEntry, self.playerContext.audioPlayingEntry)
+            }
+            readingEntry?.delegate = nil
+            readingEntry?.close()
+            if let playingEntry = playingEntry {
                 self.processFinishPlaying(entry: playingEntry, with: nil)
             }
 
@@ -444,6 +457,7 @@ open class AudioPlayer {
             self.playerContext.entriesLock.lock()
             self.playerContext.audioReadingEntry = nil
             self.playerContext.audioPlayingEntry = nil
+            self.pausedEntry = nil
             self.playerContext.entriesLock.unlock()
 
             self.processSource()
@@ -452,13 +466,23 @@ open class AudioPlayer {
 
     /// Pauses the audio playback
     public func pause() {
-        if playerContext.internalState != .paused, playerContext.internalState.contains(.running) {
+        var didPause = false
+        serializationQueue.sync {
+            guard playerContext.internalState != .paused, playerContext.internalState.contains(.running) else {
+                return
+            }
+            didPause = true
             stateBeforePaused = playerContext.internalState
             playerContext.setInternalState(to: .paused)
-            serializationQueue.sync {
-                pauseEngine()
+            pauseEngine()
+            let entryToSuspend = playerContext.entriesLock.withLock { () -> AudioEntry? in
+                let target = playerContext.audioPlayingEntry ?? playerContext.audioReadingEntry
+                pausedEntry = target
+                return target
             }
-            playerContext.audioPlayingEntry?.suspend()
+            entryToSuspend?.suspend()
+        }
+        if didPause {
             sourceQueue.async { [weak self] in
                 self?.processSource()
             }
@@ -469,6 +493,7 @@ open class AudioPlayer {
     public func resume() {
         guard playerContext.internalState == .paused else { return }
         serializationQueue.sync {
+            guard playerContext.internalState == .paused else { return }
             do {
                 #if os(iOS)
                 // A suspended app may have lost its session while paused.
@@ -481,11 +506,16 @@ open class AudioPlayer {
                 return
             }
             playerContext.setInternalState(to: stateBeforePaused)
-            if let playingEntry = playerContext.audioReadingEntry {
-                if playingEntry.seekRequest.requested {
+            let entryToResume = playerContext.entriesLock.withLock { () -> AudioEntry? in
+                let target = pausedEntry ?? playerContext.audioPlayingEntry ?? playerContext.audioReadingEntry
+                pausedEntry = nil
+                return target
+            }
+            if let activeEntry = entryToResume {
+                if activeEntry.seekRequest.lock.withLock(body: { activeEntry.seekRequest.requested }) {
                     rendererContext.resetBuffers()
                 }
-                playingEntry.resume()
+                activeEntry.resume()
             }
             startPlayer(resetBuffers: false)
         }
@@ -495,7 +525,7 @@ open class AudioPlayer {
     /// Seeks the audio to the specified time.
     /// - Parameter time: A `Double` value specifying the time of the requested seek in seconds
     public func seek(to time: Double) {
-        guard let playingEntry = playerContext.audioPlayingEntry else {
+        guard let playingEntry = playerContext.entriesLock.withLock(body: { playerContext.audioPlayingEntry }) else {
             return
         }
         playingEntry.seekRequest.lock.lock()
@@ -506,7 +536,6 @@ open class AudioPlayer {
 
         playingEntry.seekRequest.version.write { $0 += 1 }
         if !alreadyRequestedToSeek {
-            playingEntry.suspend()
             checkRenderWaitingAndNotifyIfNeeded()
             sourceQueue.async { [weak self] in
                 self?.processSource()
@@ -741,8 +770,8 @@ open class AudioPlayer {
         }
         outputUnit?.stopHardware()
         rendererContext.resetBuffers()
-        playerContext.setInternalState(to: .stopped)
         playerContext.stopReason.write { $0 = reason }
+        playerContext.setInternalState(to: .stopped)
         checkRenderWaitingAndNotifyIfNeeded()
         StreamingLogger.debug("engine stopped 🛑", category: .generic)
     }
@@ -789,18 +818,21 @@ open class AudioPlayer {
 
         guard playerContext.internalState != .paused else { return }
 
+        let (currentPlayingEntry, currentReadingEntry) = playerContext.entriesLock.withLock {
+            (playerContext.audioPlayingEntry, playerContext.audioReadingEntry)
+        }
         if playerContext.internalState == .pendingNext {
             let entry = entriesQueue.dequeue(type: .upcoming)
             playerContext.setInternalState(to: .waitingForData)
             setCurrentReading(entry: entry, startPlaying: true, shouldClearQueue: true)
             rendererContext.resetBuffers()
-        } else if let playingEntry = playerContext.audioPlayingEntry,
-                  playingEntry.seekRequest.requested,
-                  playingEntry != playerContext.audioReadingEntry
+        } else if let playingEntry = currentPlayingEntry,
+                  playingEntry.seekRequest.lock.withLock(body: { playingEntry.seekRequest.requested }),
+                  playingEntry !== currentReadingEntry
         {
-            playingEntry.audioStreamState.processedDataFormat = false
+            playingEntry.lock.withLock { playingEntry.audioStreamState.processedDataFormat = false }
             playingEntry.reset()
-            if let readingEntry = playerContext.audioReadingEntry {
+            if let readingEntry = currentReadingEntry {
                 readingEntry.delegate = nil
                 readingEntry.close()
             }
@@ -815,44 +847,49 @@ open class AudioPlayer {
                 setCurrentReading(entry: playingEntry, startPlaying: true, shouldClearQueue: false)
             }
 
-        } else if playerContext.audioReadingEntry == nil {
+        } else if currentReadingEntry == nil {
             if entriesQueue.count(for: .upcoming) > 0 {
                 let entry = entriesQueue.dequeue(type: .upcoming)
-                let shouldStartPlaying = playerContext.audioPlayingEntry == nil
+                let shouldStartPlaying = currentPlayingEntry == nil
                 playerContext.setInternalState(to: .waitingForData)
                 setCurrentReading(entry: entry, startPlaying: shouldStartPlaying, shouldClearQueue: false)
-            } else if playerContext.audioPlayingEntry == nil {
+            } else if currentPlayingEntry == nil {
                 if playerContext.internalState != .stopped {
                     stopEngine(reason: .eof)
                 }
             }
         }
 
-        if let playingEntry = playerContext.audioPlayingEntry,
-           playingEntry.audioStreamState.processedDataFormat,
+        let (activePlayingEntry, activeReadingEntry) = playerContext.entriesLock.withLock {
+            (playerContext.audioPlayingEntry, playerContext.audioReadingEntry)
+        }
+        if let playingEntry = activePlayingEntry,
+           playingEntry.lock.withLock(body: { playingEntry.audioStreamState.processedDataFormat }),
            playingEntry.calculatedBitrate() > 0.0
         {
             let currSeekVersion = playingEntry.seekRequest.version.value
-            playingEntry.seekRequest.lock.lock()
-            let originalSeekToTimeRequested = playingEntry.seekRequest.requested
-            playingEntry.seekRequest.lock.unlock()
+            let originalSeekToTimeRequested = playingEntry.seekRequest.lock.withLock {
+                playingEntry.seekRequest.requested
+            }
 
-            if originalSeekToTimeRequested, playerContext.audioReadingEntry === playingEntry {
+            if originalSeekToTimeRequested, activeReadingEntry === playingEntry {
                 processSeekTime()
 
                 let version = playingEntry.seekRequest.version.value
                 if currSeekVersion == version {
-                    playingEntry.seekRequest.lock.lock()
-                    playingEntry.seekRequest.requested = false
-                    playingEntry.seekRequest.lock.unlock()
+                    playingEntry.seekRequest.lock.withLock {
+                        playingEntry.seekRequest.requested = false
+                    }
                 }
             }
         }
     }
 
     private func processSeekTime() {
-        assert(playerContext.audioReadingEntry === playerContext.audioPlayingEntry,
-               "reading and playing entry must be the same")
+        let sameEntry = playerContext.entriesLock.withLock {
+            playerContext.audioReadingEntry === playerContext.audioPlayingEntry
+        }
+        assert(sameEntry, "reading and playing entry must be the same")
         fileStreamProcessor.processSeek()
     }
 
@@ -865,7 +902,8 @@ open class AudioPlayer {
 
         fileStreamProcessor.closeFileStreamIfNeeded()
 
-        if let readingEntry = playerContext.audioReadingEntry {
+        let previousReadingEntry = playerContext.entriesLock.withLock { playerContext.audioReadingEntry }
+        if let readingEntry = previousReadingEntry {
             readingEntry.delegate = nil
             readingEntry.close()
         }
@@ -958,12 +996,13 @@ open class AudioPlayer {
                 let progressInFrames = entry.progressInFrames()
                 let progress = Double(progressInFrames) / outputAudioFormat.basicStreamDescription.mSampleRate
                 let duration = entry.duration()
+                let finishedStopReason = self.stopReason
                 asyncOnMain { [weak self] in
                     guard let self else { return }
                     self.delegate?.audioPlayerDidFinishPlaying(
                         player: self,
                         entryId: entryId,
-                        stopReason: self.stopReason,
+                        stopReason: finishedStopReason,
                         progress: progress,
                         duration: duration
                     )
@@ -994,11 +1033,12 @@ open class AudioPlayer {
                 sourceQueue.async { [weak self] in
                     guard let self else { return }
                     self.processSource()
+                    let finishedStopReason = self.stopReason
                     asyncOnMain {
                         self.delegate?.audioPlayerDidFinishPlaying(
                             player: self,
                             entryId: entryId,
-                            stopReason: self.stopReason,
+                            stopReason: finishedStopReason,
                             progress: progress,
                             duration: duration
                         )
@@ -1042,12 +1082,14 @@ open class AudioPlayer {
 
 extension AudioPlayer: AudioStreamSourceDelegate {
     public func dataAvailable(source: CoreAudioStreamSource, data: Data) {
-        guard let readingEntry = playerContext.audioReadingEntry, readingEntry.has(same: source) else {
+        let readingEntry = playerContext.entriesLock.withLock { playerContext.audioReadingEntry }
+        guard let readingEntry, readingEntry.has(same: source) else {
             return
         }
 
         if !fileStreamProcessor.isFileStreamOpen {
-            let openFileStreamStatus = fileStreamProcessor.openFileStream(with: source.audioFileHint)
+            let hint = source.audioFileHint != 0 ? source.audioFileHint : audioFileType(sniffing: data)
+            let openFileStreamStatus = fileStreamProcessor.openFileStream(with: hint)
             guard openFileStreamStatus == noErr else {
                 let streamError = AudioFileStreamError(status: openFileStreamStatus)
                 raiseUnexpected(error: .audioSystemError(.fileStreamError(streamError)))
@@ -1059,39 +1101,42 @@ extension AudioPlayer: AudioStreamSourceDelegate {
         if fileStreamProcessor.isFileStreamOpen {
             let streamBytesStatus = fileStreamProcessor.parseFileStreamBytes(data: data)
             guard streamBytesStatus == noErr else {
-                if let playingEntry = playerContext.audioPlayingEntry, playingEntry.has(same: source) {
+                let playingEntry = playerContext.entriesLock.withLock { playerContext.audioPlayingEntry }
+                if let playingEntry, playingEntry.has(same: source) {
                     let streamBytesError = AudioFileStreamError(status: streamBytesStatus)
                     raiseUnexpected(error: .streamParseBytesFailure(streamBytesError))
                 }
                 return
             }
 
-            if playerContext.audioReadingEntry == nil {
+            if playerContext.entriesLock.withLock(body: { playerContext.audioReadingEntry == nil }) {
                 source.close()
             }
         }
     }
 
     public func errorOccurred(source: CoreAudioStreamSource, error: Error) {
-        guard let entry = playerContext.audioReadingEntry, entry.has(same: source) else { return }
+        let entry = playerContext.entriesLock.withLock { playerContext.audioReadingEntry }
+        guard let entry, entry.has(same: source) else { return }
         raiseUnexpected(error: .networkError(.failure(error)))
     }
 
     public func endOfFileOccurred(source: CoreAudioStreamSource) {
-        let hasSameSource = playerContext.audioReadingEntry?.has(same: source) ?? false
-        guard playerContext.audioReadingEntry == nil || hasSameSource else {
+        let readingEntry = playerContext.entriesLock.withLock { playerContext.audioReadingEntry }
+        let hasSameSource = readingEntry?.has(same: source) ?? false
+        guard readingEntry == nil || hasSameSource else {
             source.delegate = nil
             source.close()
             return
         }
-        let queuedItemId = playerContext.audioReadingEntry?.id
+        let queuedItemId = readingEntry?.id
         asyncOnMain { [weak self] in
             guard let self = self else { return }
             guard let itemId = queuedItemId else { return }
             self.delegate?.audioPlayerDidFinishBuffering(player: self, with: itemId)
         }
 
-        guard let readingEntry = playerContext.audioReadingEntry else {
+        guard let readingEntry else {
             source.delegate = nil
             source.close()
             return

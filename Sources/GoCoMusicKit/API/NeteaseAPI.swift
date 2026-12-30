@@ -117,7 +117,7 @@ extension NeteaseAPI {
         using client: NeteaseClient
     ) async throws -> Int {
         guard let phone = mainlandPhone(phone) else {
-            throw NeteaseAPIError.business(code: -1, message: String(localized: "请填写 11 位大陆手机号"))
+            throw NeteaseAPIError.business(code: -1, message: String(localized: "请输入 11 位中国大陆手机号"))
         }
         let data = try await client.weapi(
             "/sms/captcha/sent",
@@ -152,7 +152,7 @@ extension NeteaseAPI {
         guard let phone = mainlandPhone(phone), let captcha = smsCode(captcha) else {
             throw NeteaseAPIError.business(
                 code: -1,
-                message: String(localized: "请填写手机号和短信中的验证码")
+                message: String(localized: "请输入手机号和短信验证码")
             )
         }
         let data = try await client.api(
@@ -167,7 +167,7 @@ extension NeteaseAPI {
         guard client.isLoggedIn else {
             throw NeteaseAPIError.business(
                 code: -1,
-                message: String(localized: "登录成功但未取得账号凭证，请重试")
+                message: String(localized: "登录成功但未获取账户凭据，请重试")
             )
         }
     }
@@ -572,7 +572,7 @@ extension NeteaseAPI {
                     title = intro
                     subtitle = label.isEmpty ? nil : label
                 } else if labelIsLabel {
-                    title = label.isEmpty ? String(localized: "雷达歌单") : label
+                    title = label.isEmpty ? String(localized: "雷达播放列表") : label
                     subtitle = intro.isEmpty ? nil : intro
                 } else {
                     // A pipe inside a seed-song name is part of the source copy.
@@ -580,7 +580,7 @@ extension NeteaseAPI {
                     subtitle = nil
                 }
             } else {
-                title = name.isEmpty ? String(localized: "雷达歌单") : name
+                title = name.isEmpty ? String(localized: "雷达播放列表") : name
                 subtitle = nil
             }
             coverURL = brief.coverImgUrl
@@ -1132,7 +1132,7 @@ extension NeteaseAPI {
             return try await MusicProviderContext.scope(owner) { try await lyric(id: id, using: client) }
         }
         if client === Self.client {
-            if !MusicProviderContext.shared.current.usesNativeClient { return try await PlatformMusicAPI.shared.lyric(id: id) }
+            if !MusicProviderContext.shared.current.usesNativeNetease { return try await PlatformMusicAPI.shared.lyric(id: id) }
             try MusicProviderContext.shared.requireNetease()
         }
         guard id > 0 else { throw MusicProviderError.missingTrack }
@@ -1369,7 +1369,7 @@ extension NeteaseAPI {
         }
         guard client.isLoggedIn else { throw NeteaseAPIError.needLogin }
         guard id > 0 else {
-            throw NeteaseAPIError.business(code: -1, message: String(localized: "歌手信息无效，请重新打开页面"))
+            throw NeteaseAPIError.business(code: -1, message: String(localized: "艺人信息无效，请重新打开"))
         }
         // EAPI following is rejected with -460. Keep the web profile for both operations.
         let data = try await client.api("/artist/\(subscribe ? "sub" : "unsub")",

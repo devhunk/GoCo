@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Local temporary audio cache for Bilibili DASH streams.
@@ -15,6 +16,28 @@ public enum BilibiliAudio {
     private static let allowedExtensions: Set<String> = ["m4a", "flac", "mp4"]
     private static let maxCachedFiles = 10
 
+    private static let allowedCookieDomains: [String] = [
+        "bilibili.com",
+        "bilivideo.com",
+        "bilivideo.cn",
+        "hdslb.com",
+        "acgvideo.com",
+    ]
+
+    private final class MediaRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(BilibiliAudio.sanitizedRedirect(request))
+        }
+    }
+
+    private static let redirectDelegate = MediaRedirectDelegate()
+
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
@@ -23,8 +46,61 @@ public enum BilibiliAudio {
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: redirectDelegate, delegateQueue: nil)
     }()
+
+    /// Only official HTTPS Bilibili media hosts may receive cookies.
+    /// Third-party, plaintext HTTP, IP-literal, and PCDN hosts never do.
+    public static func allowsCookies(for url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              var host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        if host.hasPrefix("[") && host.hasSuffix("]"), host.count >= 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        guard !host.isEmpty else { return false }
+
+        var ipv4 = in_addr()
+        if inet_pton(AF_INET, host, &ipv4) == 1 || inet_aton(host, &ipv4) == 1 {
+            return false
+        }
+        var ipv6 = in6_addr()
+        if inet_pton(AF_INET6, host, &ipv6) == 1 {
+            return false
+        }
+
+        if host.hasPrefix("mcdn.") || host.contains(".mcdn.")
+            || host.hasPrefix("pcdn.") || host.contains(".pcdn.")
+            || host == "szbdyd.com" || host.hasSuffix(".szbdyd.com") {
+            return false
+        }
+        return allowedCookieDomains.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    public static func sanitizedRedirect(_ request: URLRequest) -> URLRequest {
+        var next = request
+        if let target = next.url, !allowsCookies(for: target) {
+            next.setValue(nil, forHTTPHeaderField: "Cookie")
+            next.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        return next
+    }
+
+    static func makeRequest(url: URL, userAgent: String, cookieHeader: String?) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+        request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let cookieHeader, !cookieHeader.isEmpty, allowsCookies(for: url) {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+        return request
+    }
 
     public static func localURL(_ url: URL) -> URL? {
         func isDigest(_ name: String) -> Bool {
@@ -70,13 +146,7 @@ public enum BilibiliAudio {
             guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
                 continue
             }
-            var request = URLRequest(url: url)
-            request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-            request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
-            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            if let cookieHeader, !cookieHeader.isEmpty {
-                request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-            }
+            let request = makeRequest(url: url, userAgent: userAgent, cookieHeader: cookieHeader)
             do {
                 let (downloaded, response) = try await session.download(for: request)
                 defer { try? files.removeItem(at: downloaded) }

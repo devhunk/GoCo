@@ -149,7 +149,7 @@ final class AggregateCollections: ObservableObject {
         if failure is CancellationError { return }
         // An expired login says so; other failures keep the generic retry hint.
         library.error = failure.map {
-            $0 is QQMusicSessionError ? $0.localizedDescription : String(localized: "收藏加载失败，请重试")
+            $0 is QQMusicSessionError ? $0.localizedDescription : String(localized: "无法载入收藏，请重试")
         }
         libraries[provider] = library
         success = failure == nil

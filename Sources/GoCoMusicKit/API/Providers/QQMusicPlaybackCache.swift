@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 短时记住 QQ 播放链路的中间结果，让播放、音质菜单和预取共用同一次请求。
 ///
@@ -10,8 +11,15 @@ import Foundation
         let expiresAt: Date
     }
 
+    private struct Flight {
+        let generation: UInt64
+        let task: Task<Value, Error>
+    }
+
     private var entries: [String: Entry] = [:]
-    private var inFlight: [String: Task<Value, Error>] = [:]
+    private var inFlight: [String: Flight] = [:]
+    private let generation = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    private var observedGeneration: UInt64 = 0
     private let now: @Sendable () -> Date
 
      public init(now: @escaping @Sendable () -> Date = { Date() }) {
@@ -25,29 +33,62 @@ import Foundation
         ttl: @escaping @Sendable (Value) -> TimeInterval?,
         load: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
+        let currentGeneration = syncGeneration()
         if let entry = entries[key] {
             if entry.expiresAt > now() { return entry.value }
             entries[key] = nil
         }
-        if let task = inFlight[key] { return try await task.value }
+        if let flight = inFlight[key], flight.generation == currentGeneration {
+            return try await flight.task.value
+        }
         // 不随调用方取消：用户切歌后，这次结果仍可能被音质菜单或下一次播放用到。
         let task = Task { try await load() }
-        inFlight[key] = task
+        inFlight[key] = Flight(generation: currentGeneration, task: task)
         do {
             let value = try await task.value
-            inFlight[key] = nil
-            if let seconds = ttl(value), seconds > 0 {
-                entries[key] = Entry(value: value, expiresAt: now().addingTimeInterval(seconds))
+            let latestGeneration = syncGeneration()
+            if latestGeneration == currentGeneration {
+                if inFlight[key]?.generation == currentGeneration {
+                    inFlight[key] = nil
+                }
+                if let seconds = ttl(value), seconds > 0 {
+                    entries[key] = Entry(value: value, expiresAt: now().addingTimeInterval(seconds))
+                }
             }
             return value
         } catch {
-            inFlight[key] = nil
+            let latestGeneration = syncGeneration()
+            if latestGeneration == currentGeneration, inFlight[key]?.generation == currentGeneration {
+                inFlight[key] = nil
+            }
             throw error
         }
     }
 
+    /// Synchronously advances the generation so subsequent `value(...)` calls
+    /// immediately drop stale cache and in-flight entries without an async hop.
+     public nonisolated func invalidate() {
+        generation.withLock { $0 &+= 1 }
+    }
+
      public func removeAll() {
+        let next = generation.withLock { current -> UInt64 in
+            current &+= 1
+            return current
+        }
+        observedGeneration = next
         entries.removeAll()
+        inFlight.removeAll()
+    }
+
+    private func syncGeneration() -> UInt64 {
+        let current = generation.withLock { $0 }
+        if current != observedGeneration {
+            observedGeneration = current
+            entries.removeAll()
+            inFlight.removeAll()
+        }
+        return current
     }
 }
 

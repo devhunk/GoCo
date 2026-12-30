@@ -29,7 +29,7 @@ public extension Track {
         watchIdentityKey: String? = nil
     ) -> Track {
         let artists = artist.isEmpty
-            ? [ArtistRef(id: 0, name: "未知歌手")]
+            ? [ArtistRef(id: 0, name: "未知艺人")]
             : [ArtistRef(id: 0, name: artist)]
         let album = AlbumRef(id: 0, name: albumTitle ?? "本地文件", picUrl: artworkURL?.absoluteString)
         return Track(id: id, localTitle: title, artists: artists, album: album, duration: duration, watchIdentityKey: watchIdentityKey)

@@ -140,7 +140,7 @@ final class HomeViewModel: ObservableObject {
         await featuresTask
         guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
         success = charts && albums && artists
-        refreshError = success ? nil : String(localized: "部分推荐刷新失败，请重试")
+        refreshError = success ? nil : String(localized: "部分推荐内容无法刷新，请重试。")
         state = toplists.isEmpty && newAlbums.isEmpty ? .error(String(localized: "网络连接失败")) : .loaded
     }
 
@@ -536,16 +536,16 @@ private struct HomeToplistPreview: View, Equatable {
                 }
             } else if failed {
                 VStack(spacing: Theme.Spacing.control) {
-                    Text("榜单歌曲加载失败").foregroundStyle(.secondary)
+                    Text("无法载入排行榜歌曲").foregroundStyle(.secondary)
                     Button("重试", action: onRetry).frame(minHeight: 44)
                 }
                 .frame(maxWidth: .infinity, minHeight: contentMinHeight)
             } else if tracks != nil {
-                Text("暂无榜单歌曲")
+                Text("无排行榜歌曲")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: contentMinHeight)
             } else {
-                ProgressView("正在加载榜单")
+                ProgressView("正在载入排行榜")
                     .frame(maxWidth: .infinity, minHeight: contentMinHeight)
                     .transition(.opacity)
             }

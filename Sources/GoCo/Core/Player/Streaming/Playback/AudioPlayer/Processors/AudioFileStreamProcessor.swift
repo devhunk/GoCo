@@ -58,6 +58,11 @@ final class AudioFileStreamProcessor {
         self.outputAudioFormat = outputAudioFormat
     }
 
+    deinit {
+        closeFileStreamIfNeeded()
+        disposeAudioConverter()
+    }
+
     /// Opens the `AudioFileStream`
     ///
     /// - parameter fileHint: An `AudioFileTypeID` value indicating the file type.
@@ -95,22 +100,29 @@ final class AudioFileStreamProcessor {
 
     func processSeek() {
         guard let stream = audioFileStream,
-              let entry = playerContext.audioReadingEntry else { return }
-        let target = max(entry.seekRequest.time, 0)
-        let priming = Double(entry.audioStreamState.packetTableInfo?.mPrimingFrames ?? 0)
-            / entry.audioStreamFormat.mSampleRate
+              let entry = playerContext.entriesLock.withLock(body: { playerContext.audioReadingEntry }) else { return }
+        let target = max(entry.seekRequest.lock.withLock { entry.seekRequest.time }, 0)
+        let (primingFrames, entrySampleRate, dataOffset, packetDuration) = entry.lock.withLock {
+            (
+                entry.audioStreamState.packetTableInfo?.mPrimingFrames ?? 0,
+                entry.audioStreamFormat.mSampleRate,
+                entry.audioStreamState.dataOffset,
+                entry.packetDuration
+            )
+        }
+        let priming = entrySampleRate > 0 ? Double(primingFrames) / entrySampleRate : 0
         var byteOffset: Int64 = 0
         var decodedStart: Double = 0
 
         // Warm the decoder before the target packet (MP3 uses a bit reservoir).
-        if target > 0, entry.packetDuration > 0 {
-            let packet = max(Int64(floor((target + priming) / entry.packetDuration)) - 10, 0)
+        if target > 0, packetDuration > 0 {
+            let packet = max(Int64(floor((target + priming) / packetDuration)) - 10, 0)
             var flags = AudioFileStreamSeekFlags()
             var offset: Int64 = 0
             if AudioFileStreamSeek(stream, packet, &offset, &flags) == noErr,
                !flags.contains(.offsetIsEstimated), packet > 0 {
-                byteOffset = offset + Int64(entry.audioStreamState.dataOffset)
-                decodedStart = Double(packet) * entry.packetDuration
+                byteOffset = offset + Int64(dataOffset)
+                decodedStart = Double(packet) * packetDuration
             }
         }
 
@@ -126,7 +138,7 @@ final class AudioFileStreamProcessor {
         // FLAC. Decode from the beginning instead of publishing a guessed time.
         if byteOffset == 0 {
             closeFileStreamIfNeeded()
-            entry.audioStreamState.processedDataFormat = false
+            entry.lock.withLock { entry.audioStreamState.processedDataFormat = false }
             _ = openFileStream(with: entry.audioFileHint)
         }
         if let converter = audioConverter { AudioConverterReset(converter) }
@@ -215,7 +227,7 @@ final class AudioFileStreamProcessor {
                               propertyId: AudioFileStreamPropertyID,
                               flags _: UnsafeMutablePointer<AudioFileStreamPropertyFlags>)
     {
-        guard let entry = playerContext.audioReadingEntry else { return }
+        guard let entry = playerContext.entriesLock.withLock(body: { playerContext.audioReadingEntry }) else { return }
         switch propertyId {
         case kAudioFileStreamProperty_DataOffset:
             processDataOffset(entry: entry, fileStream: fileStream)
@@ -267,10 +279,11 @@ final class AudioFileStreamProcessor {
         entry.lock.lock()
         entry.audioStreamState.packetTableInfo = table
         let beginsAtStart = entry.seekTime == 0 && entry.framesState.queued == 0
+        let entrySampleRate = entry.audioStreamFormat.mSampleRate
         entry.lock.unlock()
-        if beginsAtStart, entry.audioStreamFormat.mSampleRate > 0 {
+        if beginsAtStart, entrySampleRate > 0 {
             seekFramesToDiscard = Int((Double(table.mPrimingFrames)
-                * outputAudioFormat.mSampleRate / entry.audioStreamFormat.mSampleRate).rounded())
+                * outputAudioFormat.mSampleRate / entrySampleRate).rounded())
             prepareSeekDiscardBuffer()
         }
     }
@@ -363,29 +376,34 @@ final class AudioFileStreamProcessor {
         entry.audioStreamState.dataPacketOffset = audioDataPacketCount
     }
 
+    static func preferredHEAACFormat(in list: [AudioFormatListItem], byteCount: Int) -> AudioStreamBasicDescription? {
+        let itemStride = MemoryLayout<AudioFormatListItem>.stride
+        guard itemStride > 0 else { return nil }
+        let count = min(list.count, max(0, byteCount) / itemStride)
+        for index in 0 ..< count {
+            let asbd = list[index].mASBD
+            if asbd.mFormatID == kAudioFormatMPEG4AAC_HE || asbd.mFormatID == kAudioFormatMPEG4AAC_HE_V2 {
+                return asbd
+            }
+        }
+        return nil
+    }
+
     private func processFormatList(entry: AudioEntry, fileStream: AudioFileStreamID) {
         entry.lock.lock(); defer { entry.lock.unlock() }
         let info = fileStreamGetPropertyInfo(fileStream: fileStream, propertyId: kAudioFileStreamProperty_FormatList)
-        guard info.status == noErr else { return }
-        var list: [AudioFormatListItem] = Array(repeating: AudioFormatListItem(), count: Int(info.size))
-        var size = UInt32(info.size)
-        AudioFileStreamGetProperty(fileStream, kAudioFileStreamProperty_FormatList, &size, &list)
-        let step = MemoryLayout<AudioFormatListItem>.size
-        var i = 0
-        while i * step < size {
-            let asbd = list[i].mASBD
-            let formatId = asbd.mFormatID
-            if formatId == kAudioFormatMPEG4AAC_HE || formatId == kAudioFormatMPEG4AAC_HE_V2 {
-                playerContext.audioReadingEntry?.audioStreamFormat = asbd
-                break
-            }
-            i += step
+        let itemStride = MemoryLayout<AudioFormatListItem>.stride
+        guard info.status == noErr, itemStride > 0, info.size >= itemStride else { return }
+        let capacity = Int(info.size) / itemStride
+        var list = Array(repeating: AudioFormatListItem(), count: capacity)
+        var size = UInt32(capacity * itemStride)
+        guard AudioFileStreamGetProperty(fileStream, kAudioFileStreamProperty_FormatList, &size, &list) == noErr else { return }
+        if let heFormat = Self.preferredHEAACFormat(in: list, byteCount: Int(size)) {
+            entry.audioStreamFormat = heFormat
         }
 
         if fileFormatsForDelayedConverterCreation.contains(currentFileFormat) {
-            if let inputStreamFormat = playerContext.audioReadingEntry?.audioStreamFormat {
-                createAudioConverter(from: inputStreamFormat, to: outputAudioFormat)
-            }
+            createAudioConverter(from: entry.audioStreamFormat, to: outputAudioFormat)
         }
     }
 
@@ -397,16 +415,18 @@ final class AudioFileStreamProcessor {
         inInputData: UnsafeRawPointer,
         inPacketDescriptions: UnsafeMutablePointer<AudioStreamPacketDescription>?
     ) {
-        guard let entry = playerContext.audioReadingEntry else { return }
-        guard entry.audioStreamState.processedDataFormat else { return }
+        guard let entry = playerContext.entriesLock.withLock(body: { playerContext.audioReadingEntry }) else { return }
+        let hasProcessedDataFormat = entry.lock.withLock { entry.audioStreamState.processedDataFormat }
+        guard hasProcessedDataFormat else { return }
 
         guard let converter = audioConverter else {
             StreamingLogger.error("Couldn't find audio converter", category: .audioRendering)
             return
         }
 
-        if let playingEntry = playerContext.audioPlayingEntry,
-           playingEntry.seekRequest.requested, playingEntry.calculatedBitrate() > 0
+        if let playingEntry = playerContext.entriesLock.withLock(body: { playerContext.audioPlayingEntry }),
+           playingEntry.seekRequest.lock.withLock(body: { playingEntry.seekRequest.requested }),
+           playingEntry.calculatedBitrate() > 0
         {
             fileStreamCallback?(.processSource)
             rendererContext.signalRenderWaitersIfWaiting()
@@ -423,8 +443,8 @@ final class AudioFileStreamProcessor {
         )
         convertInfo.audioBuffer.mData = UnsafeMutableRawPointer(mutating: inInputData)
         convertInfo.audioBuffer.mDataByteSize = inNumberBytes
-        if let playingAudioStreamFormat = playerContext.audioPlayingEntry?.audioStreamFormat {
-            convertInfo.audioBuffer.mNumberChannels = playingAudioStreamFormat.mChannelsPerFrame
+        convertInfo.audioBuffer.mNumberChannels = entry.lock.withLock {
+            entry.audioStreamFormat.mChannelsPerFrame
         }
 
         updateProcessedPackets(
@@ -602,7 +622,7 @@ final class AudioFileStreamProcessor {
     @inline(__always)
     private func fillUsedFrames(framesCount: UInt32, generation: UInt64) {
         guard framesCount > 0 else { return }
-        guard let entry = playerContext.audioReadingEntry else { return }
+        guard let entry = playerContext.entriesLock.withLock(body: { playerContext.audioReadingEntry }) else { return }
         // Keep lock order consistent with AudioPlayerRenderProcessor.inRender:
         // rendererContext.lock -> entry.lock.
         rendererContext.lock.lock()
@@ -633,19 +653,18 @@ final class AudioFileStreamProcessor {
         inNumberPackets: UInt32
     ) {
         guard let inPacketDescriptions = inPacketDescriptions else { return }
-        guard let readingEntry = playerContext.audioReadingEntry else { return }
+        guard let readingEntry = playerContext.entriesLock.withLock(body: { playerContext.audioReadingEntry }) else { return }
+        readingEntry.lock.lock()
         let processedPackCount = readingEntry.processedPacketsState.count
         if processedPackCount < maxCompressedPacketForBitrate {
             let count = min(Int(inNumberPackets), maxCompressedPacketForBitrate - Int(processedPackCount))
             for i in 0 ..< count {
                 let packet = inPacketDescriptions[i]
-                let packetSize: UInt32 = packet.mDataByteSize
-                readingEntry.lock.lock()
-                readingEntry.processedPacketsState.sizeTotal += packetSize
+                readingEntry.processedPacketsState.sizeTotal += packet.mDataByteSize
                 readingEntry.processedPacketsState.count += 1
-                readingEntry.lock.unlock()
             }
         }
+        readingEntry.lock.unlock()
     }
 }
 

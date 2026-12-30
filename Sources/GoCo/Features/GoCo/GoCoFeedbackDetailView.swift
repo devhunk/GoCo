@@ -12,6 +12,8 @@ struct GoCoFeedbackDetailView: View {
     @State private var isSendingComment = false
     @State private var commentDraft = ""
     @State private var errorMessage: String?
+    @State private var refreshRequestID = UUID()
+    @State private var commentRequestID: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var currentStatus: FeedbackTicketStatus {
@@ -60,7 +62,7 @@ struct GoCoFeedbackDetailView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.LikedMusic.groupedBackground(colorScheme).ignoresSafeArea())
-        .navigationTitle("工单 #\(ticket.issueNumber)")
+        .navigationTitle("反馈 #\(ticket.issueNumber)")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -78,16 +80,20 @@ struct GoCoFeedbackDetailView: View {
                     .animation(reduceMotion ? nil : AppAnimation.quick, value: isLoading)
                 }
                 .disabled(isLoading)
-                .accessibilityLabel("刷新工单")
+                .accessibilityLabel("刷新反馈")
             }
         }
         .refreshable {
             await refresh()
         }
-        .task {
-            if snapshot == nil {
-                await refresh()
-            }
+        .task(id: ticket.id) {
+            snapshot = nil
+            commentDraft = ""
+            errorMessage = nil
+            isLoading = false
+            isSendingComment = false
+            commentRequestID = nil
+            await refresh(force: true)
         }
     }
 
@@ -140,7 +146,7 @@ struct GoCoFeedbackDetailView: View {
 
             if let url = snapshot?.publicURL ?? ticket.publicURL {
                 Link(destination: url) {
-                    Label("查看工单链接", systemImage: "link")
+                    Label("查看反馈链接", systemImage: "link")
                         .font(.footnote.weight(.medium))
                 }
             }
@@ -199,7 +205,7 @@ struct GoCoFeedbackDetailView: View {
             .animation(reduceMotion ? nil : AppAnimation.quick, value: isLoading)
 
             if timelineEvents.isEmpty {
-                Text(isLoading ? "正在读取最新进展…" : "暂无评论或状态动态。")
+                Text(isLoading ? "正在读取最新进展…" : "尚无评论或状态更新。")
                     .transition(.opacity)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -317,7 +323,7 @@ struct GoCoFeedbackDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("补充评论")
                 .font(.headline)
-            Text("评论会进入同一工单，开发者回复会在刷新后出现在处理动态中。")
+            Text("评论会追加至同一条反馈，开发者回复将在刷新后显示在处理动态中。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextField("补充信息或回复开发者", text: $commentDraft, axis: .vertical)
@@ -371,14 +377,27 @@ struct GoCoFeedbackDetailView: View {
     }
 
     @MainActor
-    private func refresh() async {
-        guard !isLoading else { return }
+    private func refresh(force: Bool = false) async {
+        guard force || !isLoading else { return }
+        let targetTicket = ticket
+        let requestID = UUID()
+        refreshRequestID = requestID
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if refreshRequestID == requestID {
+                isLoading = false
+            }
+        }
         do {
-            snapshot = try await model.fetchStatus(ticket: ticket)
+            let fetched = try await model.fetchStatus(ticket: targetTicket)
+            guard !Task.isCancelled, refreshRequestID == requestID, ticket.id == targetTicket.id else { return }
+            snapshot = fetched
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled, refreshRequestID == requestID, ticket.id == targetTicket.id else { return }
+            if (error as? URLError)?.code == .cancelled { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -387,14 +406,30 @@ struct GoCoFeedbackDetailView: View {
     private func sendComment() async {
         let body = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, !isSendingComment else { return }
+        let targetTicket = ticket
+        let requestID = UUID()
+        commentRequestID = requestID
         isSendingComment = true
         errorMessage = nil
-        defer { isSendingComment = false }
+        defer {
+            if commentRequestID == requestID {
+                isSendingComment = false
+            }
+        }
         do {
-            try await model.submitComment(ticket: ticket, body: body)
-            commentDraft = ""
-            snapshot = try await model.fetchStatus(ticket: ticket)
+            try await model.submitComment(ticket: targetTicket, body: body)
+            guard commentRequestID == requestID, ticket.id == targetTicket.id else { return }
+            if commentDraft.trimmingCharacters(in: .whitespacesAndNewlines) == body {
+                commentDraft = ""
+            }
+            let fetched = try await model.fetchStatus(ticket: targetTicket)
+            guard commentRequestID == requestID, ticket.id == targetTicket.id else { return }
+            snapshot = fetched
+        } catch is CancellationError {
+            return
         } catch {
+            guard commentRequestID == requestID, ticket.id == targetTicket.id else { return }
+            if (error as? URLError)?.code == .cancelled { return }
             errorMessage = error.localizedDescription
         }
     }

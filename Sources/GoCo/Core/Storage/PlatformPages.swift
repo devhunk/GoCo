@@ -125,8 +125,8 @@ final class PlatformPages: ObservableObject {
         } catch is CancellationError {
         } catch Failure.notFound {
             ToastCenter.shared.show(page.kind == .album
-                ? String(localized: "\(provider.name)没有找到这张专辑")
-                : String(localized: "\(provider.name)没有找到这位歌手"))
+                ? String(localized: "\(provider.name) 中未找到此专辑")
+                : String(localized: "\(provider.name) 中未找到此艺人"))
         } catch {
             ToastCenter.shared.show(error.localizedDescription)
         }

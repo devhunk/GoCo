@@ -34,9 +34,9 @@ import Foundation
         switch self {
         case .authRequired: return "波点音乐登录已失效，请使用波点音乐 App 重新扫码"
         case .regionRestricted(let message): return "\(message)，请检查网络环境"
-        case .notPlayable: return "波点音乐暂无此歌曲的播放权限"
-        case .previewOnly: return "当前波点账号仅可试听此歌曲"
-        case .business(let code): return "波点音乐请求被拒绝（\(code)），请稍后重试"
+        case .notPlayable: return "波点音乐无此歌曲的播放权限"
+        case .previewOnly: return "当前波点音乐账户仅可试听此歌曲"
+        case .business(let code): return "波点音乐拒绝了请求（\(code)），请稍后重试"
         case .invalidResponse: return "波点音乐返回了无法识别的数据，请稍后重试"
         case .qrExpired: return "二维码已过期，请刷新"
         }
@@ -504,7 +504,7 @@ import Foundation
 
      public func setLiked(musicID: String, liked: Bool) async throws {
         guard let favorites = try await favoritesPlaylist(), let id = favorites.bodian?.playlistID else {
-            throw ProviderRequestError.unknown("未找到波点音乐「我喜欢」歌单，请刷新音乐库后重试")
+            throw ProviderRequestError.unknown("未找到波点音乐“喜爱歌曲”播放列表，请刷新资料库后重试")
         }
         try await updatePlaylist(id, musicIDs: [musicID], remove: !liked)
     }

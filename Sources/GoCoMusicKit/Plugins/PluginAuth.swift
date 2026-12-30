@@ -14,7 +14,7 @@ extension PluginPlatformAdapter {
         let value = try await call("auth@1", "getMembership", [.object(credentials.mapValues(JSONValue.string))])
         let profile = value["profile"]
         if let id = profile?["userId"]?.string, id != userID {
-            throw PluginError(code: "invalid-profile", message: "插件返回的会员资料与当前查询的账号不符")
+            throw PluginError(code: "invalid-profile", message: "插件返回的会员资料与当前账户不符")
         }
         let name = value.string ?? value["name"]?.string ?? ""
         let status = MusicMembership(rawValue: name) ?? (value["isMember"]?.bool == false ? .none : .unknown)
@@ -28,7 +28,7 @@ extension PluginPlatformAdapter {
         let fields = value["credentials"]?.object ?? [:]
         let updated = fields.compactMapValues(\.string)
         guard fields.count == updated.count else {
-            throw PluginError(code: "invalid-session", message: "插件返回的登录凭证格式无效")
+            throw PluginError(code: "invalid-session", message: "插件返回的登录凭据格式无效")
         }
         let delay = value["nextCheckSeconds"]?.double.flatMap { seconds -> Double? in
             guard seconds.isFinite && seconds > 0 else { return nil }

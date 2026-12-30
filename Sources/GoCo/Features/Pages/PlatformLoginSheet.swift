@@ -273,7 +273,7 @@ struct PlatformLoginSheet: View {
         switch provider {
         case .qq:
             switch qqChannel {
-            case .wechat: return "微信可能不支持从相册识别登录二维码，可能同时需要另一个设备用以登录"
+            case .wechat: return "微信可能不支持从相册识别登录二维码，建议使用另一台设备扫码。"
             case .qq: app = "QQ"
             case .qqmusic: app = "QQ 音乐 App"
             }
@@ -282,7 +282,7 @@ struct PlatformLoginSheet: View {
         case .bilibili: app = "哔哩哔哩 App"
         default: return nil
         }
-        return "只有一台设备？截图二维码，到\(app)的扫一扫里从相册识别，然后回到这里。尚未确认是否支持相册识别，可能同时需要另一个设备用以登录"
+        return "如果只有一台设备，请截屏二维码并在\(app)中从相册扫描识别，然后返回这里。部分 App 可能不支持从相册识别登录二维码，必要时请使用另一台设备扫码。"
     }
 
     private func loginQishui() async throws {
@@ -309,7 +309,7 @@ struct PlatformLoginSheet: View {
             switch state {
             case .waiting: status = "等待使用汽水音乐扫码"
             case .scanned: status = "已扫码，请在汽水音乐中确认"
-            case .processing: status = "正在等待平台完成登录，请稍候…"
+            case .processing: status = "正在登录，请稍候…"
             case .expired: status = "二维码已过期，请刷新"; return
             case .confirmed(let credentials):
                 await finish(credentials: credentials, nickname: credentials["nickname"] ?? "汽水音乐用户")

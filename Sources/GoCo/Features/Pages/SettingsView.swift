@@ -4,10 +4,10 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsManager
     @EnvironmentObject private var account: AccountStore
-    @ObservedObject private var telemetry = TelemetryManager.shared
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @Environment(\.openDestination) private var openDestination
     @StateObject private var storageModel = StorageSpaceModel()
+    @State private var showsGuide = false
     @State private var showsDisclaimer = false
     @State private var showsSponsor = false
     @State private var manualUpdateRelease: AppReleaseInfo?
@@ -60,8 +60,8 @@ struct SettingsView: View {
 
                 MusicAccountsSection(presentation: accountsPresentation)
 
-                Section("杂项") {
-                    Picker("主题", selection: $settings.appearance) {
+                Section("通用") {
+                    Picker("外观", selection: $settings.appearance) {
                         ForEach(AppAppearance.allCases) { appearance in
                             Text(appearance.displayName).tag(appearance)
                         }
@@ -75,17 +75,17 @@ struct SettingsView: View {
                         }
                     }
                     .accessibilityLabel("播放页常亮")
-                    .accessibilityHint("停留在播放页时屏幕不会自动锁定")
+                    .accessibilityHint("防止屏幕在播放页自动锁定")
                     Toggle(isOn: $settings.mixWithOtherApps) {
                         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                             Text("允许与其他应用同时播放")
-                            Text("锁屏、控制中心与车载将不显示播放的歌曲")
+                            Text("锁定屏幕、控制中心和车载系统将不显示当前歌曲")
                                 .font(Theme.Typography.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .accessibilityLabel("允许与其他应用同时播放")
-                    .accessibilityHint("锁屏、控制中心与车载将不显示播放的歌曲")
+                    .accessibilityHint("允许与其他 App 同时播放音频")
                 }
 
                 Section("存储") {
@@ -113,7 +113,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Section {
+                Section("诊断") {
                     NavigationLink(value: SettingsPage.runLog) {
                         Label("运行日志", systemImage: "doc.text.magnifyingglass")
                     }
@@ -124,40 +124,6 @@ struct SettingsView: View {
                     }
                     .pageFormNavigationRow()
                     .accessibilityIdentifier("settings.feedback")
-
-                    Toggle(
-                        "共享匿名使用统计",
-                        isOn: Binding(
-                            get: { telemetry.isEnabled },
-                            set: { newValue in
-                                telemetry.setEnabled(newValue)
-                                WatchCompanionBridge.shared.updateSyncConfig {
-                                    $0.telemetryEnabled = newValue
-                                }
-                            }
-                        )
-                    )
-                    .accessibilityIdentifier("settings.telemetry.enabled")
-
-                    #if DEBUG
-                    Toggle(
-                        "Debug 联调上报",
-                        isOn: Binding(
-                            get: { telemetry.isDebugUploadEnabled },
-                            set: { telemetry.setDebugUploadEnabled($0) }
-                        )
-                    )
-                    .accessibilityIdentifier("settings.telemetry.debugUpload")
-
-                    Button("立即上报测试") {
-                        Task { await telemetry.flushNow() }
-                    }
-                    .accessibilityIdentifier("settings.telemetry.flushNow")
-                    #endif
-                } header: {
-                    Text("诊断")
-                } footer: {
-                    Text(TelemetryManager.privacyNoticeSummary)
                 }
 
                 if account.provider.isBuiltInNetease { SyncSettingsSection() }
@@ -165,6 +131,7 @@ struct SettingsView: View {
                 if usesMainColumn {
                     AboutSections(
                         licensesRoute: Destination.openSourceLicenses,
+                        showsGuide: $showsGuide,
                         showsDisclaimer: $showsDisclaimer,
                         showsSponsor: $showsSponsor,
                         manualUpdateRelease: $manualUpdateRelease
@@ -172,6 +139,7 @@ struct SettingsView: View {
                 } else {
                     AboutSections(
                         licensesRoute: SettingsPage.licenses,
+                        showsGuide: $showsGuide,
                         showsDisclaimer: $showsDisclaimer,
                         showsSponsor: $showsSponsor,
                         manualUpdateRelease: $manualUpdateRelease
@@ -206,6 +174,9 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
+        .sheet(isPresented: $showsGuide) {
+            OnboardingView(mode: .review, onFinish: { showsGuide = false })
+        }
         .sheet(isPresented: $showsSponsor) { SponsorView() }
         .sheet(item: $manualUpdateRelease) { release in
             AppUpdateSheetView(

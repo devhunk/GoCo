@@ -63,7 +63,7 @@ struct CustomSourceSections: View {
                          ByteCountFormatter.string(fromByteCount: found.byteCount, countStyle: .file),
                          String(format: String(localized: "%.1f 秒"), found.elapsed)]
             if DownloadSourceSearch.rank(found.quality) < DownloadSourceSearch.rank(requested) {
-                parts[0] = String(localized: "实际为\(parts[0])")
+                parts[0] = String(localized: "实际为 \(parts[0])")
             }
             return parts.joined(separator: " · ")
         }

@@ -258,7 +258,8 @@ enum ExternalURLGuard {
                 }
                 watchdogQueue.asyncAfter(deadline: .now() + Self.initTimeout, execute: timeoutItem)
                 queue.async { [self] in
-                    guard !isRuntimeClosed() else {
+                    let shouldRun = stateLock.withLock { !isClosed && initState?.id == loadID }
+                    guard shouldRun else {
                         finishInit(.failure(RuntimeError.notLoaded), loadID: loadID)
                         return
                     }
@@ -278,7 +279,7 @@ enum ExternalURLGuard {
                     context.objectForKeyedSubscript("__goco_setup__")?.call(withArguments: [key, info])
                     if let error = takeException(context) {
                         self.context = nil
-                        finishInit(.failure(RuntimeError.script(String(localized: "运行环境初始化失败：\(error)"))), loadID: loadID)
+                        finishInit(.failure(RuntimeError.script(String(localized: "无法初始化运行环境：\(error)"))), loadID: loadID)
                         return
                     }
                     context.evaluateScript(script)
@@ -335,7 +336,8 @@ enum ExternalURLGuard {
                 }
                 watchdogQueue.asyncAfter(deadline: .now() + Self.callTimeout, execute: timeoutItem)
                 queue.async { [self] in
-                    guard !isRuntimeClosed() else {
+                    let shouldRun = stateLock.withLock { !isClosed && calls[id] != nil }
+                    guard shouldRun else {
                         finishCall(id, .failure(RuntimeError.notLoaded))
                         return
                     }
@@ -525,7 +527,7 @@ enum ExternalURLGuard {
             if data["ok"] as? Bool == true, let url = data["url"] as? String {
                 finishCall(id, .success(url))
             } else {
-                finishCall(id, .failure(RuntimeError.script(data["error"] as? String ?? String(localized: "音源没有返回有效地址"))))
+                finishCall(id, .failure(RuntimeError.script(data["error"] as? String ?? String(localized: "音源未返回有效地址"))))
             }
         case "request":
             perform(data)

@@ -111,7 +111,8 @@ class AudioEntry {
 
     /// Bytes just delivered by the source, in order.
     func noteStreamBytes(_ data: Data) {
-        guard audioFileHint == kAudioFileFLACType else { return }
+        let hint = audioFileHint
+        guard hint == kAudioFileFLACType || hint == 0 else { return }
         lock.withLock {
             if seekTableCollector.isCollecting { seekTableCollector.append(data) }
         }
@@ -144,7 +145,10 @@ class AudioEntry {
 
     func progressInFrames() -> Float {
         lock.lock(); defer { lock.unlock() }
-        return (Float(seekTime) * Float(audioStreamFormat.mSampleRate)) + Float(framesState.played)
+        let sampleRate = outputAudioFormat.sampleRate > 0
+            ? outputAudioFormat.sampleRate
+            : audioStreamFormat.mSampleRate
+        return Float((seekTime * sampleRate) + Double(framesState.played))
     }
 
     func duration(allowEstimate: Bool = true) -> Double {

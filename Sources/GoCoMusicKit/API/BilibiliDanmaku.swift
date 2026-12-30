@@ -52,23 +52,55 @@ public enum BilibiliDanmakuCodec {
         return items.sorted { $0.time < $1.time }
     }
 
-    static func inflate(_ data: Data) -> Data? {
-        guard !data.isEmpty else { return nil }
-        for capacity in [256 * 1024, 1024 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024] {
-            var destination = Data(count: capacity)
-            let decoded: Int = destination.withUnsafeMutableBytes { output in
-                data.withUnsafeBytes { input in
-                    guard let outBase = output.bindMemory(to: UInt8.self).baseAddress,
-                          let inBase = input.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                    return compression_decode_buffer(outBase, capacity, inBase, data.count, nil, COMPRESSION_ZLIB)
+    static func inflate(_ data: Data, maxOutputBytes: Int = 16 * 1024 * 1024) -> Data? {
+        guard !data.isEmpty, maxOutputBytes > 0 else { return nil }
+        let chunkSize = 64 * 1024
+        var output = Data()
+        var chunk = [UInt8](repeating: 0, count: chunkSize)
+
+        let dummyPtr = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummyPtr.deallocate() }
+        var stream = compression_stream(
+            dst_ptr: dummyPtr,
+            dst_size: 0,
+            src_ptr: UnsafePointer(dummyPtr),
+            src_size: 0,
+            state: nil
+        )
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            return nil
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        return data.withUnsafeBytes { input in
+            guard let inBase = input.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            stream.src_ptr = inBase
+            stream.src_size = data.count
+
+            while true {
+                let status: compression_status = chunk.withUnsafeMutableBufferPointer { buf in
+                    stream.dst_ptr = buf.baseAddress!
+                    stream.dst_size = buf.count
+                    return compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                }
+                let produced = chunkSize - stream.dst_size
+                if produced > 0 {
+                    guard output.count <= maxOutputBytes - produced else { return nil }
+                    output.append(contentsOf: chunk[..<produced])
+                }
+                switch status {
+                case COMPRESSION_STATUS_END:
+                    return output.isEmpty ? nil : output
+                case COMPRESSION_STATUS_OK:
+                    if produced == 0 && stream.src_size == 0 {
+                        return nil
+                    }
+                    continue
+                default:
+                    return nil
                 }
             }
-            if decoded > 0 {
-                destination.removeSubrange(decoded..<capacity)
-                return destination
-            }
         }
-        return nil
     }
 
     private static func unescape(_ text: String) -> String {

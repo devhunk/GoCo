@@ -10,6 +10,8 @@ final class NowPlayingManager {
 
     private weak var player: PlayerService?
     private var artworkTask: Task<Void, Never>?
+    private var currentTrackID: Int?
+    private var currentArtworkURL: URL?
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
 
@@ -51,8 +53,8 @@ final class NowPlayingManager {
 
         // Like feedback (Control Center long-press / CarPlay; isActive = hearted)
         center.likeCommand.isEnabled = true
-        center.likeCommand.localizedTitle = String(localized: "喜欢")
-        center.likeCommand.localizedShortTitle = String(localized: "喜欢")
+        center.likeCommand.localizedTitle = String(localized: "喜爱")
+        center.likeCommand.localizedShortTitle = String(localized: "喜爱")
         center.likeCommand.addTarget { [weak player] _ in
             guard let track = player?.currentTrack else { return .noActionableNowPlayingItem }
             Task { @MainActor in
@@ -121,28 +123,60 @@ final class NowPlayingManager {
     }
 
     func updateMetadata(for track: Track, duration: TimeInterval) {
-        info = [
+        let isSameTrack = currentTrackID == track.id
+        // 1024px: the lock screen's tap-to-fullscreen artwork presentation
+        // needs high-resolution art to engage.
+        let artworkURL = track.album.picUrl?.resizedImageURL(1024)
+        let matchesArtwork = isSameTrack && artworkURL == currentArtworkURL
+        let existingArtwork = matchesArtwork
+            ? info[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+            : nil
+        let elapsed = player?.livePlaybackTime
+            ?? (isSameTrack ? info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval : nil)
+            ?? 0.0
+        let rate: Double
+        if let player, !player.isPlaying {
+            rate = 0.0
+        } else if isSameTrack,
+                  let existingRate = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double {
+            rate = existingRate
+        } else {
+            rate = (player?.isPlaying ?? false) ? 1.0 : 0.0
+        }
+
+        var updatedInfo: [String: Any] = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
             MPMediaItemPropertyAlbumTitle: track.album.name,
             MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0,
-            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: rate,
             // Declare the session as audio so system surfaces treat it as a
             // complete now-playing app (best-effort hardening for #36/#40).
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
+        if let existingArtwork {
+            updatedInfo[MPMediaItemPropertyArtwork] = existingArtwork
+        }
+        currentTrackID = track.id
+        currentArtworkURL = artworkURL
+        info = updatedInfo
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = .playing
+        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
         refreshLikeState()
 
+        if matchesArtwork, existingArtwork != nil || artworkTask != nil {
+            return
+        }
         artworkTask?.cancel()
-        // 1024px: the lock screen's tap-to-fullscreen artwork presentation
-        // needs high-resolution art to engage.
-        guard let url = track.album.picUrl?.resizedImageURL(1024) else { return }
+        artworkTask = nil
+        guard let url = artworkURL else { return }
+        let trackID = track.id
         artworkTask = Task { [weak self] in
             let apply: ImageCache.CachedImageHandler = { [weak self] image in
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled,
+                      self.currentTrackID == trackID,
+                      self.currentArtworkURL == url else { return }
                 let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.info[MPMediaItemPropertyArtwork] = artwork
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
@@ -150,6 +184,10 @@ final class NowPlayingManager {
             if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
                 apply(image)
             }
+            guard let self, !Task.isCancelled,
+                  self.currentTrackID == trackID,
+                  self.currentArtworkURL == url else { return }
+            self.artworkTask = nil
         }
     }
 
@@ -163,6 +201,8 @@ final class NowPlayingManager {
     func clear() {
         artworkTask?.cancel()
         artworkTask = nil
+        currentTrackID = nil
+        currentArtworkURL = nil
         info = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped

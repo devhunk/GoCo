@@ -54,10 +54,10 @@ import Foundation
         switch self {
         case .loginExpired: return String(localized: "登录已失效，请重新登录")
         case .loginUnrecognized: return String(localized: "登录未被识别，请重新登录后再试")
-        case .needsLogin: return String(localized: "需要登录会员账号")
-        case .needsMembership: return String(localized: "当前账号没有播放权限（需会员、购买专辑或无版权）")
+        case .needsLogin: return String(localized: "需要登录会员账户")
+        case .needsMembership: return String(localized: "当前账户无播放权限（需会员、购买专辑或无版权）")
         case .fileMissing: return String(localized: "音频节点上没有这首歌的文件")
-        case .refused(let code): return String(localized: "播放请求被拒绝（\(code)）")
+        case .refused(let code): return String(localized: "平台拒绝了播放请求（\(code)）")
         case .http(let code): return String(localized: "播放接口响应异常（HTTP \(code)）")
         case .invalidResponse: return String(localized: "播放接口返回了无法识别的数据")
         }

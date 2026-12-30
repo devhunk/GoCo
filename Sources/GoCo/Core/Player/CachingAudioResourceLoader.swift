@@ -10,6 +10,7 @@ enum CachingAudioResourceLoaderError: LocalizedError {
     case fileExceedsCacheLimit(contentLength: Int64, maximumSizeMB: Int)
     case unexpectedContentRange(String?)
     case incompleteRange(expected: Int64, actual: Int64)
+    case resourceModified(URL)
 
     var errorDescription: String? {
         switch self {
@@ -27,6 +28,8 @@ enum CachingAudioResourceLoaderError: LocalizedError {
             return "The audio source returned an invalid Content-Range: \(value ?? "missing")"
         case .incompleteRange(let expected, let actual):
             return "The audio source ended a range early (expected \(expected), received \(actual))."
+        case .resourceModified(let url):
+            return "The audio source changed while caching: \(url.host ?? url.absoluteString)"
         }
     }
 }
@@ -50,6 +53,8 @@ final class CachingAudioResourceLoader: NSObject {
     private let resourceLoaderQueue: DispatchQueue
     private var session: URLSession!
     private var expectedContentLength: Int64?
+    private var expectedETag: String?
+    private var expectedLastModified: String?
     private var contentType: String?
     private var resourceContentType: String?
     private var writeSession: AudioCacheWriteSession?
@@ -176,7 +181,11 @@ final class CachingAudioResourceLoader: NSObject {
         let configuration = sessionConfiguration
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
+        session = URLSession(
+            configuration: configuration,
+            delegate: WeakSessionDelegate(owner: self),
+            delegateQueue: delegateQueue
+        )
     }
 
     deinit {
@@ -247,9 +256,7 @@ final class CachingAudioResourceLoader: NSObject {
         let pendingRequestID = ObjectIdentifier(loadingRequest)
         pendingRequests[pendingRequestID] = pending
         guard let expectedContentLength else {
-            if !pendingTasks.values.contains(where: \.initializesResource) {
-                startInitializationNetworkRequest(for: pending, id: pendingRequestID)
-            }
+            promoteNextInitializerIfNeeded()
             return
         }
         guard pending.resolveRange(contentLength: expectedContentLength) else {
@@ -277,14 +284,24 @@ final class CachingAudioResourceLoader: NSObject {
         request?.isByteRangeAccessSupported = true
     }
 
-    private func startInitializationNetworkRequest(for pending: PendingRequest, id: ObjectIdentifier) {
+    private func promoteNextInitializerIfNeeded() {
+        guard !cancelled, !redirectsToRemoteAsset, expectedContentLength == nil else { return }
+        while !pendingTasks.values.contains(where: \.initializesResource),
+              let (nextID, nextPending) = pendingRequests.first {
+            _ = startInitializationNetworkRequest(for: nextPending, id: nextID)
+        }
+    }
+
+    @discardableResult
+    private func startInitializationNetworkRequest(for pending: PendingRequest, id: ObjectIdentifier) -> Bool {
         guard pending.requestedOffset >= 0,
               pending.requestsAllDataToEnd || pending.requestedLength > 0 else {
             fail(pending, with: CachingAudioResourceLoaderError.unexpectedContentRange(nil))
-            return
+            return false
         }
         var request = URLRequest(url: remoteURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let rangeValue: String
         if pending.requestsAllDataToEnd {
             rangeValue = "bytes=\(pending.requestedOffset)-"
@@ -294,7 +311,7 @@ final class CachingAudioResourceLoader: NSObject {
             )
             guard !overflow else {
                 fail(pending, with: CachingAudioResourceLoaderError.unexpectedContentRange(nil))
-                return
+                return false
             }
             rangeValue = "bytes=\(pending.requestedOffset)-\(upperBound)"
         }
@@ -305,6 +322,7 @@ final class CachingAudioResourceLoader: NSObject {
         pending.directTaskIdentifier = task.taskIdentifier
         pendingTasks[task.taskIdentifier] = networkTask
         task.resume()
+        return true
     }
 
     private func startMissingNetworkRequests(in range: Range<Int64>) {
@@ -316,6 +334,7 @@ final class CachingAudioResourceLoader: NSObject {
     private func startNetworkRequest(for scheduledRange: ByteRangePlanner.ScheduledRange) {
         var request = URLRequest(url: remoteURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue(
             "bytes=\(scheduledRange.range.lowerBound)-\(scheduledRange.range.upperBound - 1)",
             forHTTPHeaderField: "Range"
@@ -333,6 +352,7 @@ final class CachingAudioResourceLoader: NSObject {
         let range = pending.deliveredOffset..<pendingRange.upperBound
         var request = URLRequest(url: remoteURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
         let task = session.dataTask(with: request)
         let networkTask = NetworkTask(range: range, directPendingRequestID: id)
@@ -345,10 +365,7 @@ final class CachingAudioResourceLoader: NSObject {
     private func respondWithCachedData(to pending: PendingRequest) {
         guard let range = pending.range, let writeSession else { return }
         do {
-            let fileURL = FileManager.default.fileExists(atPath: writeSession.finalFileURL.path)
-                ? writeSession.finalFileURL
-                : writeSession.partialFileURL
-            let reader = try FileHandle(forReadingFrom: fileURL)
+            let reader = try Self.openReadableCacheFile(for: writeSession)
             defer {
                 do {
                     try reader.close()
@@ -415,6 +432,11 @@ final class CachingAudioResourceLoader: NSObject {
             completionHandler(.cancel)
             return
         }
+        guard validatorsMatch(httpResponse) else {
+            failRequests(for: networkTask, with: CachingAudioResourceLoaderError.resourceModified(remoteURL))
+            completionHandler(.cancel)
+            return
+        }
         networkTask.responseStart = parsedRange.lowerBound
         completionHandler(.allow)
     }
@@ -472,6 +494,10 @@ final class CachingAudioResourceLoader: NSObject {
             return
         }
 
+        let responseETag = Self.normalizedValidator(httpResponse.value(forHTTPHeaderField: "ETag"))
+        let responseLastModified = Self.normalizedValidator(
+            httpResponse.value(forHTTPHeaderField: "Last-Modified")
+        )
         networkTask.range = parsedRange.lowerBound..<parsedRange.upperBound
         networkTask.responseStart = parsedRange.lowerBound
         guard Self.canCache(
@@ -484,6 +510,8 @@ final class CachingAudioResourceLoader: NSObject {
             ).localizedDescription)
             beginRangeStreaming(
                 contentLength: parsedRange.totalLength,
+                etag: responseETag,
+                lastModified: responseLastModified,
                 contentType: responseContentType,
                 resourceContentType: resourceContentType,
                 networkTask: networkTask,
@@ -544,6 +572,8 @@ final class CachingAudioResourceLoader: NSObject {
                     }
                     self.beginCaching(
                         contentLength: parsedRange.totalLength,
+                        etag: responseETag,
+                        lastModified: responseLastModified,
                         contentType: responseContentType,
                         resourceContentType: resourceContentType,
                         writeSession: writeSession,
@@ -564,6 +594,8 @@ final class CachingAudioResourceLoader: NSObject {
                     print("Audio cache write disabled for this track: \(failureDescription)")
                     self.beginRangeStreaming(
                         contentLength: parsedRange.totalLength,
+                        etag: responseETag,
+                        lastModified: responseLastModified,
                         contentType: responseContentType,
                         resourceContentType: resourceContentType,
                         networkTask: networkTask,
@@ -576,6 +608,8 @@ final class CachingAudioResourceLoader: NSObject {
 
     private func beginCaching(
         contentLength: Int64,
+        etag: String?,
+        lastModified: String?,
         contentType: String?,
         resourceContentType: String,
         writeSession: AudioCacheWriteSession,
@@ -584,6 +618,8 @@ final class CachingAudioResourceLoader: NSObject {
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
     ) {
         expectedContentLength = contentLength
+        expectedETag = etag
+        expectedLastModified = lastModified
         self.contentType = contentType
         self.resourceContentType = resourceContentType
         self.writeSession = writeSession
@@ -607,12 +643,16 @@ final class CachingAudioResourceLoader: NSObject {
 
     private func beginRangeStreaming(
         contentLength: Int64,
+        etag: String?,
+        lastModified: String?,
         contentType: String?,
         resourceContentType: String,
         networkTask: NetworkTask,
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
     ) {
         expectedContentLength = contentLength
+        expectedETag = etag
+        expectedLastModified = lastModified
         self.contentType = contentType
         self.resourceContentType = resourceContentType
         cachingDisabled = true
@@ -766,7 +806,17 @@ final class CachingAudioResourceLoader: NSObject {
         }
 
         guard let range = networkTask.range else {
-            if let error, (error as? URLError)?.code != .cancelled {
+            if networkTask.initializesResource, expectedContentLength == nil {
+                if let error, (error as? URLError)?.code != .cancelled {
+                    failAllPendingRequests(with: error)
+                } else if error == nil {
+                    failAllPendingRequests(
+                        with: CachingAudioResourceLoaderError.unexpectedContentRange(nil)
+                    )
+                } else {
+                    promoteNextInitializerIfNeeded()
+                }
+            } else if let error, (error as? URLError)?.code != .cancelled {
                 failRequests(for: networkTask, with: error)
             }
             return
@@ -836,6 +886,22 @@ final class CachingAudioResourceLoader: NSObject {
             networkTask.task?.cancel()
         }
         pending.loadingRequest.finishLoading(with: error)
+        finishCacheIfReady()
+    }
+
+    private func failAllPendingRequests(with error: Error) {
+        let allPending = Array(pendingRequests.values)
+        pendingRequests.removeAll()
+        for pending in allPending {
+            if let taskID = pending.directTaskIdentifier,
+               let networkTask = pendingTasks.removeValue(forKey: taskID) {
+                networkTask.task?.cancel()
+                if let scheduledRangeID = networkTask.scheduledRangeID {
+                    rangePlanner.finish(scheduledRangeID)
+                }
+            }
+            pending.loadingRequest.finishLoading(with: error)
+        }
         finishCacheIfReady()
     }
 
@@ -982,6 +1048,46 @@ final class CachingAudioResourceLoader: NSObject {
         }
     }
 
+    private func validatorsMatch(_ response: HTTPURLResponse) -> Bool {
+        let responseETag = Self.normalizedValidator(response.value(forHTTPHeaderField: "ETag"))
+        let responseLastModified = Self.normalizedValidator(
+            response.value(forHTTPHeaderField: "Last-Modified")
+        )
+        if let expectedETag {
+            guard responseETag == expectedETag else { return false }
+        }
+        if let expectedLastModified {
+            if let responseLastModified {
+                guard responseLastModified == expectedLastModified else { return false }
+            } else if expectedETag == nil {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func normalizedValidator(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    private static func openReadableCacheFile(for writeSession: AudioCacheWriteSession) throws -> FileHandle {
+        do {
+            return try FileHandle(forReadingFrom: writeSession.partialFileURL)
+        } catch let partialError {
+            guard isFileNotFound(partialError) else { throw partialError }
+            return try FileHandle(forReadingFrom: writeSession.finalFileURL)
+        }
+    }
+
+    private static func isFileNotFound(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return (nsError.domain == NSCocoaErrorDomain
+                && (nsError.code == NSFileReadNoSuchFileError || nsError.code == NSFileNoSuchFileError))
+            || (nsError.domain == NSPOSIXErrorDomain && nsError.code == ENOENT)
+    }
+
     private static func parseContentRange(_ value: String) -> (lowerBound: Int64, upperBound: Int64, totalLength: Int64)? {
         let parts = value.split(separator: " ", maxSplits: 1)
         guard parts.count == 2, parts[0].lowercased() == "bytes" else { return nil }
@@ -994,7 +1100,8 @@ final class CachingAudioResourceLoader: NSObject {
               let lowerBound = Int64(bounds[0]),
               let inclusiveUpperBound = Int64(bounds[1]),
               lowerBound >= 0,
-              inclusiveUpperBound >= lowerBound else { return nil }
+              inclusiveUpperBound >= lowerBound,
+              inclusiveUpperBound < totalLength else { return nil }
         return (lowerBound, inclusiveUpperBound + 1, totalLength)
     }
 
@@ -1046,23 +1153,66 @@ extension CachingAudioResourceLoader: AVAssetResourceLoaderDelegate {
         didCancel loadingRequest: AVAssetResourceLoadingRequest
     ) {
         delegateQueue.addOperation { [weak self] in
-            guard let self,
-                  let pending = self.pendingRequests[ObjectIdentifier(loadingRequest)] else { return }
-            self.pendingRequests.removeValue(forKey: ObjectIdentifier(loadingRequest))
+            guard let self else { return }
+            let pendingID = ObjectIdentifier(loadingRequest)
+            guard let pending = self.pendingRequests.removeValue(forKey: pendingID) else { return }
             if let taskID = pending.directTaskIdentifier,
                let networkTask = self.pendingTasks.removeValue(forKey: taskID) {
                 networkTask.task?.cancel()
+                if let scheduledRangeID = networkTask.scheduledRangeID {
+                    self.rangePlanner.finish(scheduledRangeID)
+                }
             }
             if self.pendingRequests.isEmpty {
                 self.cancelNetworkTasks()
+            } else if self.expectedContentLength == nil {
+                self.promoteNextInitializerIfNeeded()
             }
             self.finishCacheIfReady()
         }
     }
 }
 
-extension CachingAudioResourceLoader: URLSessionDataDelegate {
+private final class WeakSessionDelegate: NSObject, URLSessionDataDelegate {
+    private weak var owner: CachingAudioResourceLoader?
+
+    init(owner: CachingAudioResourceLoader) {
+        self.owner = owner
+    }
+
     func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let owner else {
+            completionHandler(.cancel)
+            return
+        }
+        owner.handleSession(
+            session,
+            dataTask: dataTask,
+            didReceive: response,
+            completionHandler: completionHandler
+        )
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        owner?.handleSession(session, dataTask: dataTask, didReceive: data)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        owner?.handleSession(session, task: task, didCompleteWithError: error)
+    }
+}
+
+extension CachingAudioResourceLoader {
+    fileprivate func handleSession(
         _ session: URLSession,
         dataTask: URLSessionDataTask,
         didReceive response: URLResponse,
@@ -1075,12 +1225,16 @@ extension CachingAudioResourceLoader: URLSessionDataDelegate {
         receiveResponse(response, for: networkTask, completionHandler: completionHandler)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    fileprivate func handleSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive data: Data
+    ) {
         guard let networkTask = pendingTasks[dataTask.taskIdentifier] else { return }
         receive(data, for: networkTask)
     }
 
-    func urlSession(
+    fileprivate func handleSession(
         _ session: URLSession,
         task: URLSessionTask,
         didCompleteWithError error: Error?

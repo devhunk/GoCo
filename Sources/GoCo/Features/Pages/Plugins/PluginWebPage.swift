@@ -254,7 +254,7 @@ struct PluginWebPageView: View {
             HStack(spacing: Theme.Spacing.component) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(page.title).font(Theme.Typography.sectionTitle)
-                    Text("由插件「\(page.plugin.name.localized)」打开")
+                    Text("由插件“\(page.plugin.name.localized)”打开")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

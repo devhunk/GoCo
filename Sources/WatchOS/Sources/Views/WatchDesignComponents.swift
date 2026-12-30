@@ -215,7 +215,7 @@ struct WatchNowPlayingToolbarButton: View {
                 .symbolEffectsRemoved(reduceMotion || isLuminanceReduced)
         }
         .accessibilityLabel("正在播放")
-        .accessibilityHint(hasActiveTrack ? "轻点打开正在播放控制界面" : "当前没有播放内容")
+        .accessibilityHint(hasActiveTrack ? "打开正在播放" : "无正在播放的内容")
     }
 }
 
@@ -315,7 +315,7 @@ struct WatchTrackRowView: View {
         if !track.artistNames.isEmpty { parts.append(track.artistNames) }
         if showsProvider { parts.append(providerLabel) }
         if isCurrent { parts.append("正在播放") }
-        if isOffline { parts.append("已离线缓存") }
+        if isOffline { parts.append("已下载") }
         else if let downloadProgress {
             parts.append("正在下载 \(Int(downloadProgress * 100))%")
         }
@@ -460,11 +460,11 @@ private struct WatchTrackOfflineActionsModifier: ViewModifier {
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if isOffline {
                     Button(role: .destructive, action: onRemove) {
-                        Label("移除缓存", systemImage: "trash")
+                        Label("移除下载", systemImage: "trash")
                     }
                 } else {
                     Button(action: onDownload) {
-                        Label("下载到手表", systemImage: "arrow.down.circle")
+                        Label("下载至 Apple Watch", systemImage: "arrow.down.circle")
                     }
                 }
             }
@@ -519,7 +519,7 @@ struct WatchTrackActionsSheet: View {
                     } label: {
                         actionLabel("从资料库删除", systemImage: "trash")
                     }
-                    .accessibilityHint("从手表离线曲库中删除这首歌")
+                    .accessibilityHint("从已下载中移除这首歌")
 
                     Button {
                         onRemove()
@@ -532,7 +532,7 @@ struct WatchTrackActionsSheet: View {
                         onDownload()
                         dismiss()
                     } label: {
-                        actionLabel("下载到手表", systemImage: "arrow.down.circle")
+                        actionLabel("下载至 Apple Watch", systemImage: "arrow.down.circle")
                     }
                 }
 
@@ -541,9 +541,9 @@ struct WatchTrackActionsSheet: View {
                     dismiss()
                     router.openNowPlaying(subPage: .queueOutput)
                 } label: {
-                    actionLabel("添加到播放列表…", systemImage: "music.note.list")
+                    actionLabel("下一首播放", systemImage: "music.note.list")
                 }
-                .accessibilityHint("把这首歌加入待播清单的下一首")
+                .accessibilityHint("将这首歌加入待播清单顶部")
             }
         }
         .navigationTitle("")

@@ -51,6 +51,10 @@ import Security
         session = URLSession(configuration: configuration, delegate: ProviderNoRedirectDelegate(), delegateQueue: nil)
     }
 
+    deinit {
+        session.invalidateAndCancel()
+    }
+
      public func call(_ module: String, _ method: String, _ param: [String: Any], credential: QQMusicCollectionCredential,
               isCurrent: () -> Bool) async throws -> [String: Any] {
         let device = try await readyDevice()

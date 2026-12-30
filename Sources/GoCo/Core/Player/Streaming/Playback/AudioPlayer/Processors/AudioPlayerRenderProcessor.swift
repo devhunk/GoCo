@@ -73,31 +73,32 @@ final class AudioPlayerRenderProcessor: NSObject {
 
         if let playingEntry = playingEntry {
             playingEntry.lock.lock()
-            let framesState = playingEntry.framesState
+            let queued = playingEntry.framesState.queued
+            let lastFrameQueued = playingEntry.framesState.lastFrameQueued
             playingEntry.lock.unlock()
 
             if state == .waitingForData {
                 var requiredFramesToStart = rendererContext.framesRequiredToStartPlaying
-                if framesState.lastFrameQueued >= 0 {
-                    requiredFramesToStart = min(requiredFramesToStart, Double(framesState.lastFrameQueued))
+                if lastFrameQueued >= 0 {
+                    requiredFramesToStart = min(requiredFramesToStart, Double(lastFrameQueued))
                 }
 
-                if readingEntry === playingEntry, framesState.queued < Int(requiredFramesToStart)
+                if readingEntry === playingEntry, queued < Int(requiredFramesToStart)
                 {
                     waitForBuffer = true
                 }
             } else if state == .rebuffering {
                 var requiredFramesToStart = rendererContext.framesRequiredAfterRebuffering
-                if framesState.lastFrameQueued >= 0 {
-                    requiredFramesToStart = min(requiredFramesToStart, Double(framesState.lastFrameQueued - framesState.queued))
+                if lastFrameQueued >= 0 {
+                    requiredFramesToStart = min(requiredFramesToStart, Double(lastFrameQueued - queued))
                 }
                 if used < Int(requiredFramesToStart) {
                     waitForBuffer = true
                 }
             } else if state == .waitingForDataAfterSeek {
                 var requiredFramesToStart = 1024
-                if framesState.lastFrameQueued >= 0 {
-                    requiredFramesToStart = min(requiredFramesToStart, framesState.lastFrameQueued - framesState.queued)
+                if lastFrameQueued >= 0 {
+                    requiredFramesToStart = min(requiredFramesToStart, lastFrameQueued - queued)
                 }
                 if used < requiredFramesToStart {
                     waitForBuffer = true

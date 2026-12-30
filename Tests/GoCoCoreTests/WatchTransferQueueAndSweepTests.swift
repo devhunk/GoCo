@@ -120,7 +120,7 @@ struct WatchTransferQueueAndSweepTests {
         #expect(WatchTrackReadinessReason.awaitingConfirmation.actionText == nil)
         // Nothing on this device can be sent or retried for a missing file.
         #expect(WatchTrackReadinessReason.noLocalFile.actionText == nil)
-        #expect(WatchTrackReadinessReason.insufficientSpace.actionText == "清理手表")
+        #expect(WatchTrackReadinessReason.insufficientSpace.actionText == "清理 Apple Watch")
         #expect(WatchTrackReadinessReason.notQueued.actionText == "重试")
         #expect(WatchTrackReadinessReason.watchUnavailable.actionText == "检查连接")
     }

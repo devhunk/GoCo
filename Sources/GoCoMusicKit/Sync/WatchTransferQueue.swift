@@ -44,12 +44,12 @@ public enum WatchTrackReadinessReason: String, Codable, Equatable, Sendable, Cas
         case .transferring: return String(localized: "传输中")
         case .replacingVersion: return String(localized: "更新版本")
         case .noLocalFile: return String(localized: "不在本机")
-        case .watchFailed: return String(localized: "手表保存失败")
+        case .watchFailed: return String(localized: "Apple Watch 无法保存")
         case .sendFailed: return String(localized: "发送失败")
         case .insufficientSpace: return String(localized: "手表空间不足")
         case .evicted: return String(localized: "已被手表清理")
         case .watchUnavailable: return String(localized: "手表不可用")
-        case .notQueued: return String(localized: "未传到手表")
+        case .notQueued: return String(localized: "未传输至 Apple Watch")
         }
     }
 
@@ -65,7 +65,7 @@ public enum WatchTrackReadinessReason: String, Codable, Equatable, Sendable, Cas
         case .replacingVersion, .watchFailed, .sendFailed, .evicted, .notQueued:
             return String(localized: "重试")
         case .insufficientSpace:
-            return String(localized: "清理手表")
+            return String(localized: "清理 Apple Watch")
         case .watchUnavailable:
             return String(localized: "检查连接")
         }

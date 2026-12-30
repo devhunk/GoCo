@@ -216,7 +216,7 @@ final class PluginRuntime: @unchecked Sendable {
         do {
             script = try String(contentsOf: directory.appendingPathComponent(manifest.main), encoding: .utf8)
         } catch {
-            throw PluginError.host("script", String(localized: "读不到插件脚本：\(error.localizedDescription)"))
+            throw PluginError.host("script", String(localized: "无法读取插件脚本：\(error.localizedDescription)"))
         }
         _ = try await run(timeout: Self.activationTimeout) { [self] id in
             guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
@@ -284,12 +284,12 @@ final class PluginRuntime: @unchecked Sendable {
                 context.objectForKeyedSubscript("__coda_invoke__")?.call(withArguments: [id, source, capability, member, argumentsJSON])
                 if let error = takeException(context) { throw PluginError.host("script", error) }
             }
-            GoCoRunLog.debug(.plugin, "invoke-ok plugin=\(manifest.id) source=\(source) cap=\(capability).\(member) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.debug(.plugin, "插件调用成功 plugin=\(manifest.id) source=\(source) cap=\(capability).\(member) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             return value
         } catch {
             let pluginCode = (error as? PluginError)?.code
             if pluginCode != "cancelled" && !(error is CancellationError) {
-                GoCoRunLog.warning(.plugin, "invoke-failed plugin=\(manifest.id) source=\(source) cap=\(capability).\(member) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.plugin, "插件调用失败 plugin=\(manifest.id) source=\(source) cap=\(capability).\(member) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
@@ -349,7 +349,7 @@ final class PluginRuntime: @unchecked Sendable {
             GoCoRunLog.warning(.plugin, "plugin=\(id) \(message)")
         case "info":
             Self.log.info("plugin=\(id, privacy: .public) \(message, privacy: .private)")
-            GoCoRunLog.debug(.plugin, "plugin=\(id) [info] \(message)")
+            GoCoRunLog.debug(.plugin, "plugin=\(id) [信息] \(message)")
         default:
             Self.log.debug("plugin=\(id, privacy: .public) \(message, privacy: .private)")
             GoCoRunLog.debug(.plugin, "plugin=\(id) [\(level)] \(message)")
@@ -755,8 +755,8 @@ final class PluginRuntime: @unchecked Sendable {
                 guard let handle = options["file"] as? String, let file = filesState.withLock({ $0.items[handle] }) else {
                     throw HostFailure("invalid-argument", "Unknown file handle")
                 }
-                let offset = (options["offset"] as? NSNumber)?.uint64Value ?? 0
-                let length = (options["length"] as? NSNumber)?.int64Value ?? -1
+                let offset = try Self.parseNonNegativeOffset(options["offset"])
+                let length = try Self.parseOptionalLength(options["length"])
                 if request.httpMethod == "GET" { request.httpMethod = "POST" }
                 let useCookies = options["cookies"] as? Bool ?? true
                 Task { [weak self] in
@@ -800,8 +800,8 @@ final class PluginRuntime: @unchecked Sendable {
                 guard let handle = args.first?.toString(), let file = filesState.withLock({ $0.items[handle] }) else {
                     throw HostFailure("invalid-argument", "Unknown file handle")
                 }
-                let offset = UInt64(max(0, args.count > 1 ? args[1].toDouble() : 0))
-                let requested = args.count > 2 ? args[2].toDouble() : -1
+                let offset = try Self.parseNonNegativeOffset(args.count > 1 ? args[1] : nil)
+                let requested = try Self.parseOptionalLength(args.count > 2 ? args[2] : nil)
                 let length = requested < 0 ? 4 * 1024 * 1024 : min(Int(requested), 16 * 1024 * 1024)
                 Task.detached { [weak self] in
                     do {
@@ -995,6 +995,45 @@ final class PluginRuntime: @unchecked Sendable {
         return request
     }
 
+    static func parseNonNegativeOffset(_ value: Any?) throws -> UInt64 {
+        guard let raw = unwrapNumericArgument(value) else { return 0 }
+        guard raw.isFinite, raw >= 0, raw.rounded(.towardZero) == raw, let exact = Int(exactly: raw) else {
+            throw HostFailure("invalid-argument", "Invalid offset")
+        }
+        return UInt64(exact)
+    }
+
+    static func parseOptionalLength(_ value: Any?) throws -> Int64 {
+        guard let raw = unwrapNumericArgument(value) else { return -1 }
+        guard raw.isFinite, raw.rounded(.towardZero) == raw, let exact = Int(exactly: raw) else {
+            throw HostFailure("invalid-argument", "Invalid length")
+        }
+        if exact == -1 { return -1 }
+        guard exact >= 0 else {
+            throw HostFailure("invalid-argument", "Invalid length")
+        }
+        return Int64(exact)
+    }
+
+    private static func unwrapNumericArgument(_ value: Any?) -> Double? {
+        guard let value else { return nil }
+        if value is NSNull { return nil }
+        if let js = value as? JSValue {
+            if js.isUndefined || js.isNull { return nil }
+            if js.isBoolean || !js.isNumber { return .nan }
+            return js.toDouble()
+        }
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return .nan }
+            return number.doubleValue
+        }
+        return .nan
+    }
+
+    static func hasSetCookieHeader(_ response: HTTPURLResponse) -> Bool {
+        response.allHeaderFields.keys.contains { String(describing: $0).lowercased() == "set-cookie" }
+    }
+
     static func sanitizedRedirectRequest(
         originalURL: URL?,
         newRequest: URLRequest,
@@ -1026,25 +1065,42 @@ final class PluginRuntime: @unchecked Sendable {
         let mode: Mode
         let allows: (URL) -> Bool
         let cookieHeader: ((URL) -> String?)?
+        let onResponse: ((HTTPURLResponse, URL) -> Void)?
         var redirected = false
         /// A redirect met in `error` mode, which fails the request.
         var refused = false
-        init(mode: Mode, allows: @escaping (URL) -> Bool, cookieHeader: ((URL) -> String?)? = nil) {
+        init(
+            mode: Mode,
+            allows: @escaping (URL) -> Bool,
+            cookieHeader: ((URL) -> String?)? = nil,
+            onResponse: ((HTTPURLResponse, URL) -> Void)? = nil
+        ) {
             self.mode = mode
             self.allows = allows
             self.cookieHeader = cookieHeader
+            self.onResponse = onResponse
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
             if mode == .error { refused = true }
             guard mode == .follow else { return nil }
             let origin = response.url ?? task.currentRequest?.url ?? task.originalRequest?.url
-            guard let next = PluginRuntime.sanitizedRedirectRequest(
+            let capturedSetCookie: Bool
+            if let origin, allows(origin) {
+                capturedSetCookie = PluginRuntime.hasSetCookieHeader(response)
+                onResponse?(response, origin)
+            } else {
+                capturedSetCookie = false
+            }
+            guard var next = PluginRuntime.sanitizedRedirectRequest(
                 originalURL: origin,
                 newRequest: request,
                 allows: allows,
                 cookieHeader: cookieHeader
             ) else { return nil }
+            if capturedSetCookie, let targetURL = next.url, let header = cookieHeader?(targetURL) {
+                next.setValue(header, forHTTPHeaderField: "Cookie")
+            }
             redirected = true
             return next
         }
@@ -1061,7 +1117,8 @@ final class PluginRuntime: @unchecked Sendable {
         let control = RedirectControl(
             mode: redirect,
             allows: { url in url.host.map(manifest.allows(host:)) ?? false },
-            cookieHeader: useCookies ? { url in cookieJar.header(for: url) } : nil
+            cookieHeader: useCookies ? { url in cookieJar.header(for: url) } : nil,
+            onResponse: useCookies ? { response, url in cookieJar.store(from: response, url: url) } : nil
         )
         do {
             let (data, received) = try await session.data(for: request, delegate: control)
@@ -1079,12 +1136,13 @@ final class PluginRuntime: @unchecked Sendable {
             request.setValue(header, forHTTPHeaderField: "Cookie")
         }
         do {
-            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            let size = max(0, try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
             let manifest = manifest
             let cookieJar = cookies
             let progress = UploadProgress(
                 allows: { url in url.host.map(manifest.allows(host:)) ?? false },
-                cookieHeader: useCookies ? { url in cookieJar.header(for: url) } : nil
+                cookieHeader: useCookies ? { url in cookieJar.header(for: url) } : nil,
+                onResponse: useCookies ? { response, url in cookieJar.store(from: response, url: url) } : nil
             ) { [weak self] sent, total in
                 self?.queue.async { [weak self] in
                     self?.context?.objectForKeyedSubscript("__coda_progress__")?.call(withArguments: [progressID, sent, total])
@@ -1094,14 +1152,27 @@ final class PluginRuntime: @unchecked Sendable {
             if offset == 0, length < 0 {
                 (data, response) = try await session.upload(for: request, fromFile: file, delegate: progress)
             } else {
+                guard let offsetInt = Int(exactly: offset),
+                      offsetInt <= size else {
+                    (data, response) = try await session.upload(for: request, from: Data(), delegate: progress)
+                    return .success(self.response(from: response, data: data, request: request, useCookies: useCookies, redirected: progress.wasRedirected))
+                }
                 let handle = try FileHandle(forReadingFrom: file)
                 defer { try? handle.close() }
                 try handle.seek(toOffset: offset)
-                let count = length < 0 ? size - Int(offset) : Int(length)
-                let chunk = try handle.read(upToCount: max(0, count)) ?? Data()
+                let remaining = size - offsetInt
+                let count: Int
+                if length < 0 {
+                    count = remaining
+                } else if let requested = Int(exactly: length) {
+                    count = min(requested, remaining)
+                } else {
+                    return .failure(.host("invalid-argument", "Invalid length"))
+                }
+                let chunk = count > 0 ? (try handle.read(upToCount: count) ?? Data()) : Data()
                 (data, response) = try await session.upload(for: request, from: chunk, delegate: progress)
             }
-            return .success(self.response(from: response, data: data, request: request, useCookies: useCookies, redirected: false))
+            return .success(self.response(from: response, data: data, request: request, useCookies: useCookies, redirected: progress.wasRedirected))
         } catch {
             return .failure(.host("network", error.localizedDescription))
         }
@@ -1110,15 +1181,20 @@ final class PluginRuntime: @unchecked Sendable {
     final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let allows: (URL) -> Bool
         let cookieHeader: ((URL) -> String?)?
+        let onResponse: ((HTTPURLResponse, URL) -> Void)?
         let report: (Int64, Int64) -> Void
         private let lastLock = OSAllocatedUnfairLock<Date>(initialState: .distantPast)
+        private let redirectedLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+        var wasRedirected: Bool { redirectedLock.withLock { $0 } }
         init(
             allows: @escaping (URL) -> Bool = { _ in false },
             cookieHeader: ((URL) -> String?)? = nil,
+            onResponse: ((HTTPURLResponse, URL) -> Void)? = nil,
             report: @escaping (Int64, Int64) -> Void
         ) {
             self.allows = allows
             self.cookieHeader = cookieHeader
+            self.onResponse = onResponse
             self.report = report
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
@@ -1134,12 +1210,26 @@ final class PluginRuntime: @unchecked Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             let origin = response.url ?? task.currentRequest?.url ?? task.originalRequest?.url
-            let next = PluginRuntime.sanitizedRedirectRequest(
+            let capturedSetCookie: Bool
+            if let origin, allows(origin) {
+                capturedSetCookie = PluginRuntime.hasSetCookieHeader(response)
+                onResponse?(response, origin)
+            } else {
+                capturedSetCookie = false
+            }
+            guard var next = PluginRuntime.sanitizedRedirectRequest(
                 originalURL: origin,
                 newRequest: request,
                 allows: allows,
                 cookieHeader: cookieHeader
-            )
+            ) else {
+                completionHandler(nil)
+                return
+            }
+            if capturedSetCookie, let targetURL = next.url, let header = cookieHeader?(targetURL) {
+                next.setValue(header, forHTTPHeaderField: "Cookie")
+            }
+            redirectedLock.withLock { $0 = true }
             completionHandler(next)
         }
     }

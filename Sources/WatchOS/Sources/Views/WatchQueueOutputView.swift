@@ -113,7 +113,7 @@ struct WatchQueueOutputView: View {
                         Task { await coordinator.handoffToIPhone() }
                     } label: {
                         HStack {
-                            Label("接力到 iPhone", systemImage: "iphone.and.arrow.forward")
+                            Label("接续至 iPhone", systemImage: "iphone.and.arrow.forward")
                             Spacer()
                             if coordinator.isHandingOff {
                                 ProgressView()
@@ -122,14 +122,14 @@ struct WatchQueueOutputView: View {
                         }
                     }
                     .disabled(coordinator.currentTrack == nil || coordinator.isHandingOff)
-                    .accessibilityLabel("接力到 iPhone")
+                    .accessibilityLabel("接续至 iPhone")
                 } else {
                     Button {
                         actionHapticTrigger += 1
                         Task { await coordinator.handoffToWatch() }
                     } label: {
                         HStack {
-                            Label("接力到手表", systemImage: "applewatch.and.arrow.forward")
+                            Label("接续至 Apple Watch", systemImage: "applewatch.and.arrow.forward")
                             Spacer()
                             if coordinator.isHandingOff {
                                 ProgressView()
@@ -138,7 +138,7 @@ struct WatchQueueOutputView: View {
                         }
                     }
                     .disabled(coordinator.isHandingOff)
-                    .accessibilityLabel("接力到手表")
+                    .accessibilityLabel("接续至 Apple Watch")
                 }
             }
             .transition(.opacity)
@@ -174,7 +174,7 @@ struct WatchQueueOutputView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("音频输出设备，当前为 \(outputSubtitle)")
+            .accessibilityLabel("音频输出设备，\(outputSubtitle)")
 
             Group {
                 if let feedback = audioRouteMonitor.pickerFeedback {
@@ -217,7 +217,7 @@ struct WatchQueueOutputView: View {
 
     private var outputSubtitle: String {
         if coordinator.route == .local && coordinator.isUsingSpeakerCompatMode && !audioRouteMonitor.isExternalOutputConnected {
-            return "手表扬声器 · 兼容外放"
+            return "Apple Watch 扬声器 · 兼容模式"
         }
         return audioRouteMonitor.currentOutputName
     }
@@ -248,9 +248,9 @@ struct WatchQueueOutputView: View {
     // MARK: - Queue Section
 
     private var queueSection: some View {
-        Section("播放队列 (\(coordinator.queue.count))") {
+        Section("待播清单（\(coordinator.queue.count)）") {
             if coordinator.queue.isEmpty {
-                Text("队列为空")
+                Text("待播清单为空")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
                     .transition(.opacity)

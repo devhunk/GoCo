@@ -128,7 +128,7 @@ struct NeteaseLoginSheet: View {
                             Image(systemName: "arrow.clockwise.circle.fill")
                                 .font(.system(size: 34))
                                 .foregroundStyle(Theme.accent)
-                            Text("二维码已失效")
+                            Text("二维码已过期")
                                 .font(Theme.Typography.caption.weight(.medium))
                             Button("刷新") {
                                 startLogin()
@@ -165,9 +165,9 @@ struct NeteaseLoginSheet: View {
                 case .scanned:
                     Text("等待手机确认…")
                 case .expired:
-                    Text("二维码已失效，请刷新")
+                    Text("二维码已过期，请刷新")
                 case .success:
-                    Text("登录成功！")
+                    Text("登录成功")
                 case .failed(let message):
                     Text(message).foregroundStyle(Theme.accent)
                 }
@@ -179,7 +179,7 @@ struct NeteaseLoginSheet: View {
             .animation(reduceMotion ? nil : AppAnimation.quick, value: phase)
 
             #if os(iOS)
-            Text("只有一台设备？截图二维码，到网易云音乐 App 的扫一扫里选择相册识别，然后回到这里即可")
+            Text("如果只有一台设备，请截屏二维码，在网易云音乐 App 中从相册扫描识别，然后返回这里。")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -278,7 +278,7 @@ struct NeteaseLoginSheet: View {
                     if smsActivity == .signingIn {
                         ProgressView().controlSize(.small)
                     } else if smsCompleted {
-                        Text("登录成功！")
+                        Text("登录成功")
                     } else {
                         Text("登录")
                     }
@@ -297,7 +297,7 @@ struct NeteaseLoginSheet: View {
             .disabled(!canSignIn)
             .accessibilityIdentifier("neteaseLoginSMSSubmit")
 
-            Text("仅支持大陆手机号。平台可能要求先完成安全验证；收不到验证码时请改用扫码登录。")
+            Text("仅支持中国大陆手机号。平台可能要求先完成安全验证；若未收到验证码，请改用扫码登录。")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -349,7 +349,7 @@ struct NeteaseLoginSheet: View {
     private func sendSMSCode() {
         guard !isBusyForQR, smsActivity == nil, !smsCompleted else { return }
         guard let phone = normalizedPhone else {
-            smsMessage = String(localized: "请填写 11 位大陆手机号")
+            smsMessage = String(localized: "请输入 11 位中国大陆手机号")
             return
         }
         self.phone = phone
@@ -388,7 +388,7 @@ struct NeteaseLoginSheet: View {
     private func signInWithSMS() {
         guard !isBusyForQR, smsActivity == nil, !smsCompleted else { return }
         guard let phone = normalizedPhone, let code = normalizedCode else {
-            smsMessage = String(localized: "请填写手机号和短信中的验证码")
+            smsMessage = String(localized: "请输入手机号和短信验证码")
             return
         }
         focus = nil

@@ -113,7 +113,7 @@ struct LibraryAccountHeader<More: View>: View {
             Button {
                 onManagePlugins?()
             } label: {
-                Text("管理插件")
+                Text("插件")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
@@ -140,7 +140,7 @@ struct LibraryAccountHeader<More: View>: View {
             Spacer(minLength: 8)
             Button(action: onDownloads) { LibraryShortcutCircle(icon: "arrow.down") }
                 .buttonStyle(.pressable)
-                .accessibilityLabel("下载")
+                .accessibilityLabel("已下载")
             Spacer(minLength: 8)
             Menu { more() } label: { LibraryShortcutCircle(icon: "ellipsis", interactive: true) }
                 #if os(macOS)
@@ -148,7 +148,7 @@ struct LibraryAccountHeader<More: View>: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 #endif
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel("更多")
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)

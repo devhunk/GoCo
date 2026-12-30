@@ -40,8 +40,8 @@ struct DailySongsView: View {
                     ErrorStateView(message: errorMessage) { Task { await load() } }
                         .frame(minHeight: 300)
                 } else if tracks.isEmpty {
-                    EmptyStateView(icon: "calendar.badge.clock", title: "暂无推荐歌曲",
-                                   subtitle: LocalizedStringKey(refreshNote ?? "稍后刷新重试"))
+                    EmptyStateView(icon: "calendar.badge.clock", title: "无推荐歌曲",
+                                   subtitle: LocalizedStringKey(refreshNote ?? "请稍后刷新重试。"))
                         .frame(minHeight: 300)
                 }
                 if !displayed.isEmpty {
@@ -101,7 +101,7 @@ struct DailySongsView: View {
             avatarURL: nil,
             metadataText: refreshNote.map { "\(tracks.count) 首歌曲 · \($0)" } ?? "\(tracks.count) 首歌曲",
             filter: $filter, searchFocused: $searchFocused,
-            searchPlaceholder: String(localized: "在推荐中搜索")
+            searchPlaceholder: String(localized: "在每日推荐中搜索")
         ) {
             PlaylistPrimaryActions(
                 isSaved: false, canSave: false, canPlay: !displayed.isEmpty,
@@ -124,7 +124,7 @@ struct DailySongsView: View {
                                              enabled: !tracks.isEmpty && !isLoading,
                                              menuPresentation: true)
                 } label: { PlaylistMoreLabel() }
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel("更多")
                 .accessibilityIdentifier("dailyMoreActions")
             }
         }

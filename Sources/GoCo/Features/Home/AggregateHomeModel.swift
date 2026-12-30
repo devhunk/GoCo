@@ -323,7 +323,7 @@ final class AggregateHomeModel: ObservableObject {
         var mixes: [AggregateFeature] = []
         if !home.daily.isEmpty {
             mixes.append(.init(id: "daily:\(home.id)", provider: provider, artwork: .mix(variant: 0),
-                               headline: home.dailyTitle, caption: String(localized: "专属推荐"),
+                               headline: home.dailyTitle, caption: String(localized: "为你推荐"),
                                detail: Self.artists(in: home.daily),
                                action: .open(.aggregate(.daily(provider))), tracks: home.daily))
         }
@@ -333,30 +333,30 @@ final class AggregateHomeModel: ObservableObject {
             let mix = PluginSourceDirectory.shared.descriptor(for: signedInProvider)?.continuousMix
             if mix == .scenes {
                 mixes.append(.init(id: "scene:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                                   headline: "\(provider.name)推荐", caption: String(localized: "连续推荐"),
-                                   detail: String(localized: "根据你的口味，一首接一首"), action: .pluginScene(signedInProvider)))
+                                   headline: "\(provider.name)推荐", caption: String(localized: "专属电台"),
+                                   detail: String(localized: "根据你的收听偏好持续播放"), action: .pluginScene(signedInProvider)))
             } else if mix == .guessYouLike {
                 mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                                   headline: String(localized: "猜你喜欢"), caption: String(localized: "连续推荐"),
-                                   detail: String(localized: "根据你的口味，一首接一首"), action: .fm(signedInProvider)))
+                                   headline: String(localized: "猜你喜欢"), caption: String(localized: "专属电台"),
+                                   detail: String(localized: "根据你的收听偏好持续播放"), action: .fm(signedInProvider)))
             } else if signedInProvider.supports(.personalFM) {
                 mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                                   headline: String(localized: "私人漫游"), caption: String(localized: "连续推荐"),
-                                   detail: String(localized: "根据你的口味，一首接一首"), action: .fm(signedInProvider)))
+                                   headline: String(localized: "私人漫游"), caption: String(localized: "专属电台"),
+                                   detail: String(localized: "根据你的收听偏好持续播放"), action: .fm(signedInProvider)))
             }
         } else if let signedInProvider, signedInProvider.isBuiltIn {
             if signedInProvider == .qishui {
                 mixes.append(.init(id: "scene:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                                   headline: String(localized: "汽水推荐"), caption: String(localized: "连续推荐"),
-                                   detail: String(localized: "根据你的口味，一首接一首"), action: .qishuiScene))
+                                   headline: String(localized: "汽水推荐"), caption: String(localized: "专属电台"),
+                                   detail: String(localized: "根据你的收听偏好持续播放"), action: .qishuiScene))
             } else if signedInProvider == .qq {
                 mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                                   headline: String(localized: "猜你喜欢"), caption: String(localized: "连续推荐"),
-                                   detail: String(localized: "根据你的口味，一首接一首"), action: .qqScene))
+                                   headline: String(localized: "猜你喜欢"), caption: String(localized: "专属电台"),
+                                   detail: String(localized: "根据你的收听偏好持续播放"), action: .qqScene))
             } else if provider.supports(.personalFM) {
                 mixes.append(.init(id: "fm:\(home.id)", provider: provider, artwork: .mix(variant: 1),
-                                   headline: String(localized: "私人漫游"), caption: String(localized: "连续推荐"),
-                                   detail: String(localized: "根据你的口味，一首接一首"), action: .fm(provider)))
+                                   headline: String(localized: "私人漫游"), caption: String(localized: "专属电台"),
+                                   detail: String(localized: "根据你的收听偏好持续播放"), action: .fm(provider)))
             }
         }
         var covers = home.radars.prefix(3).map { radar in
@@ -370,7 +370,7 @@ final class AggregateHomeModel: ObservableObject {
         covers += home.featuredPlaylists.filter { !known.contains($0.id) }.prefix(max(0, 4 - covers.count)).map { playlist in
             AggregateFeature(id: "playlist:\(playlist.id)", provider: provider,
                              artwork: .cover(playlist.coverURL?.resizedImageURL(512)), headline: playlist.name,
-                             caption: String(localized: "推荐歌单"),
+                             caption: String(localized: "精选播放列表"),
                              detail: playlist.copywriter ?? playlist.creator?.nickname ?? provider.name,
                              action: .open(.playlist(playlist.id)))
         }
@@ -398,6 +398,6 @@ final class AggregateHomeModel: ObservableObject {
             .flatMap { $0.components(separatedBy: " / ") }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
         guard names.count > limit else { return names.joined(separator: "、") }
-        return String(localized: "\(names.prefix(limit).joined(separator: "、"))以及其他")
+        return String(localized: "\(names.prefix(limit).joined(separator: "、"))等")
     }
 }

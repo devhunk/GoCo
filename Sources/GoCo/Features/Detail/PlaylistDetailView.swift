@@ -142,12 +142,12 @@ struct PlaylistDetailView: View {
         .phoneCoverFlow(title: displayedDetail?.name ?? "", tracks: model.loadedScope == account.offlineScope ? playable : [],
                         isLoading: model.isLoading, cover: displayedDetail?.coverURL, source: displayedDetail?.playSource ?? .playlist(playlistID),
                         context: displayedDetail.map { .playlist(id: playlistID, name: $0.name) })
-        .confirmationDialog("删除歌单？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除歌单", role: .destructive) { deletePlaylist() }
+        .confirmationDialog("要删除此播放列表吗？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("删除播放列表", role: .destructive) { deletePlaylist() }
             Button("取消", role: .cancel) {}
-        } message: { Text("歌单将从当前音乐账户中删除。") }
-        .alert("重命名歌单", isPresented: $showRename) {
-            TextField("歌单名称", text: $playlistName)
+        } message: { Text("此播放列表将从当前音乐账户中删除。") }
+        .alert("重命名播放列表", isPresented: $showRename) {
+            TextField("播放列表名称", text: $playlistName)
             Button("保存") { renamePlaylist() }
             Button("取消", role: .cancel) {}
         }
@@ -164,7 +164,7 @@ struct PlaylistDetailView: View {
                     try await PlatformMusicAPI.shared.renamePlaylist(id: playlistID, name: name)
                 }
                 model.detail?.name = verified
-                ToastCenter.shared.show("歌单已重命名")
+                ToastCenter.shared.show("已重命名播放列表")
             } catch { ToastCenter.shared.show(error.localizedDescription) }
         }
     }
@@ -177,7 +177,7 @@ struct PlaylistDetailView: View {
             do {
                 try await NeteaseAPI.deletePlaylist(id: playlistID)
                 await account.refreshLibrary()
-                ToastCenter.shared.show("歌单已删除")
+                ToastCenter.shared.show("已删除播放列表")
                 if let onDeleted { onDeleted() } else { dismiss() }
             } catch { ToastCenter.shared.show("删除失败：\(error.localizedDescription)") }
         }
@@ -204,7 +204,7 @@ struct PlaylistDetailView: View {
             .id("playlistTop")
         }
         .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
-        .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "歌单"), enabled: true)
+        .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "播放列表"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
@@ -238,7 +238,7 @@ struct PlaylistDetailView: View {
 
             if supportsPlaylistSearch && !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 HStack {
-                    Text("找到 \(filteredTracks.count) 首匹配歌曲")
+                    Text("找到 \(filteredTracks.count) 首歌曲")
                     if !isSearchActive {
                         Spacer()
                         Button("清空搜索") {
@@ -252,8 +252,8 @@ struct PlaylistDetailView: View {
                 .transition(.opacity)
 
                 if filteredTracks.isEmpty && !model.isLoading && !model.isLoadingMore && model.errorMessage == nil {
-                    EmptyStateView(icon: "magnifyingglass", title: "没有匹配的歌曲",
-                                   subtitle: "试试其他歌名、歌手或专辑")
+                    EmptyStateView(icon: "magnifyingglass", title: "没有结果",
+                                   subtitle: "请尝试搜索其他歌曲、艺人或专辑。")
                         .frame(minHeight: 180)
                         .transition(.opacity)
                 }
@@ -279,10 +279,10 @@ struct PlaylistDetailView: View {
             loadingHeader
             MusicLibraryLoadingView()
         } else if isOffline {
-            EmptyStateView(icon: "music.note.list", title: "联网后载入歌曲")
+            EmptyStateView(icon: "music.note.list", title: "连接网络以载入歌曲")
                 .frame(minHeight: 400)
         } else {
-            ErrorStateView(message: model.errorMessage ?? String(localized: "无法加载歌单，请重试")) {
+            ErrorStateView(message: model.errorMessage ?? String(localized: "无法载入播放列表，请重试。")) {
                 Task { await loadPlaylist() }
             }
             .frame(minHeight: 400)
@@ -298,9 +298,9 @@ struct PlaylistDetailView: View {
             if let message = model.errorMessage {
                 ErrorStateView(message: message) { Task { await loadPlaylist() } }
             } else if detail.trackCount > 0, !isOffline {
-                ErrorStateView(message: String(localized: "歌单数据不完整，请重试")) { Task { await loadPlaylist() } }
+                ErrorStateView(message: String(localized: "播放列表数据不完整，请重试。")) { Task { await loadPlaylist() } }
             } else {
-                Text(detail.trackCount == 0 ? String(localized: "歌单暂无歌曲") : String(localized: "联网后载入歌曲"))
+                Text(detail.trackCount == 0 ? String(localized: "此播放列表没有歌曲") : String(localized: "连接网络以载入歌曲"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, Theme.Spacing.largeSection)
@@ -351,7 +351,7 @@ struct PlaylistDetailView: View {
         Menu {
                 if let description = detail.description, !description.isEmpty {
                     Button { showFullDescription = true } label: {
-                        Label("歌单简介", systemImage: "text.alignleft")
+                        Label("播放列表简介", systemImage: "text.alignleft")
                     }
                 }
                 if isLikedPlaylist, provider.supports(.intelligenceList) {
@@ -359,14 +359,14 @@ struct PlaylistDetailView: View {
                         .disabled(playable.isEmpty)
                 }
             if isOwnPlaylist, !isLikedPlaylist, provider.supportsPlaylistRename {
-                Button("重命名歌单") {
+                Button("重命名播放列表") {
                     playlistName = detail.name
                     showRename = true
                 }
                 .disabled(isRenaming || isDeleting)
             }
             if isOwnPlaylist, !isLikedPlaylist, provider.supports(.playlistDeletion) {
-                Button("删除歌单", role: .destructive) { confirmDelete = true }
+                Button("删除播放列表", role: .destructive) { confirmDelete = true }
                     .disabled(isDeleting)
             }
             Menu {
@@ -381,12 +381,12 @@ struct PlaylistDetailView: View {
             DownloadCollectionButton(tracks: model.tracks, owner: "playlist:\(playlistID)", name: detail.name,
                                      enabled: model.canDownloadAll, menuPresentation: true)
             #if os(iOS)
-            Button("整单传到手表", systemImage: "applewatch") {
+            Button("将整个播放列表传输至 Apple Watch", systemImage: "applewatch") {
                 let tracks = model.tracks
                 let name = detail.name
                 Task {
                     await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
-                    ToastCenter.shared.show(String(localized: "已将「\(name)」加入传表队列"))
+                    ToastCenter.shared.show(String(localized: "已将“\(name)”加入 Apple Watch 传输队列"))
                 }
             }
             .disabled(model.tracks.isEmpty)
@@ -404,7 +404,7 @@ struct PlaylistDetailView: View {
             .presentationDetents([.medium, .large])
             #endif
         }
-        .accessibilityLabel("更多操作")
+        .accessibilityLabel("更多")
         .accessibilityIdentifier("playlistMoreActions")
     }
 

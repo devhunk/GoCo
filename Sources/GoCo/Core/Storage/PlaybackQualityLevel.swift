@@ -38,8 +38,8 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
         case .hires: return String(localized: "24 bit 及以上")
         case .jyeffect: return String(localized: "平台臻音混音")
         case .sky: return String(localized: "沉浸环绕声混音")
-        case .master: return String(localized: "母带音质，没有时取最好的一档")
-        case .highest: return String(localized: "取音源能提供的最高一档")
+        case .master: return String(localized: "优先使用母带音质，不可用时选择最高可用音质")
+        case .highest: return String(localized: "使用音源提供的最高音质")
         }
     }
 
@@ -120,21 +120,25 @@ enum PlaybackQualitySyncResolver {
         var wifi = currentWiFi
         var cellular = currentCellular
 
+        let legacyOverridesBoth: Bool
         if let legacyRevision {
-            if wifiEdit == nil || legacyRevision > wifiEdit!.revision {
-                wifi = legacyLevel
-            }
-            if cellularEdit == nil || legacyRevision > cellularEdit!.revision {
-                cellular = legacyLevel
-            }
+            let wifiNewerOrEqual = wifiEdit.map { $0.revision >= legacyRevision } ?? false
+            let cellularNewerOrEqual = cellularEdit.map { $0.revision >= legacyRevision } ?? false
+            legacyOverridesBoth = !wifiNewerOrEqual && !cellularNewerOrEqual
+        } else {
+            legacyOverridesBoth = false
         }
-        if let value = wifiEdit?.value.playbackQualityValue,
-           legacyRevision == nil || wifiEdit!.revision >= legacyRevision! {
-            wifi = value
-        }
-        if let value = cellularEdit?.value.playbackQualityValue,
-           legacyRevision == nil || cellularEdit!.revision >= legacyRevision! {
-            cellular = value
+
+        if legacyOverridesBoth {
+            wifi = legacyLevel
+            cellular = legacyLevel
+        } else {
+            if let value = wifiEdit?.value.playbackQualityValue {
+                wifi = value
+            }
+            if let value = cellularEdit?.value.playbackQualityValue {
+                cellular = value
+            }
         }
         return (wifi, cellular)
     }

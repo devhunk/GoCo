@@ -38,7 +38,7 @@ struct WatchAggregatedSearchView: View {
                     }
                     if catalog.searchHistory.isEmpty && hotKeywords.isEmpty && hasLoadedHotKeywords {
                         Section {
-                            Text("轻点上方搜索框，支持听写、涂鸦与键盘输入")
+                            Text("轻点搜索框以听写、随手写或键入关键词")
                                 .font(.footnote)
                                 .foregroundStyle(WatchTheme.secondaryText)
                                 .listRowBackground(Color.clear)
@@ -154,7 +154,7 @@ struct WatchAggregatedSearchView: View {
                     searchNonce += 1
                 }
             } else if results.isEmpty {
-                Text("未找到与「\(submittedQuery)」相关的歌曲")
+                Text("未找到与“\(submittedQuery)”相关的结果")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
                     .transition(.opacity)
@@ -307,7 +307,7 @@ private struct WatchKeywordChipsGrid: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("搜索关键词 \(keyword)")
-                .accessibilityHint("轻点立即搜索")
+                .accessibilityHint("立即搜索")
             }
         }
     }

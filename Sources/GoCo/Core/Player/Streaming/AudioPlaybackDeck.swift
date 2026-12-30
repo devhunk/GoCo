@@ -149,7 +149,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         itemIdentifier = identifier
         self.source = source
         wantsPlayback = autoplay
-        initialSeek = max(startAt, 0)
+        initialSeek = startAt > 0 ? startAt : nil
         isSeeking = true
         transition(to: .loading)
         let format = await AudioPlaybackFormat.load(from: source)
@@ -209,7 +209,11 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     }
 
     func seek(to seconds: TimeInterval) {
-        guard let player else { initialSeek = max(seconds, 0); return }
+        let target = max(seconds, 0)
+        guard let player else {
+            initialSeek = target > 0 ? target : nil
+            return
+        }
         isSeeking = true
         finishedPosition = nil
         player.volume = 0
@@ -217,12 +221,12 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         // The mute above is only safe to hold while the seek is bounded.
         scheduleTimeout(after: seekTimeout)
         if player.state == .stopped, let source {
-            initialSeek = max(seconds, 0)
+            initialSeek = target > 0 ? target : nil
             currentEntryID = nil
             player.play(url: source)
             return
         }
-        player.seek(to: max(seconds, 0))
+        player.seek(to: target)
         player.resume()
     }
 
@@ -304,6 +308,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         currentEntryID = entryId
         guard let target = initialSeek else { return }
         initialSeek = nil
+        guard target > 0 else { return }
         player?.seek(to: target)
     }
 

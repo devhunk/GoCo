@@ -160,7 +160,7 @@ struct StorageSpaceSections: View {
 
     private var storageFooter: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-            Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。")
+            Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件将暂时保留。账户数据在退出登录后删除，下载索引随已下载歌曲一并移除。")
         }
         .font(Theme.Typography.caption)
         .foregroundStyle(.secondary)
@@ -245,7 +245,7 @@ struct StorageSpaceSections: View {
                     Button("删除", role: .destructive) { pendingDeletion = item }
                         .buttonStyle(.borderless)
                         .disabled(busy || (size ?? 0) == 0)
-                        .accessibilityLabel(Text("删除\(item.title)"))
+                        .accessibilityLabel(Text("删除 \(item.title)"))
                         .transition(.opacity)
                 }
             }
@@ -310,7 +310,7 @@ private struct StorageSpaceHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog(pendingDeletion.map { String(localized: "删除\($0.title)？") } ?? "",
+            .confirmationDialog(pendingDeletion.map { String(localized: "要删除\($0.title)吗？") } ?? "",
                                 isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
                                 titleVisibility: .visible, presenting: pendingDeletion) { item in
                 Button("删除", role: .destructive) { Task { await model.clear(item) } }
@@ -378,14 +378,14 @@ extension AppDataKind {
     var title: String {
         switch self {
         case .temporary: String(localized: "临时文件")
-        case .library: String(localized: "歌单与曲库快照")
-        case .localLibrary: String(localized: "本地音乐与自建歌单")
+        case .library: String(localized: "播放列表与资料库快照")
+        case .localLibrary: String(localized: "本地音乐与自建播放列表")
         case .networkCache: String(localized: "网络缓存")
         case .analysis: String(localized: "音频分析")
         case .models: String(localized: "人声分离模型")
         case .diagnostics: String(localized: "诊断记录")
         case .offlineIndex: String(localized: "下载索引")
-        case .account: String(localized: "账号资料")
+        case .account: String(localized: "账户数据")
         case .application: String(localized: "应用本体")
         case .other: String(localized: "设置与其他")
         }
@@ -394,16 +394,16 @@ extension AppDataKind {
     var detail: String {
         switch self {
         case .temporary: String(localized: "未完成或中断的网络下载、上传等临时文件，可放心删除。")
-        case .library: String(localized: "已打开歌单与平台曲库目录的本地副本，用于加快加载和离线浏览。删除后联网时重新获取。")
-        case .localLibrary: String(localized: "已导入的本地音频、封面与 GoCo 自建歌单。请在本地音乐或歌单页面单独管理删除。")
+        case .library: String(localized: "已打开的播放列表与平台资料库目录的本地副本，用于加快载入和离线浏览。删除后将在联网时重新获取。")
+        case .localLibrary: String(localized: "已导入的本地音频、封面与 GoCo 自建播放列表。请在“本地音乐”或对应播放列表页面单独删除。")
         case .networkCache: String(localized: "系统保存的接口响应。删除后部分页面首次加载会稍慢。")
         case .analysis: String(localized: "自动混音为播放过的歌曲计算的节拍与响度分析。删除后在需要时重新分析。")
         case .models: String(localized: "已停用的增强过渡曾下载的模型文件，可放心删除。")
         case .diagnostics: String(localized: "播放过渡采样、调试记录与登录诊断，仅用于排查问题。")
         case .offlineIndex: String(localized: "已下载歌曲的索引、歌词与封面，删除下载时一并移除。")
-        case .account: String(localized: "登录凭据、账号信息与设备标识，退出登录后删除。")
+        case .account: String(localized: "登录凭据、账户信息与设备标识，将在退出登录后删除。")
         case .application: "\(GoCoIdentity.displayName) 程序本身，卸载应用后释放。"
-        case .other: String(localized: "偏好设置、播放队列与系统生成的启动快照。")
+        case .other: String(localized: "设置、待播清单与系统生成的启动快照。")
         }
     }
 

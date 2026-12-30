@@ -11,8 +11,8 @@ struct PlaylistInlineSearchField: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextField {
         let field = UITextField()
         field.placeholder = placeholder
-        field.accessibilityLabel = String(localized: "搜索歌单内歌曲")
-        field.accessibilityHint = String(localized: "按歌名、歌手或专辑搜索")
+        field.accessibilityLabel = String(localized: "搜索播放列表中的歌曲")
+        field.accessibilityHint = String(localized: "输入歌曲、艺人或专辑名称")
         field.accessibilityIdentifier = "likedSongsSearch"
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
@@ -74,7 +74,7 @@ struct PlaylistSearchField: UIViewRepresentable {
         let bar = UISearchBar()
         bar.searchBarStyle = .minimal
         bar.placeholder = String(localized: "搜索")
-        bar.searchTextField.accessibilityHint = String(localized: "按歌名、歌手或专辑搜索")
+        bar.searchTextField.accessibilityHint = String(localized: "输入歌曲、艺人或专辑名称")
         bar.searchTextField.accessibilityIdentifier = "likedSongsSearch"
         bar.autocapitalizationType = .none
         bar.autocorrectionType = .no
@@ -148,7 +148,7 @@ struct PlaylistInlineSearchField: View {
             .onChange(of: focused) { isFocused = $0 }
             .onChange(of: isFocused) { focused = $0 }
             .accessibilityLabel(placeholder)
-            .accessibilityHint("按歌名、歌手或专辑搜索")
+            .accessibilityHint("输入歌曲、艺人或专辑名称")
     }
 }
 #endif

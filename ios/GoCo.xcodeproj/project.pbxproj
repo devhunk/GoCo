@@ -45,6 +45,7 @@
 		9BDDF48C5EDEA5D952FB6700 /* IOSPlaybackLiveActivityIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AA7508BA9F6A3C7AECF546A /* IOSPlaybackLiveActivityIntents.swift */; };
 		A13BDFA5CEE6E20D5B2A8EA5 /* WatchFeedbackComposeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 169063B2E51B27BB4855FE75 /* WatchFeedbackComposeView.swift */; };
 		A33CC2D8D579E66F1B75E218 /* GoCoMusicKit in Frameworks */ = {isa = PBXBuildFile; productRef = F31216FBBCDE5820D36B36A0 /* GoCoMusicKit */; };
+		B0E688E249FE90E1EF07F35E /* WatchOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82FE472CAA481AD928F49C5 /* WatchOnboardingView.swift */; };
 		B11E00CE3FEB02D71EDC39EB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 48001473FE64D2B25FB5E7BB /* Assets.xcassets */; };
 		B3BD9B2F9AE9E071B0BEA835 /* WidgetHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDE5AAB136664745CD5FB3A7 /* WidgetHelpers.swift */; };
 		B91510B6AE34568491300CB5 /* WatchPlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5650123E2EA20D8A5FC896B1 /* WatchPlaybackIntents.swift */; };
@@ -197,6 +198,7 @@
 		E1F7EC03D844B373A6027351 /* WatchQueueOutputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchQueueOutputView.swift; sourceTree = "<group>"; };
 		E30F86C7FC077BEF2680CDC1 /* GoCo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = GoCo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E51CF9A8D9328DFBA2B4B97A /* WatchLyricsController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLyricsController.swift; sourceTree = "<group>"; };
+		E82FE472CAA481AD928F49C5 /* WatchOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchOnboardingView.swift; sourceTree = "<group>"; };
 		E8D1E690BCC5B3BEF7D1226F /* GoCoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoCoUITests.swift; sourceTree = "<group>"; };
 		EAC11D2628E1BA56314EFA33 /* WatchLocalPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLocalPlayer.swift; sourceTree = "<group>"; };
 		EB05AB2E22CB63839D606149 /* WatchDebug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WatchDebug.xcconfig; sourceTree = "<group>"; };
@@ -517,6 +519,7 @@
 				62C43D782EDF68AB260838B1 /* WatchNowPlayingView.swift */,
 				2A11F3954052C005E75655AA /* WatchOfflineAndAccountsViews.swift */,
 				89B3F47A055074DEB1711D33 /* WatchOfflineDownloadHelper.swift */,
+				E82FE472CAA481AD928F49C5 /* WatchOnboardingView.swift */,
 				E1F7EC03D844B373A6027351 /* WatchQueueOutputView.swift */,
 				DF64E49EF68EC14441AD4FC9 /* WatchSearchView.swift */,
 				CFA3561F888D5B5134CC938B /* WatchUpdateSheetView.swift */,
@@ -831,6 +834,7 @@
 				2F40B527E906E011091F92D1 /* WatchOfflineAndAccountsViews.swift in Sources */,
 				BBCAAD2165578DC5678D43DE /* WatchOfflineDownloadHelper.swift in Sources */,
 				735947E702EDD0048316B29D /* WatchOfflineManager.swift in Sources */,
+				B0E688E249FE90E1EF07F35E /* WatchOnboardingView.swift in Sources */,
 				2A522B055CDABFA0C73DF6A4 /* WatchPlaybackCoordinator.swift in Sources */,
 				B91510B6AE34568491300CB5 /* WatchPlaybackIntents.swift in Sources */,
 				EBA56E800EA2AADC26643C92 /* WatchQueueOutputView.swift in Sources */,

@@ -10,7 +10,7 @@ public final class TelemetryManager: ObservableObject {
     public static let autoFlushThreshold = 20
 
     public static let privacyNoticeSummary =
-        "为改善播放稳定性与功能体验，GoCo 会默认发送匿名使用统计（包含随机安装标识、应用与系统版本、设备型号、功能事件结果，以及用于故障排查、防滥用与地区稳定性分析的完整来源 IP 地址及对应粗略地区/城市/运营商信息）。绝不采集歌名、歌手、搜索词、歌单名、账号信息或私有插件地址。关闭后将立即停止采集、清空本地队列并重置匿名标识。"
+        "仅匿名上报版本、设备、功能结果及完整来源 IP 地址用于稳定性排查，不采集歌曲、搜索或账户信息；关闭后立即停止并重置标识。"
 
     public nonisolated static var defaultIsDebugOrSimulator: Bool {
         #if DEBUG || targetEnvironment(simulator)

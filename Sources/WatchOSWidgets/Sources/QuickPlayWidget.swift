@@ -30,8 +30,8 @@ struct QuickPlayEntry: TimelineEntry {
                 ),
                 WatchQuickPlayItem(
                     id: "offline",
-                    title: "离线曲库",
-                    subtitle: "无网也能听",
+                    title: "已下载",
+                    subtitle: "离线播放",
                     systemImage: "arrow.down.circle.fill",
                     deepLink: GoCoWatchDeepLink.offline
                 ),
@@ -73,7 +73,7 @@ struct QuickPlayTimelineProvider: AppIntentTimelineProvider {
             ),
             AppIntentRecommendation(
                 intent: QuickPlayWidgetConfigurationIntent(destination: .offline),
-                description: "离线曲库"
+                description: "已下载"
             ),
         ]
     }
@@ -151,7 +151,7 @@ struct QuickPlayWidget: Widget {
             QuickPlayWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("快捷播放")
-        .description("一键打开私人漫游、离线曲库或每日推荐")
+        .description("快速打开私人漫游、已下载或每日推荐")
         .supportedFamilies([
             .accessoryCircular,
             .accessoryRectangular,
@@ -212,7 +212,7 @@ private struct QuickPlayRectangularView: View {
                     .font(.caption2.weight(.semibold))
                 Spacer()
                 if entry.snapshot.offlineTrackCount > 0 {
-                    Text("离线 \(entry.snapshot.offlineTrackCount) 首")
+                    Text("已下载 \(entry.snapshot.offlineTrackCount) 首")
                         .font(.system(size: 9).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -220,7 +220,7 @@ private struct QuickPlayRectangularView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(
                 entry.snapshot.offlineTrackCount > 0
-                    ? "GoCo 快捷播放，本地已缓存 \(entry.snapshot.offlineTrackCount) 首离线歌曲"
+                    ? "GoCo 快捷播放，已下载 \(entry.snapshot.offlineTrackCount) 首歌曲"
                     : "GoCo 快捷播放"
             )
 
@@ -259,7 +259,7 @@ private struct QuickPlayRectangularView: View {
             .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .accessibilityLabel(destination.accessibilityLabel)
-        .accessibilityValue(badge.map { "已缓存 \($0) 首" } ?? destination.defaultSubtitle)
+        .accessibilityValue(badge.map { "已下载 \($0) 首" } ?? destination.defaultSubtitle)
     }
 }
 
@@ -285,7 +285,7 @@ private struct QuickPlayCircularView: View {
 
     private var valueDescription: String {
         if entry.destination == .offline, entry.snapshot.offlineTrackCount > 0 {
-            return "已缓存 \(entry.snapshot.offlineTrackCount) 首"
+            return "已下载 \(entry.snapshot.offlineTrackCount) 首"
         }
         return entry.destination.defaultSubtitle
     }
@@ -301,7 +301,7 @@ private struct QuickPlayCornerView: View {
             .widgetCurvesContent()
             .widgetLabel {
                 if entry.destination == .offline, entry.snapshot.offlineTrackCount > 0 {
-                    Text("离线 \(entry.snapshot.offlineTrackCount)首")
+                    Text("已下载 \(entry.snapshot.offlineTrackCount) 首")
                 } else {
                     Text(entry.destination.title)
                 }
@@ -327,7 +327,7 @@ private struct QuickPlayInlineView: View {
     var body: some View {
         let labelText: String = {
             if entry.destination == .offline, entry.snapshot.offlineTrackCount > 0 {
-                return "\(entry.destination.title) · \(entry.snapshot.offlineTrackCount)首"
+                return "\(entry.destination.title) · \(entry.snapshot.offlineTrackCount) 首"
             }
             return "GoCo · \(entry.destination.title)"
         }()

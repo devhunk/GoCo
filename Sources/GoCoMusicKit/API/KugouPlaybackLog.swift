@@ -26,10 +26,10 @@ import zlib
         case invalidIdentity, invalidEnvelope, rejected(String, Int), network(String, Int)
          public var errorDescription: String? {
             switch self {
-            case .invalidIdentity: return "酷狗播放上报缺少账号或设备标识"
-            case .invalidEnvelope: return "酷狗播放上报会话无法解析"
-            case let .rejected(stage, code): return "酷狗播放上报被拒绝（\(stage)，\(code)）"
-            case let .network(stage, code): return "酷狗播放上报连接失败（\(stage)，\(code)）"
+            case .invalidIdentity: return "酷狗音乐播放记录上报缺少账户或设备标识"
+            case .invalidEnvelope: return "无法解析酷狗音乐播放记录会话"
+            case let .rejected(stage, code): return "酷狗音乐拒绝了播放记录上报（\(stage)，\(code)）"
+            case let .network(stage, code): return "无法连接酷狗音乐播放记录服务（\(stage)，\(code)）"
             }
         }
     }

@@ -67,7 +67,10 @@ public enum JSONValue: Hashable, Sendable, Codable {
     public var string: String? {
         switch self {
         case .string(let value): return value
-        case .number(let value): return value.rounded() == value ? String(Int64(value)) : String(value)
+        case .number(let value):
+            guard value.isFinite else { return String(value) }
+            if let integer = Int64(exactly: value) { return String(integer) }
+            return String(value)
         default: return nil
         }
     }

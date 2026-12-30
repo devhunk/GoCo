@@ -226,6 +226,9 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     private var lastWidgetSignature: WidgetSyncSignature?
     private var lastCheckpointSavedAt: Date = .distantPast
     private var lastReportedCheckpointTrackIDs: Set<Int>?
+    private var coordinatorErrorMessage: String?
+    private var lastEngineErrorMessage: String?
+    private var coldStartTask: Task<Void, Never>?
     private var hasCompletedColdStartSweep = false
     private var isActivated = false
 
@@ -294,10 +297,24 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         WatchAccountStore.shared.activate()
         WatchCompanionClient.shared.activate()
         refreshQuickPlaySnapshot()
-        Task { [weak self] in
+        coldStartTask = Task { [weak self] in
             await self?.sweepOfflineStorageOnColdStart()
             await self?.restoreCloudCheckpointIfNeeded()
         }
+    }
+
+    /// Awaits cold-start sweep and checkpoint restoration so widget/Siri
+    /// playback intents operate on the restored queue after process eviction.
+    @discardableResult
+    func prepareForPlaybackIntent(autoplayIfRestored: Bool) async -> Bool {
+        activate()
+        await coldStartTask?.value
+        guard currentTrack == nil else { return false }
+        guard let checkpoint = restorableCheckpoint ?? await restoreCloudCheckpointIfNeeded() else {
+            return false
+        }
+        applyRestoredCheckpoint(checkpoint, autoplay: autoplayIfRestored)
+        return true
     }
 
     /// The cold-start Mark-and-Sweep the plan asks for: one light pass that
@@ -357,8 +374,10 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         onWatch: Bool = false
     ) {
         guard tracks.indices.contains(index) else { return }
+        setCoordinatorError(nil)
         if onWatch || (route == .remoteIPhone && !remotePlayer.isReachable) {
-            switchRoute(to: .local)
+            setCoordinatorError(nil)
+        switchRoute(to: .local)
         }
         switch route {
         case .local:
@@ -384,6 +403,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     }
 
     func stop() {
+        setCoordinatorError(nil)
         activeEngine.stop()
         clearCheckpoint()
         clearWidgetNowPlaying()
@@ -476,12 +496,15 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             guard let self else { return }
             do {
                 try await self.catalog.setFavorite(track, desired: desired)
+                if self.currentTrack?.id == track.id {
+                    self.setCoordinatorError(nil)
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard self.currentTrack?.id == track.id else { return }
                 self.isFavorite = previous
-                self.errorMessage = error.localizedDescription
+                self.setCoordinatorError(error.localizedDescription)
                 self.syncWidgetStateIfNeeded()
             }
         }
@@ -489,35 +512,55 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
 
     // MARK: - Quick Play Helpers (UI & App Intents)
 
-    func playDailyRecommendations() async {
+    @discardableResult
+    func playDailyRecommendations() async -> Bool {
+        setCoordinatorError(nil)
         do {
             let tracks = try await catalog.fetchAggregatedDailyRecommendations()
-            guard !tracks.isEmpty else { return }
+            guard !tracks.isEmpty else {
+                setCoordinatorError("暂无每日推荐")
+                return false
+            }
             play(tracks, startingAt: 0, source: .daily)
+            return true
+        } catch is CancellationError {
+            return false
         } catch {
-            errorMessage = error.localizedDescription
+            setCoordinatorError(error.localizedDescription)
+            return false
         }
     }
 
-    func playPersonalFM() async {
+    @discardableResult
+    func playPersonalFM() async -> Bool {
+        setCoordinatorError(nil)
         do {
             let tracks = try await catalog.fetchPersonalFM()
-            guard !tracks.isEmpty else { return }
+            guard !tracks.isEmpty else {
+                setCoordinatorError("暂无私人漫游歌曲")
+                return false
+            }
             play(tracks, startingAt: 0, source: .none)
+            return true
+        } catch is CancellationError {
+            return false
         } catch {
-            errorMessage = error.localizedDescription
+            setCoordinatorError(error.localizedDescription)
+            return false
         }
     }
 
     func playOfflineLibrary(startingAt index: Int = 0, shuffled: Bool = false) {
+        setCoordinatorError(nil)
         let tracks = WatchOfflineManager.shared.items.map(\.track)
         guard !tracks.isEmpty else {
-            errorMessage = "手表上暂无离线歌曲"
+            setCoordinatorError("Apple Watch 上无已下载歌曲")
             return
         }
         let safeIndex = tracks.indices.contains(index) ? index : 0
         if route != .local {
-            switchRoute(to: .local)
+            setCoordinatorError(nil)
+        switchRoute(to: .local)
         }
         localPlayer.setShuffle(shuffled)
         localPlayer.play(tracks, startingAt: safeIndex, offlineOnly: true)
@@ -542,6 +585,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         } else {
             index = shuffled ? Int.random(in: selection.indices) : 0
         }
+        setCoordinatorError(nil)
         switchRoute(to: .local)
         localPlayer.setShuffle(shuffled)
         localPlayer.play(selection.map(\.track), startingAt: index, source: .playlist(playlistID), offlineOnly: true)
@@ -552,6 +596,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
 
     func switchRoute(to newRoute: WatchPlaybackRoute) {
         guard route != newRoute else { return }
+        setCoordinatorError(nil)
         if newRoute == .remoteIPhone && !isIPhoneReachable && remotePlayer.currentTrack == nil {
             remotePlayer.refreshState()
         }
@@ -573,8 +618,9 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     /// "接力到手表": pulls iPhone's current queue + exact progress seamlessly into `WatchLocalPlayer`.
     func handoffToWatch() async {
         guard !isHandingOff else { return }
+        setCoordinatorError(nil)
         isHandingOff = true
-        handoffMessage = "正在接力到手表…"
+        handoffMessage = "正在接续至 Apple Watch…"
         defer {
             isHandingOff = false
             handoffMessage = nil
@@ -617,28 +663,29 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             return
         }
 
-        errorMessage = "未检测到 iPhone 播放进度，请确认两端已连接"
+        setCoordinatorError("未检测到 iPhone 播放进度，请确认两台设备已连接")
     }
 
     /// "接力到 iPhone": pushes Watch's current queue + exact progress to iPhone and switches to remote control.
     func handoffToIPhone() async {
         guard !isHandingOff else { return }
         guard let track = localPlayer.currentTrack else {
-            errorMessage = "手表当前没有正在播放的歌曲"
+            setCoordinatorError("Apple Watch 当前未在播放歌曲")
             return
         }
         guard WatchCompanionClient.shared.isReachable else {
             await saveCloudCheckpoint()
             if CloudSyncEngine.shared.isEnabled && WatchOfflineManager.shared.config.iCloudAutoSyncEnabled {
-                errorMessage = "iPhone 暂不可达，已将进度同步至 iCloud"
+                setCoordinatorError("暂时无法连接 iPhone，已将进度同步至 iCloud")
             } else {
-                errorMessage = "iPhone 暂不可达，无法接力播放"
+                setCoordinatorError("暂时无法连接 iPhone，无法接续播放")
             }
             return
         }
 
+        setCoordinatorError(nil)
         isHandingOff = true
-        handoffMessage = "正在接力到 iPhone…"
+        handoffMessage = "正在接续至 iPhone…"
         defer {
             isHandingOff = false
             handoffMessage = nil
@@ -657,7 +704,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         let capped = WatchRemotePlaybackState.cappedWindow(queue: watchQueue, currentIndex: watchIndex)
         guard capped.tracks.indices.contains(capped.relativeIndex) else {
             if wasPlaying { localPlayer.resume() }
-            errorMessage = "接力到 iPhone 失败：播放队列为空"
+            setCoordinatorError("无法接续至 iPhone：待播清单为空")
             return
         }
 
@@ -676,7 +723,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         } catch {
             remotePlayer.pause()
             if wasPlaying { localPlayer.resume() }
-            errorMessage = "接力到 iPhone 失败：\(error.localizedDescription)"
+            setCoordinatorError("无法接续至 iPhone：\(error.localizedDescription)")
         }
     }
 
@@ -880,8 +927,8 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             ),
             WatchQuickPlayItem(
                 id: "offline",
-                title: "离线曲库",
-                subtitle: offlineCount > 0 ? "已缓存 \(offlineCount) 首" : "无网也能听",
+                title: "已下载",
+                subtitle: offlineCount > 0 ? "已下载 \(offlineCount) 首" : "离线播放",
                 systemImage: "arrow.down.circle.fill",
                 deepLink: WatchDeepLinks.url("offline")
             ),
@@ -1057,7 +1104,8 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         switch playbackMode {
         case .standalone:
             if route != .local {
-                switchRoute(to: .local)
+                setCoordinatorError(nil)
+        switchRoute(to: .local)
             }
         case .companionRemote:
             if isIPhoneReachable && !localPlayer.wantsPlayback && route != .remoteIPhone {
@@ -1092,8 +1140,18 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
     }
 
+    private var activeEngineErrorMessage: String? {
+        route == .local ? localPlayer.errorMessage : remotePlayer.errorMessage
+    }
+
+    private func setCoordinatorError(_ message: String?) {
+        coordinatorErrorMessage = message
+        errorMessage = message ?? activeEngineErrorMessage
+    }
+
     private func syncMirroredState(forceWidgetCheck: Bool) {
         let trackChanged: Bool
+        let engineError: String?
         switch route {
         case .local:
             queue = localPlayer.queue
@@ -1104,7 +1162,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             duration = localPlayer.duration
             wantsPlayback = localPlayer.wantsPlayback
             isBuffering = localPlayer.isBuffering
-            errorMessage = localPlayer.errorMessage
+            engineError = localPlayer.errorMessage
             repeatMode = localPlayer.repeatMode
             isShuffleEnabled = localPlayer.isShuffleEnabled
             isCurrentTrackOffline = localPlayer.currentTrackIsOffline
@@ -1123,7 +1181,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             duration = remotePlayer.duration
             wantsPlayback = remotePlayer.wantsPlayback
             isBuffering = remotePlayer.isBuffering
-            errorMessage = remotePlayer.errorMessage
+            engineError = remotePlayer.errorMessage
             repeatMode = remotePlayer.repeatMode
             isShuffleEnabled = remotePlayer.isShuffleEnabled
             isFavorite = remotePlayer.isFavorite
@@ -1133,6 +1191,14 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             resolvedSourceName = "iPhone"
             activeAudioSessionPolicy = nil
         }
+
+        if engineError != lastEngineErrorMessage {
+            lastEngineErrorMessage = engineError
+            if engineError != nil {
+                coordinatorErrorMessage = nil
+            }
+        }
+        errorMessage = coordinatorErrorMessage ?? engineError
 
         lyricsController.update(playbackTime: elapsed)
 

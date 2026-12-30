@@ -13,8 +13,8 @@ struct ExploreShelves: View {
             if aggregate.browsingProviders.isEmpty {
                 EmptyStateView(
                     icon: "safari",
-                    title: "暂无探索内容",
-                    subtitle: "在「设置 › 插件」安装并启用音乐源插件后，这里会展示排行榜与精选歌单"
+                    title: "无浏览内容",
+                    subtitle: "在“设置”>“插件”中安装并启用音乐源插件后，这里会显示排行榜与精选播放列表。"
                 )
                 .frame(maxWidth: .infinity, minHeight: 320)
             } else {
@@ -43,7 +43,7 @@ private struct ExploreToplists: View {
             HomeToplistsSection(model: model, contentInset: phoneLayout.contentInset)
             if model.toplists.isEmpty, !model.loadingModules.contains(.toplists) {
                 HStack(spacing: Theme.Spacing.control) {
-                    Text("暂无内容").foregroundStyle(.secondary)
+                    Text("无内容").foregroundStyle(.secondary)
                     Button("重试") { Task { await model.loadToplists(of: providers, force: true) } }
                 }
                 .font(Theme.Typography.secondary)
@@ -87,7 +87,7 @@ private struct ExploreCategoryShelf: View {
                 .frame(maxWidth: .infinity, minHeight: 64)
                 .padding(.horizontal, phoneLayout.contentInset)
             } else if model.items.isEmpty, !model.isLoading, model.isSettled {
-                Text("暂无歌单")
+                Text("无播放列表")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
@@ -155,7 +155,7 @@ struct ExploreCategoryView: View {
                     Color.clear.frame(height: 1)
                         .onAppear { Task { await model.loadMore() } }
                 } else if model.items.isEmpty, model.isSettled {
-                    EmptyStateView(icon: "music.note.list", title: "暂无歌单")
+                    EmptyStateView(icon: "music.note.list", title: "无播放列表")
                         .padding(.vertical, Theme.Spacing.section)
                 }
 

@@ -182,7 +182,7 @@ private struct WatchLyricsContent: View, Equatable {
             } else if lyrics.isInstrumental {
                 emptyState(text: "纯音乐，请欣赏")
             } else if lyrics.lines.isEmpty {
-                emptyState(text: "这首歌暂无同步歌词")
+                emptyState(text: "此歌曲无同步歌词")
             } else {
                 karaokeScrollView
             }
@@ -277,12 +277,12 @@ private struct WatchLyricsContent: View, Equatable {
                 Toggle(isOn: $lyrics.showTranslation) {
                     Label("显示翻译", systemImage: "character.book.closed")
                 }
-                .accessibilityHint(lyrics.hasTranslation ? "开启或关闭歌词翻译" : "当前歌曲暂无翻译")
+                .accessibilityHint(lyrics.hasTranslation ? "开启或关闭歌词翻译" : "当前歌曲无翻译")
 
                 Toggle(isOn: $lyrics.showRomaji) {
                     Label("显示罗马音", systemImage: "textformat.abc")
                 }
-                .accessibilityHint(lyrics.hasRomaji ? "开启或关闭罗马音注音" : "当前歌曲暂无罗马音")
+                .accessibilityHint(lyrics.hasRomaji ? "开启或关闭罗马音注音" : "当前歌曲无罗马音")
             }
 
             Section {
@@ -444,7 +444,7 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityValue(isActive ? "当前唱句" : "")
-        .accessibilityHint("轻点跳转到这句歌词")
+        .accessibilityHint("跳转到这句歌词")
     }
 }
 

@@ -58,10 +58,10 @@ enum ArtistSection: String, Hashable {
 
     var title: String {
         switch self {
-        case .songs: return String(localized: "热门单曲")
+        case .songs: return String(localized: "热门歌曲")
         case .albums: return String(localized: "专辑")
         case .singles: return String(localized: "EP 与单曲")
-        case .similar: return String(localized: "相似歌手")
+        case .similar: return String(localized: "相似艺人")
         }
     }
 }
@@ -85,10 +85,10 @@ enum AggregatePage: Hashable {
     var title: String {
         switch self {
         case .daily(let provider): return AggregateProviderHome.dailyTitle(of: provider)
-        case .liked: return String(localized: "根据你喜爱的歌曲推荐")
+        case .liked: return String(localized: "因你喜爱")
         case .discovery(let provider, let slot): return slot.title(on: provider)
         case .albums: return String(localized: "新碟上架")
-        case .artists: return String(localized: "推荐歌手")
+        case .artists: return String(localized: "推荐艺人")
         }
     }
 }
@@ -98,10 +98,10 @@ enum LibrarySection: Hashable {
 
     var title: String {
         switch self {
-        case .createdPlaylists: return String(localized: "创建的歌单")
-        case .subscribedPlaylists: return String(localized: "收藏的歌单")
+        case .createdPlaylists: return String(localized: "创建的播放列表")
+        case .subscribedPlaylists: return String(localized: "收藏的播放列表")
         case .albums: return String(localized: "收藏的专辑")
-        case .artists: return String(localized: "收藏的歌手")
+        case .artists: return String(localized: "关注的艺人")
         }
     }
 }
@@ -221,7 +221,7 @@ struct SidebarDestinationView: View {
             Image(systemName: "heart.circle")
                 .font(.system(size: 48))
                 .foregroundStyle(.tertiary)
-            Text("登录后查看你喜欢的音乐")
+            Text("登录后查看你的喜爱歌曲")
                 .font(.headline)
             Button("登录") { openLogin() }
                 .buttonStyle(.borderedProminent)

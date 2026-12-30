@@ -25,6 +25,7 @@ final class AudioPlayerContext {
     /// This is the player's internal state to use
     /// - NOTE: Do not use directly instead use the `internalState` to set and get the property
     /// or the `setInternalState(to:when:)`method
+    private let stateTransitionLock = UnfairLock()
     private var playerInternalState = Atomic<AudioPlayer.InternalState>(.initial)
 
     init() {
@@ -43,18 +44,29 @@ final class AudioPlayerContext {
                           when inState: ((AudioPlayer.InternalState) -> Bool)? = nil)
     {
         let newValues = playerStateAndStopReason(for: state)
-        if let stopReason = newValues.stopReason {
-            self.stopReason.write { $0 = stopReason }
+        var transition: (old: AudioPlayerState, new: AudioPlayerState)?
+        stateTransitionLock.lock()
+        let current = playerInternalState.value
+        guard state != current else {
+            stateTransitionLock.unlock()
+            return
         }
-        guard state != internalState else { return }
-        if let inState = inState, !inState(internalState) {
+        if let inState = inState, !inState(current) {
+            stateTransitionLock.unlock()
             return
         }
         playerInternalState.write { $0 = state }
+        if let stopReason = newValues.stopReason {
+            self.stopReason.write { $0 = stopReason }
+        }
         let previousPlayerState = self.state.value
         if newValues.state != previousPlayerState {
             self.state.write { $0 = newValues.state }
-            stateChanged?(previousPlayerState, newValues.state)
+            transition = (previousPlayerState, newValues.state)
+        }
+        stateTransitionLock.unlock()
+        if let transition {
+            stateChanged?(transition.old, transition.new)
         }
     }
 }

@@ -15,7 +15,7 @@ struct PlaylistHeader<Actions: View>: View {
     let metadataText: String
     @Binding var filter: String
     @Binding var searchFocused: Bool
-    var searchPlaceholder: String = String(localized: "在歌单中搜索")
+    var searchPlaceholder: String = String(localized: "在播放列表中搜索")
     var isLoading = false
     @ViewBuilder var actions: () -> Actions
 
@@ -55,7 +55,7 @@ struct PlaylistSearchBar: View {
     @ScaledMetric(relativeTo: .body) private var controlHeight = Theme.Layout.controlHeight
     @Binding var text: String
     @Binding var isFocused: Bool
-    var placeholder: String = String(localized: "在歌单中搜索")
+    var placeholder: String = String(localized: "在播放列表中搜索")
 
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
@@ -247,7 +247,7 @@ private struct IPadDetailHeader<Actions: View>: View {
     var showsAvatar = true
     var searchText: Binding<String>? = nil
     var searchFocused: Binding<Bool>? = nil
-    var searchPlaceholder: String = String(localized: "在歌单中搜索")
+    var searchPlaceholder: String = String(localized: "在播放列表中搜索")
     var isLoading = false
     @ViewBuilder var actions: () -> Actions
 
@@ -339,7 +339,7 @@ struct PlaylistPrimaryActions<More: View>: View {
                 .animation(reduceMotion ? nil : AppAnimation.standard, value: isSaved)
                 .disabled(!canSave || isSaving)
                 .accessibilityLabel(saveAccessibilityLabel
-                    ?? (isSaved ? String(localized: "取消收藏歌单") : String(localized: "收藏歌单")))
+                    ?? (isSaved ? String(localized: "取消收藏") : String(localized: "收藏")))
                 .accessibilityIdentifier(saveAccessibilityIdentifier)
             }
 

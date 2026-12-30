@@ -10,10 +10,10 @@ import os.log
 
      public var errorDescription: String? {
         switch self {
-        case .http(let status): return String(localized: "网络错误 (\(status))")
-        case .business(let code, let message): return message ?? String(localized: "接口错误 (\(code))")
+        case .http(let status): return String(localized: "网络错误（\(status)）")
+        case .business(let code, let message): return message ?? String(localized: "服务错误（\(code)）")
         case .needLogin: return String(localized: "需要登录")
-        case .decoding: return String(localized: "数据加载失败，请稍后重试")
+        case .decoding: return String(localized: "无法载入数据，请稍后重试")
         }
     }
 }
@@ -357,7 +357,7 @@ import os.log
         let response = try decoded(Acknowledgement.self, from: data)
         Self.log.notice("Playback log receipt: files=\(response.data?.successfiles?.count ?? 0), matched=\(response.data?.successfiles?.contains(upload.filename) == true), rate=\(response.data?.rate ?? -1)")
         guard response.data?.successfiles?.contains(upload.filename) == true else {
-            throw NeteaseAPIError.business(code: -1, message: "播放记录日志未被服务器接收")
+            throw NeteaseAPIError.business(code: -1, message: "服务器未接收播放记录")
         }
     }
 
@@ -411,13 +411,13 @@ import os.log
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "netease-error host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "网易云音乐请求出错 host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
         guard anonymous || isCurrent(authentication) else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else {
-            GoCoRunLog.warning(.network, "netease-invalid host=\(host) path=\(path) detail=non-http elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+            GoCoRunLog.warning(.network, "网易云音乐响应无效（非 HTTP） host=\(host) path=\(path) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             throw NeteaseAPIError.http(-1)
         }
         let refreshSucceeded = ["/weapi/login/token/refresh", "/eapi/login/token/refresh"].contains(request.url?.path ?? "")
@@ -432,10 +432,10 @@ import os.log
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard (200..<300).contains(http.statusCode) else {
             Self.log.error("HTTP \(http.statusCode) for \(request.url?.path ?? "?")")
-            GoCoRunLog.warning(.network, "netease-http-failed host=\(host) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "网易云音乐 HTTP 失败 host=\(host) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
             throw NeteaseAPIError.http(http.statusCode)
         }
-        GoCoRunLog.debug(.network, "netease-ok host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.network, "网易云音乐请求成功 host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return data
     }
 
@@ -484,7 +484,7 @@ import os.log
         // NOS can also return a structured error with a successful HTTP status.
         if let object = try? JSONSerialization.jsonObject(with: receipt) as? [String: Any],
            let code = object["errCode"] as? Int, code != 0 {
-            throw NeteaseAPIError.business(code: -1, message: String(localized: "云盘文件传输失败"))
+            throw NeteaseAPIError.business(code: -1, message: String(localized: "无法传输云盘文件"))
         }
     }
 
@@ -492,7 +492,7 @@ import os.log
      public func decoded<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let code = obj["code"] as? Int, code != 200 {
-            GoCoRunLog.warning(.network, "netease-business-error type=\(String(describing: T.self)) code=\(code)")
+            GoCoRunLog.warning(.network, "网易云音乐业务错误 type=\(String(describing: T.self)) code=\(code)")
             if code == 301 { throw NeteaseAPIError.needLogin }
             let message = (obj["message"] as? String) ?? (obj["msg"] as? String)
             throw NeteaseAPIError.business(code: code, message: message)
@@ -501,7 +501,7 @@ import os.log
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
             Self.log.error("Decoding \(String(describing: T.self)) failed: \(error)")
-            GoCoRunLog.error(.network, "netease-decode-failed type=\(String(describing: T.self)) reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.error(.network, "网易云音乐响应解析失败 type=\(String(describing: T.self)) reason=\(GoCoRunLog.describe(error))")
             throw NeteaseAPIError.decoding(String(describing: error))
         }
     }

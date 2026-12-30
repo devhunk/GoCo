@@ -7,10 +7,10 @@ extension MusicProvider {
         }
         switch self {
         case .netease: return "网易云"
-        case .qq: return "QQ音乐"
+        case .qq: return "QQ 音乐"
         case .kugou: return "酷狗"
         case .qishui: return "汽水"
-        case .bilibili: return "B站"
+        case .bilibili: return "B 站"
         case .bodian: return "波点"
         default: return name
         }

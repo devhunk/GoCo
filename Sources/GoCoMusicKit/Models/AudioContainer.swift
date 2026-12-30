@@ -12,28 +12,46 @@ public enum AudioContainer: String, CaseIterable, Sendable {
 
     public var fileExtension: String { rawValue }
 
-    /// Looks past a complete leading ID3 tag when its bytes are available.
+    /// Looks past leading ID3v2 tags when their bytes are available.
     public static func sniff(_ header: Data) -> AudioContainer? {
         let bytes = [UInt8](header)
-        if let tagEnd = id3End(bytes), bytes.count > tagEnd {
-            let inner = Array(bytes[tagEnd...])
-            if let sniffed = plain(inner), sniffed != .mp3 { return sniffed }
+        let offset = id3PayloadOffset(bytes)
+        if offset > 0 {
+            if bytes.count > offset {
+                let inner = Array(bytes[offset...])
+                if let sniffed = plain(inner), sniffed != .mp3 { return sniffed }
+            }
             return .mp3
         }
         if bytes.starts(with: [0x49, 0x44, 0x33]) { return .mp3 }
         return plain(bytes)
     }
 
-    /// Byte length of a leading ID3v2 tag, including its optional footer.
+    /// Byte length of a single leading ID3v2 tag, including its optional footer.
     public static func id3End(_ bytes: [UInt8]) -> Int? {
         guard bytes.count >= 10,
-              bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33
+              bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33,
+              bytes[3] < 0xFF, bytes[4] < 0xFF,
+              (bytes[6] | bytes[7] | bytes[8] | bytes[9]) < 0x80
         else { return nil }
-        let size = (Int(bytes[6] & 0x7F) << 21)
-            | (Int(bytes[7] & 0x7F) << 14)
-            | (Int(bytes[8] & 0x7F) << 7)
-            | Int(bytes[9] & 0x7F)
+        let size = (Int(bytes[6]) << 21)
+            | (Int(bytes[7]) << 14)
+            | (Int(bytes[8]) << 7)
+            | Int(bytes[9])
         return 10 + size + (bytes[5] & 0x10 == 0 ? 0 : 10)
+    }
+
+    /// Total offset past one or more consecutive leading ID3v2 tags (bounded).
+    public static func id3PayloadOffset(_ bytes: [UInt8]) -> Int {
+        var offset = 0
+        for _ in 0..<8 {
+            guard offset < bytes.count else { break }
+            let slice = Array(bytes[offset...])
+            guard let tagLength = id3End(slice) else { break }
+            offset += tagLength
+            if offset >= bytes.count { break }
+        }
+        return offset
     }
 
     /// Reads the first audio bytes of a file, skipping an ID3v2 tag when one

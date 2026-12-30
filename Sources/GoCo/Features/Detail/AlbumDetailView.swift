@@ -106,7 +106,7 @@ struct AlbumDetailView: View {
                 }
                 VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                     if !otherAlbums.isEmpty {
-                        SectionHeader(title: "该歌手的其他专辑")
+                        SectionHeader(title: "该艺人的其他专辑")
                             .padding(.horizontal, Theme.Layout.contentInset)
                             .padding(.top, Theme.Spacing.control)
 
@@ -221,7 +221,7 @@ struct AlbumDetailView: View {
                 Menu {
                     if let artist = album.artist {
                         NavigationLink(value: Destination.artist(artist.id)) {
-                            Label("查看歌手", systemImage: "person.fill")
+                            Label("查看艺人", systemImage: "person.fill")
                         }
                     }
                     if let description = album.description, !description.isEmpty {
@@ -234,7 +234,7 @@ struct AlbumDetailView: View {
                                              name: album.name, menuPresentation: true)
                 } label: { PlaylistMoreLabel() }
                 .preparesPlatforms(of: page(album))
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel("更多")
                 .accessibilityIdentifier("albumMoreActions")
             }
         }
@@ -273,7 +273,7 @@ struct AlbumDetailView: View {
                 try await NeteaseAPI.subscribeAlbum(id: albumID, subscribe: target)
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 isSubscribed = target
-                ToastCenter.shared.show(isSubscribed ? String(localized: "已收藏专辑") : String(localized: "已取消收藏"))
+                ToastCenter.shared.show(isSubscribed ? String(localized: "已收藏专辑") : String(localized: "已取消收藏专辑"))
                 if provider.isBuiltIn && (provider == .qishui || provider == .qq) { await refreshCollection(force: true) }
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }

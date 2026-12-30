@@ -1,6 +1,19 @@
 import { deleteLogAttachment, storeLogAttachment } from "./log-attachment.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
+const MAX_COMMENT_BODY_BYTES = 16 * 1024;
+const MAX_DEVICE_MESSAGE_RESPONSE_BYTES = 32 * 1024;
+const MAX_DEVICE_MESSAGE_RESPONSES = 50;
+const MAX_DEVICE_MESSAGE_ANSWERS = 20;
+const MAX_DEVICE_MESSAGE_SELECTED_OPTIONS = 30;
+const MAX_DEVICE_MESSAGE_OTHER_TEXT_CHARS = 2000;
+const DEVICE_MESSAGE_TTL_SECONDS = 90 * 24 * 60 * 60;
+const DEVICE_MESSAGE_RESPONSE_TTL_SECONDS = 180 * 24 * 60 * 60;
+const COMMENT_RATE_LIMIT_DEVICE_HOURLY = 20;
+const COMMENT_RATE_LIMIT_IP_HOURLY = 60;
+const COMMENT_RATE_LIMIT_ISSUE_HOURLY = 15;
+const DEVICE_MESSAGE_RATE_LIMIT_DEVICE_HOURLY = 60;
+const DEVICE_MESSAGE_RATE_LIMIT_IP_HOURLY = 120;
 const CHALLENGE_TTL_SECONDS = 120;
 const SIGNATURE_TOLERANCE_SECONDS = 600;
 const REPLAY_TTL_SECONDS = 900;
@@ -638,9 +651,24 @@ async function githubFetch(env, path, init = {}) {
   });
 }
 
+async function decrementCounterKey(kv, key, ttl) {
+  if (!kv || !key) return;
+  try {
+    const current = Number.parseInt(String(await kv.get(key) || "0"), 10) || 0;
+    const next = current - 1;
+    if (next <= 0) {
+      await kv.delete?.(key);
+    } else {
+      await kv.put(key, String(next), { expirationTtl: ttl });
+    }
+  } catch {
+    // Best effort rollback.
+  }
+}
+
 async function enforceFeedbackRateLimit(request, env, deviceID, dedupInput, nowSeconds) {
   const kv = env.RATE_LIMIT_KV;
-  if (!kv) return { ok: true };
+  if (!kv) return { ok: true, rollback: async () => {} };
   const ipHash = await sha256Hex(clientIP(request.headers));
   const hourBucket = Math.floor(nowSeconds / 3600);
   const ipKey = `goco:feedback:rate:ip:${ipHash}:${hourBucket}`;
@@ -662,7 +690,67 @@ async function enforceFeedbackRateLimit(request, env, deviceID, dedupInput, nowS
     kv.put(ipKey, String(ipCount + 1), { expirationTtl: 3600 }),
     kv.put(deviceKey, String(deviceCount + 1), { expirationTtl: 3600 }),
   ]);
-  return { ok: true };
+  const rollback = async () => {
+    await Promise.all([
+      Promise.resolve().then(() => kv.delete?.(dedupKey)).catch(() => {}),
+      decrementCounterKey(kv, ipKey, 3600),
+      decrementCounterKey(kv, deviceKey, 3600),
+    ]);
+  };
+  return { ok: true, rollback };
+}
+
+async function enforceHourlyCounters(kv, entries, nowSeconds, errorMessage) {
+  if (!kv) return { ok: true, rollback: async () => {} };
+  const retryAfter = Math.max(1, 3600 - (nowSeconds % 3600));
+  const counts = [];
+  for (const entry of entries) {
+    const count = Number.parseInt(String(await kv.get(entry.key) || "0"), 10) || 0;
+    if (count >= entry.limit) {
+      return { ok: false, status: 429, error: errorMessage, retryAfter };
+    }
+    counts.push(count);
+  }
+  await Promise.all(
+    entries.map((entry, index) => kv.put(entry.key, String(counts[index] + 1), { expirationTtl: 3600 })),
+  );
+  const rollback = async () => {
+    await Promise.all(entries.map((entry) => decrementCounterKey(kv, entry.key, 3600)));
+  };
+  return { ok: true, rollback };
+}
+
+async function enforceCommentRateLimit(request, env, deviceID, issueNumber, nowSeconds) {
+  const kv = env.RATE_LIMIT_KV;
+  if (!kv) return { ok: true, rollback: async () => {} };
+  const ipHash = await sha256Hex(clientIP(request.headers));
+  const hourBucket = Math.floor(nowSeconds / 3600);
+  return enforceHourlyCounters(
+    kv,
+    [
+      { key: `goco:feedback:comment-rate:device:${deviceID}:${hourBucket}`, limit: COMMENT_RATE_LIMIT_DEVICE_HOURLY },
+      { key: `goco:feedback:comment-rate:ip:${ipHash}:${hourBucket}`, limit: COMMENT_RATE_LIMIT_IP_HOURLY },
+      { key: `goco:feedback:comment-rate:issue:${issueNumber}:${hourBucket}`, limit: COMMENT_RATE_LIMIT_ISSUE_HOURLY },
+    ],
+    nowSeconds,
+    "评论发送过于频繁，请稍后再试",
+  );
+}
+
+async function enforceDeviceMessageRateLimit(request, env, deviceID, nowSeconds) {
+  const kv = env.RATE_LIMIT_KV;
+  if (!kv) return { ok: true };
+  const ipHash = await sha256Hex(clientIP(request.headers));
+  const hourBucket = Math.floor(nowSeconds / 3600);
+  return enforceHourlyCounters(
+    kv,
+    [
+      { key: `goco:dm:rate:device:${deviceID}:${hourBucket}`, limit: DEVICE_MESSAGE_RATE_LIMIT_DEVICE_HOURLY },
+      { key: `goco:dm:rate:ip:${ipHash}:${hourBucket}`, limit: DEVICE_MESSAGE_RATE_LIMIT_IP_HOURLY },
+    ],
+    nowSeconds,
+    "留言请求过于频繁，请稍后再试",
+  );
 }
 
 function stripUserMarker(body, deviceID) {
@@ -707,6 +795,9 @@ async function handleSubmitIssue(request, env, rawBody, nowSeconds) {
   const validation = validateIssuePayload(parsed.value);
   if (!validation.ok) return jsonResponse({ error: validation.error }, 400);
   const feedback = validation.value;
+  if (!getSecret(env.GITHUB_TOKEN)) {
+    return jsonResponse({ error: "反馈服务尚未配置 GitHub Token" }, 503);
+  }
   const limited = await enforceFeedbackRateLimit(
     request,
     env,
@@ -715,9 +806,6 @@ async function handleSubmitIssue(request, env, rawBody, nowSeconds) {
     nowSeconds,
   );
   if (!limited.ok) return jsonResponse({ error: limited.error }, limited.status);
-  if (!getSecret(env.GITHUB_TOKEN)) {
-    return jsonResponse({ error: "反馈服务尚未配置 GitHub Token" }, 503);
-  }
   const receivedAt = new Date(nowSeconds * 1000).toISOString();
   let logAttachment = null;
   if (feedback.logs.length > 0) {
@@ -755,16 +843,16 @@ async function handleSubmitIssue(request, env, rawBody, nowSeconds) {
         labels: buildIssueLabels(feedback),
       }),
     });
-  } catch (error) {
-    await cleanupLogAttachment();
-    throw error;
+  } catch {
+    await Promise.all([cleanupLogAttachment(), limited.rollback()]);
+    return jsonResponse({ error: "反馈服务暂不可用（上游网络异常）" }, 502);
   }
   if (!response) {
-    await cleanupLogAttachment();
+    await Promise.all([cleanupLogAttachment(), limited.rollback()]);
     return jsonResponse({ error: "反馈服务暂不可用" }, 503);
   }
   if (!response.ok) {
-    await cleanupLogAttachment();
+    await Promise.all([cleanupLogAttachment(), limited.rollback()]);
     return jsonResponse({ error: `反馈提交失败（GitHub ${response.status}）` }, 502);
   }
   let issue;
@@ -798,11 +886,18 @@ async function handleIssueStatus(request, env, issueNumber, url, nowSeconds) {
   if (!getSecret(env.GITHUB_TOKEN)) {
     return jsonResponse({ error: "反馈服务尚未配置 GitHub Token" }, 503);
   }
-  const [issueResponse, commentsResponse, timelineResponse] = await Promise.all([
-    githubFetch(env, `/issues/${issueNumber}`),
-    githubFetch(env, `/issues/${issueNumber}/comments?per_page=100`),
-    githubFetch(env, `/issues/${issueNumber}/timeline?per_page=100`),
-  ]);
+  let issueResponse;
+  let commentsResponse;
+  let timelineResponse;
+  try {
+    [issueResponse, commentsResponse, timelineResponse] = await Promise.all([
+      githubFetch(env, `/issues/${issueNumber}`),
+      githubFetch(env, `/issues/${issueNumber}/comments?per_page=100`).catch(() => null),
+      githubFetch(env, `/issues/${issueNumber}/timeline?per_page=100`).catch(() => null),
+    ]);
+  } catch {
+    return jsonResponse({ error: "读取工单失败（上游网络异常）" }, 502);
+  }
   if (!issueResponse) return jsonResponse({ error: "反馈服务不可用" }, 503);
   if (issueResponse.status === 404) return jsonResponse({ error: "工单不存在" }, 404);
   if (!issueResponse.ok) return jsonResponse({ error: "读取工单失败" }, 502);
@@ -840,7 +935,12 @@ async function handleIssueStatus(request, env, issueNumber, url, nowSeconds) {
         if (!/^[0-9a-f]{7,40}$/i.test(sha) || seen.has(sha)) continue;
         seen.add(sha);
         let commit = null;
-        const commitResponse = await githubFetch(env, `/commits/${sha}`);
+        let commitResponse = null;
+        try {
+          commitResponse = await githubFetch(env, `/commits/${sha}`);
+        } catch {
+          commitResponse = null;
+        }
         if (commitResponse?.ok) {
           try {
             commit = await commitResponse.json();
@@ -898,18 +998,44 @@ async function handleComment(request, env, issueNumber, url, rawBody, nowSeconds
   if (!await verifyTicketCapability(env, issueNumber, device.deviceID, url.searchParams.get("ticket_token"))) {
     return jsonResponse({ error: "工单凭据无效" }, 403);
   }
+  if (rawBody.byteLength > MAX_COMMENT_BODY_BYTES) {
+    return jsonResponse({ error: "评论内容过大" }, 413);
+  }
   const parsed = parseJSON(rawBody);
   if (!parsed.ok) return jsonResponse({ error: "请求体不是有效的 JSON" }, 400);
   const validation = validateComment(parsed.value);
   if (!validation.ok) return jsonResponse({ error: validation.error }, 400);
-  const response = await githubFetch(env, `/issues/${issueNumber}/comments`, {
-    method: "POST",
-    body: JSON.stringify({
-      body: `${validation.body}\n\n<!-- goco-feedback:user:${device.deviceID} -->`,
-    }),
-  });
-  if (!response) return jsonResponse({ error: "反馈服务不可用" }, 503);
-  if (!response.ok) return jsonResponse({ error: `评论发送失败（GitHub ${response.status}）` }, 502);
+  if (!getSecret(env.GITHUB_TOKEN)) {
+    return jsonResponse({ error: "反馈服务尚未配置 GitHub Token" }, 503);
+  }
+  const limited = await enforceCommentRateLimit(request, env, device.deviceID, issueNumber, nowSeconds);
+  if (!limited.ok) {
+    return jsonResponse(
+      { error: limited.error },
+      limited.status,
+      limited.retryAfter ? { "retry-after": String(limited.retryAfter) } : {},
+    );
+  }
+  let response;
+  try {
+    response = await githubFetch(env, `/issues/${issueNumber}/comments`, {
+      method: "POST",
+      body: JSON.stringify({
+        body: `${validation.body}\n\n<!-- goco-feedback:user:${device.deviceID} -->`,
+      }),
+    });
+  } catch {
+    await limited.rollback();
+    return jsonResponse({ error: "评论发送失败（上游网络异常）" }, 502);
+  }
+  if (!response) {
+    await limited.rollback();
+    return jsonResponse({ error: "反馈服务不可用" }, 503);
+  }
+  if (!response.ok) {
+    await limited.rollback();
+    return jsonResponse({ error: `评论发送失败（GitHub ${response.status}）` }, 502);
+  }
   let comment;
   try {
     comment = await response.json();
@@ -987,18 +1113,71 @@ async function kvPutJSON(kv, key, value, ttl) {
   await kv.put(key, JSON.stringify(value), ttl ? { expirationTtl: ttl } : undefined);
 }
 
-function validateAnswer(message, answers) {
-  if (!Array.isArray(answers)) return false;
-  const byID = new Map(answers.map((answer) => [answer?.question_id, answer]));
-  for (const question of message.questions || []) {
-    const answer = byID.get(question.id);
-    if (!question.required) continue;
-    if (!answer) return false;
-    const selected = Array.isArray(answer.selected_option_ids) ? answer.selected_option_ids : [];
-    const text = typeof answer.other_text === "string" ? answer.other_text.trim() : "";
-    if (selected.length === 0 && !text) return false;
+function validateAndSanitizeAnswers(message, answers) {
+  if (!Array.isArray(answers) || answers.length > MAX_DEVICE_MESSAGE_ANSWERS) {
+    return { ok: false, error: "回答格式无效" };
   }
-  return true;
+  const questions = Array.isArray(message.questions) ? message.questions : [];
+  const questionByID = new Map(questions.map((question) => [question.id, question]));
+  const sanitized = [];
+  const byID = new Map();
+  for (const answer of answers) {
+    if (!isPlainObject(answer) || typeof answer.question_id !== "string") {
+      return { ok: false, error: "回答格式无效" };
+    }
+    const questionID = sanitizeText(answer.question_id, 80);
+    const question = questionByID.get(questionID);
+    if (!question || byID.has(questionID)) {
+      return { ok: false, error: "回答问题无效" };
+    }
+    const rawSelected = answer.selected_option_ids === undefined ? [] : answer.selected_option_ids;
+    if (!Array.isArray(rawSelected) || rawSelected.length > MAX_DEVICE_MESSAGE_SELECTED_OPTIONS) {
+      return { ok: false, error: "回答选项格式无效" };
+    }
+    const allowedOptions = new Set(
+      Array.isArray(question.options) ? question.options.map((option) => option.id) : [],
+    );
+    const selected = [];
+    const seenOptions = new Set();
+    for (const optionID of rawSelected) {
+      if (typeof optionID !== "string") {
+        return { ok: false, error: "回答选项格式无效" };
+      }
+      const normalizedOption = sanitizeText(optionID, 80);
+      if (!normalizedOption || (allowedOptions.size > 0 && !allowedOptions.has(normalizedOption))) {
+        return { ok: false, error: "回答选项无效" };
+      }
+      if (!seenOptions.has(normalizedOption)) {
+        seenOptions.add(normalizedOption);
+        selected.push(normalizedOption);
+      }
+    }
+    if (answer.other_text !== undefined && answer.other_text !== null && typeof answer.other_text !== "string") {
+      return { ok: false, error: "补充说明格式无效" };
+    }
+    const otherText = typeof answer.other_text === "string"
+      ? sanitizeText(answer.other_text, MAX_DEVICE_MESSAGE_OTHER_TEXT_CHARS + 1)
+      : "";
+    if (countChars(otherText) > MAX_DEVICE_MESSAGE_OTHER_TEXT_CHARS) {
+      return { ok: false, error: "补充说明过长" };
+    }
+    const entry = {
+      question_id: questionID,
+      selected_option_ids: selected,
+      other_text: otherText,
+    };
+    sanitized.push(entry);
+    byID.set(questionID, entry);
+  }
+  for (const question of questions) {
+    if (!question.required) continue;
+    const answer = byID.get(question.id);
+    if (!answer) return { ok: false, error: "请先回答必答问题" };
+    if (answer.selected_option_ids.length === 0 && !answer.other_text) {
+      return { ok: false, error: "请先回答必答问题" };
+    }
+  }
+  return { ok: true, answers: sanitized };
 }
 
 async function handleDeviceMessages(request, env, url, rawBody, nowSeconds) {
@@ -1007,6 +1186,14 @@ async function handleDeviceMessages(request, env, url, rawBody, nowSeconds) {
   if (url.pathname === "/v1/device-messages" && request.method === "GET") {
     const device = await verifyDeviceAuth(request.headers);
     if (!device) return jsonResponse({ error: "缺少或无效的设备凭据" }, 401);
+    const limited = await enforceDeviceMessageRateLimit(request, env, device.deviceID, nowSeconds);
+    if (!limited.ok) {
+      return jsonResponse(
+        { error: limited.error },
+        limited.status,
+        limited.retryAfter ? { "retry-after": String(limited.retryAfter) } : {},
+      );
+    }
     const messages = await kvGetJSON(kv, `goco:dm:${device.deviceID}`, []);
     return jsonResponse(
       Array.isArray(messages) ? messages.map(({ device_id, ...message }) => message) : [],
@@ -1018,6 +1205,17 @@ async function handleDeviceMessages(request, env, url, rawBody, nowSeconds) {
   if (match && request.method === "POST") {
     const device = await verifyDeviceAuth(request.headers);
     if (!device) return jsonResponse({ error: "缺少或无效的设备凭据" }, 401);
+    const limited = await enforceDeviceMessageRateLimit(request, env, device.deviceID, nowSeconds);
+    if (!limited.ok) {
+      return jsonResponse(
+        { error: limited.error },
+        limited.status,
+        limited.retryAfter ? { "retry-after": String(limited.retryAfter) } : {},
+      );
+    }
+    if (rawBody.byteLength > MAX_DEVICE_MESSAGE_RESPONSE_BYTES) {
+      return jsonResponse({ error: "回答内容过大" }, 413);
+    }
     const parsed = parseJSON(rawBody);
     if (!parsed.ok || !isPlainObject(parsed.value)) {
       return jsonResponse({ error: "回答格式无效" }, 400);
@@ -1035,25 +1233,31 @@ async function handleDeviceMessages(request, env, url, rawBody, nowSeconds) {
         : jsonResponse({ error: "留言不存在或已关闭" }, 404);
     }
     const dismissed = parsed.value.dismissed === true;
-    const answers = Array.isArray(parsed.value.answers) ? parsed.value.answers : [];
-    if (!dismissed && !validateAnswer(message, answers)) {
-      return jsonResponse({ error: "请先回答必答问题" }, 400);
+    let sanitizedAnswers = [];
+    if (!dismissed) {
+      const validated = validateAndSanitizeAnswers(message, parsed.value.answers);
+      if (!validated.ok) {
+        return jsonResponse({ error: validated.error }, 400);
+      }
+      sanitizedAnswers = validated.answers;
     }
     const storedResponse = {
       key,
       device_id: device.deviceID,
-      answers: dismissed ? [] : answers,
+      answers: sanitizedAnswers,
       dismissed,
       received_at: new Date(nowSeconds * 1000).toISOString(),
     };
-    await kvPutJSON(kv, responseKey, [
+    const nextResponses = [
       ...(Array.isArray(responses) ? responses : []),
       storedResponse,
-    ]);
+    ].slice(-MAX_DEVICE_MESSAGE_RESPONSES);
+    await kvPutJSON(kv, responseKey, nextResponses, DEVICE_MESSAGE_RESPONSE_TTL_SECONDS);
     await kvPutJSON(
       kv,
       messageKey,
       (Array.isArray(messages) ? messages : []).filter((item) => item.key !== key),
+      DEVICE_MESSAGE_TTL_SECONDS,
     );
     return jsonResponse({ ok: true }, 200, { "cache-control": "private, no-store" });
   }
@@ -1089,11 +1293,11 @@ async function handleAdminDeviceMessages(request, env, url, rawBody) {
       return jsonResponse({ error: "该设备待处理留言已达上限" }, 409);
     }
     const next = [...list.filter((item) => item.key !== message.key), message];
-    await kvPutJSON(kv, key, next);
+    await kvPutJSON(kv, key, next, DEVICE_MESSAGE_TTL_SECONDS);
     const index = await kvGetJSON(kv, "goco:dm-index", []);
     const deviceIDs = new Set(Array.isArray(index) ? index : []);
     deviceIDs.add(message.device_id);
-    await kvPutJSON(kv, "goco:dm-index", [...deviceIDs]);
+    await kvPutJSON(kv, "goco:dm-index", [...deviceIDs], DEVICE_MESSAGE_RESPONSE_TTL_SECONDS);
     return jsonResponse({ ok: true, message }, 201);
   }
 

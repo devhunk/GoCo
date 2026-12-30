@@ -112,22 +112,26 @@ public enum FeedbackEnvironmentCollector {
     }
 
     public static func distributionChannel(bundle: Bundle = .main) -> String {
-        #if os(macOS)
         #if DEBUG
         return "debug"
-        #else
+        #elseif os(macOS)
         return "unknown"
-        #endif
         #else
-        let receipt = bundle.appStoreReceiptURL?.lastPathComponent.lowercased() ?? ""
+        return resolveReceiptChannel(receiptURL: bundle.appStoreReceiptURL)
+        #endif
+    }
+
+    static func resolveReceiptChannel(
+        receiptURL: URL?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> String {
+        guard let receiptURL, fileExists(receiptURL.path) else {
+            return "unknown"
+        }
+        let receipt = receiptURL.lastPathComponent.lowercased()
         if receipt == "sandboxreceipt" { return "testflight" }
         if receipt == "receipt" { return "appstore" }
-        #if DEBUG
-        return "debug"
-        #else
         return "unknown"
-        #endif
-        #endif
     }
 
     private static func deviceModelIdentifier() -> String {
@@ -491,6 +495,7 @@ public enum FeedbackTextSanitizer {
 }
 
 public enum FeedbackDateCodec {
+    private static let lock = NSLock()
     private static let withFractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -504,11 +509,15 @@ public enum FeedbackDateCodec {
     }()
 
     public static func decode(_ string: String) -> Date? {
-        withFractional.date(from: string) ?? withoutFractional.date(from: string)
+        lock.withLock {
+            withFractional.date(from: string) ?? withoutFractional.date(from: string)
+        }
     }
 
     public static func encode(_ date: Date) -> String {
-        withFractional.string(from: date)
+        lock.withLock {
+            withFractional.string(from: date)
+        }
     }
 
     public static func makeJSONDecoder() -> JSONDecoder {

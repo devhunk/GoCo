@@ -65,7 +65,7 @@ struct WatchFeedbackComposeView: View {
     private var form: some View {
         List {
             Section {
-                TextField("轻点听写或输入详细描述", text: $detail, axis: .vertical)
+                TextField("听写或输入详细描述", text: $detail, axis: .vertical)
                     .lineLimit(3...7)
                     .accessibilityLabel("详细描述，必填")
             } header: {
@@ -126,7 +126,7 @@ struct WatchFeedbackComposeView: View {
 
             Section {
                 Toggle("附带运行日志", isOn: $includeRunLog)
-                    .accessibilityHint("开启后将附带运行日志")
+                    .accessibilityHint("提交时附带运行日志")
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2)
@@ -182,12 +182,12 @@ struct WatchFeedbackComposeView: View {
                 NavigationLink {
                     WatchFeedbackTicketDetailView(ticket: ticket)
                 } label: {
-                    Label("查看工单", systemImage: "arrow.right.circle")
+                    Label("查看反馈", systemImage: "arrow.right.circle")
                 }
                 Button("完成") {
                     dismiss()
                 }
-                Button("再提一条") {
+                Button("新建反馈") {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
                         submittedTicket = nil
                         selectedPrompts.removeAll()

@@ -92,7 +92,7 @@ public enum AudioPlayerError: LocalizedError, Equatable, Sendable {
         case .codecError:
             return String(localized: "音频解码失败")
         case .dataNotFound:
-            return String(localized: "音频服务器没有返回数据")
+            return String(localized: "音频服务器未返回数据")
         case let .networkError(error):
             return error.localizedDescription
         case .other:

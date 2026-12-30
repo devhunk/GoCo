@@ -296,7 +296,7 @@ struct PhoneCoverFlow: View {
 
     private func title(of page: Page) -> String {
         switch page {
-        case .playlists: return String(localized: "音乐库")
+        case .playlists: return String(localized: "资料库")
         case .albums: return String(localized: "我的收藏")
         case .songs: return songs(of: page)?.title ?? ""
         }
@@ -457,9 +457,9 @@ struct PhoneCoverFlow: View {
 
     private var emptyMessage: String {
         switch displayed {
-        case .playlists: return String(localized: "暂无歌单")
-        case .albums: return String(localized: "暂无收藏的专辑")
-        case .songs: return String(localized: "暂无歌曲")
+        case .playlists: return String(localized: "无播放列表")
+        case .albums: return String(localized: "无收藏的专辑")
+        case .songs: return String(localized: "无歌曲")
         }
     }
 
@@ -618,7 +618,7 @@ struct PhoneCoverFlow: View {
         case .playlists: return playlists.map { entry in
             CoverFlowItem(id: "\(entry.provider.rawValue):\(entry.playlist.id)", cover: entry.playlist.coverURL,
                           playlistID: entry.playlist.id, title: entry.playlist.name,
-                          subtitle: "\(entry.provider.name) · \(String(localized: "\(entry.playlist.trackCount) 首歌"))",
+                          subtitle: "\(entry.provider.name) · \(String(localized: "\(entry.playlist.trackCount) 首歌曲"))",
                           providers: [entry.provider],
                           target: .playlist(entry.playlist.id, name: entry.playlist.name))
         }

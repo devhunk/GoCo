@@ -197,7 +197,7 @@ import CommonCrypto
         let json = response.json
         let code = Self.deepInt(json, names: ["error_code", "errcode", "code"])
         let status = Self.deepInt(json, names: ["status"])
-        guard code == 0 || code == 200, status != 0 else { throw ProviderRequestError.unknown("酷狗歌单读取失败，请检查登录凭证后重试") }
+        guard code == 0 || code == 200, status != 0 else { throw ProviderRequestError.unknown("无法读取酷狗音乐播放列表，请检查登录凭据后重试") }
         let raw = Self.deepArrays(json, names: ["lists", "list", "info", "data", "listinfo", "collection_list", "playlist"])
         var seen = Set<Int64>()
         return raw.compactMap { item in
@@ -212,7 +212,7 @@ import CommonCrypto
         let code = int(json["error_code"] ?? json["errcode"] ?? json["code"])
         guard int(json["status"]) == 1, code == 0 || code == 200 else {
             let message = string(json["error_msg"] ?? json["err_msg"] ?? json["msg"] ?? json["message"])
-            throw ProviderRequestError.unknown(message.isEmpty ? "酷狗歌单操作失败（\(code)）" : message)
+            throw ProviderRequestError.unknown(message.isEmpty ? "无法完成酷狗音乐播放列表操作（\(code)）" : message)
         }
     }
 
@@ -221,7 +221,7 @@ import CommonCrypto
         let data = json["data"] as? [String: Any] ?? json
         let info = data["info"] as? [String: Any] ?? (data["info"] as? [[String: Any]])?.first ?? data
         let id = int(info["listid"] ?? info["id"])
-        guard id > 0 else { throw ProviderRequestError.unknown("酷狗未返回新歌单编号，请刷新歌单列表") }
+        guard id > 0 else { throw ProviderRequestError.unknown("酷狗音乐未返回新播放列表编号，请刷新播放列表") }
         return id
     }
 
@@ -319,7 +319,7 @@ import CommonCrypto
             let info = Self.javascriptJSON(named: "specialInfo", in: html, opening: "{", closing: "}") as? [String: Any]
             globalID = Self.string(info?["global_collection_id"])
         }
-        guard !globalID.isEmpty, !globalID.hasPrefix("gcid_") else { throw ProviderRequestError.unknown("未能获取酷狗歌单收藏信息，请刷新后重试") }
+        guard !globalID.isEmpty, !globalID.hasPrefix("gcid_") else { throw ProviderRequestError.unknown("未能获取酷狗音乐播放列表收藏信息，请刷新后重试") }
         let auth = currentAuth
         let response = try await upstreamRequest("/v3/get_list_info", method: "POST",
             data: ["data": [["global_collection_id": globalID]], "userid": Int64(auth.userId) ?? 0, "token": auth.token],
@@ -327,7 +327,7 @@ import CommonCrypto
         try Self.validatePlaylistMutation(response.json)
         let rows = Self.deepArrays(response.json, names: ["info", "list", "data"])
         guard let raw = rows.first(where: { Self.string($0["global_collection_id"]) == globalID }) ?? rows.first else {
-            throw ProviderRequestError.unknown("酷狗歌单收藏信息为空")
+            throw ProviderRequestError.unknown("酷狗音乐播放列表收藏信息为空")
         }
         var result = playlist
         result.kugouGlobalCollectionID = globalID
@@ -335,7 +335,7 @@ import CommonCrypto
         result.kugouCreateListID = Self.string(raw["list_create_listid"] ?? raw["create_listid"] ?? raw["listid"])
         result.kugouCreateGID = Self.string(raw["list_create_gid"] ?? raw["create_gid"])
         guard !(result.kugouCreateUserID ?? "").isEmpty, !(result.kugouCreateListID ?? "").isEmpty else {
-            throw ProviderRequestError.unknown("酷狗未返回歌单创建者信息")
+            throw ProviderRequestError.unknown("酷狗音乐未返回播放列表创建者信息")
         }
         return result
     }
@@ -988,7 +988,7 @@ import CommonCrypto
         guard let data = response.json["data"] as? [String: Any],
               let groups = data["info"] as? [[String: Any]],
               let hot = groups.first?["singer"] as? [[String: Any]] else {
-            throw ProviderRequestError.decoding("酷狗歌手列表数据格式异常")
+            throw ProviderRequestError.decoding("酷狗音乐艺人列表数据格式异常")
         }
         var seen = Set<String>()
         return Array(hot.compactMap { item -> ProviderArtist? in
@@ -1185,7 +1185,7 @@ import CommonCrypto
             return playlists
         }
         guard let url = URL(string: "https://m.kugou.com/plist/index?json=true&page=1") else {
-            throw ProviderRequestError.unknown("酷狗歌单广场地址无效")
+            throw ProviderRequestError.unknown("酷狗音乐播放列表地址无效")
         }
         let json = try await getJSON(url, ua: Self.browserUA)
         let rows = (((json["plist"] as? [String: Any])?["list"] as? [String: Any])?["info"] as? [[String: Any]]) ?? []
@@ -1308,7 +1308,7 @@ import CommonCrypto
 
     private func officialWebPlaylists(limit: Int, page: String = "https://www.kugou.com/yy/html/special.html") async throws -> [ProviderPlaylist] {
         guard let url = URL(string: page) else {
-            throw ProviderRequestError.unknown("酷狗官网歌单广场地址无效")
+            throw ProviderRequestError.unknown("酷狗音乐播放列表地址无效")
         }
         let html = try await getString(url, ua: Self.browserUA)
         let pattern = #"<li class="s_(\d+)"[\s\S]*?<a[^>]+title="([^"]+)" href="https://www\.kugou\.com/songlist/(gcid_[^/]+)/"[\s\S]*?_src="([^"]+)""#
@@ -1333,11 +1333,11 @@ import CommonCrypto
 
     private func officialWebPlaylistSongs(listID: Int64) async throws -> [ProviderSong] {
         guard let url = URL(string: "https://www.kugou.com/yy/special/single/\(listID).html") else {
-            throw ProviderRequestError.unknown("酷狗官网歌单歌曲地址无效")
+            throw ProviderRequestError.unknown("酷狗音乐播放列表歌曲地址无效")
         }
         let html = try await getString(url, ua: Self.browserUA)
         guard let rows = Self.javascriptArray(named: "data", in: html) else {
-            throw ProviderRequestError.decoding("酷狗官网歌单歌曲格式异常")
+            throw ProviderRequestError.decoding("酷狗音乐播放列表歌曲格式异常")
         }
         let songs = rows.compactMap(Self.mapCompleteTrack)
         return songs
@@ -1376,7 +1376,7 @@ import CommonCrypto
         if playlist.ownerID == playlistIdentity.userId {
             if playlist.isSubscribed == true {
                 guard let id = Self.collectionTrackID(playlist) else {
-                    throw ProviderRequestError.unknown("酷狗收藏歌单缺少原歌单编号，请刷新歌单列表")
+                    throw ProviderRequestError.unknown("酷狗音乐收藏的播放列表缺少原始编号，请刷新播放列表")
                 }
                 return try await publicPlaylistSongs(globalID: id)
             }
@@ -1409,11 +1409,11 @@ import CommonCrypto
             try Self.validatePlaylistMutation(response.json)
             guard let data = response.json["data"] as? [String: Any],
                   let page = data["songs"] as? [[String: Any]] else {
-                throw ProviderRequestError.decoding("酷狗公开歌单歌曲格式异常")
+                throw ProviderRequestError.decoding("酷狗音乐播放列表歌曲格式异常")
             }
             let total = Self.int(data["count"])
             if page.isEmpty {
-                guard total <= rows.count else { throw ProviderRequestError.decoding("酷狗歌单歌曲未完整返回，请重试") }
+                guard total <= rows.count else { throw ProviderRequestError.decoding("酷狗音乐播放列表歌曲未完整返回，请重试") }
                 break
             }
             rows.append(contentsOf: page)
@@ -2194,7 +2194,7 @@ import CommonCrypto
      public static func validateLibraryResponse(_ json: [String: Any], requiresData: Bool = true) throws {
         guard int(json["status"]) == 1, int(json["error_code"] ?? 0) == 0,
               (!requiresData || json["data"] is [String: Any]) else {
-            throw ProviderRequestError.unknown("酷狗账号数据读取失败（\(int(json["error_code"]))），请刷新或重新登录")
+            throw ProviderRequestError.unknown("无法读取酷狗音乐账户数据（\(int(json["error_code"]))），请刷新或重新登录")
         }
     }
 
@@ -2696,17 +2696,17 @@ import CommonCrypto
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "kugou-error method=\(method) host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "酷狗音乐请求出错 method=\(method) host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            GoCoRunLog.warning(.network, "kugou-http-failed method=\(method) host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "酷狗音乐 HTTP 失败 method=\(method) host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.network
         }
-        GoCoRunLog.debug(.network, "kugou-ok method=\(method) host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.network, "酷狗音乐请求成功 method=\(method) host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         return RawResponse(json: json, rawData: data)
     }
@@ -2759,7 +2759,7 @@ import CommonCrypto
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "kugou-error method=GET host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "酷狗音乐请求出错 method=GET host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
@@ -2767,10 +2767,10 @@ import CommonCrypto
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            GoCoRunLog.warning(.network, "kugou-http-failed method=GET host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "酷狗音乐 HTTP 失败 method=GET host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.network
         }
-        GoCoRunLog.debug(.network, "kugou-ok method=GET host=\(host) path=\(path) status=\(status) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.network, "酷狗音乐请求成功 method=GET host=\(host) path=\(path) status=\(status) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return obj
     }
 
@@ -2786,7 +2786,7 @@ import CommonCrypto
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "kugou-error method=GET-STR host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "酷狗音乐请求出错 method=GET-STR host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
@@ -2794,10 +2794,10 @@ import CommonCrypto
         let status = (response as? HTTPURLResponse)?.statusCode ?? -1
         guard status == 200,
               let text = String(data: data, encoding: .utf8) else {
-            GoCoRunLog.warning(.network, "kugou-http-failed method=GET-STR host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "酷狗音乐 HTTP 失败 method=GET-STR host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.network
         }
-        GoCoRunLog.debug(.network, "kugou-ok method=GET-STR host=\(host) path=\(path) status=\(status) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.network, "酷狗音乐请求成功 method=GET-STR host=\(host) path=\(path) status=\(status) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return text
     }
 
@@ -2936,7 +2936,7 @@ import CommonCrypto
         let name = string(raw["name"] ?? raw["listname"] ?? raw["list_name"] ?? raw["specialname"] ?? raw["title"])
         let cover = string(raw["pic"] ?? raw["img"] ?? raw["cover"] ?? raw["sizable_cover"] ?? raw["list_pic"]).replacingOccurrences(of: "{size}", with: "240")
         let count = int(raw["count"] ?? raw["song_count"] ?? raw["total"] ?? raw["file_count"] ?? raw["songcount"])
-        var item = ProviderPlaylist(nativeID: id, name: name.isEmpty ? "酷狗歌单" : name, coverURL: URL(string: cover), trackCount: count, source: .kugou)
+        var item = ProviderPlaylist(nativeID: id, name: name.isEmpty ? "酷狗音乐播放列表" : name, coverURL: URL(string: cover), trackCount: count, source: .kugou)
         item.kugouGlobalCollectionID = string(raw["global_collection_id"] ?? raw["collection_id"])
         item.kugouCreateUserID = string(raw["list_create_userid"] ?? raw["create_userid"] ?? raw["userid"])
         item.kugouCreateListID = string(raw["list_create_listid"] ?? raw["create_listid"])
@@ -3317,7 +3317,7 @@ extension KugouMusicAPI {
                 let rowHash = string(row["hash"] ?? row["FileHash"] ?? row["Hash"]).lowercased()
                 return !hash.isEmpty && rowHash == hash
             }
-            guard let fileID = Int64(string(row?["fileid"] ?? row?["file_id"] ?? row?["FileId"])), fileID > 0 else { throw ProviderRequestError.unknown("未在歌单中找到这首歌，请刷新后重试") }
+            guard let fileID = Int64(string(row?["fileid"] ?? row?["file_id"] ?? row?["FileId"])), fileID > 0 else { throw ProviderRequestError.unknown("未在播放列表中找到此歌曲，请刷新后重试") }
             return fileID
         }
     }
@@ -3363,7 +3363,7 @@ extension KugouMusicAPI {
 
      public func renamePlaylist(_ playlist: ProviderPlaylist, name: String) async throws -> String {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 50 else { throw ProviderRequestError.unknown("歌单名称需为 1–50 个字") }
+        guard !name.isEmpty, name.count <= 50 else { throw ProviderRequestError.unknown("播放列表名称需为 1–50 个字符") }
         let json = try await encryptedCloudRequest("/v1/modify_list", body: Self.renameBody(playlist: playlist, name: name))
         try Self.validatePlaylistMutation(json)
         return name

@@ -30,16 +30,16 @@ import WebKit
     case loginRejected(code: Int, detail: String)
      public var errorDescription: String? {
         switch self {
-        case .business(let code): return "汽水音乐请求被拒绝（\(code)），请检查登录状态或稍后重试"
+        case .business(let code): return "汽水音乐拒绝了请求（\(code)），请检查登录状态或稍后重试"
         case .loginRejected(let code, let detail): return "汽水音乐登录未完成（\(code)）：\(detail)"
         case .invalidResponse: return "汽水音乐返回了无法识别的数据，请稍后重试"
         case .expiredLogin: return "汽水音乐登录已失效，请使用汽水音乐 App 重新扫码"
         case .previewOnly: return "汽水音乐当前仅返回试听片段，暂时无法播放完整歌曲"
         case .encryptedAudio: return "汽水音乐返回的音频密钥或加密文件无法读取"
         case .signerFailed: return "汽水音乐请求签名失败，请检查签名服务、访问令牌和设备参数"
-        case .invalidPlaylistName: return String(localized: "汽水歌单名称须为 1 到 30 个字符")
+        case .invalidPlaylistName: return String(localized: "汽水音乐播放列表名称须为 1–30 个字符")
         case .unavailable: return "汽水音乐当前未提供可用的完整音频"
-        case .noLyrics: return "汽水音乐没有这首歌的同步歌词"
+        case .noLyrics: return "汽水音乐未提供此歌曲的同步歌词"
         }
     }
 
@@ -377,7 +377,7 @@ import WebKit
         detail = detail.replacingOccurrences(of: "(?i)(sessionid(?:_ss)?|token|cookie|authorization)\\s*[=:]\\s*[^\\s;,]+", with: "$1=[已隐藏]", options: .regularExpression)
         if detail.isEmpty {
             switch code {
-            case 1049: detail = "平台未接受本次登录请求，请刷新二维码；若仍失败，需要继续核对客户端校验"
+            case 1049: detail = "平台未接受登录请求，请刷新二维码后重试。"
             case 7: detail = "平台持续限制登录请求，请稍后刷新二维码"
             case 2046: detail = "平台要求额外安全验证，当前扫码流程尚未完成该验证"
             default: detail = "平台拒绝本次登录，请刷新二维码后重试"
@@ -1128,37 +1128,37 @@ import WebKit
             (data, response) = try await session.data(for: request, delegate: protectsAccount ? QishuiNoRedirect() : nil)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "qishui-error host=\(logHost) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "汽水音乐请求出错 host=\(logHost) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
         try Task.checkCancellation()
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse else {
-            GoCoRunLog.warning(.network, "qishui-invalid host=\(logHost) path=\(path) detail=non-http elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "汽水音乐响应无效（非 HTTP） host=\(logHost) path=\(path) elapsedMs=\(elapsedMS)")
             throw QishuiError.invalidResponse
         }
         if [401, 403].contains(http.statusCode) {
-            GoCoRunLog.warning(.network, "qishui-auth-expired host=\(logHost) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "汽水音乐登录已失效 host=\(logHost) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
             throw QishuiError.expiredLogin
         }
         guard (200..<300).contains(http.statusCode) else {
-            GoCoRunLog.warning(.network, "qishui-http-failed host=\(logHost) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "汽水音乐 HTTP 失败 host=\(logHost) path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
             throw QishuiError.business(http.statusCode)
         }
         guard let body = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            GoCoRunLog.warning(.network, "qishui-decode-failed host=\(logHost) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "汽水音乐响应解析失败 host=\(logHost) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             throw QishuiError.invalidResponse
         }
         if validatesBusiness {
             do {
                 try Self.validate(body)
             } catch {
-                GoCoRunLog.warning(.network, "qishui-business-error host=\(logHost) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(elapsedMS)")
+                GoCoRunLog.warning(.network, "汽水音乐业务错误 host=\(logHost) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(elapsedMS)")
                 throw error
             }
         }
-        GoCoRunLog.debug(.network, "qishui-ok host=\(logHost) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.network, "汽水音乐请求成功 host=\(logHost) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         let headers = http.allHeaderFields.reduce(into: [String: String]()) { $0[String(describing: $1.key)] = String(describing: $1.value) }
         let cookie = HTTPCookie.cookies(withResponseHeaderFields: headers, for: request.url!).map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
         return (body, cookie)

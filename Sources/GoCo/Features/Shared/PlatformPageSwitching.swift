@@ -63,7 +63,7 @@ struct PlatformPageMenu: View {
     }
 
     private func missingTitle(_ provider: MusicProvider) -> String {
-        page.kind == .album ? String(localized: "\(provider.name)（暂无此专辑）") : String(localized: "\(provider.name)（暂无此歌手）")
+        page.kind == .album ? String(localized: "\(provider.name)（无此专辑）") : String(localized: "\(provider.name)（无此艺人）")
     }
 
     private func open(_ provider: MusicProvider) {

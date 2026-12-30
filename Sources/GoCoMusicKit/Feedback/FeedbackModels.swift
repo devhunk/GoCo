@@ -19,7 +19,7 @@ public enum FeedbackCategory: String, CaseIterable, Identifiable, Codable, Senda
         case .playback: return "播放异常"
         case .syncOffline: return "同步与离线"
         case .searchLyrics: return "搜索与歌词"
-        case .accountPlugin: return "账号与插件"
+        case .accountPlugin: return "账户与插件"
         case .suggestion: return "功能建议"
         case .other: return "其他问题"
         }
@@ -50,7 +50,7 @@ public enum FeedbackCategory: String, CaseIterable, Identifiable, Codable, Senda
     public var shortSubtitle: String {
         switch self {
         case .playback: return "无法播放、卡顿、外放中断"
-        case .syncOffline: return "传表卡住、未同步、离线失败"
+        case .syncOffline: return "传输至 Apple Watch 卡住、未同步、离线失败"
         case .searchLyrics: return "搜不到、歌词不同步、缺歌词"
         case .accountPlugin: return "登录失效、插件安装/音源异常"
         case .suggestion: return "新功能、交互或音质优化"
@@ -63,11 +63,11 @@ public enum FeedbackCategory: String, CaseIterable, Identifiable, Codable, Senda
         case .playback:
             return ["无法播放", "播放卡顿或加载慢", "外放中断", "切歌或进度异常"]
         case .syncOffline:
-            return ["传表失败或卡住", "歌单或账号未同步", "离线曲目无法播放", "手表缓存异常"]
+            return ["传输至 Apple Watch 失败", "播放列表或账户未同步", "已下载歌曲无法播放", "手表缓存异常"]
         case .searchLyrics:
             return ["搜不到歌曲", "歌词不同步", "缺少歌词", "封面或信息错误"]
         case .accountPlugin:
-            return ["账号登录失效", "插件安装失败", "插件音源无结果", "插件更新异常"]
+            return ["账户登录已失效", "插件安装失败", "插件音源无结果", "插件更新异常"]
         case .suggestion:
             return ["希望增加新功能", "界面或交互优化", "手表操作优化", "音质或播放优化"]
         case .other:
@@ -251,13 +251,13 @@ public enum FeedbackSubmissionError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .emptyMessage:
-            return "请先填写反馈内容"
+            return "请输入反馈内容"
         case .messageTooLong(let limit):
             return "反馈内容不能超过 \(limit) 个字符"
         case .contactTooLong(let limit):
             return "联系方式不能超过 \(limit) 个字符"
         case .networkUnavailable:
-            return "网络连接失败，请确认设备已连网后重试"
+            return "无法连接网络，请确认设备已联网后重试"
         case .rateLimited(let seconds):
             if let seconds, seconds > 0 {
                 if seconds >= 60 {

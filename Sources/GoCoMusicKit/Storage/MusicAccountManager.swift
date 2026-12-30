@@ -286,7 +286,7 @@ extension MusicAccount {
     /// Membership line shown under an account in settings and the sidebar.
      public func membershipTitle(for item: MusicAccount) -> String {
         if refreshingMembershipIDs.contains(item.id), item.membership == nil { return "查询中…" }
-        let title = item.membership?.membership.rawValue ?? MusicMembership.unknown.rawValue
+        let title = item.membership?.membership.displayName ?? MusicMembership.unknown.displayName
         return failedMembershipIDs.contains(item.id) && item.membership != nil ? title + "（待更新）" : title
     }
     /// Makes a saved account the base one: the account behind single-account pages.
@@ -564,7 +564,7 @@ extension MusicAccount {
     }
 
      public func addedMessage(for item: MusicAccount) -> String {
-        (GoCoMusicKitHooks.accountBridge?.isUsingAccount(item) ?? false) ? "已启用\(item.nickname)" : "已添加\(item.nickname)，可在账号列表中启用"
+        (GoCoMusicKitHooks.accountBridge?.isUsingAccount(item) ?? false) ? "已启用 \(item.nickname)" : "已添加 \(item.nickname)，可在“账户”中启用"
     }
 
     private func activate(_ provider: MusicProvider) async {

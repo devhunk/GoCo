@@ -48,9 +48,9 @@ enum WatchCatalogError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .signInRequired: return "请先在 iPhone 上登录音乐账号并同步到手表"
-        case .unavailable: return "当前暂无可加载的音乐内容"
-        case .invalidPlaylist: return "歌单信息无效，请刷新后重试"
+        case .signInRequired: return "请先在 iPhone 上登录音乐账户并同步至 Apple Watch"
+        case .unavailable: return "无可用音乐内容"
+        case .invalidPlaylist: return "播放列表信息无效，请刷新后重试"
         }
     }
 }
@@ -333,7 +333,7 @@ final class WatchMusicCatalogService: ObservableObject {
 
         if !failed.isEmpty {
             let names = failed.map(\.name).joined(separator: "、")
-            lastWarning = "部分平台推荐加载失败（\(names)）"
+            lastWarning = "部分平台的推荐内容无法载入（\(names)）"
         }
 
         let merged = WatchCatalogDeduplicator.mergeRecommendations(
@@ -500,7 +500,7 @@ final class WatchMusicCatalogService: ObservableObject {
 
         if !failed.isEmpty {
             let names = failed.map(\.name).joined(separator: "、")
-            lastWarning = "部分平台歌单加载失败（\(names)）"
+            lastWarning = "部分平台的播放列表无法载入（\(names)）"
         }
 
         let pinned = pinnedPlaylistIDs.compactMap { byID[$0] }
@@ -708,7 +708,7 @@ final class WatchMusicCatalogService: ObservableObject {
         searchFailedProviders = engine.failedProviders
         if !searchFailedProviders.isEmpty {
             let names = searchFailedProviders.map(\.name).joined(separator: "、")
-            lastWarning = "部分平台搜索失败（\(names)）"
+            lastWarning = "部分平台无法搜索（\(names)）"
         } else {
             lastWarning = nil
         }

@@ -22,6 +22,7 @@ private enum RunLogLevelFilter: String, CaseIterable, Identifiable {
 }
 
 struct RunLogView: View {
+    @ObservedObject private var telemetry = TelemetryManager.shared
     @StateObject private var model = RunLogModel()
     @State private var category: GoCoLogCategory?
     @State private var levelFilter: RunLogLevelFilter = .all
@@ -70,13 +71,13 @@ struct RunLogView: View {
                 Button {
                     Task { await copyAll() }
                 } label: {
-                    Label("复制到剪贴板", systemImage: "doc.on.doc")
+                    Label("拷贝全部", systemImage: "doc.on.doc")
                 }
                 if hasActiveFilter && !matching.isEmpty {
                     Button {
                         copyFiltered()
                     } label: {
-                        Label("复制当前筛选（\(matching.count) 条）", systemImage: "line.3.horizontal.decrease.circle")
+                        Label("拷贝筛选结果（\(matching.count) 条）", systemImage: "line.3.horizontal.decrease.circle")
                     }
                 }
                 Button {
@@ -92,7 +93,45 @@ struct RunLogView: View {
                 }
                 .disabled(model.entries.isEmpty)
             } footer: {
-                Text("开启后记录播放、解灰、歌词、网络、同步与手表全链路调试细节，本地保留上限提升至 8 MB。仍会自动脱敏 Cookie、令牌、搜索词、带参数的音频地址和本地路径。")
+                Text("开启后将记录播放、替代音源匹配、歌词、网络、同步与 Apple Watch 传输的详细调试信息，本地保留上限提升至 8 MB。系统仍会自动脱敏 Cookie、令牌、搜索词、带参数的音频地址和本地路径。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle(
+                    "共享匿名使用统计",
+                    isOn: Binding(
+                        get: { telemetry.isEnabled },
+                        set: { newValue in
+                            telemetry.setEnabled(newValue)
+                            WatchCompanionBridge.shared.updateSyncConfig {
+                                $0.telemetryEnabled = newValue
+                            }
+                        }
+                    )
+                )
+                .accessibilityIdentifier("settings.telemetry.enabled")
+
+                #if DEBUG
+                Toggle(
+                    "调试上报",
+                    isOn: Binding(
+                        get: { telemetry.isDebugUploadEnabled },
+                        set: { telemetry.setDebugUploadEnabled($0) }
+                    )
+                )
+                .accessibilityIdentifier("settings.telemetry.debugUpload")
+
+                Button("立即发送测试事件") {
+                    Task { await telemetry.flushNow() }
+                }
+                .accessibilityIdentifier("settings.telemetry.flushNow")
+                #endif
+            } header: {
+                Text("使用统计")
+            } footer: {
+                Text(TelemetryManager.privacyNoticeSummary)
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
             }
@@ -117,7 +156,7 @@ struct RunLogView: View {
                     ProgressView().frame(maxWidth: .infinity)
                         .transition(.opacity)
                 } else if matching.isEmpty {
-                    Text("暂无记录")
+                    Text("无记录")
                         .foregroundStyle(.secondary)
                         .transition(.opacity)
                 } else {
@@ -154,7 +193,7 @@ struct RunLogView: View {
         #endif
         .task { await model.reload() }
         .refreshable { await model.reload() }
-        .confirmationDialog("清空运行日志？", isPresented: $confirmsClear, titleVisibility: .visible) {
+        .confirmationDialog("要清空运行日志吗？", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("清空", role: .destructive) {
                 Task { await model.clear() }
             }
@@ -187,17 +226,17 @@ struct RunLogView: View {
         Platform.copyToPasteboard(string: text)
         GoCoRunLog.info(
             .app,
-            "已复制运行日志（\(ByteCountFormatter.string(fromByteCount: Int64(text.utf8.count), countStyle: .file))）"
+            "已拷贝运行日志（\(ByteCountFormatter.string(fromByteCount: Int64(text.utf8.count), countStyle: .file))）"
         )
-        ToastCenter.shared.show("运行日志已复制到剪贴板")
+        ToastCenter.shared.show("已拷贝运行日志")
     }
 
     private func copyFiltered() {
         let body = matching.map(Self.formattedLine).joined(separator: "\n")
         let text = GoCoRunLog.exportText(body)
         Platform.copyToPasteboard(string: text)
-        GoCoRunLog.info(.app, "已复制筛选后的运行日志（\(matching.count) 条）")
-        ToastCenter.shared.show("已复制 \(matching.count) 条筛选日志")
+        GoCoRunLog.info(.app, "已拷贝筛选后的运行日志（\(matching.count) 条）")
+        ToastCenter.shared.show("已拷贝 \(matching.count) 条日志")
     }
 
     private static func formattedLine(_ entry: GoCoRunLogEntry) -> String {

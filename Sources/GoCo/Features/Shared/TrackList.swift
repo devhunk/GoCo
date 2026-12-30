@@ -399,7 +399,7 @@ struct TrackRow: View {
                         Text(artist.name)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("打开歌手：\(artist.name)")
+                    .accessibilityLabel("查看艺人：\(artist.name)")
                 }
             }
             .font(Theme.Typography.secondary)
@@ -488,7 +488,7 @@ struct TrackRow: View {
                     .opacity(liked ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("已喜欢")
+                    .accessibilityLabel("已喜爱")
                     .accessibilityHidden(!liked)
             }
 
@@ -563,7 +563,7 @@ struct TrackRow: View {
             Text("—")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
-                .accessibilityLabel("暂无排名变化数据")
+                .accessibilityLabel("无排名变化数据")
         }
     }
 
@@ -572,13 +572,13 @@ struct TrackRow: View {
         Button("播放") { onPlay() }
         TrackDownloadActions(track: track)
         #if os(iOS)
-        Button("传到手表", systemImage: "applewatch") {
+        Button("传输至 Apple Watch", systemImage: "applewatch") {
             Task {
                 await WatchCompanionBridge.shared.enqueueTracksForWatch([track])
-                ToastCenter.shared.show(String(localized: "已将「\(track.name)」加入传表队列"))
+                ToastCenter.shared.show(String(localized: "已将“\(track.name)”加入 Apple Watch 传输队列"))
             }
         }
-        Button("加入手表歌单…", systemImage: "text.badge.plus") {
+        Button("添加到 Apple Watch 播放列表…", systemImage: "text.badge.plus") {
             watchPlaylistTrack = track
         }
         #endif
@@ -598,12 +598,12 @@ struct TrackRow: View {
         }
         let liked = account.isLiked(track.id)
         if account.provider(for: track).supportsFavoriteChanges {
-        Button(liked ? String(localized: "从「我喜欢」中移除") : String(localized: "添加到「我喜欢」")) {
+        Button(liked ? String(localized: "从“喜爱歌曲”中移除") : String(localized: "添加到“喜爱歌曲”")) {
             Task { await account.toggleLike(trackID: track.id) }
         }
         }
         if account.provider(for: track).supports(.playlistTrackAddition) {
-        Button("收藏到歌单…") {
+        Button("添加到播放列表…") {
             #if os(macOS)
             AddToPlaylistPresenter.shared.track = track
             #else
@@ -615,12 +615,12 @@ struct TrackRow: View {
             Button("从云盘中删除", role: .destructive) { onDeleteFromCloud(track) }
         }
         if let pid = removableFromPlaylistID {
-            Button("从歌单中删除", role: .destructive) {
+            Button("从播放列表中移除", role: .destructive) {
                 Task {
                     do {
                         try await NeteaseAPI.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
                         onRemoved?()
-                        ToastCenter.shared.show(String(localized: "已从歌单中删除"))
+                        ToastCenter.shared.show(String(localized: "已从播放列表中移除"))
                     } catch {
                         ToastCenter.shared.show(error.localizedDescription)
                     }
@@ -654,16 +654,16 @@ struct TrackRow: View {
             }
         }
         ForEach(track.artists.filter { $0.id != 0 && !$0.name.isEmpty }.prefix(3)) { artist in
-            Button("查看歌手：\(artist.name)") {
+            Button("查看艺人：\(artist.name)") {
                 openDestination(.artist(artist.id))
             }
         }
-        Divider()
-        Button("复制链接") {
-            Platform.copyToPasteboard(string: "https://music.163.com/#/song?id=\(track.id)")
-            ToastCenter.shared.show(String(localized: "链接已复制"))
-        }
-        if let url = track.musicShareURL {
+        if !track.isGoCoLocal, let url = track.musicShareURL {
+            Divider()
+            Button("拷贝链接") {
+                Platform.copyToPasteboard(string: url.absoluteString)
+                ToastCenter.shared.show(String(localized: "已拷贝链接"))
+            }
             ShareLink(item: url) {
                 Text("分享")
             }

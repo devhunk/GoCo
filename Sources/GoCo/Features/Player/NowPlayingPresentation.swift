@@ -103,7 +103,7 @@ struct IOSNowPlayingPresentation<Content: View>: View {
                             TapGesture().onEnded { dismiss() },
                             including: handleTapDismisses ? .all : .none
                         )
-                        .accessibilityLabel("下拉关闭播放页")
+                        .accessibilityLabel("关闭播放页")
                         .accessibilityAction(named: Text("关闭播放页")) { dismiss() }
                 }
             }

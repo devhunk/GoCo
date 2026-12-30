@@ -22,6 +22,7 @@ public enum QualityRace {
     private enum Event<Value: Sendable>: Sendable {
         case answered(Int, Answer<Value>)
         case windowEnded
+        case timedOut
         case cancelled
     }
 
@@ -56,7 +57,8 @@ public enum QualityRace {
     public static func run<Value: Sendable>(
         _ entries: [@Sendable () async -> Answer<Value>],
         wanted: AudioQuality,
-        window: TimeInterval = QualityRace.defaultWindow
+        window: TimeInterval = QualityRace.defaultWindow,
+        timeout: TimeInterval? = nil
     ) async -> Result<Value> {
         guard !entries.isEmpty else { return Result(winner: nil, answers: []) }
         guard !Task.isCancelled else { return Result(winner: nil, answers: []) }
@@ -73,6 +75,13 @@ public enum QualityRace {
                 try? await Task.sleep(nanoseconds: nanoseconds)
                 return .windowEnded
             }
+            if let timeout {
+                group.addTask {
+                    let nanoseconds = UInt64(max(0, timeout) * 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: nanoseconds)
+                    return .timedOut
+                }
+            }
             group.addTask {
                 await withTaskCancellationHandler {
                     await cancellation.wait()
@@ -87,6 +96,7 @@ public enum QualityRace {
             var remaining = entries.count
             var arrival = 0
             var best: (index: Int, rank: Int, arrival: Int)?
+            var windowExpired = false
 
             func consider(_ index: Int, _ answer: Answer<Value>) {
                 guard case .found(_, let served) = answer else { return }
@@ -111,8 +121,16 @@ public enum QualityRace {
                     if case .found(_, let served) = answer, meets(served, wanted: wanted) {
                         return Result(winner: index, answers: answers)
                     }
+                    if windowExpired, let best {
+                        return Result(winner: best.index, answers: answers)
+                    }
                     if remaining == 0 { return Result(winner: best?.index, answers: answers) }
                 case .windowEnded:
+                    if let best {
+                        return Result(winner: best.index, answers: answers)
+                    }
+                    windowExpired = true
+                case .timedOut:
                     return Result(winner: best?.index, answers: answers)
                 case .cancelled:
                     return Result(winner: nil, answers: answers)

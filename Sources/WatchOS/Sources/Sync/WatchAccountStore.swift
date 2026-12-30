@@ -34,7 +34,7 @@ public final class WatchAccountStore: ObservableObject {
     }
 
     public var accountsBadgeText: String {
-        guard !providerOrder.isEmpty else { return "暂无" }
+        guard !providerOrder.isEmpty else { return "无" }
         return "\(signedInProviders.count)/\(providerOrder.count)"
     }
 
@@ -50,6 +50,7 @@ public final class WatchAccountStore: ObservableObject {
         installRuntimeHooks()
         if !hasActivated {
             hasActivated = true
+            WatchCompanionClient.preloadCachedPluginDescriptors()
             loadPersistedBundle()
             WatchCompanionClient.shared.activate()
             if CloudSyncEngine.shared.isEnabled {
@@ -90,7 +91,7 @@ public final class WatchAccountStore: ObservableObject {
         let sanitized = bundle.sanitizedForWatch()
         if !force {
             guard sanitized.updatedAt > lastAppliedDate else {
-                GoCoRunLog.debug(.sync, "watch skipped stale account bundle count=\(sanitized.accounts.count)")
+                GoCoRunLog.debug(.sync, "跳过过期账户同步包 count=\(sanitized.accounts.count)")
                 return false
             }
         }
@@ -109,7 +110,7 @@ public final class WatchAccountStore: ObservableObject {
         persistedOrder = sanitized.providerOrder
         hydrate(stamped)
         statusMessage = nil
-        GoCoRunLog.info(.sync, "watch applied accounts=\(stamped.accounts.count) force=\(force)")
+        GoCoRunLog.info(.sync, "已应用账户同步 count=\(stamped.accounts.count) force=\(force)")
         return true
     }
 

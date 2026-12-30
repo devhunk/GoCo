@@ -382,7 +382,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             do {
                 _ = try await self.syncAccountsToWatch(allowEmpty: true)
             } catch {
-                GoCoRunLog.debug(.sync, "auto-sync skipped reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.debug(.sync, "跳过自动同步 reason=\(GoCoRunLog.describe(error))")
             }
         }
     }
@@ -655,6 +655,16 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             updatedAt: Date()
         ).sanitizedForWatch()
         let accountCount = bundle.accounts.count
+        guard allowEmpty || accountCount > 0 else {
+            trackSyncResult(
+                type: "watch_accounts",
+                direction: "push",
+                outcome: "failed",
+                errorCategory: TelemetryErrorClassifier.classifyNetwork(WatchAccountSender.SyncError.empty),
+                itemCount: 0
+            )
+            throw WatchAccountSender.SyncError.empty
+        }
 
         // Mirror to iCloud Keychain + Private CloudKit when auto-sync is enabled
         // and the signing profile enables cloud sync.
@@ -693,7 +703,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         do {
             try updateContext(envelopeData: envelopeData, forKey: Self.accountsContextKey, on: session)
         } catch {
-            GoCoRunLog.error(.sync, "accounts context-update-failed reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.error(.sync, "更新账户上下文失败 reason=\(GoCoRunLog.describe(error))")
         }
 
         if session.isReachable {
@@ -701,17 +711,21 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 let count = try await sendAccountPayload(envelopeData, expectedCount: bundle.accounts.count, on: session)
                 lastAccountSyncDate = Date()
                 lastSyncError = nil
-                GoCoRunLog.info(.sync, "accounts synced count=\(count) confirmed=true")
+                GoCoRunLog.info(.sync, "已同步账户至 Apple Watch count=\(count) confirmed=true")
                 trackSyncResult(type: "watch_accounts", direction: "push", outcome: "success", itemCount: count)
                 return (count, true)
             } catch WatchAccountSender.SyncError.rejected {
                 // Retry once with legacy v1 WatchAccountTransfer format for older Watch builds.
-                if !transfer.accounts.isEmpty, let legacyData = try? transfer.encoded() {
+                let sanitizedTransfer = WatchAccountTransfer(
+                    accounts: bundle.accounts,
+                    qishuiSignerURL: bundle.qishuiSignerURL
+                )
+                if !sanitizedTransfer.accounts.isEmpty, let legacyData = try? sanitizedTransfer.encoded() {
                     do {
-                        let count = try await sendAccountPayload(legacyData, expectedCount: transfer.accounts.count, on: session)
+                        let count = try await sendAccountPayload(legacyData, expectedCount: sanitizedTransfer.accounts.count, on: session)
                         lastAccountSyncDate = Date()
                         lastSyncError = nil
-                        GoCoRunLog.info(.sync, "accounts legacy-synced count=\(count) confirmed=true")
+                        GoCoRunLog.info(.sync, "已同步账户至 Apple Watch（兼容格式） count=\(count) confirmed=true")
                         trackSyncResult(type: "watch_accounts", direction: "push", outcome: "success", itemCount: count)
                         return (count, true)
                     } catch {
@@ -720,14 +734,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     }
                 }
                 lastSyncError = WatchAccountSender.SyncError.rejected.localizedDescription
-                GoCoRunLog.error(.sync, "accounts rejected count=\(bundle.accounts.count)")
+                GoCoRunLog.error(.sync, "Apple Watch 拒绝账户同步 count=\(bundle.accounts.count)")
                 trackSyncResult(type: "watch_accounts", direction: "push", outcome: "failed", errorCategory: TelemetryErrorClassifier.classifyNetwork(WatchAccountSender.SyncError.rejected), itemCount: accountCount)
                 throw WatchAccountSender.SyncError.rejected
             } catch {
                 // If reachability flickered mid-flight (common in Simulator), queue reliable userInfo delivery.
                 session.transferUserInfo([Self.accountsContextKey: envelopeData])
                 lastSyncError = nil
-                GoCoRunLog.info(.sync, "accounts queued-fallback count=\(bundle.accounts.count) reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.info(.sync, "账户同步已回退至后台队列 count=\(bundle.accounts.count) reason=\(GoCoRunLog.describe(error))")
                 trackSyncResult(type: "watch_accounts", direction: "push", outcome: "queued", itemCount: accountCount)
                 return (bundle.accounts.count, false)
             }
@@ -735,7 +749,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // Queue reliable background delivery via transferUserInfo when Watch is paired but not foregrounded.
             session.transferUserInfo([Self.accountsContextKey: envelopeData])
             lastSyncError = nil
-            GoCoRunLog.info(.sync, "accounts queued count=\(bundle.accounts.count) confirmed=false")
+            GoCoRunLog.info(.sync, "账户同步已入队等待确认 count=\(bundle.accounts.count) confirmed=false")
             trackSyncResult(type: "watch_accounts", direction: "push", outcome: "queued", itemCount: accountCount)
             return (bundle.accounts.count, false)
         }
@@ -978,7 +992,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             awaitingReceiptTasks.remove(trackID: trackID)
         }
         transferTasks.requeueFailures(only: ids)
-        GoCoRunLog.info(.transfer, "retry count=\(ids.count)")
+        GoCoRunLog.info(.transfer, "重试传输任务 count=\(ids.count)")
         persistTransferTasks()
         drainTransferQueue()
     }
@@ -1052,15 +1066,15 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // An already-confirmed version does not need another send.
             if let hash = stamped.assetHash, isStoredOnWatch(trackID: task.trackID, assetHash: hash) {
                 transferTasks.remove(trackIDs: [task.trackID])
-                GoCoRunLog.info(.transfer, "skip trackID=\(task.trackID) reason=confirmed-version")
+                GoCoRunLog.info(.transfer, "跳过传输（版本已确认） trackID=\(task.trackID)")
             } else if !canonical.isGoCoLocal,
                       (persistedStoredState[task.trackID] != nil || watchStoredTrackIDs.contains(task.trackID)) {
                 transferTasks.remove(trackIDs: [task.trackID])
-                GoCoRunLog.info(.transfer, "skip trackID=\(task.trackID) reason=stored")
+                GoCoRunLog.info(.transfer, "跳过传输（已保存） trackID=\(task.trackID)")
             } else {
                 GoCoRunLog.info(
                     .transfer,
-                    "queued trackID=\(task.trackID) priority=\(task.priority) playlist=\(request.playlistID.map(String.init) ?? "none")"
+                    "已加入传输队列 trackID=\(task.trackID) priority=\(task.priority) playlist=\(request.playlistID.map(String.init) ?? "none")"
                 )
             }
             if let hash = stamped.assetHash {
@@ -1346,14 +1360,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             if hasTransferInFlight(for: trackID, assetHash: queuedTask?.assetHash, session: session) {
                 continue
             }
-            awaitingReceiptTasks.remove(trackID: trackID)
-            transferTasks.remove(trackIDs: [trackID])
-            persistTransferTasks()
             do {
                 let prepared = try await prepareTransfer(for: canonicalTrack, quality: targetQuality)
                 let fileURL = prepared.audioURL
                 let size = prepared.byteCount
                 guard size > 0 else {
+                    awaitingReceiptTasks.remove(trackID: trackID)
+                    transferTasks.remove(trackIDs: [trackID])
+                    persistTransferTasks()
                     prepared.cleanUp()
                     continue
                 }
@@ -1370,7 +1384,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     ))
                     failed?.byteCount = size
                     failed?.failureReason = .insufficientSpace
-                    failed?.failureDetail = "手表剩余空间约 \(Self.formatBytes(watchInventory?.availableBytes))，这首歌需要 \(Self.formatBytes(size))"
+                    failed?.failureDetail = "Apple Watch 可用空间约 \(Self.formatBytes(watchInventory?.availableBytes))，此歌曲需要 \(Self.formatBytes(size))"
                     if let failed { transferTasks.recordFailure(failed) }
                     persistTransferTasks()
                     prepared.cleanUp()
@@ -1392,6 +1406,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     hash = prepared.versionHash
                 }
                 if isStoredOnWatch(trackID: trackID, assetHash: hash) {
+                    awaitingReceiptTasks.remove(trackID: trackID)
+                    transferTasks.remove(trackIDs: [trackID])
+                    persistTransferTasks()
                     prepared.cleanUp()
                     continue
                 }
@@ -1414,7 +1431,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     isPinned: entry.priority >= WatchPendingTransfer.Priority.userRequest
                 )
                 let metadata = try manifest.toTransferMetadata()
+                guard !Task.isCancelled, !cancelledTrackIDs.contains(trackID) else {
+                    prepared.cleanUp()
+                    continue
+                }
                 let transfer = session.transferFile(fileURL, metadata: metadata)
+                awaitingReceiptTasks.remove(trackID: trackID)
                 let sidecar: WatchOfflineArtworkSidecar? = prepared.artworkURL.map {
                     WatchOfflineArtworkSidecar(
                         trackID: watchTrack.id,
@@ -1469,7 +1491,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 ))
                 GoCoRunLog.error(
                     .transfer,
-                    "prepare-failed trackID=\(watchTrack.id) reason=\(GoCoRunLog.describe(error))"
+                    "准备传输文件失败 trackID=\(watchTrack.id) reason=\(GoCoRunLog.describe(error))"
                 )
                 let nsError = error as NSError
                 let isCancelledError = Task.isCancelled
@@ -1755,7 +1777,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     ) {
         let transferID = transfer.file.fileURL.lastPathComponent
         activeFileTransfers[transferID] = transfer
-        GoCoRunLog.info(.transfer, "started trackID=\(track.id)")
+        GoCoRunLog.info(.transfer, "开始传输至 Apple Watch trackID=\(track.id)")
         let status = WatchOfflineTransferStatus(
             id: transferID,
             trackID: track.id,
@@ -1781,7 +1803,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 for milestone in [0.25, 0.5, 0.75] where previous < milestone && fraction >= milestone {
                     GoCoRunLog.info(
                         .transfer,
-                        "progress trackID=\(track.id) percent=\(Int(milestone * 100))"
+                        "传输进度 trackID=\(track.id) percent=\(Int(milestone * 100))"
                     )
                 }
             }
@@ -2089,10 +2111,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                     qishuiSignerURL: transfer.qishuiSignerURL,
                     updatedAt: Date()
                 ).sanitizedForWatch()
-                GoCoRunLog.info(.sync, "syncRequest answered count=\(bundle.accounts.count)")
+                guard !bundle.accounts.isEmpty else {
+                    GoCoRunLog.error(.sync, "syncRequest empty after sanitization")
+                    return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: false)).encoded()
+                }
+                GoCoRunLog.info(.sync, "已响应手表账户同步请求 count=\(bundle.accounts.count)")
                 return try? WatchWireEnvelope.accountBundle(bundle).encoded()
             } catch {
-                GoCoRunLog.error(.sync, "syncRequest failed reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.error(.sync, "响应手表账户同步请求失败 reason=\(GoCoRunLog.describe(error))")
                 return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: false)).encoded()
             }
 
@@ -2191,7 +2217,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
               PluginManager.shared.adapter(for: provider) != nil else {
             return try? WatchWireEnvelope.pluginCatalogResponse(.init(
                 requestID: request.requestID,
-                errorMessage: "请先在 iPhone 启用此插件来源。"
+                errorMessage: "请先在 iPhone 上启用此插件来源。"
             )).encoded()
         }
         do {
@@ -2316,7 +2342,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
               PluginManager.shared.adapter(for: provider) != nil else {
             return try? WatchWireEnvelope.pluginSearchResponse(.init(
                 requestID: request.requestID,
-                errorMessage: "请先在 iPhone 启用此插件来源。"
+                errorMessage: "请先在 iPhone 上启用此插件来源。"
             )).encoded()
         }
         do {
@@ -2359,7 +2385,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
               PluginManager.shared.state(of: provider.rawValue) != .disabled else {
             return try? WatchWireEnvelope.pluginLyricsResponse(.init(
                 requestID: request.requestID,
-                errorMessage: "请先在 iPhone 启用此插件来源。"
+                errorMessage: "请先在 iPhone 上启用此插件来源。"
             )).encoded()
         }
         PlatformMusicAPI.shared.restore(track)
@@ -2376,7 +2402,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             }
             return try? WatchWireEnvelope.pluginLyricsResponse(.init(
                 requestID: request.requestID,
-                errorMessage: "歌词内容超过手表同步上限。"
+                errorMessage: "歌词内容超出 Apple Watch 同步上限。"
             )).encoded()
         } catch {
             return try? WatchWireEnvelope.pluginLyricsResponse(.init(
@@ -2656,7 +2682,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 assetHash: watchVersionHash(forLocalAssetHash: record.assetHash),
                 title: member.title,
                 artistNames: member.artistNames,
-                stableKey: "local:\(record.contentHash)"
+                stableKey: "local:\(record.identityHash)"
             )
         }
         return refreshed
@@ -2671,9 +2697,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// have re-tagged and re-sent the file), changes nothing.
     private func applyWatchReceipt(_ receipt: WatchOfflineReceipt) {
         let trackID = receipt.trackID
-        let knownDate = storedStateDates[trackID] ?? lastInventoryDate
+        let knownDate: Date
+        if receipt.status == .failed {
+            knownDate = storedStateDates[trackID] ?? .distantPast
+        } else {
+            knownDate = storedStateDates[trackID] ?? lastInventoryDate
+        }
         guard receipt.storedAt >= knownDate else {
-            GoCoRunLog.debug(.receipt, "skipped trackID=\(trackID) reason=stale-timestamp")
+            GoCoRunLog.debug(.receipt, "忽略过期传输确认 trackID=\(trackID)")
             return
         }
         switch receipt.status {
@@ -2686,12 +2717,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                inFlightTasks[trackID] != nil
                 || awaitingReceiptTasks.isAwaiting(trackID: trackID)
                 || sentTrackVersions[trackID] != nil {
-                GoCoRunLog.debug(.receipt, "skipped trackID=\(trackID) reason=missing-hash")
+                GoCoRunLog.debug(.receipt, "忽略缺少摘要的传输确认 trackID=\(trackID)")
                 return
             }
             GoCoRunLog.info(
                 .receipt,
-                "stored trackID=\(trackID) hasHash=\(receipt.assetHash?.isEmpty == false)"
+                "收到 Apple Watch 保存确认 trackID=\(trackID) hasHash=\(receipt.assetHash?.isEmpty == false)"
             )
             watchFailures[trackID] = nil
             for index in transfers.indices where transfers[index].trackID == trackID {
@@ -2723,9 +2754,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         case .failed:
             GoCoRunLog.error(
                 .receipt,
-                "failed trackID=\(trackID) kind=\(receipt.failureKind?.rawValue ?? "unknown") reason=\(receipt.failureReason ?? "unknown")"
+                "收到 Apple Watch 保存失败确认 trackID=\(trackID) kind=\(receipt.failureKind?.rawValue ?? "unknown") reason=\(receipt.failureReason ?? "unknown")"
             )
-            watchFailures[trackID] = receipt.failureReason ?? String(localized: "手表未能保存")
+            watchFailures[trackID] = receipt.failureReason ?? String(localized: "Apple Watch 未能保存")
             let matchedAwaiting = awaitingReceiptTasks.matchesReceipt(trackID: trackID, assetHash: receipt.assetHash)
             let awaitingTask = matchedAwaiting ? awaitingReceiptTasks.remove(trackID: trackID)?.task : nil
             if var failed = inFlightTasks.removeValue(forKey: trackID)
@@ -2761,7 +2792,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         // An inventory older than the one already applied is a snapshot from
         // before a newer receipt or a deletion; it cannot take state back.
         guard summary.updatedAt > lastInventoryDate else {
-            GoCoRunLog.debug(.inventory, "skipped reason=stale-snapshot count=\(summary.storedHashes.count)")
+            GoCoRunLog.debug(.inventory, "忽略过期手表曲库快照 count=\(summary.storedHashes.count)")
             return
         }
         lastInventoryDate = summary.updatedAt
@@ -2769,7 +2800,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         watchStoredTrackIDs = summary.storedTrackIDs
         GoCoRunLog.info(
             .inventory,
-            "applied count=\(stored.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
+            "已更新手表曲库快照 count=\(stored.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
         )
         persistWatchState()
         for (trackID, hash) in stored {
@@ -2844,6 +2875,13 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         if !confirmedIDs.isEmpty {
             transferTasks.remove(trackIDs: Set(confirmedIDs))
             persistTransferTasks()
+        }
+        for trackID in awaitingReceiptTasks.trackIDs where stored[trackID] == nil {
+            guard let entry = awaitingReceiptTasks.entry(for: trackID),
+                  summary.updatedAt > entry.handedOffAt else {
+                continue
+            }
+            awaitingReceiptTasks.remove(trackID: trackID)
         }
         if intentUpdated {
             persistPlaylistIntent()
@@ -2978,7 +3016,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         return WatchCustomUnblockResponse(
             requestID: request.requestID,
             streamURL: nil,
-            errorMessage: "没有找到可播放音源。"
+            errorMessage: "未找到可播放的音源。"
         )
     }
 
@@ -3042,7 +3080,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             requestID: request.requestID,
             streamURL: nil,
             sourceName: provider.name,
-            errorMessage: resolution.failures.first?.reason ?? "没有找到可播放音源。"
+            errorMessage: resolution.failures.first?.reason ?? "未找到可播放的音源。"
         )
     }
 
@@ -3088,6 +3126,10 @@ extension WatchCompanionBridge: WCSessionDelegate {
             if activationState == .activated {
                 self.replayReceivedApplicationContext(session)
                 self.reconcileOutstandingTransfers(session)
+                if !self.hasLegacyDecodeError {
+                    self.cancelStaleOutstandingTransfers(session)
+                    self.drainTransferQueue()
+                }
                 self.pushPluginCatalog()
                 self.pushRemotePlaybackState(force: true)
             }
@@ -3126,7 +3168,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
         ].compactMap { applicationContext[$0] as? Data }
         guard !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
-        GoCoRunLog.debug(.watch, "recv channel=context payloads=\(payloads.count) bytes=\(bytes)")
+        GoCoRunLog.debug(.watch, "收到上下文更新 payloads=\(payloads.count) bytes=\(bytes)")
         Task { @MainActor in
             for data in payloads {
                 _ = await self.handleIncomingEnvelopeData(data)
@@ -3135,23 +3177,23 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func sessionDidBecomeInactive(_ session: WCSession) {
-        GoCoRunLog.debug(.watch, "session-state event=inactive paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
+        GoCoRunLog.debug(.watch, "会话状态变更（未激活） paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
     }
 
     nonisolated public func sessionDidDeactivate(_ session: WCSession) {
-        GoCoRunLog.debug(.watch, "session-state event=deactivated paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
+        GoCoRunLog.debug(.watch, "会话状态变更（已停用） paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
         session.activate()
     }
 
     nonisolated public func sessionWatchStateDidChange(_ session: WCSession) {
-        GoCoRunLog.debug(.watch, "session-state event=watch-state paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
+        GoCoRunLog.debug(.watch, "会话状态变更（手表状态） paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
         Task { @MainActor in
             self.refreshSessionFlags(session)
         }
     }
 
     nonisolated public func sessionReachabilityDidChange(_ session: WCSession) {
-        GoCoRunLog.debug(.watch, "session-state event=reachability paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
+        GoCoRunLog.debug(.watch, "会话状态变更（可达性） paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable) state=\(session.activationState.rawValue)")
         Task { @MainActor in
             self.refreshSessionFlags(session)
             if session.isReachable {
@@ -3161,7 +3203,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
-        GoCoRunLog.debug(.watch, "recv channel=message bytes=\(messageData.count)")
+        GoCoRunLog.debug(.watch, "收到实时消息 bytes=\(messageData.count)")
         Task { @MainActor in
             _ = await self.handleIncomingEnvelopeData(messageData)
         }
@@ -3172,7 +3214,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
         didReceiveMessageData messageData: Data,
         replyHandler: @escaping (Data) -> Void
     ) {
-        GoCoRunLog.debug(.watch, "recv channel=message-reply bytes=\(messageData.count)")
+        GoCoRunLog.debug(.watch, "收到消息回复 bytes=\(messageData.count)")
         Task { @MainActor in
             let reply = await self.handleIncomingEnvelopeData(messageData) ?? Data()
             replyHandler(reply)
@@ -3190,7 +3232,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
         ].compactMap { userInfo[$0] as? Data }
         guard !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
-        GoCoRunLog.debug(.watch, "recv channel=userInfo payloads=\(payloads.count) bytes=\(bytes)")
+        GoCoRunLog.debug(.watch, "收到后台传输消息 payloads=\(payloads.count) bytes=\(bytes)")
         Task { @MainActor in
             for data in payloads {
                 _ = await self.handleIncomingEnvelopeData(data)
@@ -3207,12 +3249,12 @@ extension WatchCompanionBridge: WCSessionDelegate {
             if let error {
                 GoCoRunLog.error(
                     .transfer,
-                    "system-failed trackID=\(manifest?.track.id ?? -1) reason=\(GoCoRunLog.describe(error))"
+                    "系统后台传输失败 trackID=\(manifest?.track.id ?? -1) reason=\(GoCoRunLog.describe(error))"
                 )
             } else if let manifest {
                 GoCoRunLog.info(
                     .transfer,
-                    "handover-complete trackID=\(manifest.track.id) awaitingReceipt=true"
+                    "已移交系统传输，等待确认 trackID=\(manifest.track.id) awaitingReceipt=true"
                 )
             }
             self.progressObservations[id]?.invalidate()

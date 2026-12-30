@@ -195,15 +195,27 @@ bool validMp4Number(const String &value) {
                      : valid(value.substr(0, slash), 0) && valid(value.substr(slash + 1), 1);
 }
 
-// Free-form MP4 atoms are case sensitive, but their PropertyMap keys are
-// uppercase. Avoid duplicating mixed-case atoms when writing unrelated text.
+constexpr char mp4FreeFormPrefix[] = "----:com.apple.iTunes:";
+constexpr unsigned int mp4FreeFormPrefixLength = sizeof(mp4FreeFormPrefix) - 1;
+
+// Free-form MP4 atoms are case sensitive and UTF-8 encoded, while their
+// PropertyMap keys are uppercase. Avoid duplicating mixed-case atoms or
+// double-encoding non-ASCII free-form names (standard 4-byte atoms remain Latin-1).
 bool patchMp4(MP4::Tag &tag, const PropertyMap &changes) {
     auto *factory = MP4::ItemFactory::instance();
     auto values = propertiesForKeys(tag.properties(), changes);
     applyChanges(values, changes);
     StringList remove;
     for (const auto &[name, item] : tag.itemMap()) {
-        const auto key = factory->propertyKeyForName(name.data(String::Latin1));
+        const bool isFreeForm = name.startsWith("----");
+        const auto rawName = name.data(isFreeForm ? String::UTF8 : String::Latin1);
+        auto key = factory->propertyKeyForName(rawName);
+        if (name.startsWith(mp4FreeFormPrefix)) {
+            const auto fallbackKey = String(rawName.mid(mp4FreeFormPrefixLength), String::Latin1);
+            if (key == fallbackKey) {
+                key = name.substr(mp4FreeFormPrefixLength);
+            }
+        }
         if (!key.isEmpty() && changes.contains(key.upper())) remove.append(name);
     }
     for (const auto &name : remove) tag.removeItem(name);
@@ -212,7 +224,8 @@ bool patchMp4(MP4::Tag &tag, const PropertyMap &changes) {
             (items.size() != 1 || !validMp4Number(items.front()))) return false;
         auto [name, item] = factory->itemFromProperty(key, items);
         if (!item.isValid()) return false;
-        tag.setItem(String(name, String::Latin1), item);
+        const bool isFreeForm = name.startsWith("----");
+        tag.setItem(String(name, isFreeForm ? String::UTF8 : String::Latin1), item);
     }
     return true;
 }

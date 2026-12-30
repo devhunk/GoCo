@@ -77,7 +77,7 @@ public final class PluginPlatformAdapter {
             continuousMix: mix,
             dailySongsTitle: dailyTitle,
             dailyRefreshNote: dailyRefreshNote,
-            playlistSectionTitle: registration.value("library@1", "playlistSectionTitle")?.string ?? "我的歌单",
+            playlistSectionTitle: registration.value("library@1", "playlistSectionTitle")?.string ?? "我的播放列表",
             likedSongsAlwaysAvailable: likedAlways,
             followsArtistsByName: followsByName,
             recentPlaysLimit: recentsLimit,

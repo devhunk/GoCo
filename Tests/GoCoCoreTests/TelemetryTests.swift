@@ -264,6 +264,33 @@ struct TelemetryContractTests {
         #expect(TelemetryErrorClassifier.classifyTransferFailure("WCError send failed") == "send_failed")
         #expect(TelemetryErrorClassifier.classifyTransferFailure("network timeout") == "network")
         #expect(TelemetryErrorClassifier.classifyTransferFailure(nil) == "other")
+        #expect(TelemetryErrorClassifier.classifyTransferFailure("Apple Watch 无法保存") == "send_failed")
+        #expect(TelemetryErrorClassifier.classifyTransferFailure("找不到本地文件") == "unreadable")
+        #expect(
+            TelemetryErrorClassifier.classifyPlayback(
+                NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "未获取到播放地址"])
+            ) == "no_stream"
+        )
+        #expect(
+            TelemetryErrorClassifier.classifyPlayback(
+                NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "找不到本地文件"])
+            ) == "local_missing"
+        )
+        #expect(
+            TelemetryErrorClassifier.classifyPlayback(
+                NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "未找到匹配的歌曲"])
+            ) == "no_match"
+        )
+        #expect(
+            TelemetryErrorClassifier.classifyPlayback(
+                NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法连接 iPhone"])
+            ) == "remote_unreachable"
+        )
+        #expect(
+            TelemetryErrorClassifier.classifyNetwork(
+                CloudSyncEngine.CloudSyncError.cloudKitFailed("iCloud 账户未登录")
+            ) == "auth"
+        )
     }
 
     @Test func pluginOriginHelperClassifiesOfficialAndCustom() {

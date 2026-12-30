@@ -98,7 +98,7 @@ import Testing
         let model = PlaylistContent(playlistID: 1, snapshots: snapshots, accountScope: { "a" }, detailLoader: { _ in partial })
         await model.load()
         #expect(model.tracks.map(\.id) == [1, 2, 3])
-        #expect(model.errorMessage == String(localized: "歌单数据不完整，请重试"))
+        #expect(model.errorMessage == String(localized: "播放列表数据不完整，请重试"))
         #expect(await snapshots.load(id: 1, scope: "a")?.isComplete == true)
     }
 

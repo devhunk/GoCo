@@ -12,7 +12,7 @@ struct BiMap<Left, Right> where Left: Hashable, Right: Hashable {
     private var rightToLeft: [Right: Left] = [:]
 
     var isEmpty: Bool {
-        leftValues.isEmpty && rightValues.isEmpty
+        leftToRight.isEmpty && rightToLeft.isEmpty
     }
 
     var leftValues: [Left] {
@@ -26,14 +26,14 @@ struct BiMap<Left, Right> where Left: Hashable, Right: Hashable {
     subscript(_ left: Left) -> Right? {
         get { leftToRight[left] }
         set {
+            if let oldRight = leftToRight.removeValue(forKey: left) {
+                rightToLeft.removeValue(forKey: oldRight)
+            }
             guard let newValue = newValue else {
-                guard let right = leftToRight[left] else {
-                    assertionFailure("inconsistency error: no right value found for left key")
-                    return
-                }
-                leftToRight.removeValue(forKey: left)
-                rightToLeft.removeValue(forKey: right)
                 return
+            }
+            if let oldLeft = rightToLeft.removeValue(forKey: newValue) {
+                leftToRight.removeValue(forKey: oldLeft)
             }
             leftToRight[left] = newValue
             rightToLeft[newValue] = left
@@ -43,16 +43,15 @@ struct BiMap<Left, Right> where Left: Hashable, Right: Hashable {
     subscript(_ right: Right) -> Left? {
         get { rightToLeft[right] }
         set {
+            if let oldLeft = rightToLeft.removeValue(forKey: right) {
+                leftToRight.removeValue(forKey: oldLeft)
+            }
             guard let newValue = newValue else {
-                guard let left = rightToLeft[right] else {
-                    assertionFailure("inconsistency error: no left value found for right key")
-                    return
-                }
-                leftToRight.removeValue(forKey: left)
-                rightToLeft.removeValue(forKey: right)
                 return
             }
-
+            if let oldRight = leftToRight.removeValue(forKey: newValue) {
+                rightToLeft.removeValue(forKey: oldRight)
+            }
             rightToLeft[right] = newValue
             leftToRight[newValue] = right
         }

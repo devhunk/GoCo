@@ -24,13 +24,20 @@ enum CoverFlowTarget: Hashable {
 /// Plays whole albums and playlists from their cards, without opening them.
 @MainActor
 final class CoverFlowPlayback: ObservableObject {
+    @MainActor private final class LoadCompletion {
+        var finished = false
+    }
+
     static let shared = CoverFlowPlayback()
     @Published private(set) var loading: CoverFlowTarget?
     private var request: Task<Void, Never>?
+    private var playlistLoadTask: Task<Void, Never>?
 
     func play(_ target: CoverFlowTarget) {
         guard loading != target else { return }
         request?.cancel()
+        playlistLoadTask?.cancel()
+        playlistLoadTask = nil
         loading = target
         request = Task {
             do {
@@ -57,16 +64,27 @@ final class CoverFlowPlayback: ObservableObject {
 
     /// The saved copy, or the first page, is enough to start with.
     private func playPlaylist(_ id: Int, name: String) async throws {
+        playlistLoadTask?.cancel()
         let content = PlaylistContent(playlistID: id)
-        var finished = false
-        Task {
+        let completion = LoadCompletion()
+        let loadTask = Task { @MainActor in
             await content.load()
-            finished = true
+            completion.finished = true
         }
-        while content.tracks.isEmpty, !finished { try await Task.sleep(for: .milliseconds(50)) }
+        playlistLoadTask = loadTask
+        defer {
+            loadTask.cancel()
+            if playlistLoadTask == loadTask {
+                playlistLoadTask = nil
+            }
+        }
+        while content.tracks.isEmpty, !completion.finished {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .milliseconds(50))
+        }
         try Task.checkCancellation()
         guard !content.orderedTracks.isEmpty else {
-            ToastCenter.shared.show(content.errorMessage ?? String(localized: "歌单暂无歌曲"))
+            ToastCenter.shared.show(content.errorMessage ?? String(localized: "此播放列表没有歌曲"))
             return
         }
         PlayerService.shared.play(tracks: content.orderedTracks, source: content.detail?.playSource ?? .playlist(id),

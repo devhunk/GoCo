@@ -36,6 +36,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         let lyrics: LyricResponse?
         let playlistID: Int?
         let isPinned: Bool
+        let downloadToken: String?
     }
 
     @Published public private(set) var items: [WatchOfflineItem] = []
@@ -53,6 +54,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     private let store: WatchOfflineStore
     private var pendingDownloads: [Int: PendingDownloadMeta] = [:]
+    private var activeDownloadTasks: [String: URLSessionDownloadTask] = [:]
     private var pendingDownloadsReadable = false
     private var didValidateOfflineStore = false
     private var hasLoadedState = false
@@ -135,7 +137,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// replaces assets or quota management removes any files.
     private func validateOfflineStorage() async throws {
         if !pendingDownloadsReadable && !loadPendingDownloads() {
-            throw OfflineAudioError.database("手表下载记录暂时无法读取")
+            throw OfflineAudioError.database("无法读取 Apple Watch 下载记录")
         }
         guard !didValidateOfflineStore else { return }
         try await store.validateExistingData()
@@ -236,6 +238,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         isPinned: Bool = true
     ) {
         guard pendingDownloadsReadable || loadPendingDownloads() else { return }
+        let downloadToken = UUID().uuidString
         let meta = PendingDownloadMeta(
             track: track,
             quality: quality.rawValue,
@@ -243,16 +246,23 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             duration: duration > 0 ? duration : max(track.duration, 1),
             lyrics: lyrics,
             playlistID: playlistID,
-            isPinned: isPinned
+            isPinned: isPinned,
+            downloadToken: downloadToken
         )
         pendingDownloads[track.id] = meta
         savePendingDownloads()
         activeDownloads[track.id] = 0
 
+        cancelTrackedDownloadTasks(for: track.id, excludingToken: downloadToken)
+        Task { [weak self] in
+            await self?.cancelBackgroundDownloadTasks(for: track.id, excludingToken: downloadToken)
+        }
+
         var request = URLRequest(url: url)
         request.allowsCellularAccess = config.qualityPolicy.allowCellularDownloads
         let task = backgroundSession.downloadTask(with: request)
-        task.taskDescription = String(track.id)
+        task.taskDescription = Self.makeDownloadTaskDescription(trackID: track.id, token: downloadToken)
+        activeDownloadTasks[downloadToken] = task
         task.resume()
     }
 
@@ -306,7 +316,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     public var currentCheckpointTrackIDs: (() -> Set<Int>)?
 
     public func importTransferredFile(at fileURL: URL, manifest: WatchOfflineTransferManifest) async throws {
-        GoCoRunLog.debug(.watch, "import-start trackID=\(manifest.track.id) format=\(manifest.format.rawValue) quality=\(manifest.quality) bytes=\(manifest.byteCount) hasHash=\(manifest.assetHash?.isEmpty == false)")
+        GoCoRunLog.debug(.watch, "开始导入离线音频 trackID=\(manifest.track.id) format=\(manifest.format.rawValue) quality=\(manifest.quality) bytes=\(manifest.byteCount) hasHash=\(manifest.assetHash?.isEmpty == false)")
         try await validateOfflineStorage()
         receivedTrackIDs.insert(manifest.track.id)
         _ = try await store.importAudio(
@@ -327,7 +337,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         )
         GoCoRunLog.info(
             .watch,
-            "stored trackID=\(manifest.track.id) bytes=\(manifest.byteCount)"
+            "已保存离线音频 trackID=\(manifest.track.id) bytes=\(manifest.byteCount)"
         )
         await refreshState()
         reportPlaylistStatuses()
@@ -502,12 +512,67 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         }
     }
 
+    /// Imports a locally cached audio file (e.g. Bilibili DASH cache) into
+    /// `WatchOffline/` via `copyItem` without requiring a direct remote download.
+    public func saveLocalAudioOffline(
+        track: Track,
+        localFileURL: URL,
+        provider: MusicProvider,
+        quality: AudioQuality = .standard,
+        format: OfflineAudioFormat = .m4a,
+        duration: TimeInterval,
+        lyrics: LyricResponse? = nil,
+        playlistID: Int? = nil,
+        isPinned: Bool = true
+    ) async throws {
+        let stagedSize = Self.fileSizeBytes(at: localFileURL)
+        do {
+            try await validateOfflineStorage()
+            let imported = try await store.importAudio(
+                from: localFileURL,
+                track: track,
+                provider: provider,
+                quality: quality.rawValue,
+                format: format,
+                duration: duration > 0 ? duration : max(track.duration, 1),
+                lyrics: lyrics,
+                playlistID: playlistID,
+                isPinned: isPinned,
+                copySource: true,
+                storageLimit: config.storageLimit,
+                protectedTrackIDs: resumeProtectionTrackIDs()
+            )
+            await refreshState()
+            reportInventory()
+            reportPlaylistStatuses()
+            Self.trackTransferResult(
+                channel: "watch_direct_download",
+                outcome: "stored",
+                sourcePlatform: provider.rawValue,
+                byteCount: imported.byteCount > 0 ? imported.byteCount : stagedSize
+            )
+        } catch {
+            if !(error is CancellationError) {
+                Self.trackTransferResult(
+                    channel: "watch_direct_download",
+                    outcome: "failed",
+                    sourcePlatform: provider.rawValue,
+                    byteCount: stagedSize,
+                    failureReason: Self.telemetryTransferFailureReason(for: error)
+                )
+            }
+            throw error
+        }
+    }
+
     // MARK: - Deletion, Quota & Config
 
     public func removeTrack(trackID: Int) async {
         activeDownloads[trackID] = nil
         pendingDownloads[trackID] = nil
         savePendingDownloads()
+        cancelTrackedDownloadTasks(for: trackID, excludingToken: nil)
+        await cancelBackgroundDownloadTasks(for: trackID, excludingToken: nil)
         try? await store.removeTrack(trackID: trackID)
         await refreshState()
         reportInventory()
@@ -661,6 +726,54 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         }
     }
 
+    private nonisolated static func makeDownloadTaskDescription(trackID: Int, token: String) -> String {
+        "\(trackID):\(token)"
+    }
+
+    private nonisolated static func parseDownloadTaskDescription(_ description: String?) -> (trackID: Int, token: String?)? {
+        guard let description, !description.isEmpty else { return nil }
+        if let separator = description.firstIndex(of: ":") {
+            let idPart = description[..<separator]
+            let tokenPart = description[description.index(after: separator)...]
+            guard let trackID = Int(idPart), !tokenPart.isEmpty else { return nil }
+            return (trackID, String(tokenPart))
+        }
+        guard let trackID = Int(description) else { return nil }
+        return (trackID, nil)
+    }
+
+    private func isCurrentDownload(trackID: Int, token: String?) -> Bool {
+        guard let meta = pendingDownloads[trackID] else { return false }
+        if let token {
+            return meta.downloadToken == token
+        }
+        return meta.downloadToken == nil
+    }
+
+    private func cancelTrackedDownloadTasks(for trackID: Int, excludingToken: String?) {
+        let matching = activeDownloadTasks.filter { token, task in
+            guard let parsed = Self.parseDownloadTaskDescription(task.taskDescription),
+                  parsed.trackID == trackID else { return false }
+            return excludingToken == nil || token != excludingToken
+        }
+        for (token, task) in matching {
+            task.cancel()
+            activeDownloadTasks.removeValue(forKey: token)
+        }
+    }
+
+    private func cancelBackgroundDownloadTasks(for trackID: Int, excludingToken: String?) async {
+        let tasks = await backgroundSession.allTasks
+        let currentToken = pendingDownloads[trackID]?.downloadToken
+        for task in tasks {
+            guard let parsed = Self.parseDownloadTaskDescription(task.taskDescription),
+                  parsed.trackID == trackID else { continue }
+            if let excludingToken, parsed.token == excludingToken { continue }
+            if let currentToken, parsed.token == currentToken { continue }
+            task.cancel()
+        }
+    }
+
     private nonisolated static func stageCompletedDownload(from location: URL, trackID: Int, format: OfflineAudioFormat) -> URL? {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("goco-watch-bg-downloads", isDirectory: true)
@@ -737,12 +850,12 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        guard let idString = downloadTask.taskDescription,
-              let trackID = Int(idString),
+        guard let parsed = Self.parseDownloadTaskDescription(downloadTask.taskDescription),
               totalBytesExpectedToWrite > 0 else { return }
         let progress = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0), 1)
-        Task { @MainActor in
-            self.activeDownloads[trackID] = progress
+        Task { @MainActor [weak self] in
+            guard let self, self.isCurrentDownload(trackID: parsed.trackID, token: parsed.token) else { return }
+            self.activeDownloads[parsed.trackID] = progress
         }
     }
 
@@ -751,11 +864,15 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        guard let idString = downloadTask.taskDescription,
-              let trackID = Int(idString) else { return }
+        guard let parsed = Self.parseDownloadTaskDescription(downloadTask.taskDescription) else { return }
+        let trackID = parsed.trackID
+        let token = parsed.token
         // Synchronously move out of URLSession's ephemeral temp location before this method returns.
         guard let staged = Self.stageCompletedDownload(from: location, trackID: trackID, format: .m4a) else {
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let token { self.activeDownloadTasks.removeValue(forKey: token) }
+                guard self.isCurrentDownload(trackID: trackID, token: token) else { return }
                 let sourcePlatform = self.pendingDownloads[trackID]?.track.provider.rawValue
                 self.activeDownloads[trackID] = nil
                 self.pendingDownloads[trackID] = nil
@@ -775,27 +892,24 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
         Task { @MainActor [weak self] in
             defer {
                 try? FileManager.default.removeItem(at: staged)
-                self?.activeDownloads[trackID] = nil
-                self?.pendingDownloads[trackID] = nil
-                self?.savePendingDownloads()
+                if let self {
+                    if let token { self.activeDownloadTasks.removeValue(forKey: token) }
+                    if self.isCurrentDownload(trackID: trackID, token: token) {
+                        self.activeDownloads[trackID] = nil
+                        self.pendingDownloads[trackID] = nil
+                        self.savePendingDownloads()
+                    }
+                }
                 tracker.end()
                 self?.completePendingRefreshTasksIfIdle()
             }
             guard let self else { return }
-            let meta = self.pendingDownloads[trackID]
-            let sourcePlatform = meta?.track.provider.rawValue
+            guard self.isCurrentDownload(trackID: trackID, token: token),
+                  let meta = self.pendingDownloads[trackID] else { return }
+            let sourcePlatform = meta.track.provider.rawValue
             do {
                 try await self.validateOfflineStorage()
-                guard let meta else {
-                    Self.trackTransferResult(
-                        channel: "watch_direct_download",
-                        outcome: "failed",
-                        sourcePlatform: sourcePlatform,
-                        byteCount: stagedSize,
-                        failureReason: "unreadable"
-                    )
-                    return
-                }
+                guard self.isCurrentDownload(trackID: trackID, token: token) else { return }
                 let imported = try await self.store.importAudio(
                     from: staged,
                     track: meta.track,
@@ -834,12 +948,25 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
     }
 
     nonisolated public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, let idString = task.taskDescription, let trackID = Int(idString) else { return }
+        guard let parsed = Self.parseDownloadTaskDescription(task.taskDescription) else { return }
+        let trackID = parsed.trackID
+        let token = parsed.token
+        guard let error else {
+            if let token {
+                Task { @MainActor [weak self] in
+                    self?.activeDownloadTasks.removeValue(forKey: token)
+                }
+            }
+            return
+        }
         let isCancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
         if !isCancelled {
-            GoCoRunLog.error(.watch, "bg-download-failed trackID=\(trackID) reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.error(.watch, "后台下载失败 trackID=\(trackID) reason=\(GoCoRunLog.describe(error))")
         }
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let token { self.activeDownloadTasks.removeValue(forKey: token) }
+            guard self.isCurrentDownload(trackID: trackID, token: token) else { return }
             let sourcePlatform = self.pendingDownloads[trackID]?.track.provider.rawValue
             self.activeDownloads[trackID] = nil
             self.pendingDownloads[trackID] = nil

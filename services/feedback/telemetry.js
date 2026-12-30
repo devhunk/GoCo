@@ -1126,6 +1126,47 @@ async function handleTelemetryIngest(request, env, startedAt) {
   return jsonResponse({ ok: true, accepted, deduplicated }, 202);
 }
 
+async function reserveAdminLoginAttemptDO(rateLimiter, ipHash, nowSeconds) {
+  // FeedbackRateLimiter /reserve enforces 5 attempts per hourly bucket per ipHash.
+  // Two isolated shards scoped to the 15-minute window give an atomic cap of 10 attempts.
+  const windowBucket = Math.floor(nowSeconds / LOGIN_FAIL_WINDOW_SECONDS);
+  const id = rateLimiter.idFromName(`tl-login:${ipHash}`);
+  const stub = rateLimiter.get(id);
+  const attemptNonce = `${nowSeconds}-${crypto.randomUUID()}`;
+  const dedupHash = await sha256Hex(`tl-login:${ipHash}:${attemptNonce}`, 32);
+  let lastRetryAfter = LOGIN_FAIL_WINDOW_SECONDS;
+  for (let shard = 0; shard < 2; shard += 1) {
+    const res = await stub.fetch("https://rate-limiter/reserve", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ipHash: `tl-login:${ipHash}:w${windowBucket}:s${shard}`,
+        cidHash: null,
+        dedupHash,
+        sigHash: null,
+        nowSeconds,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.ok && data.reserved) {
+      return {
+        ok: true,
+        rollback: async () => {
+          await stub.fetch("https://rate-limiter/rollback", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(data.reserved),
+          });
+        },
+      };
+    }
+    if (data?.retryAfter) {
+      lastRetryAfter = Math.min(LOGIN_FAIL_WINDOW_SECONDS, Math.max(1, Number(data.retryAfter) || LOGIN_FAIL_WINDOW_SECONDS));
+    }
+  }
+  return { ok: false, retryAfter: lastRetryAfter };
+}
+
 async function handleAdminLogin(request, env, url) {
   if (request.method !== "POST") {
     return jsonResponse({ ok: false, error: "不支持的请求方法" }, 405, { allow: "POST" });
@@ -1133,31 +1174,6 @@ async function handleAdminLogin(request, env, url) {
   const loginPassword = getTelemetryDashboardPassword(env);
   if (!loginPassword) {
     return jsonResponse({ ok: false, error: "遥测看板尚未配置登录密码" }, 503);
-  }
-  const kv = env?.RATE_LIMIT_KV;
-  let failKey = null;
-  let failCount = 0;
-  if (kv && typeof kv.get === "function") {
-    const clientIP = extractClientIP(request.headers) || "unknown";
-    const ipHash = await sha256Hex(clientIP, 32);
-    failKey = `goco:tl:login-fail:${ipHash}`;
-    try {
-      const rawCount = await kv.get(failKey);
-      const parsedCount = Number.parseInt(String(rawCount || "0"), 10);
-      if (Number.isFinite(parsedCount) && parsedCount > 0) {
-        failCount = parsedCount;
-      }
-    } catch {
-      // Best effort KV read; do not lock out valid logins on transient KV error.
-    }
-    if (failCount >= LOGIN_FAIL_MAX_ATTEMPTS) {
-      logEvent({ event: "telemetry_admin_login_throttled", status: 429 });
-      return jsonResponse(
-        { ok: false, error: "登录尝试过于频繁，请稍后再试" },
-        429,
-        { "retry-after": String(LOGIN_FAIL_WINDOW_SECONDS) },
-      );
-    }
   }
   const bodyResult = await readBodyWithLimit(request, MAX_LOGIN_BODY_BYTES);
   if (!bodyResult.ok) {
@@ -1169,11 +1185,57 @@ async function handleAdminLogin(request, env, url) {
   } catch {
     return jsonResponse({ ok: false, error: "请求体不是有效的 JSON" }, 400);
   }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const clientIP = extractClientIP(request.headers) || "unknown";
+  const ipHash = await sha256Hex(clientIP, 32);
+  let doReservation = null;
+  const kv = env?.RATE_LIMIT_KV;
+  let failKey = null;
+  let failCount = 0;
+
+  if (env?.RATE_LIMITER) {
+    try {
+      const reserved = await reserveAdminLoginAttemptDO(env.RATE_LIMITER, ipHash, nowSeconds);
+      if (!reserved.ok) {
+        logEvent({ event: "telemetry_admin_login_throttled", status: 429, backend: "do" });
+        return jsonResponse(
+          { ok: false, error: "登录尝试过于频繁，请稍后再试" },
+          429,
+          { "retry-after": String(reserved.retryAfter) },
+        );
+      }
+      doReservation = reserved;
+    } catch {
+      logEvent({ event: "telemetry_admin_login_limiter_error", status: 503, backend: "do" });
+      return jsonResponse({ ok: false, error: "登录限流服务暂不可用" }, 503);
+    }
+  } else if (kv && typeof kv.get === "function") {
+    failKey = `goco:tl:login-fail:${ipHash}`;
+    try {
+      const rawCount = await kv.get(failKey);
+      const parsedCount = Number.parseInt(String(rawCount || "0"), 10);
+      if (Number.isFinite(parsedCount) && parsedCount > 0) {
+        failCount = parsedCount;
+      }
+    } catch {
+      // Best effort KV read; do not lock out valid logins on transient KV error.
+    }
+    if (failCount >= LOGIN_FAIL_MAX_ATTEMPTS) {
+      logEvent({ event: "telemetry_admin_login_throttled", status: 429, backend: "kv" });
+      return jsonResponse(
+        { ok: false, error: "登录尝试过于频繁，请稍后再试" },
+        429,
+        { "retry-after": String(LOGIN_FAIL_WINDOW_SECONDS) },
+      );
+    }
+  }
+
   const supplied = typeof parsed?.password === "string"
     ? parsed.password.trim()
     : (typeof parsed?.token === "string" ? parsed.token.trim() : "");
   if (!supplied || !(await constantTimeEqual(supplied, loginPassword))) {
-    if (failKey && typeof kv.put === "function") {
+    if (!doReservation && failKey && typeof kv.put === "function") {
       try {
         await kv.put(failKey, String(failCount + 1), {
           expirationTtl: LOGIN_FAIL_WINDOW_SECONDS,
@@ -1186,7 +1248,13 @@ async function handleAdminLogin(request, env, url) {
     return jsonResponse({ ok: false, error: "管理密码错误" }, 401);
   }
 
-  if (failKey && failCount > 0 && typeof kv.delete === "function") {
+  if (doReservation) {
+    try {
+      await doReservation.rollback();
+    } catch {
+      // Best effort rollback.
+    }
+  } else if (failKey && failCount > 0 && typeof kv.delete === "function") {
     try {
       await kv.delete(failKey);
     } catch {
@@ -1194,7 +1262,6 @@ async function handleAdminLogin(request, env, url) {
     }
   }
 
-  const nowSeconds = Math.floor(Date.now() / 1000);
   const { token, exp } = await createSessionToken(loginPassword, nowSeconds);
   const cookie = buildSessionCookie(token, SESSION_MAX_AGE_SECONDS, url.protocol === "https:");
   logEvent({ event: "telemetry_admin_login_ok", status: 200 });

@@ -669,7 +669,7 @@ struct QishuiMusicTests {
         let payload = Data(#"{"id":42,"level":"hires","br":\#(br),"size":45000000,"time":180000}"#.utf8)
         let option = try JSONDecoder().decode(SongURLData.self, from: payload).qishuiQualityOption
         #expect(option?.quality == .hires)
-        #expect(option?.title == (br > 0 ? "Hi-Res · 2400 kbps" : "Hi-Res · 约2000 kbps"))
+        #expect(option?.title == (br > 0 ? "Hi-Res · 2400 kbps" : "Hi-Res · 约 2000 kbps"))
     }
 
     @Test func localHiResOptionUsesFileBitrate() throws {

@@ -48,6 +48,13 @@ final class WatchBilibiliVideoModel: ObservableObject {
     private var progressKey: String?
     private var lastProgressSave = Date.distantPast
     private var shouldPublishUIState = true
+    private var didActivateAudioSession = false
+    private var previousAudioSessionState: (
+        category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        policy: AVAudioSession.RouteSharingPolicy,
+        options: AVAudioSession.CategoryOptions
+    )?
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
@@ -122,6 +129,7 @@ final class WatchBilibiliVideoModel: ObservableObject {
     func teardown() {
         saveProgress(force: true)
         resetPlayer()
+        restoreAudioSession()
     }
 
     private func resetPlayer() {
@@ -180,6 +188,7 @@ final class WatchBilibiliVideoModel: ObservableObject {
                     self.player.defaultRate = self.playbackRate
                     self.player.play()
                 case .failed:
+                    self.restoreAudioSession()
                     self.phase = .failed(message ?? String(localized: "视频加载失败"))
                 default:
                     break
@@ -274,8 +283,39 @@ final class WatchBilibiliVideoModel: ObservableObject {
 
     private func activateAudioSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+        if !didActivateAudioSession {
+            previousAudioSessionState = (
+                category: session.category,
+                mode: session.mode,
+                policy: session.routeSharingPolicy,
+                options: session.categoryOptions
+            )
+            didActivateAudioSession = true
+        }
+        try? session.setCategory(.playback, mode: .moviePlayback, policy: .default, options: [])
         try? session.setActive(true)
+    }
+
+    private func restoreAudioSession() {
+        guard didActivateAudioSession else { return }
+        didActivateAudioSession = false
+        let previous = previousAudioSessionState
+        previousAudioSessionState = nil
+        let localPlayer = WatchPlaybackCoordinator.shared.localPlayer
+        if !localPlayer.wantsPlayback {
+            let session = AVAudioSession.sharedInstance()
+            if let previous {
+                try? session.setCategory(
+                    previous.category,
+                    mode: previous.mode,
+                    policy: previous.policy,
+                    options: previous.options
+                )
+            } else {
+                try? session.setCategory(.playback, mode: .default, policy: .default, options: [])
+            }
+        }
+        localPlayer.reconcileAudioSessionAfterExternalAudio()
     }
 }
 
@@ -512,7 +552,7 @@ struct WatchBilibiliVideoView: View {
             Section("声音") {
                 HStack {
                     WatchSystemVolumeControl(origin: .local, isFocused: false)
-                    Text("轻触后滑动数码表冠")
+                    Text("轻点后转动数码表冠")
                 }
                 .listRowBackground(Color.clear)
             }
@@ -527,7 +567,7 @@ struct WatchBilibiliVideoView: View {
                     model.playbackRate = Float(value)
                 }
 
-                TextField("跳转到…(秒)", text: $jumpInput) {
+                TextField("跳转至…（秒）", text: $jumpInput) {
                     if let seconds = Double(jumpInput) {
                         model.seek(to: seconds)
                     }

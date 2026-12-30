@@ -11,7 +11,7 @@ final class PluginInstallFlow: ObservableObject {
 
     func stage(_ operation: @escaping @MainActor () async throws -> StagedPlugin) {
         guard !isWorking, staged == nil else {
-            ToastCenter.shared.show("正在处理插件，请稍候")
+            ToastCenter.shared.show("正在处理插件，请稍候…")
             return
         }
         isWorking = true
@@ -44,7 +44,7 @@ final class PluginInstallFlow: ObservableObject {
             let installed = try PluginManager.shared.install(staged)
             if enabling { PluginManager.shared.approve(installed.id, legacy: legacy) }
             GoCoRunLog.info(.app, "已安装插件 \(installed.manifest.name.localized) \(installed.manifest.version)")
-            ToastCenter.shared.show("已安装「\(installed.manifest.name.localized)」")
+            ToastCenter.shared.show("已安装“\(installed.manifest.name.localized)”")
         } catch {
             PluginManager.shared.discard(staged)
             installError = error.localizedDescription
@@ -65,7 +65,7 @@ struct PluginsView: View {
         Form {
             if !manager.crashedPlugins.isEmpty {
                 Section {
-                    Label("上次启动插件时应用意外退出，以下插件已暂停：\(manager.crashedPlugins.compactMap { manager.plugin($0)?.manifest.name.localized }.joined(separator: "、"))",
+                    Label("上次启动插件时 App 意外退出，已暂停以下插件：\(manager.crashedPlugins.compactMap { manager.plugin($0)?.manifest.name.localized }.joined(separator: "、"))",
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
@@ -128,18 +128,18 @@ struct PluginsView: View {
                 ProgressView("正在加载插件源…")
             } else if let error = manager.indexError, index.entries.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("加载插件源失败").foregroundStyle(.secondary)
+                    Text("无法载入插件源").foregroundStyle(.secondary)
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
             } else if index.entries.isEmpty {
-                Text("插件源暂无可用插件").foregroundStyle(.secondary)
+                Text("插件源无可用插件").foregroundStyle(.secondary)
             } else {
                 ForEach(index.entries) { entry in
                     entryRow(entry, index: index)
                 }
             }
             if let error = manager.indexError, !index.entries.isEmpty {
-                Text("刷新失败：\(error)")
+                Text("无法刷新：\(error)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .transition(.opacity)
@@ -252,12 +252,12 @@ private struct PluginCloudSection: View {
         } header: {
             Text("iCloud")
         } footer: {
-            Text("同步插件包与来源开关。新设备需确认后才能运行。账号、密钥与缓存仅保存在本机。")
+            Text("同步插件包与来源开关。新设备需确认后方可运行。账户、密钥与缓存仅保存在本机。")
         }
-        .confirmationDialog("卸载插件并清除本机数据？", isPresented: Binding(
+        .confirmationDialog("要卸载插件并清除本机数据吗？", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
         ), titleVisibility: .visible, presenting: removal) { item in
-            Button("卸载「\(item.name)」", role: .destructive) { sync.confirmRemoval(item) }
+            Button("卸载“\(item.name)”", role: .destructive) { sync.confirmRemoval(item) }
             Button("取消", role: .cancel) {}
         }
     }
@@ -348,7 +348,7 @@ private struct PluginPermissionsSection: View {
             }
             if !grants.isEmpty {
                 let names = grants.map { MusicProvider(rawValue: $0)?.name ?? $0 }
-                Text("已授权读取旧平台登录：\(names.joined(separator: "、"))")
+                Text("已授权读取原有平台登录信息：\(names.joined(separator: "、"))")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -369,7 +369,7 @@ private struct PluginSignatureRows: View {
     }
 
     private var summary: String {
-        guard let signature else { return pinnedKey == nil ? "未签名" : "签名缺失" }
+        guard let signature else { return pinnedKey == nil ? "未签名" : "缺少签名" }
         if let pinnedKey, signature != pinnedKey { return "作者密钥已变化" }
         let status = pinnedKey == nil ? "首次记录作者公钥" : "与已记录的公钥一致"
         return "\(status)（\(signature.prefix(12))…）"
@@ -443,15 +443,15 @@ struct PluginApprovalView: View {
                             ))
                         }
                     } header: {
-                        Text("旧平台数据")
+                        Text("原有平台数据")
                     } footer: {
-                        Text("授权后，第三方插件代码可以读取并使用 GoCo 保存的该平台登录凭证。")
+                        Text("授权后，第三方插件可读取并使用 GoCo 保存的该平台登录凭据。")
                     }
                 }
 
                 Section {
                     if let replacing, replacing.digest != digest, replacing.pinnedKey == nil {
-                        Text("旧版本没有固定作者公钥。安装后将清除该插件的登录账号和数据。")
+                        Text("旧版本未绑定作者公钥。安装后将清除该插件的登录账户和数据。")
                             .font(.footnote).foregroundStyle(.orange)
                     }
                     PluginSignatureRows(digest: digest, signature: signature, pinnedKey: pinnedKey)
@@ -524,7 +524,7 @@ struct PluginDetailView: View {
                     }
                     if !plugin.isApproved {
                         Button { approval = plugin } label: {
-                            Label(plugin.approvedDigest == nil ? "确认权限并启用…" : "插件内容已变化，重新确认…",
+                            Label(plugin.approvedDigest == nil ? "确认权限并启用…" : "插件内容已更改，重新确认…",
                                   systemImage: "checkmark.shield")
                         }
                     }
@@ -562,7 +562,7 @@ struct PluginDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .modifier(PluginInstallPresenter(flow: flow))
-        .confirmationDialog("卸载插件？", isPresented: $confirmsUninstall, titleVisibility: .visible) {
+        .confirmationDialog("要卸载此插件吗？", isPresented: $confirmsUninstall, titleVisibility: .visible) {
             Button("卸载", role: .destructive) {
                 manager.uninstall(pluginID)
                 if plugin == nil {
@@ -574,15 +574,15 @@ struct PluginDetailView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将移除插件包、插件数据和该插件的登录账号。内置平台的账号会保留。")
+            Text("将移除插件包、插件数据和该插件的登录账户。内置平台的账户将保留。")
         }
-        .confirmationDialog("清除插件数据？", isPresented: $confirmsClear, titleVisibility: .visible) {
+        .confirmationDialog("要清除插件数据吗？", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("清除", role: .destructive) {
                 if !manager.clearData(pluginID) { ToastCenter.shared.show("清除失败，请查看插件日志") }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将移除插件设置、缓存、Cookie、钥匙串凭证和该插件的登录账号。内置平台的账号会保留。")
+            Text("将移除插件设置、缓存、Cookie、钥匙串凭据和该插件的登录账户。内置平台的账户将保留。")
         }
         .sheet(item: $approval) { snapshot in
             PluginApprovalView(manifest: snapshot.manifest, digest: snapshot.digest,
@@ -591,7 +591,7 @@ struct PluginDetailView: View {
                 approval = nil
                 guard case .enable(let legacy) = decision else { return }
                 guard manager.plugin(snapshot.id) == snapshot else {
-                    ToastCenter.shared.show("插件已变化，请重新确认权限")
+                    ToastCenter.shared.show("插件已更改，请重新确认权限")
                     return
                 }
                 manager.approve(snapshot.id, legacy: legacy)
@@ -621,14 +621,14 @@ struct PluginDetailView: View {
         } header: {
             Text("平台与音源")
         } footer: {
-            Text("选择「只用于匹配」后，来源不再单独显示为平台，仍可为其他平台的歌曲匹配音源和歌词。")
+            Text("选择“仅用于匹配”后，该来源将不再单独显示为平台，但仍可为其他平台的歌曲匹配音源和歌词。")
         }
     }
 
     private var logSection: some View {
         Section("日志") {
             let entries = manager.logs[pluginID] ?? []
-            if entries.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
+            if entries.isEmpty { Text("无记录").foregroundStyle(.secondary) }
             ForEach(entries.suffix(30).reversed()) { entry in
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(entry.date.formatted(date: .omitted, time: .standard)) \(entry.level.uppercased())")
@@ -664,9 +664,9 @@ enum PluginDescriptions {
     static func capabilities(_ ids: [String]) -> String {
         let names: [String: String] = [
             "search@1": "搜索", "songs@1": "歌曲详情", "playback.audio@1": "播放音源",
-            "lyrics@1": "歌词", "auth@1": "登录", "library@1": "账号歌单与收藏",
-            "catalog@1": "歌单、专辑、歌手", "recommendations@1": "推荐与每日推荐",
-            "explore@1": "探索", "mutations@1": "收藏与歌单修改", "coda.home@1": "首页",
+            "lyrics@1": "歌词", "auth@1": "登录", "library@1": "账户播放列表与收藏",
+            "catalog@1": "播放列表、专辑与艺人", "recommendations@1": "推荐与每日推荐",
+            "explore@1": "浏览", "mutations@1": "收藏与播放列表编辑", "coda.home@1": "主页",
             "coda.charts@1": "排行榜", "coda.comments@1": "评论", "coda.cloud@1": "云盘",
             "coda.stats@1": "听歌统计", "reports@1": "播放上报",
             "covers@1": "封面", "coda.browse@1": "浏览", "coda.settingsSync@1": "设置同步",

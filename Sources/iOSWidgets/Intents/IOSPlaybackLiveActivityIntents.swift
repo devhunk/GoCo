@@ -63,8 +63,8 @@ struct PreviousIOSTrackIntent: AudioPlaybackIntent, LiveActivityIntent {
 /// Toggles favorite status for the currently playing track from a Live Activity button.
 @available(iOS 17.0, *)
 struct ToggleIOSFavoriteIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "收藏当前歌曲"
-    static var description = IntentDescription("切换当前播放歌曲的红心收藏状态。")
+    static var title: LocalizedStringResource = "喜爱当前歌曲"
+    static var description = IntentDescription("将当前播放歌曲设为喜爱或取消喜爱。")
     static var openAppWhenRun: Bool = false
 
     init() {}

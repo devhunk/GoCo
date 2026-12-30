@@ -10,9 +10,9 @@ public enum LocalTagEditError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case let .trackNotFound(trackID):
-            return "未找到本地曲目（ID: \(trackID)）。"
+            return "未找到本地歌曲（ID：\(trackID)）。"
         case let .audioFileMissing(url):
-            return "本地音频文件不存在：\(url.lastPathComponent)。"
+            return "找不到本地音频文件：\(url.lastPathComponent)。"
         }
     }
 }
@@ -21,6 +21,78 @@ public enum LocalTagEditError: Error, LocalizedError, Equatable {
 /// atomic TagLib write + verify, backup-exclusion re-application, SHA-256
 /// rehash, library update (preserving logical identity), and playlist refresh.
 public enum LocalTagEditCoordinator {
+    private actor TrackEditSerializer {
+        static let shared = TrackEditSerializer()
+
+        private struct Waiter {
+            let id: UUID
+            let continuation: CheckedContinuation<Void, Error>
+        }
+
+        private var activeTrackIDs: Set<Int> = []
+        private var waitersByTrackID: [Int: [Waiter]] = [:]
+
+        func acquire(trackID: Int) async throws {
+            try Task.checkCancellation()
+            if !activeTrackIDs.contains(trackID) {
+                activeTrackIDs.insert(trackID)
+                return
+            }
+
+            let waiterID = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    if !activeTrackIDs.contains(trackID) {
+                        activeTrackIDs.insert(trackID)
+                        continuation.resume()
+                        return
+                    }
+                    waitersByTrackID[trackID, default: []].append(
+                        Waiter(id: waiterID, continuation: continuation)
+                    )
+                }
+            } onCancel: {
+                Task {
+                    await self.cancelWaiter(trackID: trackID, waiterID: waiterID)
+                }
+            }
+        }
+
+        func release(trackID: Int) {
+            if var queue = waitersByTrackID[trackID], !queue.isEmpty {
+                let next = queue.removeFirst()
+                if queue.isEmpty {
+                    waitersByTrackID.removeValue(forKey: trackID)
+                } else {
+                    waitersByTrackID[trackID] = queue
+                }
+                // Ownership transfers directly to `next`, keeping `trackID` marked active.
+                next.continuation.resume()
+            } else {
+                activeTrackIDs.remove(trackID)
+                waitersByTrackID.removeValue(forKey: trackID)
+            }
+        }
+
+        private func cancelWaiter(trackID: Int, waiterID: UUID) {
+            guard var queue = waitersByTrackID[trackID],
+                  let index = queue.firstIndex(where: { $0.id == waiterID }) else {
+                return
+            }
+            let waiter = queue.remove(at: index)
+            if queue.isEmpty {
+                waitersByTrackID.removeValue(forKey: trackID)
+            } else {
+                waitersByTrackID[trackID] = queue
+            }
+            waiter.continuation.resume(throwing: CancellationError())
+        }
+    }
+
     public static func apply(
         trackID: Int,
         updates: [String: String],
@@ -29,6 +101,35 @@ public enum LocalTagEditCoordinator {
         library: LocalTrackLibrary = .shared,
         playlistStore: GoCoPlaylistStore = .shared,
         onPlaylistsUpdated: (@Sendable ([Int]) -> Void)? = nil
+    ) async throws -> LocalTrackRecord {
+        try await TrackEditSerializer.shared.acquire(trackID: trackID)
+        do {
+            try Task.checkCancellation()
+            let updated = try await performApply(
+                trackID: trackID,
+                updates: updates,
+                rating: rating,
+                pictures: pictures,
+                library: library,
+                playlistStore: playlistStore,
+                onPlaylistsUpdated: onPlaylistsUpdated
+            )
+            await TrackEditSerializer.shared.release(trackID: trackID)
+            return updated
+        } catch {
+            await TrackEditSerializer.shared.release(trackID: trackID)
+            throw error
+        }
+    }
+
+    private static func performApply(
+        trackID: Int,
+        updates: [String: String],
+        rating: Int?,
+        pictures: [AudioPicture]?,
+        library: LocalTrackLibrary,
+        playlistStore: GoCoPlaylistStore,
+        onPlaylistsUpdated: (@Sendable ([Int]) -> Void)?
     ) async throws -> LocalTrackRecord {
         guard let existing = await library.record(for: trackID) else {
             throw LocalTagEditError.trackNotFound(trackID)
@@ -86,7 +187,7 @@ public enum LocalTagEditCoordinator {
         } else if normalizedUpdateKeys.contains("ARTIST") {
             resolvedArtist = ""
         } else {
-            resolvedArtist = existing.track.artists.first?.name == "未知歌手" ? "" : existing.track.artistNames
+            resolvedArtist = (existing.track.artists.first?.name == "未知歌手" || existing.track.artists.first?.name == "未知艺人") ? "" : existing.track.artistNames
         }
 
         let resolvedAlbum: String?
@@ -140,7 +241,7 @@ public enum LocalTagEditCoordinator {
             onPlaylistsUpdated(affectedPlaylistIDs)
         } else if !affectedPlaylistIDs.isEmpty {
             #if os(iOS)
-            Task { @MainActor in
+            await MainActor.run {
                 for id in affectedPlaylistIDs {
                     WatchCompanionBridge.shared.markPlaylistDirty(id)
                 }

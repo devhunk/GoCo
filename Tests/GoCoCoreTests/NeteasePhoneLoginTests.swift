@@ -150,7 +150,7 @@ struct NeteasePhoneLoginTests {
             )
             Issue.record("expected a missing-credential error")
         } catch {
-            #expect(error.localizedDescription == "登录成功但未取得账号凭证，请重试")
+            #expect(error.localizedDescription == "登录成功但未获取账户凭据，请重试")
         }
     }
 

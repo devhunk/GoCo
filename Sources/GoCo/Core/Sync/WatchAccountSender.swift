@@ -11,11 +11,11 @@ final class WatchAccountSender {
         var errorDescription: String? {
             let appName = GoCoIdentity.displayName
             switch self {
-            case .unavailable: return "请配对 Apple Watch 并安装手表版 \(appName)。"
+            case .unavailable: return "请配对 Apple Watch 并安装 Apple Watch 版 \(appName)。"
             case .connecting: return "正在连接 Apple Watch，请稍后重试。"
             case .unreachable: return "请在附近已解锁的 Apple Watch 上打开 \(appName)，然后重试。"
-            case .rejected: return "手表未能保存账号。请在手表的账号页面查看原因。"
-            case .empty: return "请先登录要同步到手表的音乐账号。"
+            case .rejected: return "Apple Watch 未能保存账户。请在手表上的“账户”中查看原因。"
+            case .empty: return "请先登录要同步至 Apple Watch 的音乐账户。"
             }
         }
     }
@@ -34,6 +34,7 @@ extension MusicAccountManager {
             orderedProviders.append(provider)
         }
         let selected = orderedProviders.compactMap { provider -> WatchAccount? in
+            guard MusicProvider.legacy.contains(provider) else { return nil }
             let candidates = accounts.filter { $0.provider == provider && !$0.credentials.isEmpty }
             let liveUser = liveUserID(of: provider)
             guard let account = candidates.first(where: { $0.userID == liveUser }) ?? candidates.last else {

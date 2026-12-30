@@ -728,6 +728,22 @@ final class FluidBackgroundNativeView: PlatformView {
                 if renderer != nil { prepare(image, id: id, key: artworkKey) }
                 else { pendingArtwork = (image, id, artworkKey) }
             }
+        } else if artworkID != nil || lastArtworkKey != nil || current != nil || previous != nil || pendingArtwork != nil {
+            preparation?.cancel()
+            preparation = nil
+            pendingArtwork = nil
+            artworkID = nil
+            lastArtworkKey = nil
+            current = nil
+            previous = nil
+            transitionStart = nil
+            needsFrame = false
+            if let surface, !surface.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                surface.isHidden = true
+                CATransaction.commit()
+            }
         }
         if reduceMotion { motion.silence(); previous = nil; transitionStart = nil }
         updateLink()

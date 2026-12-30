@@ -34,7 +34,7 @@ import Foundation
         let c = try decoder.container(keyedBy: CodingKeys.self)
         commentId = try c.decode(Int.self, forKey: .commentId)
         user = (try? c.decode(Author.self, forKey: .user))
-            ?? Author(userId: 0, nickname: String(localized: "网易云用户"), avatarUrl: nil)
+            ?? Author(userId: 0, nickname: String(localized: "网易云音乐用户"), avatarUrl: nil)
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
         time = try c.decodeIfPresent(Double.self, forKey: .time) ?? 0
         likedCount = try c.decodeIfPresent(Int.self, forKey: .likedCount) ?? 0

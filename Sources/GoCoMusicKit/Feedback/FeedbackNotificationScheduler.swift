@@ -41,13 +41,13 @@ public final class FeedbackNotificationScheduler: @unchecked Sendable {
         let content = UNMutableNotificationContent()
         if hasDeveloperReply, let comment = latestDeveloperComment {
             content.title = "开发者回复了你的反馈"
-            content.body = "工单 #\(ticket.issueNumber)：\(notificationSnippet(comment.body))"
+            content.body = "反馈 #\(ticket.issueNumber)：\(notificationSnippet(comment.body))"
         } else if hasStatusChange {
-            content.title = "反馈工单状态已更新"
-            content.body = "工单 #\(ticket.issueNumber) 状态变为“\(snapshot.status.title)”。"
+            content.title = "反馈状态已更新"
+            content.body = "反馈 #\(ticket.issueNumber) 状态已更新为“\(snapshot.status.title)”。"
         } else if let commit = latestCommit {
             content.title = "反馈有新的关联提交"
-            content.body = "工单 #\(ticket.issueNumber) 关联提交 \(commit.displaySHA)：\(commit.messageHeadline)"
+            content.body = "反馈 #\(ticket.issueNumber) 关联提交 \(commit.displaySHA)：\(commit.messageHeadline)"
         }
         content.sound = .default
         content.threadIdentifier = "com.iodevo.goco.feedback"

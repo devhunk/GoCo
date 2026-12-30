@@ -8,7 +8,7 @@ import Foundation
 
      public var errorDescription: String? {
         switch self {
-        case .network: return "网络连接失败，请检查网络"
+        case .network: return "无法连接网络，请检查网络设置"
         case .httpStatus(let code, let snippet):
             return snippet.isEmpty ? "服务器响应异常（\(code)）" : "服务器响应异常（\(code)）\(snippet)"
         case .decoding:

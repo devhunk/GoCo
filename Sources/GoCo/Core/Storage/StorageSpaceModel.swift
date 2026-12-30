@@ -79,7 +79,7 @@ final class StorageSpaceModel: ObservableObject {
         let failed = await Task.detached(priority: .userInitiated) {
             Self.remove(urls, keepingModifiedAfter: keepAfter, sparing: kind == .temporary ? [QishuiAudio.directory, QMCAudio.directory] : [])
         }.value
-        message = failed ? String(localized: "部分数据未能删除") : String(localized: "已删除\(kind.title)")
+        message = failed ? String(localized: "部分数据未能删除") : String(localized: "已删除 \(kind.title)")
         await reload(clearMessage: false)
     }
 
@@ -155,7 +155,7 @@ final class StorageSpaceModel: ObservableObject {
                 message = String(localized: "歌曲缓存已清除")
             default: return
             }
-        } catch { message = String(localized: "缓存清除失败") }
+        } catch { message = String(localized: "无法清除缓存") }
         await reload(clearMessage: false)
     }
 }

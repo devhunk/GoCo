@@ -51,9 +51,9 @@ struct GoCoFeedbackView: View {
                         Image(systemName: "tray")
                             .font(.title2)
                             .foregroundStyle(.secondary)
-                        Text("暂无反馈记录")
+                        Text("无反馈记录")
                             .font(.subheadline.weight(.medium))
-                        Text("提交后会在这里显示工单状态和开发动态。")
+                        Text("提交后将在此显示反馈状态和开发进展。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -109,7 +109,7 @@ struct GoCoFeedbackView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Theme.LikedMusic.groupedBackground(colorScheme).ignoresSafeArea())
-        .navigationTitle("反馈助手")
+        .navigationTitle("反馈助理")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -147,11 +147,11 @@ struct GoCoFeedbackView: View {
             Label("反馈与处理进度", systemImage: "bubble.left.and.text.bubble.right.fill")
                 .font(.headline)
                 .foregroundStyle(Theme.accent)
-            Text("每条反馈会生成一个工单。你可以在同一工单补充信息；开启系统通知后，开发者回复、标记已解决或关闭工单时会直接提醒。")
+            Text("每条反馈都会建立独立记录，你可以随时补充信息。开启通知后，开发者回复、标记已解决或关闭反馈时会及时提醒你。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("本机保存工单编号、访问凭据、最近状态和提交时填写的内容；反馈正文与评论会进入开发者私有仓库。请不要填写密码、密钥或验证码。")
+            Text("本机仅保存反馈编号、访问凭据、最新状态及提交内容；正文与评论会保存至开发者的私有仓库。请勿填写密码、密钥或验证码。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -168,7 +168,7 @@ struct GoCoFeedbackView: View {
                 Button {
                     Task { await push.requestAuthorizationAndRegister() }
                 } label: {
-                    Label("开启工单推送", systemImage: "bell.badge")
+                    Label("开启反馈通知", systemImage: "bell.badge")
                 }
             case .denied:
                 Button {
@@ -178,20 +178,20 @@ struct GoCoFeedbackView: View {
                 }
             case .authorized, .provisional:
                 if push.isRemotePushActive {
-                    Label("工单推送已开启", systemImage: "bell.badge.fill")
+                    Label("已开启反馈通知", systemImage: "bell.badge.fill")
                         .foregroundStyle(.green)
                 } else {
                     Button {
                         Task { await push.prepareForFeedbackUpdates() }
                     } label: {
-                        Label("正在开启工单推送，点此重试", systemImage: "bell.badge")
+                        Label("未能开启反馈通知，轻点重试", systemImage: "bell.badge")
                     }
                 }
             }
         } header: {
             Text("系统通知")
         } footer: {
-            Text("开发者回复、标记已解决或关闭工单时，会通过系统通知提醒；点击可直接打开对应工单。")
+            Text("开发者回复、标记已解决或关闭反馈时，将通过通知提醒你；轻点通知即可查看对应反馈。")
         }
     }
 

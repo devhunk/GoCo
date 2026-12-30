@@ -263,10 +263,10 @@ public final class FeedbackService: @unchecked Sendable {
         do {
             (data, response) = try await transport.send(request)
         } catch let urlError as URLError where Self.isNetworkUnavailable(urlError) {
-            GoCoRunLog.warning(.network, "反馈提交网络异常 code=\(urlError.errorCode) \(GoCoRunLog.describe(urlError))")
+            GoCoRunLog.warning(.network, "提交反馈网络异常 code=\(urlError.errorCode) \(GoCoRunLog.describe(urlError))")
             throw FeedbackSubmissionError.networkUnavailable
         } catch {
-            GoCoRunLog.warning(.network, "反馈提交请求失败 \(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.network, "提交反馈请求失败 \(GoCoRunLog.describe(error))")
             throw FeedbackSubmissionError.networkUnavailable
         }
 
@@ -281,13 +281,13 @@ public final class FeedbackService: @unchecked Sendable {
                   decoded.issueNumber > 0 else {
                 throw FeedbackSubmissionError.invalidResponse
             }
-            GoCoRunLog.info(.app, "反馈提交成功 issue=#\(decoded.issueNumber) category=\(category.rawValue)")
+            GoCoRunLog.info(.app, "已提交反馈 issue=#\(decoded.issueNumber) category=\(category.rawValue)")
             return decoded
 
         case 429:
             let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            GoCoRunLog.warning(.network, "反馈提交触发限流 retryAfter=\(retryAfter.map(String.init) ?? "-")")
+            GoCoRunLog.warning(.network, "提交反馈过于频繁，触发限流 retryAfter=\(retryAfter.map(String.init) ?? "-")")
             throw FeedbackSubmissionError.rateLimited(retryAfterSeconds: retryAfter)
 
         case 503:
@@ -297,7 +297,7 @@ public final class FeedbackService: @unchecked Sendable {
 
         default:
             let serverMessage = Self.parseErrorMessage(from: data)
-            GoCoRunLog.warning(.network, "反馈提交被拒绝 status=\(http.statusCode)")
+            GoCoRunLog.warning(.network, "反馈服务拒绝提交 status=\(http.statusCode)")
             throw FeedbackSubmissionError.serverRejected(statusCode: http.statusCode, message: serverMessage)
         }
     }

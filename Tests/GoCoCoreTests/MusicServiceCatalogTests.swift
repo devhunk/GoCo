@@ -42,7 +42,7 @@ struct MusicServiceCatalogTests {
         defer { PluginSourceDirectory.shared.remove(pluginProvider) }
         #expect(pluginProvider.supports(.recommendedPlaylists))
         #expect(!pluginProvider.supports(.cloud))
-        #expect(ExploreCategory.all(of: [pluginProvider]).map(\.title) == ["推荐歌单"])
+        #expect(ExploreCategory.all(of: [pluginProvider]).map(\.title) == ["精选播放列表"])
     }
 
     @Test func externalHomeShelvesDoNotRequestUnavailableRegionalAPIs() async throws {

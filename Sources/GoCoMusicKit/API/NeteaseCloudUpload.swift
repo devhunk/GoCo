@@ -35,7 +35,7 @@ extension NeteaseAPI {
                 let stage: String
                 switch path {
                 case "/cloud/upload/check": stage = String(localized: "上传预检查")
-                case "/nos/token/alloc": stage = String(localized: "获取上传凭证")
+                case "/nos/token/alloc": stage = String(localized: "获取上传凭据")
                 case "/upload/cloud/info/v2": stage = String(localized: "提交歌曲信息")
                 default: stage = String(localized: "发布云盘歌曲")
                 }
@@ -178,7 +178,7 @@ private struct CloudUploadToken: Decodable {
             return Self(url: snapshot.0, filename: source.lastPathComponent,
                         ext: source.pathExtension.lowercased(), stem: normalized.isEmpty ? "music" : normalized,
                         size: snapshot.1, md5: snapshot.2, title: values[.commonKeyTitle] ?? fallback,
-                        artist: values[.commonKeyArtist] ?? String(localized: "未知歌手"),
+                        artist: values[.commonKeyArtist] ?? String(localized: "未知艺人"),
                         album: values[.commonKeyAlbumName] ?? String(localized: "未知专辑"),
                         durationMS: duration.isFinite && duration > 0 ? Int(duration * 1000) : 0,
                         taggedArtist: values[.commonKeyArtist])

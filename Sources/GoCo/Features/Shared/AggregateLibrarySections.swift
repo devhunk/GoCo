@@ -28,7 +28,7 @@ struct PlatformPlaylistsView: View {
                     } else if let error = mode.libraries[provider]?.error, playlists.isEmpty {
                         ErrorStateView(message: error) { Task { await mode.refresh(force: true) } }
                     } else if playlists.isEmpty {
-                        EmptyStateView(icon: "music.note.list", title: "暂无歌单")
+                        EmptyStateView(icon: "music.note.list", title: "无播放列表")
                             .frame(maxWidth: .infinity, minHeight: 300)
                     } else {
                         CardGrid {
@@ -114,7 +114,7 @@ struct AggregateLibrarySections: View {
                                 Button("重试") { Task { await mode.refresh(force: true) } }
                             }
                         } else {
-                            Text("暂无歌单")
+                            Text("无播放列表")
                         }
                     }
                     .font(Theme.Typography.secondary)
@@ -147,9 +147,9 @@ struct AggregateLibrarySections: View {
             .animation(reduceMotion ? nil : AppAnimation.standard, value: error != nil)
         }
         .accessibilityElement(children: .contain)
-        .alert("新建歌单", isPresented: Binding(get: { creatingFor == provider },
+        .alert("新建播放列表", isPresented: Binding(get: { creatingFor == provider },
                                              set: { if !$0, creatingFor == provider { creatingFor = nil } })) {
-            TextField("歌单名称", text: $newPlaylistName)
+            TextField("播放列表名称", text: $newPlaylistName)
             Button("创建") { createPlaylist(on: provider) }
             Button("取消", role: .cancel) { newPlaylistName = "" }
         } message: {
@@ -166,7 +166,7 @@ struct AggregateLibrarySections: View {
                 try await MusicProviderContext.scope(provider) {
                     try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
                 }
-                ToastCenter.shared.show(String(localized: "歌单已创建"))
+                ToastCenter.shared.show(String(localized: "已创建播放列表"))
                 // The current platform's lists live on the account; the others on the aggregate.
                 if provider == account.provider {
                     await account.refreshLibrary(force: true)
@@ -210,7 +210,7 @@ private struct PlatformSectionHeader: View {
                 withAnimation(AppAnimation.quick) { isHovering = hovering }
             }
             .accessibilityLabel(provider.name)
-            .accessibilityValue(String(localized: "\(count) 个歌单"))
+            .accessibilityValue(String(localized: "\(count) 个播放列表"))
             Text("\(count)")
                 .font(Theme.Typography.secondary)
                 .foregroundStyle(.secondary)
@@ -225,8 +225,8 @@ private struct PlatformSectionHeader: View {
                 }
                 .buttonStyle(.pressable)
                 .foregroundStyle(.secondary)
-                .help("新建歌单")
-                .accessibilityLabel("新建歌单")
+                .help("新建播放列表")
+                .accessibilityLabel("新建播放列表")
             }
         }
         .aboveHorizontalScroller()

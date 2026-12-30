@@ -274,7 +274,7 @@ private struct OutputDevicePanel: View {
                         isSelected: controller.selection == .device(uid: device.uid))
                 }
                 if section.group == .airPlay, section.devices.isEmpty {
-                    Text("AirPlay 音箱需先在控制中心或“声音”设置中选择一次，才会出现在这里")
+                    Text("隔空播放扬声器需先在控制中心或“声音”设置中选择一次，才会在此显示。")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -8,7 +8,7 @@ final class CollectionsPage: ObservableObject {
 
     enum Tab: String, CaseIterable, Identifiable {
         case albums = "专辑"
-        case artists = "歌手"
+        case artists = "艺人"
 
         var id: String { rawValue }
     }
@@ -34,7 +34,7 @@ final class CollectionsPage: ObservableObject {
         filtered(albums).map { album in
             let item = version(of: album)
             let cover = item.picUrl?.isEmpty == false ? item.picUrl : album.shown.picUrl
-            let count = item.size > 0 ? String(localized: "\(item.size) 首歌") : nil
+            let count = item.size > 0 ? String(localized: "\(item.size) 首歌曲") : nil
             return CoverFlowItem(id: album.id, cover: cover, title: item.name,
                                  subtitle: [item.artistName, count].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
                                  providers: album.providers,
@@ -165,7 +165,7 @@ struct CollectionsView: View {
                 .labelsHidden()
                 .frame(maxWidth: 220)
                 Spacer(minLength: 0)
-                Text(page.tab == .albums ? "\(albums.count) 张专辑" : "\(artists.count) 位歌手")
+                Text(page.tab == .albums ? "\(albums.count) 张专辑" : "\(artists.count) 位艺人")
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -227,7 +227,7 @@ struct CollectionsView: View {
             case .albums:
                 if albums.isEmpty {
                     if collections.failures.isEmpty {
-                        EmptyStateView(icon: "square.stack", title: "还没有收藏专辑")
+                        EmptyStateView(icon: "square.stack", title: "尚无收藏的专辑")
                             .frame(maxWidth: .infinity, minHeight: 300)
                     }
                 } else {
@@ -236,7 +236,7 @@ struct CollectionsView: View {
             case .artists:
                 if artists.isEmpty {
                     if collections.failures.isEmpty {
-                        EmptyStateView(icon: "music.microphone", title: "还没有关注歌手")
+                        EmptyStateView(icon: "music.microphone", title: "尚无关注的艺人")
                             .frame(maxWidth: .infinity, minHeight: 300)
                     }
                 } else {
@@ -367,7 +367,7 @@ struct LibrarySectionView: View {
                           section == .albums || section == .artists {
                     ErrorStateView(message: error) { Task { await refresh(force: true) } }
                 } else if isEmpty {
-                    EmptyStateView(icon: "square.stack", title: "暂无内容")
+                    EmptyStateView(icon: "square.stack", title: "无内容")
                         .frame(maxWidth: .infinity, minHeight: 300)
                 } else {
                     CardGrid {
@@ -375,7 +375,7 @@ struct LibrarySectionView: View {
                         case .createdPlaylists, .subscribedPlaylists:
                             ForEach(playlists) { playlist in
                                 NavigationLink(value: Destination.playlist(playlist.id)) {
-                                    PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
+                                    PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首歌曲")
                                 }.buttonStyle(.interactiveCard)
                             }
                         case .albums:

@@ -20,7 +20,7 @@ struct WatchAppSettingsView: View {
 
     private var pluginsBadgeText: String {
         let sources = companionClient.pluginCatalog.sources
-        guard !sources.isEmpty else { return "暂无" }
+        guard !sources.isEmpty else { return "无" }
         let enabledCount = sources.filter { $0.state == "enabled" }.count
         return "\(enabledCount)/\(sources.count)"
     }
@@ -60,7 +60,7 @@ struct WatchAppSettingsView: View {
         Section {
             NavigationLink(value: WatchLibraryDestination.accounts) {
                 WatchLibraryRow(
-                    title: "账号管理",
+                    title: "账户",
                     systemImage: "person.crop.circle",
                     detail: accountStore.accountsBadgeText
                 )
@@ -68,14 +68,14 @@ struct WatchAppSettingsView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
                 accountStore.providerOrder.isEmpty
-                    ? "账号管理，暂无可用平台"
-                    : "账号管理，已登录 \(accountStore.signedInProviders.count) 个，共 \(accountStore.providerOrder.count) 个平台"
+                    ? "账户，无可用平台"
+                    : "账户，已登录 \(accountStore.signedInProviders.count) 个，共 \(accountStore.providerOrder.count) 个平台"
             )
-            .accessibilityHint("轻点进入账号管理页面")
+            .accessibilityHint("管理音乐账户")
 
             NavigationLink(value: WatchLibraryDestination.plugins) {
                 WatchLibraryRow(
-                    title: "插件管理",
+                    title: "插件",
                     systemImage: "puzzlepiece.extension",
                     detail: pluginsBadgeText
                 )
@@ -83,10 +83,10 @@ struct WatchAppSettingsView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
                 companionClient.pluginCatalog.sources.isEmpty
-                    ? "插件管理，暂无可用插件"
-                    : "插件管理，\(companionClient.pluginCatalog.sources.filter { $0.state == "enabled" }.count) 个已启用，共 \(companionClient.pluginCatalog.sources.count) 个"
+                    ? "插件，无可用插件"
+                    : "插件，\(companionClient.pluginCatalog.sources.filter { $0.state == "enabled" }.count) 个已启用，共 \(companionClient.pluginCatalog.sources.count) 个"
             )
-            .accessibilityHint("轻点进入插件管理页面")
+            .accessibilityHint("管理插件")
         }
     }
 
@@ -106,7 +106,7 @@ struct WatchAppSettingsView: View {
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("播放与外放")
+                        Text("扬声器播放")
                             .foregroundStyle(WatchTheme.primaryText)
                             .lineLimit(1)
 
@@ -130,14 +130,14 @@ struct WatchAppSettingsView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("播放与外放，当前\(coordinator.speakerPlaybackMode.displayName)")
+            .accessibilityLabel("扬声器播放，\(coordinator.speakerPlaybackMode.displayName)")
             .accessibilityValue(isPlaybackExpanded ? "已展开" : "已折叠")
-            .accessibilityHint(isPlaybackExpanded ? "轻点收起外放设置" : "轻点展开外放设置")
+            .accessibilityHint(isPlaybackExpanded ? "收起扬声器设置" : "展开扬声器设置")
 
             Group {
                 if isPlaybackExpanded {
                     Picker(
-                        "扬声器外放",
+                        "扬声器模式",
                         selection: Binding(
                             get: { coordinator.speakerPlaybackMode },
                             set: { mode in
@@ -151,12 +151,12 @@ struct WatchAppSettingsView: View {
                         }
                     }
                     .pickerStyle(.navigationLink)
-                    .accessibilityLabel("扬声器外放策略")
+                    .accessibilityLabel("扬声器模式")
                     .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
 
                     if coordinator.speakerPlaybackMode != .systemOnly {
                         Toggle(
-                            "外放息屏保活",
+                            "息屏保持扬声器播放",
                             isOn: Binding(
                                 get: { coordinator.speakerKeepAliveEnabled },
                                 set: { enabled in
@@ -165,7 +165,7 @@ struct WatchAppSettingsView: View {
                                 }
                             )
                         )
-                        .accessibilityHint("开启后在兼容外放模式下尽量保持息屏不断播，单次最长约 1 小时")
+                        .accessibilityHint("开启后在兼容模式下保持息屏播放，单次最长约 1 小时")
                     }
                 }
             }
@@ -173,7 +173,7 @@ struct WatchAppSettingsView: View {
         } footer: {
             Group {
                 if isPlaybackExpanded {
-                    Text("\(coordinator.speakerPlaybackMode.summary)。息屏保活仅在兼容外放时生效，单次最长约 1 小时。")
+                    Text("\(coordinator.speakerPlaybackMode.summary)。息屏保持仅在兼容模式下生效，单次最长约 1 小时。")
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
                         .transition(.opacity)
@@ -220,7 +220,7 @@ struct WatchAppSettingsView: View {
                 }
             } label: {
                 HStack {
-                    Label("从 iPhone 同步账号", systemImage: "arrow.triangle.2.circlepath")
+                    Label("从 iPhone 同步账户", systemImage: "arrow.triangle.2.circlepath")
                     Spacer()
                     if isSyncingIPhone {
                         ProgressView()
@@ -229,7 +229,7 @@ struct WatchAppSettingsView: View {
                 }
             }
             .disabled(isSyncingIPhone)
-            .accessibilityHint("通过 WatchConnectivity 从 iPhone 拉取全部平台账号")
+            .accessibilityHint("从 iPhone 同步全部平台账户")
 
             if CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled {
                 Button {
@@ -287,7 +287,7 @@ struct WatchAppSettingsView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                "离线存储已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，配额上限 \(offlineManager.config.storageLimit.displayName)"
+                "已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，上限 \(offlineManager.config.storageLimit.displayName)"
             )
 
             Picker(
@@ -305,7 +305,7 @@ struct WatchAppSettingsView: View {
                 }
             }
             .pickerStyle(.navigationLink)
-            .accessibilityLabel("存储配额上限")
+            .accessibilityLabel("存储上限")
             .accessibilityValue(offlineManager.config.storageLimit.displayName)
         }
     }
@@ -324,7 +324,7 @@ struct WatchAppSettingsView: View {
                     }
                 )
             )
-            .accessibilityHint("关闭后将停止采集、清空本地队列并重置匿名标识")
+            .accessibilityHint("停止采集并重置匿名标识")
         } footer: {
             Text(TelemetryManager.privacyNoticeSummary)
                 .font(.caption2)
@@ -345,18 +345,18 @@ struct WatchAppSettingsView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("问题反馈")
-            .accessibilityHint("轻点进入问题反馈页面，手表连网即可直接提交")
+            .accessibilityHint("提交问题或建议")
 
             NavigationLink(value: WatchLibraryDestination.about) {
                 WatchLibraryRow(
                     title: "关于",
                     systemImage: "info.circle",
-                    detail: updateManager.availableUpdate.map { "有新版 v\($0.version)" } ?? "v\(aboutInfo.version)"
+                    detail: updateManager.availableUpdate.map { "更新 \($0.version)" } ?? "v\(aboutInfo.version)"
                 )
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("关于 \(aboutInfo.name)，版本 \(aboutInfo.version)")
-            .accessibilityHint("轻点查看版本、项目信息与免责声明")
+            .accessibilityHint("查看版本、项目信息与免责声明")
         }
     }
 }
@@ -376,7 +376,7 @@ struct WatchPluginsManagementView: View {
         List {
             if companionClient.isActivated && !companionClient.isCompanionAppInstalled {
                 Section {
-                    Text("未检测到配对 iPhone 上的软件。请确认已安装并打开；若已安装，等待片刻后重新检测。")
+                    Text("未检测到 iPhone 上的 GoCo。请确认已安装并打开，然后重试。")
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
                     Button {
@@ -441,15 +441,15 @@ struct WatchPluginsManagementView: View {
                                         if !saved {
                                             statusMessage =
                                                 companionClient.isReachable
-                                                ? "未能更新「\(source.name)」状态，请在 iPhone 端检查。"
-                                                : "iPhone 未连接，无法更新插件状态。"
+                                                ? "未能更新“\(source.name)”状态，请在 iPhone 上检查。"
+                                                : "未连接 iPhone，无法更新插件状态。"
                                         }
                                     }
                                 }
                             )
                         ) {
                             Text("启用").tag("enabled")
-                            Text("只用于匹配").tag("matchOnly")
+                            Text("仅用于匹配").tag("matchOnly")
                             Text("停用").tag("disabled")
                         }
                         .pickerStyle(.navigationLink)
@@ -471,7 +471,7 @@ struct WatchPluginsManagementView: View {
             builtInFeedSection
         }
         .watchLibraryBackground()
-        .navigationTitle("插件管理")
+        .navigationTitle("插件")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
@@ -499,11 +499,11 @@ struct WatchPluginsManagementView: View {
             if companionClient.isRefreshingPluginFeed && feed.entries.isEmpty {
                 ProgressView("正在加载插件源…")
             } else if let error = companionClient.pluginFeedError, feed.entries.isEmpty {
-                Text("加载插件源失败：\(error)")
+                Text("无法载入插件源：\(error)")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             } else if feed.entries.isEmpty {
-                Text("插件源暂无可用插件")
+                Text("插件源无可用插件")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             } else {
@@ -513,7 +513,7 @@ struct WatchPluginsManagementView: View {
             }
 
             if let error = companionClient.pluginFeedError, !feed.entries.isEmpty {
-                Text("刷新失败：\(error)")
+                Text("无法刷新：\(error)")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             }
@@ -621,7 +621,7 @@ struct WatchPluginsManagementView: View {
     private func pluginStateTitle(_ state: String) -> String {
         switch state {
         case "enabled": return "启用"
-        case "matchOnly": return "只匹配"
+        case "matchOnly": return "仅匹配"
         default: return "停用"
         }
     }
@@ -632,6 +632,7 @@ struct WatchPluginsManagementView: View {
 struct WatchAboutView: View {
     @ObservedObject private var updateManager = AppUpdateManager.shared
     @State private var presentedManualUpdate: AppReleaseInfo?
+    @State private var showsOnboarding = false
     @State private var manualCheckMessage: String?
     @State private var didDeferLaunchUpdate = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -670,7 +671,7 @@ struct WatchAboutView: View {
                         case .updateAvailable(let release):
                             presentedManualUpdate = release
                         case .upToDate:
-                            manualCheckMessage = "当前已是最新版本（v\(info.version)）"
+                            manualCheckMessage = "当前已是最新版本（\(info.version)）"
                         case .failed(let message):
                             manualCheckMessage = message
                         }
@@ -707,6 +708,14 @@ struct WatchAboutView: View {
                 infoRow(title: "开源仓库", value: info.repository)
                 infoRow(title: "QQ 交流群", value: info.qqGroup, monospaced: true)
                 infoRow(title: "开源协议", value: "GNU AGPL v3.0")
+
+                Button {
+                    showsOnboarding = true
+                } label: {
+                    Label("使用指南", systemImage: "sparkles.rectangle.stack")
+                        .font(.caption)
+                }
+                .accessibilityIdentifier("watch.settings.about.guide")
 
                 NavigationLink {
                     WatchDisclaimerView(appName: info.name)
@@ -751,6 +760,9 @@ struct WatchAboutView: View {
                     presentedManualUpdate = nil
                 }
             )
+        }
+        .fullScreenCover(isPresented: $showsOnboarding) {
+            WatchOnboardingView(showsCloseButton: true)
         }
     }
 
@@ -816,8 +828,8 @@ private struct WatchDisclaimerView: View {
         [
             ("软件性质", "\(appName) 是开源的非官方第三方音乐客户端，与各音乐平台无隶属、合作或授权关系。"),
             ("内容与版权", "音频、歌词与封面均来自当前音乐平台，版权归原权利人所有。"),
-            ("账号与插件风险", "通过非官方接口或插件访问服务可能触发平台限制，相关风险由使用者自行承担。"),
-            ("数据与隐私", "本应用不设服务器，登录凭证仅保存在本机钥匙串中。主动提交问题反馈时，仅上传你填写的内容及勾选的脱敏诊断日志。"),
+            ("账户与插件风险", "通过非官方接口或插件访问服务可能触发平台限制，相关风险由使用者自行承担。"),
+            ("数据与隐私", "本应用不设服务器，登录凭证仅保存在本机钥匙串中。主动提交反馈时，仅上传你填写的内容及勾选的脱敏诊断日志。"),
             ("用途与许可", "仅供个人学习与交流使用，以 GNU AGPL v3.0 协议开源。"),
             ("无担保声明", "软件按“现状”提供，开发者不对使用造成的任何直接或间接损失承担责任。"),
         ]

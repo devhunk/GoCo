@@ -188,11 +188,14 @@ struct WatchMainView: View {
     @EnvironmentObject private var router: WatchNavigationRouter
     @ObservedObject private var feedbackPushRouter = FeedbackPushRouter.shared
     @ObservedObject private var updateManager = AppUpdateManager.shared
+    @AppStorage(WatchGuide.versionKey) private var guideVersion = 0
+    @State private var isShowingOnboarding = false
 
     private var launchUpdateBinding: Binding<AppReleaseInfo?> {
         Binding(
             get: {
-                router.isShowingNowPlaying ? nil : updateManager.activeLaunchPrompt
+                guard !isShowingOnboarding, guideVersion >= WatchGuide.version else { return nil }
+                return router.isShowingNowPlaying ? nil : updateManager.activeLaunchPrompt
             },
             set: { newValue in
                 if newValue == nil {
@@ -214,6 +217,14 @@ struct WatchMainView: View {
                     onPostpone: { updateManager.postponeLaunchUpdate() },
                     onSkip: { updateManager.skipVersion(release.version) }
                 )
+            }
+            .fullScreenCover(isPresented: $isShowingOnboarding) {
+                WatchOnboardingView(onFinish: { isShowingOnboarding = false })
+            }
+            .task {
+                if guideVersion < WatchGuide.version {
+                    isShowingOnboarding = true
+                }
             }
             .onChange(of: coordinator.currentTrack?.id) { oldID, newID in
                 // Present Now Playing smoothly when playback starts from an empty queue.

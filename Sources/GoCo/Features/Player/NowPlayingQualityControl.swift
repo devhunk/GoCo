@@ -133,7 +133,7 @@ struct NowPlayingQualityControl: View {
         .disabled(title.isEmpty || player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")
         .accessibilityValue(title)
-        .accessibilityHint("选择当前歌曲音质或总是最高")
+        .accessibilityHint("选择音质或开启始终使用最高音质")
         .accessibilityIdentifier("nowPlayingAudioQuality")
         .menuOrder(.fixed)
     }
@@ -155,11 +155,11 @@ struct NowPlayingQualityControl: View {
         }
         if loading { Text("正在获取音质…") }
         if failed && !playsExternalSource {
-            Button("重新获取音质列表") { Task { await loadQualities() } }
+            Button("重新载入音质") { Task { await loadQualities() } }
         } else if !loading && options.isEmpty {
-            Text("当前音源暂无可切换音质")
+            Text("当前音源无可切换音质")
         }
-        Toggle("总是最高", isOn: Binding(
+        Toggle("始终使用最高音质", isOn: Binding(
             get: { settings.prefersHighestQuality },
             set: { selected in
                 Task {

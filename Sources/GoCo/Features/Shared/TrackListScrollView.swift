@@ -277,7 +277,7 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
     var usesPlaylistActions = false
     var searchText: Binding<String>? = nil
     var searchFocused: Binding<Bool>? = nil
-    var searchPlaceholder: String = String(localized: "在歌单中搜索")
+    var searchPlaceholder: String = String(localized: "在播放列表中搜索")
     @State private var showDescription = false
     @State private var measuredWidth: CGFloat = 0
     @Environment(\.musicLibraryContentWidth) private var contentWidth
@@ -521,8 +521,8 @@ struct MusicLibraryHeaderSkeleton: View {
                 }
             } else if circularCover {
                 // Artist pages use the same centered phone hero as their loaded content.
-                PlaylistDetailHero(artworkURL: nil, title: "正在加载歌手",
-                                       subtitle: "歌手信息", avatarURL: nil,
+                PlaylistDetailHero(artworkURL: nil, title: "正在载入艺人…",
+                                       subtitle: "艺人信息", avatarURL: nil,
                                        metadataText: "正在加载歌曲信息",
                                        circularArtwork: true, showsAvatar: false, isLoading: true) {
                     MusicLibraryActionSkeleton()
@@ -623,7 +623,7 @@ struct MusicLibraryHeader: View {
             }
         ) {
             Menu { moreActions } label: { PlaylistMoreLabel() }
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel("更多")
         }
     }
 
@@ -714,9 +714,9 @@ struct DownloadTasksButton: View {
 enum MusicLibrarySort: String, CaseIterable {
     case original = "默认顺序"
     case reversed = "倒序"
-    case song = "歌曲名"
-    case album = "专辑名"
-    case artist = "歌手名"
+    case song = "歌曲名称"
+    case album = "专辑名称"
+    case artist = "艺人"
 
     func tracks(_ tracks: [Track], matching filter: String) -> [Track] {
         let order: PlaylistTrackSort

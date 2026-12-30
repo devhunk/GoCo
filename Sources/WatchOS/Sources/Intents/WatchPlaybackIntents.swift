@@ -11,7 +11,7 @@ import WidgetKit
 /// Used by interactive Watch widgets (`Button(intent:)`), Siri, and Shortcuts.
 struct ToggleWatchPlaybackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "播放或暂停"
-    static var description = IntentDescription("在手表音频进程中切换 GoCo 的播放与暂停状态。")
+    static var description = IntentDescription("切换 GoCo 的播放或暂停状态。")
     static var openAppWhenRun: Bool = false
 
     init() {}
@@ -20,8 +20,10 @@ struct ToggleWatchPlaybackIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult {
         #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
-        coordinator.activate()
-        coordinator.togglePlayback()
+        let restored = await coordinator.prepareForPlaybackIntent(autoplayIfRestored: true)
+        if !restored {
+            coordinator.togglePlayback()
+        }
         #endif
         return .result()
     }
@@ -39,7 +41,7 @@ struct NextTrackIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult {
         #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
-        coordinator.activate()
+        _ = await coordinator.prepareForPlaybackIntent(autoplayIfRestored: false)
         coordinator.next()
         #endif
         return .result()
@@ -58,7 +60,7 @@ struct PreviousTrackIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult {
         #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
-        coordinator.activate()
+        _ = await coordinator.prepareForPlaybackIntent(autoplayIfRestored: false)
         coordinator.previous()
         #endif
         return .result()
@@ -67,8 +69,8 @@ struct PreviousTrackIntent: AudioPlaybackIntent {
 
 /// Toggles favorite status for the current track in the Watch app's audio process.
 struct ToggleFavoriteIntent: AudioPlaybackIntent {
-    static var title: LocalizedStringResource = "收藏当前歌曲"
-    static var description = IntentDescription("收藏或取消收藏正在播放的歌曲。")
+    static var title: LocalizedStringResource = "喜爱当前歌曲"
+    static var description = IntentDescription("将正在播放的歌曲设为喜爱或取消喜爱。")
     static var openAppWhenRun: Bool = false
 
     init() {}
@@ -77,7 +79,7 @@ struct ToggleFavoriteIntent: AudioPlaybackIntent {
     func perform() async throws -> some IntentResult {
         #if !GOCO_WATCH_WIDGET_EXTENSION
         let coordinator = WatchPlaybackCoordinator.shared
-        coordinator.activate()
+        _ = await coordinator.prepareForPlaybackIntent(autoplayIfRestored: false)
         coordinator.toggleFavorite()
         #endif
         return .result()
@@ -89,7 +91,7 @@ struct ToggleFavoriteIntent: AudioPlaybackIntent {
 /// Launches GoCo on Apple Watch and starts the aggregated 5-platform Daily Mix.
 struct PlayDailyMixIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "播放每日推荐"
-    static var description = IntentDescription("打开 GoCo 并播放全平台聚合每日推荐歌单。")
+    static var description = IntentDescription("打开 GoCo 并播放聚合每日推荐播放列表。")
     static var openAppWhenRun: Bool = true
 
     init() {}
@@ -107,8 +109,8 @@ struct PlayDailyMixIntent: AudioPlaybackIntent {
 
 /// Launches GoCo on Apple Watch and immediately plays the downloaded offline library.
 struct PlayOfflineFavoritesIntent: AudioPlaybackIntent {
-    static var title: LocalizedStringResource = "播放离线曲库"
-    static var description = IntentDescription("打开 GoCo 并直接播放已缓存到手表本地的离线歌曲。")
+    static var title: LocalizedStringResource = "播放已下载音乐"
+    static var description = IntentDescription("打开 GoCo 并播放已下载至 Apple Watch 的歌曲。")
     static var openAppWhenRun: Bool = true
 
     init() {}
@@ -180,8 +182,8 @@ enum WatchQuickPlayDestination: String, AppEnum, CaseIterable, Sendable {
                 image: .init(systemName: "dot.radiowaves.left.and.right")
             ),
             .offline: DisplayRepresentation(
-                title: "离线曲库",
-                subtitle: "无网也能听",
+                title: "已下载",
+                subtitle: "离线播放",
                 image: .init(systemName: "arrow.down.circle.fill")
             ),
         ]
@@ -191,13 +193,13 @@ enum WatchQuickPlayDestination: String, AppEnum, CaseIterable, Sendable {
         switch self {
         case .daily: return "每日推荐"
         case .fm: return "私人漫游"
-        case .offline: return "离线曲库"
+        case .offline: return "已下载"
         }
     }
 
     var shortTitle: String {
         switch self {
-        case .daily: return "日推"
+        case .daily: return "推荐"
         case .fm: return "漫游"
         case .offline: return "离线"
         }
@@ -231,7 +233,7 @@ enum WatchQuickPlayDestination: String, AppEnum, CaseIterable, Sendable {
         switch self {
         case .daily: return "播放每日推荐"
         case .fm: return "播放私人漫游"
-        case .offline: return "播放离线曲库"
+        case .offline: return "播放已下载音乐"
         }
     }
 }
@@ -240,7 +242,7 @@ enum WatchQuickPlayDestination: String, AppEnum, CaseIterable, Sendable {
 /// to pin Personal FM, Offline Library, or Daily Mix while rectangular shows all three.
 struct QuickPlayWidgetConfigurationIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "快捷播放"
-    static var description = IntentDescription("一键打开每日推荐、私人漫游或离线曲库。")
+    static var description = IntentDescription("快速打开每日推荐、私人漫游或已下载音乐。")
 
     @Parameter(title: "默认入口", default: .daily)
     var destination: WatchQuickPlayDestination

@@ -25,7 +25,7 @@ struct SyncSettingsSection: View {
                         }
                     }
                 ))
-                Text("在设备间接续播放，同步设置与登录账号。开启后请选择 iCloud Drive 中的文件夹，各设备选同一个")
+                Text("在设备间接续播放，并同步设置与登录账户。开启后请选择 iCloud 云盘中的同一个文件夹。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
             }

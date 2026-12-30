@@ -16,21 +16,43 @@ final class AutoSourcePreference {
 
     #if os(iOS)
     func attach(to player: PlayerService) {
-        observation = player.$servedQuality.combineLatest(player.$currentTrack.map { $0?.id })
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak player] served, id in
-                guard let self, let player else { return }
-                self.consider(player: player, trackID: id, served: served)
-            }
+        observation = Publishers.CombineLatest4(
+            player.$servedQuality,
+            player.$currentTrack.map { $0?.id },
+            player.$isPlaying,
+            player.$isBuffering
+        )
+        .combineLatest(player.$hasLoadedPlaybackItem)
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self, weak player] state, hasLoadedItem in
+            guard let self, let player else { return }
+            let (served, id, isPlaying, isBuffering) = state
+            self.consider(
+                player: player,
+                trackID: id,
+                served: served,
+                isPlaying: isPlaying,
+                isBuffering: isBuffering,
+                hasLoadedItem: hasLoadedItem
+            )
+        }
     }
 
-    private func consider(player: PlayerService, trackID: Int?, served: String?) {
+    private func consider(
+        player: PlayerService,
+        trackID: Int?,
+        served: String?,
+        isPlaying: Bool,
+        isBuffering: Bool,
+        hasLoadedItem: Bool
+    ) {
         if trackID != evaluatedTrackID {
             task?.cancel()
             task = nil
         }
         guard SettingsManager.shared.autoPreferSource, let trackID, trackID != evaluatedTrackID,
-              served != nil, let track = player.currentTrack, track.id == trackID,
+              served != nil, isPlaying, !isBuffering, hasLoadedItem,
+              let track = player.currentTrack, track.id == trackID,
               player.currentUnblockSourceID == nil, !player.playsDownloadedCopy,
               DownloadManager.shared.network.connected, CustomSourceStore.shared.hasEnabledSources else { return }
         let official = Self.officialRank(served: served, trial: player.isTrial)
@@ -42,6 +64,7 @@ final class AutoSourcePreference {
             await search.run()
             guard !Task.isCancelled, let player, player.currentTrack?.id == trackID,
                   player.currentUnblockSourceID == nil, !player.playsDownloadedCopy,
+                  player.isPlaying, !player.isBuffering, player.hasLoadedPlaybackItem,
                   let best = search.best,
                   DownloadSourceSearch.rank(best.found.quality) > Self.officialRank(served: player.servedQuality,
                                                                                      trial: player.isTrial)

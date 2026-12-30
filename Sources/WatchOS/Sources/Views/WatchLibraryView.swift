@@ -115,7 +115,7 @@ struct WatchLibraryView: View {
                     }
                 }
                 .accessibilityLabel("搜索艺人、歌曲、歌词")
-                .accessibilityHint("支持听写与输入，聚合搜索多平台歌曲")
+                .accessibilityHint("搜索多平台歌曲")
             }
 
             Section {
@@ -145,7 +145,7 @@ struct WatchLibraryView: View {
                     )
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("已下载音乐，共 \(offlineManager.items.count) 首，已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))")
+                .accessibilityLabel("已下载，共 \(offlineManager.items.count) 首，已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))")
             }
 
             if let warning = catalog.lastWarning {
@@ -199,7 +199,7 @@ struct WatchLibraryView: View {
                             isOffline: true
                         )
                     }
-                    .accessibilityHint("轻点播放")
+                    .accessibilityHint("播放")
                 }
             }
         } else if isLoading {
@@ -215,7 +215,7 @@ struct WatchLibraryView: View {
                     .foregroundStyle(WatchTheme.secondaryText)
                 if accountStore.accounts.isEmpty {
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        Label("前往账号管理", systemImage: "person.crop.circle")
+                        Label("前往账户", systemImage: "person.crop.circle")
                     }
                 } else {
                     Button("重试") {
@@ -283,11 +283,11 @@ struct WatchRadioView: View {
         List {
             if accountStore.accounts.isEmpty {
                 Section {
-                    Text("请先在 iPhone 同步音乐账号")
+                    Text("请先在 iPhone 上同步音乐账户")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        WatchLibraryRow(title: "账号管理", systemImage: "person.crop.circle")
+                        WatchLibraryRow(title: "账户", systemImage: "person.crop.circle")
                     }
                 }
             }
@@ -309,7 +309,7 @@ struct WatchRadioView: View {
                 .disabled(busyKind != nil)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("私人漫游，随心电台")
-                .accessibilityHint("轻点开始播放")
+                .accessibilityHint("开始播放")
 
                 Button {
                     runFeed(.daily) {
@@ -327,7 +327,7 @@ struct WatchRadioView: View {
                 .disabled(busyKind != nil)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("每日推荐，为你精选")
-                .accessibilityHint("轻点开始播放")
+                .accessibilityHint("开始播放")
 
                 if let errorMessage {
                     Text(errorMessage)
@@ -346,7 +346,7 @@ struct WatchRadioView: View {
                         router.openNowPlaying(subPage: .controls)
                     } label: {
                         WatchLibraryRow(
-                            title: "已下载音乐",
+                            title: "已下载",
                             systemImage: "arrow.down.circle.fill",
                             detail: "\(offlineManager.items.count) 首"
                         )
@@ -366,7 +366,7 @@ struct WatchRadioView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: busyKind)
     }
 
-    private func runFeed(_ kind: FeedKind, action: @escaping () async -> Void) {
+    private func runFeed(_ kind: FeedKind, action: @escaping () async -> Bool) {
         hapticTrigger += 1
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             errorMessage = nil
@@ -378,8 +378,8 @@ struct WatchRadioView: View {
                     busyKind = nil
                 }
             }
-            await action()
-            if coordinator.currentTrack != nil {
+            let started = await action()
+            if started {
                 router.openNowPlaying(subPage: .controls)
             } else {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
@@ -490,20 +490,20 @@ struct WatchPlaylistsDirectoryView: View {
             if isLoading && library.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel("正在载入歌单")
+                    .accessibilityLabel("正在载入播放列表")
             } else if let errorMessage, library.isEmpty, offlineManager.playlists.isEmpty {
                 Text(errorMessage)
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
                 if accountStore.accounts.isEmpty {
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        Label("前往账号管理", systemImage: "person.crop.circle")
+                        Label("前往账户", systemImage: "person.crop.circle")
                     }
                 } else {
                     Button("重试") { refreshNonce += 1 }
                 }
             } else if library.isEmpty && offlineManager.playlists.isEmpty && !isLoading {
-                Text("暂无播放列表")
+                Text("无播放列表")
                     .font(.footnote)
                     .foregroundStyle(WatchTheme.secondaryText)
             }
@@ -624,7 +624,7 @@ struct WatchPlaylistSummaryRow: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isPinned)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(playlist.name)，\(playlist.provider.name)，共 \(playlist.trackCount) 首\(isPinned ? "，已置顶" : "")")
-        .accessibilityHint("轻点查看歌单详情")
+        .accessibilityHint("查看播放列表详情")
     }
 }
 
@@ -702,7 +702,7 @@ struct WatchPlaylistDetailView: View {
                                 Label("随机", systemImage: "shuffle")
                             }
                             .buttonStyle(.bordered)
-                            .accessibilityLabel("随机播放歌单")
+                            .accessibilityLabel("随机播放")
                         }
                         .padding(.top, 2)
                         .transition(.opacity)
@@ -722,7 +722,7 @@ struct WatchPlaylistDetailView: View {
                         Task { await downloader.downloadPlaylist(tracks, playlistID: playlist.id) }
                     } label: {
                         HStack {
-                            Label("下载到手表", systemImage: "arrow.down.circle.fill")
+                            Label("下载至 Apple Watch", systemImage: "arrow.down.circle.fill")
                                 .foregroundStyle(WatchTheme.accent)
                             Spacer()
                             if let batch = downloader.activePlaylistDownloads[playlist.id] {
@@ -731,7 +731,7 @@ struct WatchPlaylistDetailView: View {
                                     .foregroundStyle(WatchTheme.secondaryText)
                                     .contentTransition(reduceMotion ? .opacity : .numericText())
                             } else if offlineCountInPlaylist > 0 {
-                                Text("已存 \(offlineCountInPlaylist)")
+                                Text("已下载 \(offlineCountInPlaylist)")
                                     .font(.caption2)
                                     .foregroundStyle(WatchTheme.secondaryText)
                                     .contentTransition(reduceMotion ? .opacity : .numericText())
@@ -740,7 +740,7 @@ struct WatchPlaylistDetailView: View {
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: downloader.activePlaylistDownloads[playlist.id]?.completed)
                     }
                     .disabled(downloader.activePlaylistDownloads[playlist.id] != nil)
-                    .accessibilityLabel("下载歌单到手表")
+                    .accessibilityLabel("下载播放列表至 Apple Watch")
 
                     Button {
                         hapticTrigger += 1
@@ -772,7 +772,7 @@ struct WatchPlaylistDetailView: View {
                         .foregroundStyle(WatchTheme.secondaryText)
                     Button("重试") { refreshNonce += 1 }
                 } else if tracks.isEmpty {
-                    Text("歌单里还没有歌曲")
+                    Text("此播放列表无歌曲")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
                 } else {
@@ -893,7 +893,7 @@ struct WatchPlaylistByIDDetailView: View {
                     Button {
                         Task { await downloader.downloadPlaylist(tracks, playlistID: playlistID) }
                     } label: {
-                        Label("下载到手表", systemImage: "arrow.down.circle.fill")
+                        Label("下载至 Apple Watch", systemImage: "arrow.down.circle.fill")
                             .foregroundStyle(WatchTheme.accent)
                     }
                 }
@@ -935,7 +935,7 @@ struct WatchPlaylistByIDDetailView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tracks.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: errorMessage)
         .watchLibraryBackground()
-        .navigationTitle("歌单")
+        .navigationTitle("播放列表")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()

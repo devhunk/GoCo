@@ -31,24 +31,24 @@ struct WatchFeedbackView: View {
                     Button {
                         Task { await push.requestAuthorizationAndRegister() }
                     } label: {
-                        Label("开启工单推送", systemImage: "bell.badge")
+                        Label("开启反馈通知", systemImage: "bell.badge")
                     }
                     .transition(.opacity)
                 case .denied:
-                    Text("请在 Apple Watch 的“设置 > 通知”中允许 GoCo 通知。")
+                    Text("请在 Apple Watch 的“设置”>“通知”中允许 GoCo 通知。")
                         .font(.caption)
                         .foregroundStyle(WatchTheme.secondaryText)
                         .transition(.opacity)
                 case .authorized, .provisional:
                     if push.isRemotePushActive {
-                        Label("工单推送已开启", systemImage: "bell.badge.fill")
+                        Label("已开启反馈通知", systemImage: "bell.badge.fill")
                             .foregroundStyle(.green)
                             .transition(.opacity)
                     } else {
                         Button {
                             Task { await push.prepareForFeedbackUpdates() }
                         } label: {
-                            Label("正在开启，点此重试", systemImage: "bell.badge")
+                            Label("未能开启，轻点重试", systemImage: "bell.badge")
                         }
                         .transition(.opacity)
                     }
@@ -57,7 +57,7 @@ struct WatchFeedbackView: View {
 
             Section("我的反馈") {
                 if model.tickets.isEmpty {
-                    Text(model.isRefreshing ? "正在刷新…" : "暂无反馈记录")
+                    Text(model.isRefreshing ? "正在刷新…" : "无反馈记录")
                         .font(.caption)
                         .foregroundStyle(WatchTheme.secondaryText)
                         .contentTransition(.opacity)
@@ -79,7 +79,7 @@ struct WatchFeedbackView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: push.isRemotePushActive)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isRefreshing)
-        .navigationTitle("反馈助手")
+        .navigationTitle("反馈助理"))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.count)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

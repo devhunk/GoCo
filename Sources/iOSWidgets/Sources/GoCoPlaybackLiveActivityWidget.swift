@@ -54,7 +54,7 @@ private enum GoCoLiveActivityConfigurationFactory {
                         Label("\(Int((context.state.transferProgress * 100).rounded()))%", systemImage: "applewatch.and.arrow.forward")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.cyan)
-                            .accessibilityLabel("手表离线传输进度 \(Int((context.state.transferProgress * 100).rounded()))%")
+                            .accessibilityLabel("Apple Watch 传输进度 \(Int((context.state.transferProgress * 100).rounded()))%")
                     } else if !context.state.providerName.isEmpty {
                         Text(context.state.providerName)
                             .font(.caption2.weight(.medium))
@@ -75,7 +75,7 @@ private enum GoCoLiveActivityConfigurationFactory {
                     Image(systemName: "applewatch.and.arrow.forward")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.cyan)
-                        .accessibilityLabel("正在同步离线歌曲到 Apple Watch")
+                        .accessibilityLabel("正在将离线歌曲传输至 Apple Watch")
                 } else {
                     LiveActivityArtworkThumb(state: context.state, size: 22, cornerRadius: 5)
                 }
@@ -96,7 +96,7 @@ private enum GoCoLiveActivityConfigurationFactory {
                     Image(systemName: "applewatch.and.arrow.forward")
                         .font(.caption2)
                         .foregroundStyle(.cyan)
-                        .accessibilityLabel("离线同步中")
+                        .accessibilityLabel("正在同步离线歌曲")
                 } else {
                     Image(systemName: context.state.isPlaying ? "music.note" : "pause.fill")
                         .font(.caption2)
@@ -110,7 +110,7 @@ private enum GoCoLiveActivityConfigurationFactory {
 
     private static func primaryTitle(for state: GoCoPlaybackActivityState) -> String {
         if state.mode == .offlineTransfer {
-            return state.transferTrackTitle ?? "同步离线歌曲到手表"
+            return state.transferTrackTitle ?? "正在传输至 Apple Watch"
         }
         return state.hasTrack ? state.title : "GoCo"
     }
@@ -185,7 +185,7 @@ private struct WatchSmartStackMirrorView: View {
             HStack(spacing: 8) {
                 LiveActivityArtworkThumb(state: state, size: 32, cornerRadius: 7)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(state.mode == .offlineTransfer ? (state.transferTrackTitle ?? "同步到手表") : (state.hasTrack ? state.title : "GoCo"))
+                    Text(state.mode == .offlineTransfer ? (state.transferTrackTitle ?? "传输至 Apple Watch") : (state.hasTrack ? state.title : "GoCo"))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -270,7 +270,7 @@ private struct LockScreenBannerView: View {
             return "正在同步至 Apple Watch · \(Int((state.transferProgress * 100).rounded()))%"
         }
         if state.hasActiveTransfer, !state.artist.isEmpty {
-            return "\(state.artist) · 同步手表 \(Int((state.transferProgress * 100).rounded()))%"
+            return "\(state.artist) · 传输至手表 \(Int((state.transferProgress * 100).rounded()))%"
         }
         return state.artist.isEmpty ? "iPhone 播放中" : state.artist
     }
@@ -344,7 +344,7 @@ private struct LiveActivityControlBar: View {
                         .background(Color.white.opacity(0.14), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(state.isFavorite ? "取消收藏" : "收藏歌曲")
+                .accessibilityLabel(state.isFavorite ? "取消喜爱" : "喜爱")
 
                 if !compact {
                     Button(intent: PreviousIOSTrackIntent()) {

@@ -71,18 +71,18 @@ import Foundation
 
      public var title: String {
         switch self {
-        case .playlists: return String(localized: "推荐歌单")
+        case .playlists: return String(localized: "精选播放列表")
         case .trending: return String(localized: "近期热播")
         case .newSongs: return String(localized: "新歌速递")
         case .regional: return String(localized: "分地区热门")
         case .radios: return String(localized: "电台")
         case .forYou: return String(localized: "专属好歌")
         case .hiddenGems: return String(localized: "小众宝藏")
-        case .personalPlaylists: return String(localized: "个性化歌单")
+        case .personalPlaylists: return String(localized: "个性化播放列表")
         case .encounterSongs: return String(localized: "偶遇心动单曲")
-        case .treasurePlaylists: return String(localized: "宝藏歌单库")
+        case .treasurePlaylists: return String(localized: "精选播放列表")
         case .similarSongs: return String(localized: "心动收藏相似推荐")
-        case .themePlaylists: return String(localized: "你的主题歌单")
+        case .themePlaylists: return String(localized: "你的主题播放列表")
         case .plugin(let name): return name
         }
     }

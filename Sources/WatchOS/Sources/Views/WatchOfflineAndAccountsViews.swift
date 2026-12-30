@@ -54,7 +54,7 @@ struct WatchOfflineManagementView: View {
                         coordinator.playOfflineLibrary()
                         router.openNowPlaying(subPage: .controls)
                     } label: {
-                        Label("播放全部已下载 (\(offlineManager.items.count))", systemImage: "play.fill")
+                        Label("播放全部（\(offlineManager.items.count)）", systemImage: "play.fill")
                             .foregroundStyle(WatchTheme.accent)
                     }
                     .accessibilityLabel("播放全部 \(offlineManager.items.count) 首离线歌曲")
@@ -69,7 +69,7 @@ struct WatchOfflineManagementView: View {
 
             if offlineManager.items.contains(where: { !$0.isPinned }) {
                 Section {
-                    Button("清理未固定缓存", role: .destructive) {
+                    Button("清理自动缓存", role: .destructive) {
                         showClearUnpinnedConfirm = true
                     }
                     .accessibilityHint("删除非手动固定的自动缓存曲目")
@@ -88,7 +88,7 @@ struct WatchOfflineManagementView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: playlistGroups.map(\.id))
         .confirmationDialog(
-            "删除此歌单下的离线缓存？",
+            "要删除此播放列表的已下载内容吗？",
             isPresented: Binding(
                 get: { playlistToDelete != nil },
                 set: { if !$0 { playlistToDelete = nil } }
@@ -96,15 +96,15 @@ struct WatchOfflineManagementView: View {
             titleVisibility: .visible
         ) {
             if let playlistID = playlistToDelete {
-                Button("删除整个歌单缓存", role: .destructive) {
+                Button("删除播放列表下载", role: .destructive) {
                     hapticTrigger += 1
                     Task { await offlineManager.removePlaylist(playlistID: playlistID) }
                     playlistToDelete = nil
                 }
             }
         }
-        .confirmationDialog("清理全部未固定缓存？", isPresented: $showClearUnpinnedConfirm, titleVisibility: .visible) {
-            Button("确认清理", role: .destructive) {
+        .confirmationDialog("要清理全部自动缓存吗？", isPresented: $showClearUnpinnedConfirm, titleVisibility: .visible) {
+            Button("清理", role: .destructive) {
                 hapticTrigger += 1
                 Task { await offlineManager.clearUnpinnedCache() }
             }
@@ -137,7 +137,7 @@ struct WatchOfflineManagementView: View {
                     .foregroundStyle(WatchTheme.secondaryText)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("离线存储已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，配额上限 \(offlineManager.config.storageLimit.displayName)")
+            .accessibilityLabel("已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，上限 \(offlineManager.config.storageLimit.displayName)")
 
             Picker(
                 "存储上限",
@@ -154,13 +154,13 @@ struct WatchOfflineManagementView: View {
                 }
             }
             .pickerStyle(.navigationLink)
-            .accessibilityLabel("存储配额上限")
+            .accessibilityLabel("存储上限")
             .accessibilityValue(offlineManager.config.storageLimit.displayName)
         }
     }
 
     private var activeDownloadsSection: some View {
-        Section("正在下载 (\(offlineManager.activeDownloads.count))") {
+        Section("正在下载（\(offlineManager.activeDownloads.count)）") {
             ForEach(offlineManager.activeDownloads.sorted(by: { $0.key < $1.key }), id: \.key) { trackID, progress in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -183,9 +183,9 @@ struct WatchOfflineManagementView: View {
     }
 
     private var offlinePlaylistsSection: some View {
-        Section("已缓存歌单") {
+        Section("已下载播放列表") {
                 ForEach(playlistGroups) { group in
-                    let name = offlineManager.playlists.first { $0.playlistID == group.id }?.name ?? "歌单 #\(group.id)"
+                    let name = offlineManager.playlists.first { $0.playlistID == group.id }?.name ?? "播放列表 #\(group.id)"
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                             Text(name)
@@ -204,7 +204,7 @@ struct WatchOfflineManagementView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
-                    .accessibilityLabel("删除\(name)的离线缓存")
+                    .accessibilityLabel("删除“\(name)”的已下载内容")
                 }
                 .accessibilityElement(children: .contain)
             }
@@ -212,9 +212,9 @@ struct WatchOfflineManagementView: View {
     }
 
     private var offlineTracksSection: some View {
-        Section("已缓存歌曲 (\(offlineManager.items.count))") {
+        Section("已下载歌曲（\(offlineManager.items.count)）") {
             if offlineManager.items.isEmpty {
-                Text("还没有离线歌曲。在歌单详情或长按歌曲选择「下载到手表」，或在 iPhone 设置中同步。")
+                Text("尚无已下载歌曲。可在播放列表详情中或按住歌曲后选择“下载至 Apple Watch”，也可在 iPhone 的“设置”中同步。")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             } else {
@@ -288,7 +288,7 @@ struct WatchAccountsSyncView: View {
                     }
                 } label: {
                     HStack {
-                        Label("从 iPhone 同步账号", systemImage: "arrow.triangle.2.circlepath")
+                        Label("从 iPhone 同步账户", systemImage: "arrow.triangle.2.circlepath")
                         Spacer()
                         if isSyncingIPhone {
                             ProgressView()
@@ -298,7 +298,7 @@ struct WatchAccountsSyncView: View {
                 }
                 .disabled(isSyncingIPhone)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSyncingIPhone)
-                .accessibilityHint("通过 WatchConnectivity 从 iPhone 拉取全部平台账号")
+                .accessibilityHint("从 iPhone 同步全部平台账户")
 
                 if CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled {
                     Button {
@@ -316,7 +316,7 @@ struct WatchAccountsSyncView: View {
                     }
                     .disabled(accountStore.isSyncing)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.isSyncing)
-                    .accessibilityHint("通过 iCloud 钥匙串同步多平台音乐账号")
+                    .accessibilityHint("通过 iCloud 同步音乐账户")
                 }
 
                 if let error = companionClient.lastAccountSyncError ?? accountStore.statusMessage {
@@ -329,11 +329,11 @@ struct WatchAccountsSyncView: View {
 
             Section {
                 if accountStore.providerOrder.isEmpty {
-                    Text("暂无可用平台。请前往插件管理安装并启用音乐平台插件。")
+                    Text("无可用平台。请前往“插件”安装并启用音乐平台插件。")
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
                     NavigationLink(value: WatchLibraryDestination.plugins) {
-                        Label("前往插件管理", systemImage: "puzzlepiece.extension")
+                        Label("打开插件", systemImage: "puzzlepiece.extension")
                     }
                 } else {
                     ForEach(accountStore.providerOrder) { provider in
@@ -411,18 +411,18 @@ struct WatchAccountsSyncView: View {
             } header: {
                 Text(
                     accountStore.providerOrder.isEmpty
-                        ? "平台账号"
-                        : "平台账号 (\(accountStore.signedInProviders.count)/\(accountStore.providerOrder.count))"
+                        ? "平台账户"
+                        : "平台账户（\(accountStore.signedInProviders.count)/\(accountStore.providerOrder.count)）"
                 )
             } footer: {
                 Text(CloudSyncEngine.shared.isEnabled
-                     ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。账号凭据（不含 QQ 刷新令牌）与插件目录将同步至手表。"
-                     : "在 iPhone 的 GoCo 设置中管理和同步账号。账号凭据（不含 QQ 刷新令牌）与插件目录将同步至手表。")
+                     ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。账户凭据（不含 QQ 音乐刷新令牌）与插件目录将同步至 Apple Watch。"
+                     : "在 iPhone 的 GoCo 设置中管理并同步账户。账户凭据（不含 QQ 音乐刷新令牌）与插件目录将同步至 Apple Watch。")
             }
 
             if !accountStore.accounts.isEmpty {
                 Section {
-                    Button("移除手表全部账号", role: .destructive) {
+                    Button("移除所有账户", role: .destructive) {
                         showRemoveConfirm = true
                     }
                 }
@@ -438,7 +438,7 @@ struct WatchAccountsSyncView: View {
         }
         .watchLibraryBackground()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.lastAccountSyncError ?? accountStore.statusMessage)
-        .navigationTitle("账号管理")
+        .navigationTitle("账户")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.accounts.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: removalError)
         .toolbar {
@@ -450,7 +450,7 @@ struct WatchAccountsSyncView: View {
             companionClient.refreshSessionState()
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
-        .confirmationDialog("移除手表上的全部账号？", isPresented: $showRemoveConfirm, titleVisibility: .visible) {
+        .confirmationDialog("要移除 Apple Watch 上的全部账户吗？", isPresented: $showRemoveConfirm, titleVisibility: .visible) {
             Button("移除", role: .destructive) {
                 hapticTrigger += 1
                 do {

@@ -33,8 +33,8 @@ struct WatchGoCoPlaylistSummaryRow: View {
     }
 
     private var subtitle: String {
-        guard let status, status.version == playlist.version else { return "正在核对离线歌曲" }
-        let count = "可播 \(status.readyCount)/\(status.memberCount) 首"
+        guard let status, status.version == playlist.version else { return "正在核对已下载歌曲…" }
+        let count = "已同步 \(status.readyCount)/\(status.memberCount) 首"
         return playlist.isTruncated ? count + " · 部分曲目" : count
     }
 }
@@ -78,11 +78,11 @@ struct WatchGoCoPlaylistDetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                     VStack(spacing: 2) {
-                        Text(manifest?.name ?? "歌单")
+                        Text(manifest?.name ?? "播放列表")
                             .font(.system(size: 15, weight: .bold))
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
-                        Text(status.map { "可播 \($0.readyCount)/\($0.memberCount) 首" } ?? "正在核对离线歌曲")
+                        Text(status.map { "已同步 \($0.readyCount)/\($0.memberCount) 首" } ?? "正在核对已下载歌曲…")
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                     }
@@ -116,7 +116,7 @@ struct WatchGoCoPlaylistDetailView: View {
                     }
 
                     if let status, readyCount < status.memberCount {
-                        Text("\(status.memberCount - readyCount) 首等待传表，可在 iPhone 查看进度")
+                        Text("还有 \(status.memberCount - readyCount) 首待传输，可在 iPhone 上查看进度")
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                             .multilineTextAlignment(.center)
@@ -145,7 +145,7 @@ struct WatchGoCoPlaylistDetailView: View {
                         memberRow(member, track: status != nil && !missing.contains(member.trackID) ? stored[member.trackID] : nil)
                     }
                 } else {
-                    Text(manifest == nil ? "这张歌单已移除" : "歌单里还没有歌曲")
+                    Text(manifest == nil ? "此播放列表已移除" : "此播放列表无歌曲")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
                         .transition(.opacity)
@@ -156,7 +156,7 @@ struct WatchGoCoPlaylistDetailView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: startError)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: manifest?.members.count)
         .watchLibraryBackground()
-        .navigationTitle(manifest?.name ?? "歌单")
+        .navigationTitle(manifest?.name ?? "播放列表")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()

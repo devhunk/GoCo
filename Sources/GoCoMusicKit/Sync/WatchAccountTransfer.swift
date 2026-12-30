@@ -78,8 +78,8 @@ extension MusicProvider {
 
          public var errorDescription: String? {
             switch self {
-            case .invalid: return "手表账号数据无效，请在 iPhone 的账号管理中重新同步。"
-            case .signer: return "请将自定义汽水签名服务设为 HTTPS，再同步到手表。"
+            case .invalid: return "Apple Watch 账户数据无效，请在 iPhone 的“账户”中重新同步。"
+            case .signer: return "请将自定义汽水音乐签名服务设为 HTTPS，再同步至 Apple Watch。"
             }
         }
     }

@@ -52,10 +52,10 @@ import Foundation
         switch self {
         case .unavailable: return String(localized: "同步目录不可用")
         case .downloading: return String(localized: "等待 iCloud 下载")
-        case .identityChanged: return String(localized: "iCloud 账号已更改")
+        case .identityChanged: return String(localized: "iCloud 账户已更改")
         case .invalidRecord: return String(localized: "同步数据损坏")
         case .newerVersion: return String(localized: "同步数据需要更新版本的 GoCo")
-        case .accountMismatch: return String(localized: "接续需要登录同一网易云账号")
+        case .accountMismatch: return String(localized: "接续播放需要登录同一网易云音乐账户")
         }
     }
 }

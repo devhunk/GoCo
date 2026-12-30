@@ -86,10 +86,10 @@ struct HorizontalPagingScrollView<Content: View, Placeholder: View>: View {
                         .padding(.leading, spacing)
                         .allowsHitTesting(false)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("正在加载更多")
+                        .accessibilityLabel("正在载入更多…")
                         .transition(.opacity)
                 } else if loading.error != nil {
-                    Button("加载更多失败，点击重试") {
+                    Button("无法载入更多，轻点重试") {
                         Task { await loading.loadMore?() }
                     }
                     .padding(.leading, spacing)

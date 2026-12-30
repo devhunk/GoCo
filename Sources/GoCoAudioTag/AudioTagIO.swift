@@ -153,6 +153,25 @@ public enum AudioTagWriter {
             }
         }
 
+        var statBuf = stat()
+        let gotStat = stagingURL.path.withCString { path in
+            Darwin.lstat(path, &statBuf) == 0
+        }
+        guard gotStat else {
+            throw AudioTagError.openFailed(path: stagingURL.path, errnoCode: errno)
+        }
+        let originalMode = statBuf.st_mode & 0o7777
+        let needsOwnerWrite = (originalMode & 0o200) == 0
+        if needsOwnerWrite {
+            let writableMode = originalMode | 0o200
+            let chmodOK = stagingURL.path.withCString { path in
+                Darwin.chmod(path, writableMode) == 0
+            }
+            guard chmodOK else {
+                throw AudioTagError.openFailed(path: stagingURL.path, errnoCode: errno)
+            }
+        }
+
         let fd = stagingURL.path.withCString { path in
             Darwin.open(path, O_RDWR)
         }
@@ -189,6 +208,15 @@ public enum AudioTagWriter {
 
         guard readable else {
             throw AudioTagError.verificationFailed(path: url.path)
+        }
+
+        if needsOwnerWrite {
+            let restored = stagingURL.path.withCString { path in
+                Darwin.chmod(path, originalMode) == 0
+            }
+            guard restored else {
+                throw AudioTagError.writeFailed(path: url.path)
+            }
         }
 
         // Same-directory rename is POSIX-atomic and avoids Foundation.replaceItemAt

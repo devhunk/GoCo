@@ -59,7 +59,7 @@ struct WatchSyncSettingsView: View {
                 Task { _ = await cloud.checkAvailability() }
             }
         }
-        .alert("同步提示", isPresented: Binding(
+        .alert("无法同步", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
@@ -104,13 +104,13 @@ struct WatchSyncSettingsView: View {
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("iCloud 自动同步")
-                                Text("通过 iCloud 同步账号、平台顺序与播放进度")
+                                Text("通过 iCloud 同步账户、平台顺序与播放进度")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
                     } else {
-                        Text("通过 WatchConnectivity 将账号凭据与插件目录同步到手表。")
+                        Text("通过 WatchConnectivity 将账户凭据与插件目录同步至 Apple Watch。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -120,7 +120,7 @@ struct WatchSyncSettingsView: View {
                             Task { await triggerManualAccountSync() }
                         } label: {
                             HStack {
-                                Label(isSyncingAccounts ? "正在同步账号…" : "立即同步账号到 Apple Watch", systemImage: "applewatch")
+                                Label(isSyncingAccounts ? "正在同步账户…" : "将账户同步至 Apple Watch", systemImage: "applewatch")
                                 Spacer()
                                 if isSyncingAccounts {
                                     ProgressView()
@@ -130,22 +130,22 @@ struct WatchSyncSettingsView: View {
                         .disabled(isSyncingAccounts || manager.isSwitching)
                     }
                 } header: {
-                    Text("账号与插件同步")
+                    Text("账户与插件")
                 } footer: {
-                    Text("已登录的账号凭据（不含 QQ 音乐刷新令牌）和插件目录会同步到 Apple Watch，以便手表直接使用在线与插件能力。")
+                    Text("已登录的账户凭据（不含 QQ 音乐刷新令牌）和插件目录将同步至 Apple Watch，以便手表直接访问在线服务与插件。")
                 }
     }
 
     private var offlineSelectionSection: some View {
         Section {
-            Toggle("同步「我喜欢的音乐」", isOn: Binding(
+            Toggle("同步“喜爱歌曲”", isOn: Binding(
                 get: { bridge.syncConfig.pinList.includeLiked },
                 set: { enabled in
                     bridge.updateSyncConfig { $0.pinList.includeLiked = enabled }
                 }
             ))
 
-            Toggle("同步「最近常听 Top 30」", isOn: Binding(
+            Toggle("同步“最近常听 Top 30”", isOn: Binding(
                 get: { bridge.syncConfig.pinList.includeRecentTop30 },
                 set: { enabled in
                     bridge.updateSyncConfig { $0.pinList.includeRecentTop30 = enabled }
@@ -153,7 +153,7 @@ struct WatchSyncSettingsView: View {
             ))
 
             if availablePlaylists.isEmpty {
-                Text("暂无可选歌单，登录音乐账号后将显示在这里")
+                Text("无可选播放列表。登录音乐账户后将在此显示。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -184,10 +184,10 @@ struct WatchSyncSettingsView: View {
 
             Button {
                 bridge.startOfflineSyncPush()
-                ToastCenter.shared.show("已开始向 Apple Watch 推送离线歌曲")
+                ToastCenter.shared.show("已开始向 Apple Watch 传输离线歌曲")
             } label: {
                 HStack {
-                    Label(bridge.isPushingOfflineTracks ? "正在准备离线歌曲…" : "立即推送离线歌曲到手表",
+                    Label(bridge.isPushingOfflineTracks ? "正在准备离线歌曲…" : "立即传输离线歌曲至 Apple Watch",
                           systemImage: "arrow.down.circle")
                     Spacer()
                     if bridge.isPushingOfflineTracks {
@@ -200,7 +200,7 @@ struct WatchSyncSettingsView: View {
         } header: {
             Text("离线音乐同步")
         } footer: {
-            Text("优先使用省空间高性价比音质通过 WatchConnectivity 推送音频与歌词，手表端也可在 Wi-Fi 下独立后台下载。")
+            Text("默认优先使用更节省空间的音质，通过 WatchConnectivity 传输音频与歌词；Apple Watch 也可在无线局域网下独立在后台下载。")
         }
     }
 
@@ -228,7 +228,7 @@ struct WatchSyncSettingsView: View {
                 Text("极高").tag(AudioQuality.exhigh)
             }
 
-            Picker("传表音频格式", selection: Binding(
+            Picker("传输音频格式", selection: Binding(
                 get: { bridge.syncConfig.qualityPolicy.transferEncoding },
                 set: { encoding in
                     bridge.updateSyncConfig { $0.qualityPolicy.transferEncoding = encoding }
@@ -238,7 +238,7 @@ struct WatchSyncSettingsView: View {
                     Text(encoding.displayName).tag(encoding)
                 }
             }
-            Text("默认在 iPhone 侧转成 AAC 并附带 300×300 封面，减少蓝牙传输时间与手表解码功耗；原件直传会保留 FLAC 等原始编码。")
+            Text("默认在 iPhone 上转换为 AAC 并附带 300×300 封面，以缩短蓝牙传输时间并降低手表功耗；原文件直传会保留 FLAC 等原始编码。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -306,7 +306,7 @@ struct WatchSyncSettingsView: View {
                             .foregroundStyle(.red)
                             .lineLimit(2)
                     } else if !item.isStored {
-                        Text("已交给系统，等待手表确认")
+                        Text("已发送，等待 Apple Watch 确认")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -371,7 +371,7 @@ struct WatchSyncSettingsView: View {
         defer { isSyncingAccounts = false }
         do {
             let result = try await bridge.syncAccountsToWatch()
-            ToastCenter.shared.show(result.confirmed ? "Apple Watch 已保存 \(result.count) 个平台账号" : "已排队同步 \(result.count) 个平台账号，等待手表接收")
+            ToastCenter.shared.show(result.confirmed ? "Apple Watch 已保存 \(result.count) 个平台账户" : "已排队同步 \(result.count) 个平台账户，等待 Apple Watch 接收")
         } catch {
             errorMessage = error.localizedDescription
         }

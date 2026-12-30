@@ -18,17 +18,17 @@ public enum WatchSpeakerPlaybackMode: String, Codable, CaseIterable, Hashable, I
 
     public var displayName: String {
         switch self {
-        case .auto: return "自动兼容"
-        case .forceCompat: return "始终兼容外放"
-        case .systemOnly: return "仅系统长音频"
+        case .auto: return "自动"
+        case .forceCompat: return "始终使用扬声器"
+        case .systemOnly: return "仅系统默认"
         }
     }
 
     public var summary: String {
         switch self {
-        case .auto: return "低版本手表自动走兼容外放，连接蓝牙时自动切换系统长音频"
-        case .forceCompat: return "未连接蓝牙耳机时始终直接通过手表扬声器播放"
-        case .systemOnly: return "始终使用系统默认长音频策略（低版本手表需连接蓝牙耳机）"
+        case .auto: return "较早型号的 Apple Watch 自动使用扬声器兼容模式，连接蓝牙耳机时切换至系统默认模式。"
+        case .forceCompat: return "未连接蓝牙耳机时，始终通过 Apple Watch 扬声器播放。"
+        case .systemOnly: return "始终使用系统默认策略（较早型号的 Apple Watch 需连接蓝牙耳机）。"
         }
     }
 }

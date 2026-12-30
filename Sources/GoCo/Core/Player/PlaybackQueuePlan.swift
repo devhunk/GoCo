@@ -227,7 +227,7 @@ enum PersonalFMRefill {
                 guard isCurrent() else { return .superseded }
             }
         }
-        ToastCenter.shared.show(String(localized: "获取私人漫游数据失败"))
+        ToastCenter.shared.show(String(localized: "无法获取私人漫游"))
         return .failed
     }
 }

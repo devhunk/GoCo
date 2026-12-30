@@ -16,7 +16,7 @@ struct UnifiedAudioQualityTests {
         #expect(AudioQualityOption.unifiedTitle(quality: .lossless, reportedBitrate: 1_676_000,
                                                 byteCount: 31529673, durationSeconds: 269) == "无损 · 1676 kbps")
         #expect(AudioQualityOption.unifiedTitle(quality: .lossless, reportedBitrate: 0,
-                                                byteCount: 31529673, durationSeconds: 269) == "无损 · 约937.7 kbps")
+                                                byteCount: 31529673, durationSeconds: 269) == "无损 · 约 937.7 kbps")
         #expect(AudioQualityOption.unifiedTitle(quality: .lossless, reportedBitrate: nil,
                                                 byteCount: nil, durationSeconds: 269) == "无损")
         #expect(AudioQualityOption.qishui(quality: .hires, bitrate: nil, byteCount: 0, durationMS: 0).title
@@ -24,7 +24,7 @@ struct UnifiedAudioQualityTests {
     }
     @Test func allProvidersShareSizeDurationFallbackAndRejectInvalidMetadata() {
         let bitrate = AudioQualityOption.estimatedBitrate(byteCount: 31529673, durationSeconds: 269)
-        #expect(AudioQualityOption.unifiedTitle(quality: .lossless, bitrate: bitrate, estimated: true) == "无损 · 约937.7 kbps")
+        #expect(AudioQualityOption.unifiedTitle(quality: .lossless, bitrate: bitrate, estimated: true) == "无损 · 约 937.7 kbps")
         #expect(AudioQualityOption.estimatedBitrate(byteCount: nil, durationSeconds: 269) == nil)
         #expect(AudioQualityOption.estimatedBitrate(byteCount: 10, durationSeconds: 0) == nil)
         #expect(AudioQualityOption.estimatedBitrate(byteCount: .infinity, durationSeconds: 1) == nil)
@@ -37,7 +37,7 @@ struct UnifiedAudioQualityTests {
     }
     @Test func estimatesAreExplicitAndComputedFromResourceBytes() {
         let rates = QQMusicAPI.averageBitrates(file: ["size_flac": 25863277, "size_320mp3": 7688557], duration: 192)
-        #expect(AudioQualityOption.unifiedTitle(quality: .lossless, bitrate: rates["F000"], estimated: true) == "无损 · 约1077.6 kbps")
+        #expect(AudioQualityOption.unifiedTitle(quality: .lossless, bitrate: rates["F000"], estimated: true) == "无损 · 约 1077.6 kbps")
         #expect(QQMusicAPI.averageBitrates(file: ["size_flac": 1], duration: 0).isEmpty)
     }
     @Test func highQualityOffersOneBestResourceAndKeeps192When320IsAbsent() {

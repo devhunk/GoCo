@@ -34,7 +34,7 @@ struct LibraryView: View {
             }
         }
         .textCase(nil)
-        .appTabRootNavigationTitle(String(localized: "音乐库"))
+        .appTabRootNavigationTitle(String(localized: "资料库"))
         .panelRefresh(key: "ios-library:\(account.sessionRevision):\(account.libraryRevision):\(SidebarResources.playbackRevision)") { force in
             #if os(iOS)
             localRecords = await LocalTrackLibrary.shared.all()
@@ -51,6 +51,9 @@ struct LibraryView: View {
             await LocalPlaybackHistory.shared.load()
         }
         .onAppear {
+            Task { localRecords = await LocalTrackLibrary.shared.all() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gocoLocalLibraryDidChange).receive(on: DispatchQueue.main)) { _ in
             Task { localRecords = await LocalTrackLibrary.shared.all() }
         }
         #endif
@@ -239,9 +242,9 @@ struct LibraryView: View {
     #if os(iOS)
     private var localEmptyOnboardingCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-            Text("开始建立你的音乐库")
+            Text("开始建立你的资料库")
                 .font(.headline)
-            Text("导入本地 MP3、M4A、FLAC 即可离线收听与传表，或安装插件接入在线曲库。")
+            Text("导入本地 MP3、M4A 或 FLAC 文件即可离线收听并传输至 Apple Watch，或安装插件以接入在线音乐。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             HStack(spacing: Theme.Spacing.control) {
@@ -256,7 +259,7 @@ struct LibraryView: View {
                 Button {
                     openDestination(.plugins)
                 } label: {
-                    Label("浏览插件", systemImage: "puzzlepiece.extension")
+                    Label("插件", systemImage: "puzzlepiece.extension")
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
@@ -379,8 +382,19 @@ struct LibraryView: View {
     private var localMusicSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.control) {
             HStack {
-                Text(localRecords.isEmpty ? "本地音乐" : "本地音乐（\(localRecords.count)）")
-                    .font(Theme.Typography.sectionTitle.weight(.semibold))
+                Button {
+                    openDestination(.localMusic)
+                } label: {
+                    HStack(spacing: Theme.Spacing.tight) {
+                        Text(localRecords.isEmpty ? "本地音乐" : "本地音乐（\(localRecords.count)）")
+                            .font(Theme.Typography.sectionTitle.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        DisclosureChevron()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("library.tablet.localMusic")
                 Spacer()
                 Button(action: presentLocalImport) {
                     Label("导入", systemImage: "plus")
@@ -390,17 +404,17 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
             }
             if localRecords.isEmpty {
-                Text("支持导入 MP3、M4A、FLAC，无需账号即可收听与传表。")
+                Text("支持导入 MP3、M4A 或 FLAC 文件，无需账户即可收听并传输至 Apple Watch。")
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 1) {
                     ForEach(localRecords.prefix(5)) { record in
-                        Button {
-                            let tracks = localRecords.map(\.track)
-                            PlayerService.shared.play(tracks: tracks, source: .none, startAt: record.track)
-                        } label: {
-                            HStack(spacing: Theme.Spacing.control) {
+                        HStack(spacing: Theme.Spacing.control) {
+                            Button {
+                                let tracks = localRecords.map(\.track)
+                                PlayerService.shared.play(tracks: tracks, source: .none, startAt: record.track)
+                            } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(record.track.name)
                                         .font(Theme.Typography.trackTitle)
@@ -411,15 +425,37 @@ struct LibraryView: View {
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
-                                Spacer()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                Task {
+                                    await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
+                                    ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))
+                                }
+                            } label: {
                                 Image(systemName: "applewatch.and.arrow.forward")
                                     .foregroundStyle(Theme.accent)
-                                    .onTapGesture {
-                                        Task {
-                                            await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
-                                            ToastCenter.shared.show(String(localized: "已将「\(record.track.name)」加入传表队列"))
-                                        }
-                                    }
+                                    .frame(minWidth: 32, minHeight: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("传输至 Apple Watch：\(record.track.name)")
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    if localRecords.count > 5 {
+                        Button {
+                            openDestination(.localMusic)
+                        } label: {
+                            HStack {
+                                Text("查看全部 \(localRecords.count) 首")
+                                    .font(Theme.Typography.secondary.weight(.medium))
+                                    .foregroundStyle(Theme.accent)
+                                Spacer()
+                                DisclosureChevron()
                             }
                             .padding(.vertical, 8)
                             .contentShape(Rectangle())
@@ -445,6 +481,7 @@ struct LibraryView: View {
                 }
                 localRecords = await LocalTrackLibrary.shared.all()
                 if importedCount > 0 {
+                    NotificationCenter.default.post(name: .gocoLocalLibraryDidChange, object: nil)
                     ToastCenter.shared.show(String(localized: "已导入 \(importedCount) 首本地音乐"))
                 }
             }
@@ -522,7 +559,7 @@ private struct LibraryPhoneStatusBanner: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(entries.count > 1
-                             ? "\(current.provider.name) · \(String(localized: "共 \(entries.count) 个账号"))"
+                             ? "\(current.provider.name) · \(String(localized: "共 \(entries.count) 个账户"))"
                              : current.provider.name)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -546,7 +583,7 @@ private struct LibraryPhoneStatusBanner: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text("同步歌单、收藏与播放记录")
+                    Text("同步播放列表、收藏与播放记录")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -577,7 +614,7 @@ private struct LibraryPhoneStatusBanner: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text("安装插件以连接在线曲库")
+                    Text("安装插件以连接在线音乐平台")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

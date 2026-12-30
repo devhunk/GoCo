@@ -34,14 +34,20 @@ let fileTypesFromMimeType: [String: AudioFileTypeID] =
         "video/3gpp": kAudioFile3GPType,
         "audio/3gp2": kAudioFile3GP2Type,
         "video/3gp2": kAudioFile3GP2Type,
-        "audio/flac": kAudioFileFLACType
+        "audio/flac": kAudioFileFLACType,
+        "audio/x-flac": kAudioFileFLACType
     ]
 
 /// Method that converts mime type to AudioFileTypeID
 /// - parameter mimeType: A `String` of the type to be converted, eg `audio/mp3`
 /// - returns: `AudioFileTypeID` or 0 if not found
 func audioFileType(mimeType: String) -> AudioFileTypeID {
-    guard let fileType = fileTypesFromMimeType[mimeType] else { return 0 }
+    let normalized = mimeType
+        .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+        .first?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased() ?? ""
+    guard let fileType = fileTypesFromMimeType[normalized] else { return 0 }
     return fileType
 }
 
@@ -62,7 +68,31 @@ let fileTypesFromFileExtension: [String: AudioFileTypeID] =
     ]
 
 func audioFileType(fileExtension: String) -> AudioFileTypeID {
-    guard let fileType = fileTypesFromFileExtension[fileExtension] else { return 0 }
+    let normalized = fileExtension
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+    let key = normalized.hasPrefix(".") ? String(normalized.dropFirst()) : normalized
+    guard let fileType = fileTypesFromFileExtension[key] else { return 0 }
     return fileType
+}
+
+/// Sniffs magic bytes for streams whose URL and MIME type do not identify FLAC.
+/// - returns: `kAudioFileFLACType` when the leading bytes match FLAC (with optional ID3v2 header), otherwise `0`.
+func audioFileType(sniffing data: Data) -> AudioFileTypeID {
+    let flacMagic: [UInt8] = [0x66, 0x4C, 0x61, 0x43] // "fLaC"
+    guard data.count >= 4 else { return 0 }
+    let prefix = Array(data.prefix(10))
+    if prefix.count >= 10, prefix[0] == 0x49, prefix[1] == 0x44, prefix[2] == 0x33 {
+        let size = (Int(prefix[6] & 0x7F) << 21)
+            | (Int(prefix[7] & 0x7F) << 14)
+            | (Int(prefix[8] & 0x7F) << 7)
+            | Int(prefix[9] & 0x7F)
+        let footer = prefix[5] & 0x10 != 0 ? 10 : 0
+        let index = 10 + size + footer
+        guard data.count >= index + 4 else { return 0 }
+        let magic = Array(data.dropFirst(index).prefix(4))
+        return magic == flacMagic ? kAudioFileFLACType : 0
+    }
+    return Array(prefix.prefix(4)) == flacMagic ? kAudioFileFLACType : 0
 }
 #endif

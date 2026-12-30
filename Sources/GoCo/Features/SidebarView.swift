@@ -78,9 +78,9 @@ struct AccountDetailsView: View {
                 .transition(.opacity)
             } else {
                 ProfileDetailPage(usesArtworkBackdrop: true) {
-                    PlaylistDetailHero(artworkURL: nil, title: String(localized: "音乐库"),
+                    PlaylistDetailHero(artworkURL: nil, title: String(localized: "资料库"),
                                            subtitle: String(localized: "登录\(account.provider.name)"), avatarURL: nil,
-                                           metadataText: String(localized: "同步我喜欢的音乐、歌单与收藏"),
+                                           metadataText: String(localized: "同步喜爱歌曲、播放列表与收藏"),
                                            circularArtwork: true, showsAvatar: false) {
                         profileActions
                     }
@@ -93,7 +93,7 @@ struct AccountDetailsView: View {
             }
         }
         .animation(reduceMotion ? nil : AppAnimation.standard, value: showsLibrary)
-        .navigationTitle(rankingOnly ? (activeProvider.isBuiltIn ? "播放排行" : "\(activeProvider.name)听歌统计") : "")
+        .navigationTitle(rankingOnly ? (activeProvider.isBuiltIn ? "播放排行" : "\(activeProvider.name) 听歌统计") : "")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: .panelDataChanged)) { _ in
             // Playback reports invalidate statistics even inside their normal cache lifetime.
@@ -132,17 +132,17 @@ struct AccountDetailsView: View {
                     Text(targetDisplayName).font(.headline)
                     if let count = detail.listenSongs { LabeledContent("累计听歌", value: "\(count) 首") }
                     if let level = detail.level { LabeledContent("等级", value: "\(level)") }
-                    if let count = detail.profile?.playlistCount { LabeledContent("歌单", value: "\(count)") }
+                    if let count = detail.profile?.playlistCount { LabeledContent("播放列表", value: "\(count)") }
                     if let count = detail.profile?.follows { LabeledContent("关注", value: "\(count)") }
                     if let count = detail.profile?.followeds { LabeledContent("粉丝", value: "\(count)") }
                 }
                 .monospacedDigit()
                 .transition(.opacity)
             } else if detailFailed {
-                Button("听歌统计加载失败，重试") { Task { await loadDetail() } }
+                Button("无法载入听歌统计，请重试") { Task { await loadDetail() } }
                     .transition(.opacity)
             } else {
-                ProgressView("正在加载统计")
+                ProgressView("正在载入统计…")
                     .transition(.opacity)
             }
         }
@@ -183,7 +183,7 @@ struct AccountDetailsView: View {
                 else if let liked = account.likedSongsPlaylist { openDestination(.playlist(liked.id)) }
             },
             leadingIcon: "icloud.fill",
-            primaryTitle: hasProfile ? (account.provider.supports(.playRanking) ? "播放排行" : "我喜欢的音乐") : "登录",
+            primaryTitle: hasProfile ? (account.provider.supports(.playRanking) ? "播放排行" : "喜爱歌曲") : "登录",
             primaryIcon: hasProfile ? "play.fill" : "person.crop.circle",
             showsSaveButton: hasProfile && aggregate.hasCloud,
             saveAccessibilityLabel: String(localized: "云盘"),
@@ -198,7 +198,7 @@ struct AccountDetailsView: View {
                         Label("我的收藏", systemImage: "star")
                     }
                 }
-                Button { openDestination(.downloaded) } label: { Label("下载", systemImage: "arrow.down.circle") }
+                Button { openDestination(.downloaded) } label: { Label("已下载", systemImage: "arrow.down.circle") }
             } label: { PlaylistMoreLabel() }
             .accessibilityLabel("账户选项")
             .accessibilityIdentifier("accountMoreActions")
@@ -276,13 +276,13 @@ struct AccountDetailsView: View {
     @ViewBuilder
     private var rankingSongsContent: some View {
         if isLoadingRecords {
-            ProgressView("正在加载排行")
+            ProgressView("正在载入排行…")
                 .frame(maxWidth: .infinity, minHeight: 220)
         } else if let recordError {
             ErrorStateView(message: recordError) { Task { await loadRecords() } }
                 .frame(maxWidth: .infinity, minHeight: 220)
         } else if records.isEmpty {
-            EmptyStateView(icon: "chart.bar.xaxis", title: "暂无听歌排行")
+            EmptyStateView(icon: "chart.bar.xaxis", title: "无听歌排行")
                 .frame(maxWidth: .infinity, minHeight: 220)
         } else {
             let playCounts = Dictionary(records.map { ($0.song.id, $0.playCount) },
@@ -359,7 +359,7 @@ struct AccountDetailsView: View {
         } catch {
             guard recordsRefresh.accepts(ticket), activeProvider == target, statisticsUserID == uid,
                   week == requestedWeek, selectedPeriod == period else { return }
-            recordError = "听歌排行加载失败，请重试"
+            recordError = "无法载入听歌排行，请重试。"
             isLoadingRecords = false
         }
     }

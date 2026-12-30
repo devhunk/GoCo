@@ -44,8 +44,8 @@ public enum WatchTransferPreprocessor {
             switch self {
             case .unreadable: return String(localized: "无法读取音频文件")
             case .emptyTrack: return String(localized: "音频轨为空，无法转码")
-            case .encodeFailed(let reason): return String(localized: "转码失败：\(reason)")
-            case .artworkFailed: return String(localized: "封面处理失败")
+            case .encodeFailed(let reason): return String(localized: "无法转码：\(reason)")
+            case .artworkFailed: return String(localized: "无法处理封面")
             }
         }
     }
@@ -216,7 +216,7 @@ public enum WatchTransferPreprocessor {
         case .endOfStream:
             if output.frameLength > 0 { try writer.write(from: output) }
         case .error:
-            throw Failure.encodeFailed(String(localized: "音频编码器返回错误"))
+            throw Failure.encodeFailed(String(localized: "音频编码出错"))
         @unknown default:
             throw Failure.encodeFailed(String(localized: "未知的音频编码状态"))
         }

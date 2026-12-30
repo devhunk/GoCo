@@ -49,7 +49,7 @@ struct SongCommentsColumn: View {
         .task(id: accountKey) {
             await model.open(accountKey: accountKey)
         }
-        .alert("评论操作失败", isPresented: Binding(
+        .alert("无法完成评论操作", isPresented: Binding(
             get: { model.actionError != nil },
             set: { if !$0 { model.actionError = nil } }
         )) {
@@ -57,7 +57,7 @@ struct SongCommentsColumn: View {
         } message: {
             Text(model.actionError ?? "")
         }
-        .confirmationDialog("删除这条评论？", isPresented: Binding(
+        .confirmationDialog("要删除此评论吗？", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
         ), titleVisibility: .visible) {
             if let comment = deleting {
@@ -121,7 +121,7 @@ struct SongCommentsColumn: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, minHeight: 140)
                     } else {
-                        Text("还没有评论，来说说你的感受吧")
+                        Text("尚无评论")
                             .font(Theme.Typography.body)
                             .foregroundStyle(.white.opacity(0.6))
                             .frame(maxWidth: .infinity, minHeight: 140)
@@ -130,7 +130,7 @@ struct SongCommentsColumn: View {
                 if let error = model.refreshError {
                     VStack(spacing: Theme.Spacing.small) {
                         Text(error).font(Theme.Typography.caption).foregroundStyle(.white.opacity(0.6))
-                        Button("重新刷新") { Task { await model.reload() } }
+                        Button("刷新") { Task { await model.reload() } }
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -260,7 +260,7 @@ struct SongCommentsColumn: View {
                     }
                 }
                 HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
-                    TextField("写下你的感受…", text: $model.draft, axis: .vertical)
+                    TextField("发表评论…", text: $model.draft, axis: .vertical)
                         .font(Theme.Typography.body)
                         .lineLimit(1...4)
                         .focused($isComposing)
@@ -271,7 +271,7 @@ struct SongCommentsColumn: View {
                         Task {
                             if await model.send() {
                                 isComposing = false
-                                ToastCenter.shared.show(String(localized: "评论已发送"))
+                                ToastCenter.shared.show(String(localized: "已发送评论"))
                             }
                         }
                     } label: {

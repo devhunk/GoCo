@@ -37,7 +37,7 @@ public enum NetworkError: LocalizedError, Equatable {
         case let .failure(error): return error.localizedDescription
         case .serverError: return String(localized: "音频服务器拒绝了请求")
         case let .badStatus(code): return String(localized: "音频服务器拒绝了请求（HTTP \(code)）")
-        case .missingData: return String(localized: "音频服务器没有返回数据")
+        case .missingData: return String(localized: "音频服务器未返回数据")
         }
     }
 }
@@ -96,9 +96,7 @@ final class NetworkingClient {
 
     func remove(task: NetworkDataStream) {
         tasksLock.withLock {
-            if !tasks.isEmpty {
-                tasks[task] = nil
-            }
+            tasks[task] = nil
         }
     }
 
@@ -116,7 +114,9 @@ final class NetworkingClient {
                     sink(chunk)
                 }
                 completion(Result<Data, Error>.success(data))
+                return
             }
+            completion(Result<Data, Error>.failure(NetworkError.missingData))
         }
         task.resume()
         return task
@@ -130,8 +130,14 @@ final class NetworkingClient {
     private func setupRequest(_ stream: NetworkDataStream, request: URLRequest) {
         tasksLock.lock(); defer { tasksLock.unlock() }
         guard !stream.isCancelled else { return }
+        stream.onTermination = { [weak self, weak stream] in
+            guard let self, let stream else { return }
+            self.remove(task: stream)
+        }
         let task = stream.task(for: request, using: session)
-        tasks[stream] = task
+        if !stream.isCancelled {
+            tasks[stream] = task
+        }
     }
 }
 

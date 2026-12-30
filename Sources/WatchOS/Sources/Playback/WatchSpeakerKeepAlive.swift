@@ -60,7 +60,7 @@ final class WatchSpeakerKeepAlive: NSObject, WKExtendedRuntimeSessionDelegate {
         next.delegate = self
         session = next
         next.start()
-        GoCoRunLog.info(.watch, "speaker-keepalive-start")
+        GoCoRunLog.info(.watch, "请求启动扬声器后台播放保持")
     }
 
     func stop() {
@@ -75,14 +75,14 @@ final class WatchSpeakerKeepAlive: NSObject, WKExtendedRuntimeSessionDelegate {
 
     nonisolated func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
         Task { @MainActor in
-            GoCoRunLog.info(.watch, "speaker-keepalive-did-start")
+            GoCoRunLog.info(.watch, "扬声器后台播放保持已启动")
         }
     }
 
     nonisolated func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
         Task { @MainActor in
             // Do not pause playback; let audio continue as long as watchOS permits.
-            GoCoRunLog.warning(.watch, "speaker-keepalive-will-expire")
+            GoCoRunLog.warning(.watch, "扬声器后台播放保持即将到期")
         }
     }
 
@@ -98,7 +98,7 @@ final class WatchSpeakerKeepAlive: NSObject, WKExtendedRuntimeSessionDelegate {
             }
             GoCoRunLog.info(
                 .watch,
-                "speaker-keepalive-invalidated reason=\(reason.rawValue) error=\(description)"
+                "扬声器后台播放保持已失效 reason=\(reason.rawValue) error=\(description)"
             )
         }
     }

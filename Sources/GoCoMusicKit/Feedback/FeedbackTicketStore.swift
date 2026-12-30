@@ -141,7 +141,7 @@ public enum FeedbackTicketStore {
                 ofItemAtPath: file.path
             )
         } catch {
-            GoCoRunLog.warning(.app, "反馈工单本地写入失败 \(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.app, "写入本地反馈记录失败 \(GoCoRunLog.describe(error))")
         }
     }
 

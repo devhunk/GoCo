@@ -74,11 +74,11 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             switch self {
             case .unsupported: return "当前设备不支持与 iPhone 通信。"
             case .notActivated: return "正在连接 iPhone，请稍后重试。"
-            case .activationTimedOut: return "手表通信初始化超时，请重启手表应用后重试。"
+            case .activationTimedOut: return "与 iPhone 的连接超时，请重新打开 Apple Watch 上的 GoCo 后重试。"
             case .unreachable: return "请确保 iPhone 在附近并已打开 GoCo。"
             case .companionAppNotInstalled: return "未检测到配对 iPhone 上的 GoCo。请确认已安装并打开 GoCo，然后重试。"
             case .invalidReply: return "收到无效的 iPhone 响应数据。"
-            case .emptyIPhoneAccounts: return "iPhone 端暂无已登录账号，请先在 iPhone 登录。"
+            case .emptyIPhoneAccounts: return "iPhone 上无已登录账户，请先在 iPhone 上登录。"
             case .transport(let message): return message
             }
         }
@@ -115,8 +115,20 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     nonisolated private let inboundWorkTracker = WatchPendingWorkTracker()
     private var contentPendingObservation: NSKeyValueObservation?
     private var hasContentPending = false
-    private var pendingOutgoing: [Data] = []
+    private struct PendingOutgoingMessage {
+        let data: Data
+        let contextKey: String?
+    }
+
+    private var pendingOutgoing: [PendingOutgoingMessage] = []
     private var pendingContextSnapshots: [String: Data] = [:]
+
+    /// Initializes the shared companion client early enough to register cached
+    /// iPhone-hosted plugin descriptors before `WatchAccountStore` normalizes
+    /// persisted `providerOrder`, without activating `WCSession` prematurely.
+    public static func preloadCachedPluginDescriptors() {
+        _ = shared
+    }
 
     private override init() {
         super.init()
@@ -196,7 +208,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             guard WCSession.default.activationState != .activated else { return }
             self.isActivationInFlight = false
             self.isActivated = false
-            GoCoRunLog.warning(.watch, "session-activation-timeout seconds=\(Int(Self.activationTimeoutSeconds))")
+            GoCoRunLog.warning(.watch, "会话激活超时 seconds=\(Int(Self.activationTimeoutSeconds))")
             if self.lastAccountSyncError == nil {
                 self.lastAccountSyncError = CompanionError.activationTimedOut.localizedDescription
             }
@@ -213,10 +225,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         isReachable = session.isReachable
         isCompanionAppInstalled = session.isCompanionAppInstalled
         if let error {
-            GoCoRunLog.warning(.watch, "session-activation-failed state=\(session.activationState.rawValue) reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.watch, "会话激活失败 state=\(session.activationState.rawValue) reason=\(GoCoRunLog.describe(error))")
             lastAccountSyncError = error.localizedDescription
         } else {
-            GoCoRunLog.debug(.watch, "session-activated activated=\(isActivated) reachable=\(isReachable) pending=\(pendingOutgoing.count)")
+            GoCoRunLog.debug(.watch, "会话已激活 activated=\(isActivated) reachable=\(isReachable) pending=\(pendingOutgoing.count)")
             if isActivated, lastAccountSyncError == CompanionError.activationTimedOut.localizedDescription
                         || lastAccountSyncError == CompanionError.notActivated.localizedDescription {
                 lastAccountSyncError = nil
@@ -228,23 +240,37 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         if isActivated {
             _ = processContextIfPresent(session.receivedApplicationContext)
             if !pendingContextSnapshots.isEmpty {
+                let snapshots = pendingContextSnapshots
+                pendingContextSnapshots.removeAll()
                 var context = session.applicationContext
-                for (key, data) in pendingContextSnapshots {
+                for (key, data) in snapshots {
                     context[key] = data
                 }
-                pendingContextSnapshots.removeAll()
                 do {
                     try session.updateApplicationContext(context)
                 } catch {
                     GoCoRunLog.warning(
                         .watch,
-                        "context-snapshot-flush-failed reason=\(GoCoRunLog.describe(error))"
+                        "刷新上下文快照失败 reason=\(GoCoRunLog.describe(error))"
                     )
+                    for (key, data) in snapshots {
+                        var singleContext = session.applicationContext
+                        singleContext[key] = data
+                        do {
+                            try session.updateApplicationContext(singleContext)
+                        } catch {
+                            GoCoRunLog.warning(
+                                .watch,
+                                "重试上下文快照失败 key=\(key) bytes=\(data.count) reason=\(GoCoRunLog.describe(error))"
+                            )
+                            sendSnapshotFallback(data, on: session)
+                        }
+                    }
                 }
             }
             let queued = pendingOutgoing
             pendingOutgoing.removeAll()
-            for data in queued { sendReliably(data) }
+            for item in queued { sendReliably(item.data, contextKey: item.contextKey) }
             if !wasActivated {
                 Task { await reportOfflineSnapshot() }
             }
@@ -360,7 +386,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             throw CompanionError.invalidReply
         }
         guard response.installed else {
-            throw CompanionError.transport(response.errorMessage ?? "安装插件失败")
+            throw CompanionError.transport(response.errorMessage ?? "无法安装插件")
         }
         if let catalog = response.catalog {
             updatePluginCatalog(catalog)
@@ -639,7 +665,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         if session.isCompanionAppInstalled {
             isCompanionAppInstalled = true
             isReachable = session.isReachable
-            GoCoRunLog.info(.watch, "companion-install-refreshed")
+            GoCoRunLog.info(.watch, "已刷新配对 iPhone 安装状态")
             return true
         }
         return false
@@ -768,7 +794,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         guard let data = try? WatchWireEnvelope.offlineInventory(summary).encoded() else { return }
         GoCoRunLog.info(
             .inventory,
-            "sent count=\(summary.storedHashes.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
+            "已上报手表曲库 count=\(summary.storedHashes.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
         )
         sendSnapshot(data, contextKey: Self.envelopeUserInfoKey)
     }
@@ -841,8 +867,8 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     private func sendReliably(_ data: Data, contextKey: String? = nil) {
         let session = WCSession.default
         guard session.activationState == .activated else {
-            pendingOutgoing.append(data)
-            GoCoRunLog.debug(.watch, "send-queued reason=not-activated bytes=\(data.count) queued=\(pendingOutgoing.count)")
+            pendingOutgoing.append(PendingOutgoingMessage(data: data, contextKey: contextKey))
+            GoCoRunLog.debug(.watch, "消息已入队（会话未激活） bytes=\(data.count) queued=\(pendingOutgoing.count)")
             activate()
             return
         }
@@ -852,16 +878,16 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             do {
                 try session.updateApplicationContext(context)
             } catch {
-                GoCoRunLog.warning(.watch, "context-update-failed key=\(contextKey) reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.warning(.watch, "更新应用上下文失败 key=\(contextKey) reason=\(GoCoRunLog.describe(error))")
             }
         }
         guard session.isReachable else {
-            GoCoRunLog.debug(.watch, "send-fallback channel=userInfo reason=unreachable bytes=\(data.count)")
+            GoCoRunLog.debug(.watch, "实时通道不可用，回退至后台队列 bytes=\(data.count)")
             session.transferUserInfo([Self.envelopeUserInfoKey: data])
             return
         }
         session.sendMessageData(data, replyHandler: nil) { error in
-            GoCoRunLog.warning(.watch, "send-live-failed bytes=\(data.count) fallback=userInfo reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.watch, "实时发送失败，回退至后台队列 bytes=\(data.count) reason=\(GoCoRunLog.describe(error))")
             Task { @MainActor in
                 let activeSession = WCSession.default
                 guard activeSession.activationState == .activated else { return }
@@ -888,8 +914,9 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         } catch {
             GoCoRunLog.warning(
                 .watch,
-                "context-snapshot-failed key=\(contextKey) bytes=\(data.count) reason=\(GoCoRunLog.describe(error))"
+                "发送上下文快照失败 key=\(contextKey) bytes=\(data.count) fallback=message/userInfo reason=\(GoCoRunLog.describe(error))"
             )
+            sendSnapshotFallback(data, on: session)
             return
         }
 
@@ -897,8 +924,26 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         session.sendMessageData(data, replyHandler: nil) { error in
             GoCoRunLog.warning(
                 .watch,
-                "snapshot-live-failed bytes=\(data.count) context=retained reason=\(GoCoRunLog.describe(error))"
+                "实时发送快照失败，保留上下文 bytes=\(data.count) reason=\(GoCoRunLog.describe(error))"
             )
+        }
+    }
+
+    private func sendSnapshotFallback(_ data: Data, on session: WCSession) {
+        guard session.isReachable else {
+            session.transferUserInfo([Self.envelopeUserInfoKey: data])
+            return
+        }
+        session.sendMessageData(data, replyHandler: nil) { error in
+            GoCoRunLog.warning(
+                .watch,
+                "快照回退实时发送失败，回退至后台队列 bytes=\(data.count) reason=\(GoCoRunLog.describe(error))"
+            )
+            Task { @MainActor in
+                let activeSession = WCSession.default
+                guard activeSession.activationState == .activated else { return }
+                activeSession.transferUserInfo([Self.envelopeUserInfoKey: data])
+            }
         }
     }
 
@@ -1077,7 +1122,7 @@ extension WatchCompanionClient: WCSessionDelegate {
 
     nonisolated public func sessionReachabilityDidChange(_ session: WCSession) {
         let reachable = session.isReachable
-        GoCoRunLog.debug(.watch, "session-reachability reachable=\(reachable) state=\(session.activationState.rawValue)")
+        GoCoRunLog.debug(.watch, "连接可达性变更 reachable=\(reachable) state=\(session.activationState.rawValue)")
         Task { @MainActor in
             self.isReachable = reachable
             self.isCompanionAppInstalled = session.isCompanionAppInstalled
@@ -1091,7 +1136,7 @@ extension WatchCompanionClient: WCSessionDelegate {
     nonisolated public func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
         let installed = session.isCompanionAppInstalled
         let reachable = session.isReachable
-        GoCoRunLog.info(.watch, "companion-installed changed installed=\(installed) reachable=\(reachable)")
+        GoCoRunLog.info(.watch, "iPhone App 安装状态变更 installed=\(installed) reachable=\(reachable)")
         Task { @MainActor in
             self.isCompanionAppInstalled = installed
             self.isReachable = reachable
@@ -1099,7 +1144,7 @@ extension WatchCompanionClient: WCSessionDelegate {
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
-        GoCoRunLog.debug(.watch, "recv channel=message bytes=\(messageData.count)")
+        GoCoRunLog.debug(.watch, "收到实时消息 bytes=\(messageData.count)")
         let tracker = inboundWorkTracker
         tracker.begin()
         Task { @MainActor [weak self] in
@@ -1117,7 +1162,7 @@ extension WatchCompanionClient: WCSessionDelegate {
         didReceiveMessageData messageData: Data,
         replyHandler: @escaping (Data) -> Void
     ) {
-        GoCoRunLog.debug(.watch, "recv channel=message-reply bytes=\(messageData.count)")
+        GoCoRunLog.debug(.watch, "收到消息回复 bytes=\(messageData.count)")
         let isLegacyTransfer = (try? WatchAccountTransfer.decode(messageData)) != nil
         let tracker = inboundWorkTracker
         tracker.begin()
@@ -1136,7 +1181,7 @@ extension WatchCompanionClient: WCSessionDelegate {
         let payloads = Self.allEnvelopeKeys.compactMap { applicationContext[$0] as? Data }
         guard !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
-        GoCoRunLog.debug(.watch, "recv channel=context payloads=\(payloads.count) bytes=\(bytes)")
+        GoCoRunLog.debug(.watch, "收到上下文更新 payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
         let tracker = inboundWorkTracker
         tracker.begin()
@@ -1156,7 +1201,7 @@ extension WatchCompanionClient: WCSessionDelegate {
         let payloads = Self.allEnvelopeKeys.compactMap { userInfo[$0] as? Data }
         guard !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
-        GoCoRunLog.debug(.watch, "recv channel=userInfo payloads=\(payloads.count) bytes=\(bytes)")
+        GoCoRunLog.debug(.watch, "收到后台传输消息 payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
         let tracker = inboundWorkTracker
         tracker.begin()
@@ -1219,13 +1264,13 @@ extension WatchCompanionClient: WCSessionDelegate {
             manifest = try WatchOfflineTransferManifest.decodeTransferMetadata(file.metadata)
         } catch {
             let trackID = Self.trackID(fromRawMetadata: file.metadata)
-            GoCoRunLog.error(.watch, "manifest-unreadable trackID=\(trackID.map(String.init) ?? "unknown") reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.error(.watch, "无法读取传输清单 trackID=\(trackID.map(String.init) ?? "unknown") reason=\(GoCoRunLog.describe(error))")
             enqueueInboundWork { [weak self] in
                 if let trackID {
                     self?.sendFailureReceipt(
                         trackID: trackID,
                         sourceName: "unknown",
-                        reason: String(localized: "手表无法读取传输文件"),
+                        reason: String(localized: "Apple Watch 无法读取传输的文件"),
                         kind: .unreadable)
                 }
                 Self.trackConnectivityTransferResult(
@@ -1237,13 +1282,13 @@ extension WatchCompanionClient: WCSessionDelegate {
             return
         }
         guard let stagedURL = Self.stageReceivedFile(file) else {
-            GoCoRunLog.error(.watch, "file-stage-failed trackID=\(manifest.track.id)")
+            GoCoRunLog.error(.watch, "暂存传输文件失败 trackID=\(manifest.track.id)")
             enqueueInboundWork { [weak self] in
                 self?.sendFailureReceipt(
                     trackID: manifest.track.id,
                     sourceName: manifest.sourceName,
                     assetHash: manifest.assetHash,
-                    reason: String(localized: "手表无法读取传输文件"),
+                    reason: String(localized: "Apple Watch 无法读取传输的文件"),
                     kind: .unreadable)
                 Self.trackConnectivityTransferResult(
                     manifest: manifest,
@@ -1264,7 +1309,7 @@ extension WatchCompanionClient: WCSessionDelegate {
             do {
                 GoCoRunLog.info(
                     .watch,
-                    "received trackID=\(manifest.track.id) bytes=\(manifest.byteCount)"
+                    "已接收传输文件 trackID=\(manifest.track.id) bytes=\(manifest.byteCount)"
                 )
                 try await WatchOfflineManager.shared.importTransferredFile(at: stagedURL, manifest: manifest)
                 // The receipt names the version actually stored.
@@ -1277,14 +1322,14 @@ extension WatchCompanionClient: WCSessionDelegate {
             } catch {
                 GoCoRunLog.error(
                     .watch,
-                    "import-failed trackID=\(manifest.track.id) reason=\(GoCoRunLog.describe(error))"
+                    "导入传输文件失败 trackID=\(manifest.track.id) reason=\(GoCoRunLog.describe(error))"
                 )
                 // E.g. a delete was requested while this track played: the
                 // user's deletion stands, but it is not an error to show.
                 if case OfflineAudioError.retained = error {
                     sendFailureReceipt(trackID: manifest.track.id, sourceName: manifest.sourceName,
                                        assetHash: manifest.assetHash,
-                                       reason: String(localized: "该曲目正在手表上播放并被删除，本次传输未保存"))
+                                       reason: String(localized: "此歌曲正在播放且已被删除，本次传输未保存"))
                     Self.trackConnectivityTransferResult(
                         manifest: manifest,
                         outcome: "failed",

@@ -49,8 +49,8 @@ public struct ProviderSongSource: RawRepresentable, Hashable, Codable, Sendable,
     public static let bilibili = ProviderSongSource(known: "bilibili")
     public static let bodian = ProviderSongSource(known: "bodian")
 
-    public static let builtIn: [ProviderSongSource] = [.netease, .qq, .kugou, .qishui, .bilibili]
-    public var isBuiltIn: Bool { Self.builtIn.contains(self) }
+    public static var builtIn: [ProviderSongSource] { MusicProvider.builtIn.map(ProviderSongSource.init(provider:)) }
+    public var isBuiltIn: Bool { musicProvider.isBuiltIn }
     public var description: String { rawValue }
 
     public init(provider: MusicProvider) {

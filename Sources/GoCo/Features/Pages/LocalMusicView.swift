@@ -16,8 +16,8 @@ struct LocalMusicView: View {
         var label: String {
             switch self {
             case .recent: String(localized: "最近添加")
-            case .title: String(localized: "歌曲名")
-            case .artist: String(localized: "歌手")
+            case .title: String(localized: "歌曲名称")
+            case .artist: String(localized: "艺人")
             }
         }
     }
@@ -86,7 +86,7 @@ struct LocalMusicView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 32, weight: .light))
                         .foregroundStyle(.secondary)
-                    Text("没有匹配的本地歌曲")
+                    Text("没有结果")
                         .font(Theme.Typography.secondary)
                         .foregroundStyle(.secondary)
                 }
@@ -116,7 +116,7 @@ struct LocalMusicView: View {
         .animation(reduceMotion ? nil : AppAnimation.standard, value: filteredRecords.isEmpty)
         .navigationTitle("本地音乐")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, prompt: "搜索歌曲、歌手或专辑")
+        .searchable(text: $searchText, prompt: "搜索歌曲、艺人或专辑")
         .refreshable { await reload() }
         .task { await reload() }
         .filePickerHost(fileImporter)
@@ -134,16 +134,16 @@ struct LocalMusicView: View {
                             let tracks = records.map(\.track)
                             Task {
                                 await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
-                                ToastCenter.shared.show(String(localized: "已将 \(tracks.count) 首本地歌曲加入传表队列"))
+                                ToastCenter.shared.show(String(localized: "已将 \(tracks.count) 首本地歌曲加入 Apple Watch 传输队列"))
                             }
                         } label: {
-                            Label("全部传到 Apple Watch", systemImage: "applewatch.and.arrow.forward")
+                            Label("全部传输至 Apple Watch", systemImage: "applewatch.and.arrow.forward")
                         }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel("更多")
 
                 Button(action: presentImport) {
                     Image(systemName: "plus")
@@ -153,7 +153,7 @@ struct LocalMusicView: View {
                 .accessibilityIdentifier("localMusic.import")
             }
         }
-        .alert("导入提示", isPresented: Binding(
+        .alert("无法导入", isPresented: Binding(
             get: { importError != nil },
             set: { if !$0 { importError = nil } }
         )) {
@@ -168,9 +168,9 @@ struct LocalMusicView: View {
             Image(systemName: "music.note.house")
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("暂无本地音乐")
+            Text("无本地音乐")
                 .font(Theme.Typography.cardTitle)
-            Text("支持导入 MP3、M4A、FLAC，无需账号即可播放并传到 Apple Watch。")
+            Text("支持导入 MP3、M4A 或 FLAC 文件，无需账户即可播放并传输至 Apple Watch。")
                 .font(Theme.Typography.secondary)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -255,7 +255,7 @@ struct LocalMusicView: View {
             Button {
                 Task {
                     await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
-                    ToastCenter.shared.show(String(localized: "已将「\(record.track.name)」加入传表队列"))
+                    ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))
                 }
             } label: {
                 Image(systemName: "applewatch.and.arrow.forward")
@@ -263,7 +263,7 @@ struct LocalMusicView: View {
                     .foregroundStyle(Theme.accent)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("传到手表：\(record.track.name)")
+            .accessibilityLabel("传输至 Apple Watch：\(record.track.name)")
         }
         .padding(.vertical, 2)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -280,10 +280,10 @@ struct LocalMusicView: View {
             Button {
                 Task {
                     await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
-                    ToastCenter.shared.show(String(localized: "已将「\(record.track.name)」加入传表队列"))
+                    ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))
                 }
             } label: {
-                Label("传到 Apple Watch", systemImage: "applewatch.and.arrow.forward")
+                Label("传输至 Apple Watch", systemImage: "applewatch.and.arrow.forward")
             }
             Divider()
             Button(role: .destructive) {
@@ -329,9 +329,9 @@ struct LocalMusicView: View {
                 let imported = try await importer.importFile(at: url)
                 await LocalTrackLibrary.shared.recordImport(imported, format: format)
                 importedCount += 1
-                GoCoRunLog.info(.importing, "stored trackID=\(imported.track.id) format=\(format.rawValue)")
+                GoCoRunLog.info(.importing, "已导入本地音频 trackID=\(imported.track.id) format=\(format.rawValue)")
             } catch {
-                GoCoRunLog.error(.importing, "failed reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.error(.importing, "导入本地音频失败 reason=\(GoCoRunLog.describe(error))")
                 failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
             }
         }

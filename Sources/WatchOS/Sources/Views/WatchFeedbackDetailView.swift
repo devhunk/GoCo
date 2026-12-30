@@ -85,7 +85,7 @@ struct WatchFeedbackTicketDetailView: View {
 
             Section("处理动态") {
                 if timeline.isEmpty {
-                    Text(isLoading ? "正在刷新…" : "暂无评论或状态动态")
+                    Text(isLoading ? "正在刷新…" : "尚无评论或状态更新")
                         .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
                         .contentTransition(.opacity)
@@ -158,7 +158,7 @@ struct WatchFeedbackTicketDetailView: View {
                 Button {
                     Task { await refresh() }
                 } label: {
-                    Label("刷新工单", systemImage: "arrow.clockwise")
+                    Label("刷新反馈", systemImage: "arrow.clockwise")
                 }
                 .disabled(isLoading)
             }
@@ -166,7 +166,7 @@ struct WatchFeedbackTicketDetailView: View {
         .watchLibraryBackground()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isLoading)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: timeline.count)
-        .navigationTitle("工单 #\(ticket.issueNumber)")
+        .navigationTitle("反馈 #\(ticket.issueNumber)")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSending)
         .task {
@@ -227,15 +227,15 @@ struct WatchFeedbackTicketRouteView: View {
         } else {
             List {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("本机已没有工单 #\(issueNumber)")
+                    Text("本机已无反馈 #\(issueNumber)")
                         .font(.footnote.weight(.semibold))
-                    Text("可从反馈助手中查看仍保存在本机的其他工单。")
+                    Text("可在“反馈助理”中查看其他反馈记录。")
                         .font(.caption)
                         .foregroundStyle(WatchTheme.secondaryText)
                 }
             }
             .watchLibraryBackground()
-            .navigationTitle("工单 #\(issueNumber)")
+            .navigationTitle("反馈 #\(issueNumber)")
         }
     }
 }

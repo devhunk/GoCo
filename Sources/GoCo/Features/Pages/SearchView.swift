@@ -5,9 +5,9 @@ final class SearchViewModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
         case all = "综合"
         case songs = "单曲"
-        case artists = "歌手"
+        case artists = "艺人"
         case albums = "专辑"
-        case playlists = "歌单"
+        case playlists = "播放列表"
 
         var id: String { rawValue }
 
@@ -437,7 +437,7 @@ struct SearchView: View {
             session.setQuery(newValue)
         }
         .appTabRootNavigationTitle(searchText.isEmpty
-                                ? String(localized: "探索")
+                                ? String(localized: "浏览")
                                 : String(localized: "搜索：\(searchText)"))
         .onChange(of: mode.searchProviders) { session.platformsChanged(to: $0) }
         .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText)") {
@@ -478,7 +478,7 @@ struct SearchView: View {
         HStack(spacing: Theme.Spacing.small) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("搜索歌曲、歌手、专辑、歌单", text: $searchText)
+            TextField("搜索歌曲、艺人、专辑、播放列表", text: $searchText)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 #if os(iOS)
@@ -487,7 +487,7 @@ struct SearchView: View {
                 #endif
                 .autocorrectionDisabled()
                 .onSubmit { searchFocused = false }
-                .accessibilityLabel("搜索歌曲、歌手、专辑、歌单")
+                .accessibilityLabel("搜索歌曲、艺人、专辑、播放列表")
             if !searchText.isEmpty {
                 Button {
                     searchText = ""
@@ -572,8 +572,8 @@ struct SearchView: View {
                         if matched.isEmpty {
                             EmptyStateView(
                                 icon: "puzzlepiece.extension",
-                                title: "暂无在线音乐源插件",
-                                subtitle: "在「设置 › 插件」安装插件后即可搜索在线曲库，本地已导入歌曲也可在这里直接搜索。"
+                                title: "无在线音乐源插件",
+                                subtitle: "在“设置”>“插件”中安装插件后，即可搜索在线音乐；你也可以直接搜索已导入的本地音乐。"
                             )
                             .frame(maxWidth: .infinity, minHeight: 280)
                         } else {
@@ -587,8 +587,8 @@ struct SearchView: View {
                         #else
                         EmptyStateView(
                             icon: "puzzlepiece.extension",
-                            title: "暂无在线音乐源插件",
-                            subtitle: "在「设置 › 插件」安装插件后即可搜索在线曲库。"
+                            title: "无在线音乐源插件",
+                            subtitle: "在“设置”>“插件”中安装插件后，即可搜索在线音乐。"
                         )
                         .frame(maxWidth: .infinity, minHeight: 280)
                         #endif
@@ -603,8 +603,11 @@ struct SearchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         #if os(iOS)
-        .task {
-            localSearchRecords = await LocalTrackLibrary.shared.all()
+        .onAppear {
+            Task { localSearchRecords = await LocalTrackLibrary.shared.all() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .gocoLocalLibraryDidChange).receive(on: DispatchQueue.main)) { _ in
+            Task { localSearchRecords = await LocalTrackLibrary.shared.all() }
         }
         #endif
     }
@@ -787,7 +790,7 @@ private struct SearchResultsView: View {
     private var failureNotice: some View {
         let names = providers.filter(aggregate.failedProviders.contains).map(\.shortName).joined(separator: "、")
         return HStack(spacing: Theme.Spacing.control) {
-            Text("\(names)搜索失败").foregroundStyle(.secondary)
+            Text("无法在 \(names) 中搜索").foregroundStyle(.secondary)
             Button("重试") {
                 merged?.retryMerged()
                 Task { await model.load(tab: model.tab) }
@@ -835,7 +838,7 @@ private struct SearchResultsView: View {
         if model.isLoadingMoreSongs, model.tab == .songs {
             MusicLibraryLoadingView(rowsPerColumn: 2)
         } else if model.songPageError != nil {
-            Button("加载更多失败，点击重试") {
+            Button("无法载入更多，轻点重试") {
                 Task { await model.loadMoreSongs() }
             }
             .frame(maxWidth: .infinity)
@@ -859,7 +862,7 @@ private struct SearchResultsView: View {
                 }
             }
             if !model.artists.isEmpty {
-                Shelf(title: "歌手", seeAll: { showAll(.artists) },
+                Shelf(title: "艺人", seeAll: { showAll(.artists) },
                       itemCount: model.artists.count, resetKey: model.artists.first?.id,
                       loading: model.horizontalLoading(for: .artists), circularCover: true, cardWidth: SearchLayout.artistSize) { visibleCount in
                     artistCards(model.artists.prefix(visibleCount))
@@ -873,14 +876,14 @@ private struct SearchResultsView: View {
                 }
             }
             if !model.playlists.isEmpty {
-                Shelf(title: "歌单", seeAll: { showAll(.playlists) },
+                Shelf(title: "播放列表", seeAll: { showAll(.playlists) },
                       itemCount: model.playlists.count, resetKey: model.playlists.first?.id,
                       loading: model.horizontalLoading(for: .playlists)) { visibleCount in
                     playlistCards(model.playlists.prefix(visibleCount))
                 }
             }
             if currentEmpty, !model.isLoading {
-                EmptyStateView(icon: "magnifyingglass", title: "没有找到相关结果")
+                EmptyStateView(icon: "magnifyingglass", title: "没有结果")
                     .frame(minHeight: 300)
             }
         case .songs:

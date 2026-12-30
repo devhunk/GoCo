@@ -52,22 +52,22 @@ struct ExploreCategory: Identifiable, Equatable {
             }
         }
         for provider in providers where provider.isBuiltIn && provider.supports(.recommendedPlaylists) {
-            add("推荐歌单", provider, provider == .kugou ? .kugou(.recommended) : .recommended)
+            add("精选播放列表", provider, provider == .kugou ? .kugou(.recommended) : .recommended)
         }
         addPluginShelves(.recommended)
         for provider in providers where !provider.isBuiltIn && provider.supports(.recommendedPlaylists) {
-            add("推荐歌单", provider, .recommended)
+            add("精选播放列表", provider, .recommended)
         }
         let builtInProviders = Set(providers.filter(\.isBuiltIn))
         if builtInProviders.contains(.netease) {
-            add("热门歌单", .netease, .netease("全部"))
+            add("热门播放列表", .netease, .netease("全部"))
         }
         if builtInProviders.contains(.kugou) {
-            add("热门歌单", .kugou, .kugou(.hottest))
+            add("热门播放列表", .kugou, .kugou(.hottest))
         }
         addPluginShelves(.popular)
         if builtInProviders.contains(.netease) {
-            add("精品歌单", .netease, .highQuality)
+            add("精品播放列表", .netease, .highQuality)
             add("官方", .netease, .netease("官方"))
         }
         if builtInProviders.contains(.kugou) {

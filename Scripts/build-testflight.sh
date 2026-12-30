@@ -165,11 +165,18 @@ if os.environ["SIGNING_STYLE"] == "manual":
 pathlib.Path(os.environ["EXPORT_OPTIONS"]).write_bytes(plistlib.dumps(options))
 PY
 
-xcodebuild -exportArchive \
-  -archivePath "$ARCHIVE_PATH" \
-  -exportPath "$EXPORT_DIR" \
-  -exportOptionsPlist "$EXPORT_OPTIONS" \
-  ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"}
+EXPORT_ARGS=(
+  -exportArchive
+  -archivePath "$ARCHIVE_PATH"
+  -exportPath "$EXPORT_DIR"
+  -exportOptionsPlist "$EXPORT_OPTIONS"
+)
+if [[ "$SIGNING_STYLE" == automatic ]]; then
+  EXPORT_ARGS+=(-allowProvisioningUpdates)
+fi
+while IFS= read -r arg; do EXPORT_ARGS+=("$arg"); done < <(auth_args)
+
+xcodebuild "${EXPORT_ARGS[@]}"
 
 IPA="$(find "$EXPORT_DIR" -maxdepth 1 -name '*.ipa' -print -quit)"
 if [[ -z "$IPA" ]]; then

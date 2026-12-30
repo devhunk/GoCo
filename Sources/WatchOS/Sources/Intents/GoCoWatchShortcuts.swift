@@ -41,12 +41,12 @@ struct GoCoWatchShortcuts: AppShortcutsProvider {
             intent: PlayOfflineFavoritesIntent(),
             phrases: [
                 "在 \(.applicationName) 播放离线音乐",
-                "用 \(.applicationName) 听离线曲库",
-                "在 \(.applicationName) 播放离线收藏",
+                "用 \(.applicationName) 听已下载音乐",
+                "在 \(.applicationName) 播放已下载音乐",
                 "Play offline music on \(.applicationName)",
                 "Play offline favorites with \(.applicationName)",
             ],
-            shortTitle: "离线曲库",
+            shortTitle: "已下载",
             systemImageName: "arrow.down.circle.fill"
         )
 
@@ -58,7 +58,7 @@ struct GoCoWatchShortcuts: AppShortcutsProvider {
                 "Play or pause \(.applicationName)",
                 "Toggle playback in \(.applicationName)",
             ],
-            shortTitle: "播放/暂停",
+            shortTitle: "播放或暂停",
             systemImageName: "playpause.fill"
         )
 
@@ -87,12 +87,12 @@ struct GoCoWatchShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: ToggleFavoriteIntent(),
             phrases: [
-                "在 \(.applicationName) 收藏当前歌曲",
-                "用 \(.applicationName) 红心这首歌",
+                "在 \(.applicationName) 喜爱当前歌曲",
+                "在 \(.applicationName) 将这首歌设为喜爱",
                 "Favorite current song on \(.applicationName)",
                 "Like this song in \(.applicationName)",
             ],
-            shortTitle: "收藏歌曲",
+            shortTitle: "喜爱当前歌曲",
             systemImageName: "heart.fill"
         )
     }

@@ -167,7 +167,7 @@ extension MusicProvider {
     }
      public var playlistSectionTitle: String {
         if let descriptor = PluginSourceDirectory.shared.descriptor(for: self), !usesNativeClient { return descriptor.playlistSectionTitle }
-        guard usesNativeClient else { return String(localized: "我的歌单") }
-        return self == .netease ? String(localized: "创建的歌单") : String(localized: "我的歌单")
+        guard usesNativeClient else { return String(localized: "我的播放列表") }
+        return self == .netease ? String(localized: "创建的播放列表") : String(localized: "我的播放列表")
     }
 }

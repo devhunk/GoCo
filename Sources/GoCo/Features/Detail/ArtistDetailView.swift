@@ -44,7 +44,7 @@ struct ArtistDetailView: View {
                 profileHeader(artist)
                     .aboveHorizontalScroller()
                 if !hotSongs.isEmpty {
-                    SectionHeader(title: "热门单曲", action: {
+                    SectionHeader(title: "热门歌曲", action: {
                     openDestination(.artistSection(artistID, .songs))
                 })
                         .padding(.horizontal, layout.contentInset)
@@ -84,7 +84,7 @@ struct ArtistDetailView: View {
                 }
             }
             if !similar.isEmpty {
-                SectionHeader(title: "相似歌手", action: {
+                SectionHeader(title: "相似艺人", action: {
                     openDestination(.artistSection(artistID, .similar))
                 })
                     .padding(.horizontal, layout.contentInset)
@@ -103,7 +103,7 @@ struct ArtistDetailView: View {
         .contentCrossfade(on: hotSongs.isEmpty)
         .contentCrossfade(on: albums.isEmpty)
         .contentCrossfade(on: similar.isEmpty)
-        .musicLibraryNavigationTitle(artist?.name ?? String(localized: "歌手"), enabled: true)
+        .musicLibraryNavigationTitle(artist?.name ?? String(localized: "艺人"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -195,13 +195,20 @@ struct ArtistDetailView: View {
             }
             isLoadingFollow = false
 
+            var albumsSucceeded = true
             if provider.isBuiltIn || provider.supports(.artistAlbums) {
-            do {
-                let result = try await NeteaseAPI.artistAlbums(id: artistID, limit: 60)
-                guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
-                albumPages.replace(result.hotAlbums, hasMore: result.more ?? (result.hotAlbums.count == 60))
-            }
-            catch { errorMessage = error.localizedDescription }
+                do {
+                    let result = try await NeteaseAPI.artistAlbums(id: artistID, limit: 60)
+                    guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+                    albumPages.replace(result.hotAlbums, hasMore: result.more ?? (result.hotAlbums.count == 60))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+                    if (error as? URLError)?.code == .cancelled { return }
+                    albumsSucceeded = false
+                    errorMessage = error.localizedDescription
+                }
             }
             if account.isLoggedIn(on: provider) && provider.supports(.similarArtists) {
                 if let result = try? await NeteaseAPI.similarArtists(id: artistID) {
@@ -209,9 +216,12 @@ struct ArtistDetailView: View {
                     similar = result
                 }
             } else { similar = [] }
-            success = refreshGate.accepts(ticket) && binding == MusicProviderContext.shared.authenticationKey
+            success = albumsSucceeded && refreshGate.accepts(ticket) && binding == MusicProviderContext.shared.authenticationKey
+        } catch is CancellationError {
+            return
         } catch {
             guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
+            if (error as? URLError)?.code == .cancelled { return }
             isLoading = false
             errorMessage = error.localizedDescription
         }
@@ -227,7 +237,7 @@ struct ArtistDetailView: View {
         return PlaylistDetailHero(
             artworkURL: artist.picUrl,
             title: artist.name,
-            subtitle: aliases.isEmpty ? String(localized: "歌手") : aliases.joined(separator: " / "),
+            subtitle: aliases.isEmpty ? String(localized: "艺人") : aliases.joined(separator: " / "),
             avatarURL: nil,
             metadataText: (provider.isBuiltInNetease || artist.musicSize > 0 || artist.albumSize > 0)
                 ? "\(artist.musicSize) 首歌曲 · \(artist.albumSize) 张专辑"
@@ -253,17 +263,17 @@ struct ArtistDetailView: View {
                 player.play(tracks: hotSongs, source: .artist(artistID),
                             context: .artist(id: artistID, name: artist.name))
             },
-            saveAccessibilityLabel: isFollowed ? String(localized: "取消关注歌手") : String(localized: "关注歌手"),
+            saveAccessibilityLabel: isFollowed ? String(localized: "取消关注") : String(localized: "关注"),
             saveAccessibilityIdentifier: "artistFollow",
             horizontalPadding: horizontalPadding
         ) {
             Menu {
                 PlatformPageMenu(page: page(artist), replace: replaceDestination)
                 DownloadCollectionButton(tracks: hotSongs, owner: "artist:\(artistID)",
-                                         name: "\(artist.name) · 热门单曲", menuPresentation: true)
+                                         name: "\(artist.name) · 热门歌曲", menuPresentation: true)
             } label: { PlaylistMoreLabel() }
             .preparesPlatforms(of: page(artist))
-            .accessibilityLabel("更多操作")
+            .accessibilityLabel("更多")
             .accessibilityIdentifier("artistMoreActions")
         }
     }
@@ -290,7 +300,7 @@ struct ArtistDetailView: View {
                 try await NeteaseAPI.subscribeArtist(id: artistID, subscribe: target)
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 isFollowed = target
-                ToastCenter.shared.show(isFollowed ? String(localized: "已关注歌手") : String(localized: "已取消关注"))
+                ToastCenter.shared.show(isFollowed ? String(localized: "已关注") : String(localized: "已取消关注"))
                 await account.refreshSublists()
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
@@ -354,7 +364,7 @@ struct ArtistSectionView: View {
                     Button("加载更多") { Task { await loadMore() } }
                         .frame(maxWidth: .infinity, minHeight: 44)
                 } else if songs.isEmpty && albums.isEmpty && artists.isEmpty {
-                    Text("暂无内容").foregroundStyle(.secondary)
+                    Text("无内容").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .transition(.opacity)
                 }

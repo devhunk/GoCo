@@ -10,7 +10,7 @@ public enum PluginSourceState: String, Codable, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .enabled: "启用"
-        case .matchOnly: "只用于匹配"
+        case .matchOnly: "仅用于匹配"
         case .disabled: "停用"
         }
     }
@@ -96,14 +96,14 @@ public final class PluginManager: ObservableObject {
 
         public var errorDescription: String? {
             switch self {
-            case .missingMain: "插件包里没有入口脚本"
+            case .missingMain: "插件包中缺少入口脚本"
             case .sourceTaken(let id, let plugin): "平台 \(id) 已由插件 \(plugin) 提供，请先卸载它"
             case .builtInSource(let id): "平台 \(id) 是 GoCo 内置平台，插件不能占用"
             case .signatureMismatch: "插件签名无效或与已安装版本不符"
             case .digestMismatch: "插件包的内容摘要与预期不一致"
             case .packageMismatch: "插件标识、版本或已安装状态与预期不一致，请重新检查"
             case .download(let message): "下载失败：\(message)"
-            case .notFound: "没有找到这个插件"
+            case .notFound: "未找到此插件"
             }
         }
     }
@@ -616,7 +616,14 @@ public final class PluginManager: ObservableObject {
             throw InstallError.download("只支持 https 地址")
         }
         let data = try await Self.download(url)
-        let origin: InstalledPlugin.Origin = index.map { .index(index: $0, url: address) } ?? .url(address)
+        let trimmedIndex = index?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let origin: InstalledPlugin.Origin = trimmedIndex.map { name in
+            let isBuiltInCatalog = TelemetryPluginOriginHelper.isOfficialIndexURL(name)
+                || name == builtInIndex.name
+                || name == PluginIndex.builtInDefaultName
+                || builtInIndex.entries.contains(where: { $0.url == address })
+            return .index(index: name, url: isBuiltInCatalog ? PluginIndex.builtInURLString : address)
+        } ?? .url(address)
         return try await stage(data, origin: origin, expectedSHA256: expectedSHA256)
     }
 

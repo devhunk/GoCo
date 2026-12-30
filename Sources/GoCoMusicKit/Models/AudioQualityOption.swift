@@ -12,7 +12,7 @@ import Foundation
      public var detail: String {
          if let restriction { return restriction }
          guard let actual, actual != quality else { return "" }
-         return String(localized: "实际播放为\(actual.displayName)")
+         return String(localized: "实际播放：\(actual.displayName)")
      }
      public var id: String { quality.rawValue }
 
@@ -88,7 +88,7 @@ import Foundation
         let kbps = bitrate / 1000
         let rounded = String(format: "%.1f", kbps)
         let text = rounded.hasSuffix(".0") ? String(rounded.dropLast(2)) : rounded
-        return "\(name) · \(estimated ? "约" : "")\(text) kbps"
+        return "\(name) · \(estimated ? "约 " : "")\(text) kbps"
     }
 
      public static func unified(_ options: [AudioQualityOption]) -> [AudioQualityOption] {

@@ -23,7 +23,7 @@ struct QQMusicBrowseView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 if !labels.isEmpty || favoriteCount != nil {
                     VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                        if let favoriteCount { Text("收藏数 \(favoriteCount)").foregroundStyle(.secondary) }
+                        if let favoriteCount { Text("\(favoriteCount) 次收藏").foregroundStyle(.secondary) }
                         if !labels.isEmpty { Text(labels.joined(separator: " · ")) }
                     }
                 }
@@ -36,7 +36,7 @@ struct QQMusicBrowseView: View {
                     MusicTrackPanel(tracks: tracks, scrollsHorizontally: false)
                 }
                 if !playlists.isEmpty {
-                    if case .songRelated = kind { Text("相关歌单").font(.headline) }
+                    if case .songRelated = kind { Text("相关播放列表").font(.headline) }
                     CardGrid {
                         ForEach(playlists) { item in
                             Button { openDestination(.playlist(item.id)) } label: {
@@ -51,7 +51,7 @@ struct QQMusicBrowseView: View {
                 } else if let error {
                     ErrorStateView(message: error) { Task { await MusicProviderContext.scope(.qq) { await load() } } }
                 } else if tracks.isEmpty, playlists.isEmpty, versions.isEmpty, labels.isEmpty, favoriteCount == nil {
-                    EmptyStateView(icon: "music.note", title: "暂无内容", subtitle: "")
+                    EmptyStateView(icon: "music.note", title: "无内容", subtitle: "")
                 }
                 PlayerClearanceSpacer()
             }

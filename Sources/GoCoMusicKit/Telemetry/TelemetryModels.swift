@@ -539,10 +539,10 @@ public enum TelemetryErrorClassifier {
         if text.contains("cellular") || text.contains("蜂窝") || text.contains("移动网络") || text.contains("data not allowed") {
             return "cellular_disabled"
         }
-        if text.contains("unreachable") || text.contains("不可达") || text.contains("未连接手机") || text.contains("iphone 未连接") {
+        if text.contains("unreachable") || text.contains("不可达") || text.contains("未连接手机") || text.contains("iphone 未连接") || text.contains("无法连接 iphone") || text.contains("未连接 iphone") {
             return "remote_unreachable"
         }
-        if text.contains("local missing") || text.contains("文件不存在") || text.contains("本地文件缺失") || text.contains("missing file") {
+        if text.contains("local missing") || text.contains("文件不存在") || text.contains("本地文件缺失") || text.contains("missing file") || text.contains("找不到本地文件") || text.contains("找不到本地音频文件") {
             return "local_missing"
         }
         if text.contains("decode") || text.contains("codec") || text.contains("无法解码") || text.contains("格式不支持") || text.contains("无法读取") {
@@ -557,10 +557,10 @@ public enum TelemetryErrorClassifier {
         if text.contains("vip") || text.contains("copyright") || text.contains("会员") || text.contains("版权") || text.contains("付费") || text.contains("试听") || text.contains("preview") || text.contains("下架") {
             return "copyright_or_vip"
         }
-        if text.contains("no match") || text.contains("未匹配") || text.contains("找不到匹配") {
+        if text.contains("no match") || text.contains("未匹配") || text.contains("找不到匹配") || text.contains("未找到匹配") {
             return "no_match"
         }
-        if text.contains("no stream") || text.contains("没有返回播放地址") || text.contains("无播放地址") || text.contains("无可用音频") {
+        if text.contains("no stream") || text.contains("没有返回播放地址") || text.contains("无播放地址") || text.contains("无可用音频") || text.contains("未获取到播放地址") || text.contains("未返回可播放地址") {
             return "no_stream"
         }
         if text.contains("network") || text.contains("offline") || text.contains("网络") || text.contains("连接") || text.contains("dns") {
@@ -582,7 +582,7 @@ public enum TelemetryErrorClassifier {
                 let lower = message.lowercased()
                 if lower.contains("timeout") || lower.contains("超时") { return "timeout" }
                 if lower.contains("quota") || lower.contains("空间") { return "quota" }
-                if lower.contains("auth") || lower.contains("account") || lower.contains("账号") { return "auth" }
+                if lower.contains("auth") || lower.contains("account") || lower.contains("账号") || lower.contains("账户") { return "auth" }
                 if lower.contains("conflict") || lower.contains("changed") { return "conflict" }
                 if lower.contains("network") || lower.contains("网络") { return "network" }
                 return "other"
@@ -620,7 +620,7 @@ public enum TelemetryErrorClassifier {
         }
         if text.contains("unreadable") || text.contains("corrupt") || text.contains("decode")
             || text.contains("cannot read") || text.contains("file not found") || text.contains("missing")
-            || text.contains("无法读取") || text.contains("文件损坏") || text.contains("不存在") {
+            || text.contains("无法读取") || text.contains("文件损坏") || text.contains("不存在") || text.contains("找不到") {
             return "unreadable"
         }
         if text.contains("network") || text.contains("timeout") || text.contains("timed out")
@@ -629,7 +629,7 @@ public enum TelemetryErrorClassifier {
             return "network"
         }
         if text.contains("send") || text.contains("transfer") || text.contains("wcerror")
-            || text.contains("session") || text.contains("发送失败") || text.contains("传输失败") {
+            || text.contains("session") || text.contains("发送失败") || text.contains("传输失败") || text.contains("无法保存") {
             return "send_failed"
         }
         return "other"
@@ -674,10 +674,26 @@ public enum TelemetryPluginOriginHelper {
         url.trimmingCharacters(in: .whitespacesAndNewlines) == PluginIndex.builtInURLString
     }
 
+    private static func isOfficialCatalogHost(_ url: String) -> Bool {
+        guard let parsed = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parsed.scheme?.lowercased() == "https",
+              let officialHost = PluginIndex.builtInURL.host?.lowercased(),
+              let host = parsed.host?.lowercased() else {
+            return false
+        }
+        return host == officialHost
+    }
+
     #if canImport(JavaScriptCore)
     public static func origin(for origin: InstalledPlugin.Origin) -> String {
-        if case .index(_, let url) = origin, isOfficialIndexURL(url) {
-            return "official"
+        if case .index(let index, let url) = origin {
+            let trimmedIndex = index.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isOfficialIndexURL(url)
+                || isOfficialIndexURL(trimmedIndex)
+                || trimmedIndex == PluginIndex.builtInDefaultName
+                || isOfficialCatalogHost(url) {
+                return "official"
+            }
         }
         return "custom"
     }

@@ -33,7 +33,7 @@ struct WatchUpdateSheetView: View {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("发现新版本")
+                        Text("有可用更新")
                             .font(.headline)
                         Text("v\(currentVersion) → v\(release.version)")
                             .font(.caption.weight(.semibold).monospacedDigit())
@@ -73,7 +73,7 @@ struct WatchUpdateSheetView: View {
                         }
                     }
 
-                    Button("稍后提醒") {
+                    Button("稍后") {
                         trackPostponed()
                         onPostpone()
                         dismiss()

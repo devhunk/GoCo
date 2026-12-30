@@ -152,14 +152,14 @@ struct WatchDiscoverView: View {
                         Task { await offlineManager.removeTrack(trackID: track.id) }
                     }
                 } else if !track.isGoCoLocal {
-                    Button("下载到手表") {
+                    Button("下载至 Apple Watch") {
                         Task { await downloader.downloadTrack(track) }
                     }
                 }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(coordinator.isPlaying ? "正在播放" : "已暂停") \(track.name)\(track.artistNames.isEmpty ? "" : "，\(track.artistNames)")")
-            .accessibilityHint("轻点打开正在播放控制界面，左滑查看更多选项")
+            .accessibilityHint("打开正在播放，向左轻扫查看更多选项")
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isPlaying)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineManager.activeDownloads[track.id] != nil)
@@ -198,7 +198,7 @@ struct WatchDiscoverView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("继续播放 \(checkpoint.currentTrack.name)，来自 \(checkpoint.sourceDeviceName)")
-            .accessibilityHint("轻点从上次进度恢复播放")
+            .accessibilityHint("从上次进度继续播放")
         }
     }
 
@@ -208,8 +208,8 @@ struct WatchDiscoverView: View {
         Section {
             Button {
                 runQuickAction(.daily) {
-                    await coordinator.playDailyRecommendations()
-                    finishQuickAction()
+                    let started = await coordinator.playDailyRecommendations()
+                    finishQuickAction(didStart: started)
                 }
             } label: {
                 WatchHomeListRow(
@@ -223,12 +223,12 @@ struct WatchDiscoverView: View {
             .disabled(busyQuickAction != nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("每日推荐，为你精选")
-            .accessibilityHint("轻点播放聚合每日推荐")
+            .accessibilityHint("播放每日推荐")
 
             Button {
                 runQuickAction(.fm) {
-                    await coordinator.playPersonalFM()
-                    finishQuickAction()
+                    let started = await coordinator.playPersonalFM()
+                    finishQuickAction(didStart: started)
                 }
             } label: {
                 WatchHomeListRow(
@@ -242,7 +242,7 @@ struct WatchDiscoverView: View {
             .disabled(busyQuickAction != nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("私人漫游，随心电台")
-            .accessibilityHint("轻点开始播放私人漫游电台")
+            .accessibilityHint("播放私人漫游")
 
             NavigationLink(value: WatchLibraryDestination.search(nil)) {
                 WatchHomeListRow(
@@ -259,7 +259,7 @@ struct WatchDiscoverView: View {
             NavigationLink(value: WatchLibraryDestination.playlists) {
                 WatchHomeListRow(
                     title: "播放列表",
-                    subtitle: "全部歌单",
+                    subtitle: "全部播放列表",
                     systemImage: "music.note.list",
                     tint: .pink,
                     detail: combinedPlaylistCount > 0 ? "\(combinedPlaylistCount)" : nil
@@ -267,7 +267,7 @@ struct WatchDiscoverView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("播放列表\(combinedPlaylistCount > 0 ? "，共 \(combinedPlaylistCount) 个" : "")")
-            .accessibilityHint("轻点浏览全部歌单")
+            .accessibilityHint("浏览全部播放列表")
 
             NavigationLink(value: WatchLibraryDestination.offlineManager) {
                 WatchHomeListRow(
@@ -279,8 +279,8 @@ struct WatchDiscoverView: View {
                 )
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("已下载，\(offlineManager.items.isEmpty ? "暂无离线歌曲" : "\(offlineManager.items.count) 首")")
-            .accessibilityHint("轻点管理离线歌曲")
+            .accessibilityLabel("已下载，\(offlineManager.items.isEmpty ? "无歌曲" : "\(offlineManager.items.count) 首")")
+            .accessibilityHint("管理已下载歌曲")
 
             if let quickActionError {
                 Text(quickActionError)
@@ -294,8 +294,8 @@ struct WatchDiscoverView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineManager.items.count)
     }
 
-    private func finishQuickAction() {
-        if coordinator.currentTrack != nil {
+    private func finishQuickAction(didStart: Bool) {
+        if didStart {
             router.openNowPlaying(subPage: .controls)
         } else {
             quickActionError = coordinator.errorMessage
@@ -328,14 +328,14 @@ struct WatchDiscoverView: View {
                     .accessibilityLabel("正在载入最近播放")
             } else if recentRecords.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(accountStore.accounts.isEmpty ? "请先在 iPhone 同步音乐账号" : "暂无最近播放记录")
+                    Text(accountStore.accounts.isEmpty ? "请先在 iPhone 上同步音乐账户" : "无最近播放记录")
                         .font(.footnote)
                         .foregroundStyle(WatchTheme.secondaryText)
                 }
                 .transition(.opacity)
                 if accountStore.accounts.isEmpty {
                     NavigationLink(value: WatchLibraryDestination.accounts) {
-                        WatchLibraryRow(title: "账号管理", systemImage: "person.crop.circle")
+                        WatchLibraryRow(title: "账户", systemImage: "person.crop.circle")
                     }
                 }
             } else {

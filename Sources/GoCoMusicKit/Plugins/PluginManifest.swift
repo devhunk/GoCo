@@ -118,16 +118,16 @@
             var errorDescription: String? {
                 switch self {
                 case .format(let value): return String(localized: "插件格式版本 \(value) 不受支持")
-                case .invalidID(let id): return String(localized: "插件 id 无效：\(id)")
-                case .invalidSourceID(let id): return String(localized: "平台 id 无效：\(id)")
-                case .duplicateSource(let id): return String(localized: "平台 id 重复：\(id)")
+                case .invalidID(let id): return String(localized: "插件 ID 无效：\(id)")
+                case .invalidSourceID(let id): return String(localized: "平台 ID 无效：\(id)")
+                case .duplicateSource(let id): return String(localized: "平台 ID 重复：\(id)")
                 case .noSources: return String(localized: "插件没有声明任何平台或音源")
                 case .unknownCapability(let id): return String(localized: "当前版本不支持能力 \(id)")
                 case .unknownPermission(let name): return String(localized: "未知的权限：\(name)")
                 case .invalidMain: return String(localized: "插件入口文件无效")
                 case .invalidVersion(let value): return String(localized: "版本号无效：\(value)")
-                case .legacyNotASource(let id): return String(localized: "承接的旧平台 \(id) 不是插件声明的平台")
-                case .unknownLegacyPlatform(let id): return String(localized: "没有可承接的旧平台 \(id)")
+                case .legacyNotASource(let id): return String(localized: "接管的原有平台 \(id) 不是插件声明的平台")
+                case .unknownLegacyPlatform(let id): return String(localized: "无可供接管的原有平台 \(id)")
                 case .hostTooOld(let range): return String(localized: "需要 Coda 插件接口 \(range)")
                 }
             }

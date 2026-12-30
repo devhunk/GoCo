@@ -24,7 +24,7 @@ enum PluginCloudError: LocalizedError {
         case .conflict: "另一台设备正在修改插件，请稍后重试。"
         case .changed: "插件已变化，请重新同步。"
         case .invalidPackage: "iCloud 插件包与清单不匹配。"
-        case .accountChanged: "iCloud 账号已更换。请关闭插件同步，确认账号后再开启。"
+        case .accountChanged: "iCloud 账户已更改。请关闭插件同步，确认账户后再开启。"
         }
     }
 }

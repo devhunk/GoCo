@@ -172,7 +172,7 @@ extension BodianMusicAPI {
      public func createPlaylist(name: String, isPrivate: Bool) async throws -> ProviderPlaylist {
         let uid = try requireAccount()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw ProviderRequestError.unknown("歌单名称不能为空") }
+        guard !trimmed.isEmpty else { throw ProviderRequestError.unknown("播放列表名称不能为空") }
         let json = try await call("/api/service/playlist", body: ["name": trimmed, "private": isPrivate],
                                   method: "POST", signed: true)
         guard let id = Self.idString((json["data"] as? [String: Any])?["id"]) else { throw BodianError.invalidResponse }
@@ -194,7 +194,7 @@ extension BodianMusicAPI {
      public func renamePlaylist(_ id: String, name: String) async throws -> String {
         _ = try requireAccount()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let number = Int64(id) else { throw ProviderRequestError.unknown("歌单名称不能为空") }
+        guard !trimmed.isEmpty, let number = Int64(id) else { throw ProviderRequestError.unknown("播放列表名称不能为空") }
         let info = try await data("service/playlist/info/\(id)", [("source", "5")], signed: true)
         guard Self.idString(info["id"]) == id else { throw MusicProviderError.missingTrack }
         let tags = (info["categories"] as? [[String: Any]] ?? []).compactMap { Self.int($0["id"]) }

@@ -107,7 +107,7 @@ final class PluginInterface: ObservableObject, PluginInterfaceServices {
         panel.allowedContentTypes = allowed
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.message = String(localized: "「\(plugin.name.localized)」请求选择一个文件")
+        panel.message = String(localized: "“\(plugin.name.localized)”请求选择一个文件")
         return await withCheckedContinuation { continuation in
             panel.begin { response in continuation.resume(returning: response == .OK ? panel.url : nil) }
         }
@@ -268,7 +268,7 @@ struct PluginWebSessionView: View {
             HStack(spacing: Theme.Spacing.component) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.title).font(Theme.Typography.sectionTitle)
-                    Text("插件「\(session.pluginName)」 · \(session.address.isEmpty ? session.request.url.host ?? "" : session.address)")
+                    Text("插件“\(session.pluginName)” · \(session.address.isEmpty ? session.request.url.host ?? "" : session.address)")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

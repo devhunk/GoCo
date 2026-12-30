@@ -42,7 +42,7 @@ struct AddToPlaylistContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.component) {
             HStack {
-                Text("添加到歌单")
+                Text("添加到播放列表")
                     .font(Theme.Typography.sectionTitle.weight(.bold))
                 Spacer()
                 Button {
@@ -57,13 +57,13 @@ struct AddToPlaylistContent: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PlaylistCreationButtonStyle())
-                .accessibilityLabel("关闭添加歌单")
+                .accessibilityLabel("关闭")
                 .disabled(isSaving)
             }
 
             HStack(spacing: Theme.Spacing.control) {
                 Image(systemName: "magnifyingglass")
-                TextField("搜索歌单", text: $query)
+                TextField("搜索播放列表", text: $query)
                     .textFieldStyle(.plain)
                     #if os(iOS)
                     .submitLabel(.search)
@@ -91,7 +91,7 @@ struct AddToPlaylistContent: View {
                         Divider().overlay(separator)
                     }
                     if playlists.isEmpty {
-                        Text(query.isEmpty ? "还没有创建歌单" : "没有找到匹配的歌单")
+                        Text(query.isEmpty ? "尚无播放列表" : "没有结果")
                             .foregroundStyle(secondaryForeground)
                             .frame(maxWidth: .infinity, minHeight: 100)
                             .transition(.opacity)
@@ -134,9 +134,9 @@ struct AddToPlaylistContent: View {
                         playerFill: Theme.accent.opacity(0.13),
                         shape: RoundedRectangle(cornerRadius: 10), interactive: true))
             }
-            .accessibilityLabel("新建歌单")
+            .accessibilityLabel("新建播放列表")
             if showsCreate {
-                TextField("歌单名称", text: $newName)
+                TextField("播放列表名称", text: $newName)
                     .foregroundStyle(foreground)
                     .tint(foreground)
                     .font(Theme.Typography.body.weight(.semibold))
@@ -160,20 +160,20 @@ struct AddToPlaylistContent: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("取消新建歌单")
+                .accessibilityLabel("取消")
                 Button { save() } label: {
                     actionIcon("PlaylistConfirm", size: 24)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("创建并收藏")
+                .accessibilityLabel("创建并添加")
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
                 Button {
                     newName = ""
                     withAnimation(reduceMotion ? nil : AppAnimation.snappy) { showsCreate = true }
                 } label: {
-                    Text("新建歌单并收藏")
+                    Text("新建播放列表并添加")
                         .font(Theme.Typography.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .contentShape(Rectangle())
@@ -209,7 +209,7 @@ struct AddToPlaylistContent: View {
         let contains = included.contains(playlist.id)
         return Button {
             if contains {
-                ToastCenter.shared.show("歌单已包含这首歌")
+                ToastCenter.shared.show("播放列表中已包含此歌曲")
                 onClose()
             } else {
                 save(to: playlist)
@@ -221,7 +221,7 @@ struct AddToPlaylistContent: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     Text(playlist.name).font(Theme.Typography.body.weight(.semibold))
-                    Text("\(playlist.trackCount) 首" + (contains ? " · 已包含这首歌" : ""))
+                    Text("\(playlist.trackCount) 首" + (contains ? " · 已添加" : ""))
                         .font(Theme.Typography.secondary).foregroundStyle(secondaryForeground)
                 }
                 .lineLimit(1)
@@ -238,7 +238,7 @@ struct AddToPlaylistContent: View {
             .contentShape(Rectangle())
         }
         .animation(reduceMotion ? nil : AppAnimation.standard, value: contains)
-        .accessibilityValue(contains ? "已包含这首歌" : "未收藏")
+        .accessibilityValue(contains ? "已添加" : "未添加")
     }
 
     private func loadMembership() async {
@@ -266,7 +266,7 @@ struct AddToPlaylistContent: View {
         }
         let name = playlist?.name ?? newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
-            ToastCenter.shared.show("请输入歌单名称")
+            ToastCenter.shared.show("请输入播放列表名称")
             return
         }
         isNameFocused = false
@@ -280,17 +280,17 @@ struct AddToPlaylistContent: View {
                     guard let created = try await MusicProviderContext.scope(provider, {
                         try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
                     }) else {
-                        ToastCenter.shared.show("收藏失败：未能创建歌单")
+                        ToastCenter.shared.show("无法创建播放列表")
                         return
                     }
                     id = created
                 }
                 try await NeteaseAPI.playlistTracks(op: "add", playlistID: id, trackIDs: [track.id])
-                ToastCenter.shared.show("已收藏到「\(name)」")
+                ToastCenter.shared.show("已添加到“\(name)”")
                 onClose()
                 await account.refreshLibrary()
             } catch {
-                ToastCenter.shared.show("收藏失败：\(error.localizedDescription)")
+                ToastCenter.shared.show("无法添加到播放列表：\(error.localizedDescription)")
                 await account.refreshLibrary()
             }
         }

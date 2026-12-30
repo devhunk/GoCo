@@ -116,7 +116,7 @@ public enum AppUpdateError: LocalizedError, Equatable {
         case .unavailable:
             return String(localized: "更新服务暂时不可用，请稍后重试")
         case .httpStatus(let code):
-            return String(localized: "检查更新失败（HTTP \(code)）")
+            return String(localized: "无法检查更新（HTTP \(code)）")
         case .decodingFailed:
             return String(localized: "无法解析更新信息，请稍后重试")
         }

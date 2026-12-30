@@ -97,7 +97,7 @@ extension WatchNowPlayingSnapshot {
         if artist.isEmpty {
             return "\(playState)，\(title)，\(routeDesc)"
         }
-        return "\(playState)，\(title)，歌手 \(artist)，\(routeDesc)"
+        return "\(playState)，\(title)，艺人 \(artist)，\(routeDesc)"
     }
 }
 

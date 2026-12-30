@@ -13,8 +13,13 @@ final class GoCoUITests: XCTestCase {
             agreeButton.tap()
         }
 
+        let skipButton = app.buttons["onboarding.skip"]
+        if skipButton.waitForExistence(timeout: 3) {
+            skipButton.tap()
+        }
+
         // Verify all 4 bottom tabs exist and are reachable.
-        for tabTitle in ["推荐", "探索", "传输", "音乐库"] {
+        for tabTitle in ["主页", "浏览", "传输", "资料库"] {
             let tab = app.tabBars.buttons[tabTitle].exists
                 ? app.tabBars.buttons[tabTitle]
                 : app.buttons[tabTitle]
@@ -29,7 +34,7 @@ final class GoCoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["goco.transfer.settings"].waitForExistence(timeout: 5))
 
         // Open Library, verify core rows and Local Music secondary page.
-        let libraryTab = app.tabBars.buttons["音乐库"].exists ? app.tabBars.buttons["音乐库"] : app.buttons["音乐库"]
+        let libraryTab = app.tabBars.buttons["资料库"].exists ? app.tabBars.buttons["资料库"] : app.buttons["资料库"]
         libraryTab.tap()
         let localMusicRow = app.buttons["library.row.localMusic"].exists
             ? app.buttons["library.row.localMusic"]
@@ -39,7 +44,7 @@ final class GoCoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["最近播放"].waitForExistence(timeout: 5))
         localMusicRow.tap()
         XCTAssertTrue(app.navigationBars["本地音乐"].waitForExistence(timeout: 5))
-        app.navigationBars["本地音乐"].buttons["音乐库"].tap()
+        app.navigationBars["本地音乐"].buttons["资料库"].tap()
         XCTAssertTrue(localMusicRow.waitForExistence(timeout: 5))
 
         let settingsButton = app.buttons["设置"]
@@ -48,7 +53,7 @@ final class GoCoUITests: XCTestCase {
 
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["插件"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["账号管理"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["账户"].waitForExistence(timeout: 5))
 
         let formContainer: XCUIElement = {
             let collection = app.collectionViews["settingsForm"]
@@ -82,4 +87,83 @@ final class GoCoUITests: XCTestCase {
 
         app.buttons["完成"].tap()
     }
+
+    @MainActor
+    func testOnboardingGuideFullFlowAndReviewEntry() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-ResetOnboardingGuide",
+        ]
+        app.launch()
+
+        let agreeButton = app.buttons["同意并继续"]
+        if agreeButton.waitForExistence(timeout: 8) {
+            agreeButton.tap()
+        }
+
+        let primary = app.buttons["onboarding.primary"]
+        XCTAssertTrue(primary.waitForExistence(timeout: 5))
+        // Welcome -> Plugins
+        primary.tap()
+
+        // Plugins -> Sign in
+        XCTAssertTrue(primary.waitForExistence(timeout: 3))
+        primary.tap()
+
+        // Sign in -> Explore
+        XCTAssertTrue(primary.waitForExistence(timeout: 3))
+        primary.tap()
+
+        // Explore -> Transfer via secondary button (primary jumps to search tab).
+        let exploreContinue = app.buttons["继续了解 Apple Watch"]
+        XCTAssertTrue(exploreContinue.waitForExistence(timeout: 5))
+        exploreContinue.tap()
+
+        // Transfer -> Library via secondary button.
+        let transferContinue = app.buttons["继续"].firstMatch
+        XCTAssertTrue(transferContinue.waitForExistence(timeout: 5))
+        transferContinue.tap()
+
+        // Library -> Finish.
+        let startUsing = app.buttons["开始使用"]
+        XCTAssertTrue(startUsing.waitForExistence(timeout: 5))
+        startUsing.tap()
+
+        // Relaunch without reset: guide should not appear automatically again.
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.terminate()
+        app.launch()
+        XCTAssertFalse(app.buttons["同意并继续"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["onboarding.skip"].waitForExistence(timeout: 2))
+
+        // Settings -> About -> 新手向导 review entry.
+        let libraryTab = app.tabBars.buttons["资料库"].exists ? app.tabBars.buttons["资料库"] : app.buttons["资料库"]
+        XCTAssertTrue(libraryTab.waitForExistence(timeout: 8))
+        libraryTab.tap()
+
+        let settingsButton = app.buttons["设置"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 5))
+        settingsButton.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+
+        let formContainer: XCUIElement = {
+            if app.collectionViews["settingsForm"].exists { return app.collectionViews["settingsForm"] }
+            if app.tables["settingsForm"].exists { return app.tables["settingsForm"] }
+            return app
+        }()
+        let guideRow = app.buttons["about.guide"]
+        for _ in 0..<8 where !guideRow.exists {
+            formContainer.swipeUp()
+        }
+        XCTAssertTrue(guideRow.exists)
+        guideRow.tap()
+
+        XCTAssertTrue(app.staticTexts["开始使用"].waitForExistence(timeout: 5) || primary.waitForExistence(timeout: 5))
+        let closeButton = app.buttons["关闭"]
+        XCTAssertTrue(closeButton.waitForExistence(timeout: 5))
+        closeButton.tap()
+    }
 }
+
+

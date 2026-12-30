@@ -46,23 +46,72 @@ import Foundation
      public static func remoteTier(url address: String, session: URLSession, bitrate: Double? = nil) async -> AudioQuality? {
         guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.host != nil else { return nil }
+        guard let first = await fetchHeader(url: url, session: session, start: 0, count: 42) else { return nil }
+        let initialBytes = [UInt8](first.header)
+        let tagOffset = AudioContainer.id3PayloadOffset(initialBytes)
+        if tagOffset > 0, tagOffset < 128 * 1024 * 1024, first.header.count < tagOffset + 42 {
+            var currentOffset = tagOffset
+            for _ in 0..<8 {
+                guard currentOffset < 128 * 1024 * 1024,
+                      let next = await fetchHeader(url: url, session: session, start: currentOffset, count: 42) else {
+                    return tier(header: first.header, mimeType: first.mimeType, bitrate: bitrate)
+                }
+                let nextOffset = AudioContainer.id3PayloadOffset([UInt8](next.header))
+                if nextOffset > 0 {
+                    currentOffset += nextOffset
+                    continue
+                }
+                return tier(header: next.header, mimeType: next.mimeType ?? first.mimeType, bitrate: bitrate)
+            }
+            return nil
+        }
+        return tier(header: first.header, mimeType: first.mimeType, bitrate: bitrate)
+    }
+
+    private static func fetchHeader(url: URL, session: URLSession, start: Int, count: Int) async -> (header: Data, mimeType: String?)? {
+        guard start >= 0, count > 0 else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 5)
-        request.setValue("bytes=0-41", forHTTPHeaderField: "Range")
+        request.setValue("bytes=\(start)-\(start + count - 1)", forHTTPHeaderField: "Range")
         guard let (bytes, response) = try? await session.bytes(for: request),
               let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+        let skipCount: Int
+        if http.statusCode == 206 {
+            skipCount = 0
+        } else if start <= 4 * 1024 * 1024 {
+            skipCount = start
+        } else {
+            return nil
+        }
         var header = Data()
+        var skipped = 0
         do {
             for try await byte in bytes {
+                if skipped < skipCount {
+                    skipped += 1
+                    continue
+                }
                 header.append(byte)
-                if header.count == 42 { break }
+                if header.count == count { break }
             }
         } catch { return nil }
-        return tier(header: header, mimeType: http.mimeType, bitrate: bitrate)
+        return (header, http.mimeType)
     }
 
     /// Tier from the first bytes of a stream (at least 42 for FLAC), e.g. a
     /// Range probe that already fetched them.
      public static func tier(header: Data, mimeType: String?, bitrate: Double? = nil) -> AudioQuality? {
+        let type = mimeType?.lowercased()
+        let bytes = [UInt8](header)
+        let tagOffset = AudioContainer.id3PayloadOffset(bytes)
+        if tagOffset > 0 {
+            guard bytes.count >= tagOffset + 4 else {
+                // Header ended inside (or right at) the ID3v2 tag; avoid misclassifying
+                // an ID3v2-prefixed FLAC/Hi-Res stream as standard MP3.
+                return type == "audio/mpeg" ? (lossyTier(bitrate: bitrate) ?? .standard) : nil
+            }
+            let inner = Data(bytes[tagOffset...])
+            return tier(header: inner, mimeType: mimeType, bitrate: bitrate)
+        }
         if let container = AudioContainer.sniff(header) {
             switch container {
             case .flac:
@@ -74,7 +123,6 @@ import Foundation
             }
         }
         if let tier = flacTier(header: header) { return tier }
-        let type = mimeType?.lowercased()
         let mp3 = type == "audio/mpeg" && header.starts(with: "ID3".utf8)
         let adts = type == "audio/aac" && header.count >= 2 && header[0] == 0xff && header[1] & 0xf6 == 0xf0
         return mp3 || adts ? (lossyTier(bitrate: bitrate) ?? .standard) : nil
@@ -82,8 +130,9 @@ import Foundation
 
     private static func audioBytes(_ header: Data) -> Data {
         let bytes = [UInt8](header)
-        guard let tagEnd = AudioContainer.id3End(bytes), bytes.count > tagEnd else { return header }
-        return Data(bytes[tagEnd...])
+        let tagOffset = AudioContainer.id3PayloadOffset(bytes)
+        guard tagOffset > 0, bytes.count > tagOffset else { return header }
+        return Data(bytes[tagOffset...])
     }
 
 #if canImport(AudioToolbox)

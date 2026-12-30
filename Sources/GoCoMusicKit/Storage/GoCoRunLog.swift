@@ -7,9 +7,9 @@ public enum GoCoLogCategory: String, CaseIterable, Identifiable, Sendable {
     case lyrics = "歌词"
     case network = "网络"
     case importing = "导入"
-    case transfer = "传表"
-    case receipt = "回执"
-    case inventory = "库存"
+    case transfer = "手表传输"
+    case receipt = "传输确认"
+    case inventory = "手表曲库"
     case watch = "手表"
     case storage = "存储"
     case sync = "同步"
@@ -343,7 +343,7 @@ public enum GoCoRunLog {
     public static func recordLaunch() {
         let app = AppAboutInfo()
         let os = ProcessInfo.processInfo.operatingSystemVersionString
-        GoCoRunLog.info(.app, "启动 \(app.name) \(app.version) (\(app.build)) · \(os) · 详细日志=\(isVerboseEnabled ? "开" : "关")")
+        GoCoRunLog.info(.app, "启动 \(app.name) \(app.version) (\(app.build)) · \(os) · 详细日志=\(isVerboseEnabled ? "已开启" : "已关闭")")
     }
 
     public static func describe(_ error: Error) -> String {
@@ -421,10 +421,19 @@ public enum GoCoRunLog {
         return GoCoRunLogEntry(
             id: id,
             timestamp: timestamp,
-            category: category,
+            category: normalizedCategory(category),
             level: level,
             message: String(rest)
         )
+    }
+
+    private static func normalizedCategory(_ raw: String) -> String {
+        switch raw {
+        case "传表": return GoCoLogCategory.transfer.rawValue
+        case "回执": return GoCoLogCategory.receipt.rawValue
+        case "库存": return GoCoLogCategory.inventory.rawValue
+        default: return raw
+        }
     }
 
     private static func bracketed(_ text: inout Substring) -> String? {

@@ -53,7 +53,7 @@ public struct PluginProviderDescriptor: Hashable, Sendable {
         continuousMix: PluginContinuousMix? = nil,
         dailySongsTitle: String = "每日推荐",
         dailyRefreshNote: String? = nil,
-        playlistSectionTitle: String = "我的歌单",
+        playlistSectionTitle: String = "我的播放列表",
         likedSongsAlwaysAvailable: Bool = false,
         followsArtistsByName: Bool = false,
         recentPlaysLimit: Int? = nil,
@@ -154,7 +154,7 @@ public final class PluginSourceDirectory: @unchecked Sendable {
 public struct PluginIndex: Codable, Identifiable, Hashable, Sendable {
     public static let builtInURLString = "https://plugins.iodevo.com/index.json"
     public static let builtInURL = URL(string: builtInURLString)!
-    public static let builtInDefaultName = "GoCo插件源"
+    public static let builtInDefaultName = "GoCo 插件源"
     private static let maxIndexBytes = 4 * 1024 * 1024
 
     public struct Entry: Codable, Hashable, Sendable, Identifiable {

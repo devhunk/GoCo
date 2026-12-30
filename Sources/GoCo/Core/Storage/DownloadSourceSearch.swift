@@ -213,7 +213,7 @@ final class DownloadSourceSearch: ObservableObject {
         do {
             (runtime, capabilities) = try await store.runtime(for: script.id)
         } catch {
-            await report(.failed(String(localized: "音源加载失败：\(PlaybackFailure.describe(error))")))
+            await report(.failed(String(localized: "无法载入音源：\(PlaybackFailure.describe(error))")))
             return
         }
         let platforms = platforms(for: query, declared: capabilities)
@@ -307,8 +307,8 @@ enum PlaybackSourceChoice: Equatable, Sendable {
 
     static func switchedMessage(external: ResolvedAudioSource?, served: AudioQuality?) -> String {
         let quality = served.map { AudioQualityOption.unifiedTitle(quality: $0) } ?? String(localized: "未知音质")
-        if let external { return String(localized: "已切换到\(external.displayName)（\(external.title ?? quality)）") }
-        return String(localized: "已切换到官方音源（\(quality)）")
+        if let external { return String(localized: "已切换至 \(external.displayName)（\(external.title ?? quality)）") }
+        return String(localized: "已切换至官方音源（\(quality)）")
     }
 }
 
@@ -321,7 +321,7 @@ extension CustomUnblockSource {
     /// The stream one custom source gives for one platform and tier.
     static func resolve(track: Track, pin: CustomSourcePin) async throws -> ResolvedAudioSource {
         guard await CustomSourceStore.shared.sources.contains(where: { $0.id == pin.sourceID }) else {
-            throw UnblockMiss.noStream(String(localized: "音源「\(pin.sourceName)」已被删除"))
+            throw UnblockMiss.noStream(String(localized: "音源“\(pin.sourceName)”已被删除"))
         }
         let (runtime, _) = try await CustomSourceStore.shared.runtime(for: pin.sourceID)
         let query = UnblockQuery(track: track)

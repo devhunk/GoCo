@@ -1,4 +1,8 @@
 const MAX_REGISTRATION_BODY_BYTES = 16 * 1024;
+const MAX_REGISTRATION_KEYS = 8;
+const REGISTRATION_TTL_SECONDS = 90 * 24 * 60 * 60;
+const REGISTRATION_RATE_LIMIT_DEVICE_HOURLY = 20;
+const REGISTRATION_RATE_LIMIT_IP_HOURLY = 60;
 const MAX_WEBHOOK_BODY_BYTES = 512 * 1024;
 const MIN_APNS_TOKEN_LENGTH = 64;
 const MAX_APNS_TOKEN_LENGTH = 128;
@@ -189,6 +193,9 @@ function validateRegistrationPayload(raw) {
   if (!isPlainObject(raw)) {
     return { ok: false, error: "请求内容必须是 JSON 对象" };
   }
+  if (Object.keys(raw).length > MAX_REGISTRATION_KEYS) {
+    return { ok: false, error: "请求字段过多" };
+  }
 
   const platform = typeof raw.platform === "string" ? raw.platform.trim().toLowerCase() : "";
   if (!VALID_PLATFORMS.has(platform)) {
@@ -248,6 +255,37 @@ async function loadRegistration(kv, deviceID, platform) {
   return record;
 }
 
+function clientIP(headers) {
+  return (headers.get("CF-Connecting-IP")
+    || headers.get("EO-Connecting-IP")
+    || headers.get("X-Forwarded-For")?.split(",")[0]
+    || "unknown").trim();
+}
+
+async function enforcePushRegistrationRateLimit(request, env, deviceID) {
+  const kv = env?.RATE_LIMIT_KV;
+  if (!kv) return { ok: true };
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const hourBucket = Math.floor(nowSeconds / 3600);
+  const retryAfter = Math.max(1, 3600 - (nowSeconds % 3600));
+  const ipHash = await sha256Hex(clientIP(request.headers));
+  const deviceKey = `goco:push:rate:device:${deviceID}:${hourBucket}`;
+  const ipKey = `goco:push:rate:ip:${ipHash}:${hourBucket}`;
+  const deviceCount = Number.parseInt(String(await kv.get(deviceKey) || "0"), 10) || 0;
+  if (deviceCount >= REGISTRATION_RATE_LIMIT_DEVICE_HOURLY) {
+    return { ok: false, status: 429, error: "推送注册过于频繁，请稍后再试", retryAfter };
+  }
+  const ipCount = Number.parseInt(String(await kv.get(ipKey) || "0"), 10) || 0;
+  if (ipCount >= REGISTRATION_RATE_LIMIT_IP_HOURLY) {
+    return { ok: false, status: 429, error: "当前网络推送注册过于频繁，请稍后再试", retryAfter };
+  }
+  await Promise.all([
+    kv.put(deviceKey, String(deviceCount + 1), { expirationTtl: 3600 }),
+    kv.put(ipKey, String(ipCount + 1), { expirationTtl: 3600 }),
+  ]);
+  return { ok: true };
+}
+
 async function handlePushRegistration(request, env, url) {
   if (url.pathname !== "/v1/push/registrations") return null;
   if (request.method !== "POST" && request.method !== "DELETE") {
@@ -266,6 +304,15 @@ async function handlePushRegistration(request, env, url) {
   const kv = env?.RATE_LIMIT_KV;
   if (!kv) {
     return jsonResponse({ ok: false, error: "推送注册服务尚未配置存储" }, 503);
+  }
+
+  const limited = await enforcePushRegistrationRateLimit(request, env, device.deviceID);
+  if (!limited.ok) {
+    return jsonResponse(
+      { ok: false, error: limited.error },
+      limited.status,
+      { "retry-after": String(limited.retryAfter) },
+    );
   }
 
   if (request.method === "DELETE") {
@@ -304,7 +351,11 @@ async function handlePushRegistration(request, env, url) {
     environment,
     updated_at: updatedAt,
   };
-  await kv.put(registrationKey(device.deviceID, platform), JSON.stringify(record));
+  await kv.put(
+    registrationKey(device.deviceID, platform),
+    JSON.stringify(record),
+    { expirationTtl: REGISTRATION_TTL_SECONDS },
+  );
   logEvent({
     event: "push_registration_saved",
     platform,

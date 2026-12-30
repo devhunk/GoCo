@@ -52,20 +52,20 @@ struct PlaybackSourcePicker: View {
                 } header: {
                     Text("期望音质")
                 } footer: {
-                    Text("按当前网络使用对应档位。修改当前网络的档位会从原位置切换正在播放的歌；切换网络只影响下一首。优先请求目标档，音源只能提供较低档时播放实际可用档，失败则继续原音质。")
+                    Text("根据当前网络使用对应音质。更改当前网络的音质将无缝切换正在播放的歌曲；切换网络仅影响下一首歌曲。优先请求目标音质，若音源仅支持较低音质则自动降级播放，失败时保持原音质。")
                 }
                 Section {
-                    Toggle("播放时自动优选", isOn: $settings.autoPreferSource)
+                    Toggle("播放时自动选择", isOn: $settings.autoPreferSource)
                     Button { if let best { apply(best) } } label: {
-                        SourceOptionLabel(title: String(localized: "切换到最佳音源"), detail: bestDescription,
+                        SourceOptionLabel(title: String(localized: "切换至最佳音源"), detail: bestDescription,
                                           isLoading: isComparing, isAvailable: best != nil && !isPlaying(best))
                     }
                     .buttonStyle(.plain)
                     .disabled(best == nil || isComparing || isPlaying(best))
                 } header: {
-                    Text("自动优选")
+                    Text("自动选择")
                 } footer: {
-                    Text("开启后，每首歌开始播放时比对官方音源与自定义音源，自定义音源能提供更高音质时自动切换；已下载的歌曲不受影响。")
+                    Text("开启后，播放每首歌曲时将比对官方音源与自定义音源；若自定义音源提供更高音质则自动切换。已下载歌曲不受影响。")
                 }
                 officialSection
                 ForEach(plugins, id: \.self) { pluginSection($0) }
@@ -75,7 +75,7 @@ struct PlaybackSourcePicker: View {
             }
             .pageFormRows()
             .pageFormStyle()
-            .navigationTitle("音源优选")
+            .navigationTitle("音源偏好")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -170,7 +170,7 @@ struct PlaybackSourcePicker: View {
                 Text(reason).font(.callout).foregroundStyle(.secondary)
             case .loaded:
                 if official.isEmpty {
-                    Text("官方音源暂无可播放音质").font(.callout).foregroundStyle(.secondary)
+                    Text("官方音源无可用音质").font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(official) { option in
                     Button { choose(.official(option.quality)) } label: {

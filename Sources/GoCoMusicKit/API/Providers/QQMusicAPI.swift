@@ -64,19 +64,19 @@ import Foundation
             let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                GoCoRunLog.warning(.network, "qq-http-failed op=get host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+                GoCoRunLog.warning(.network, "QQ 音乐 HTTP 失败 op=get host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.network
             }
             guard let json = parseJSON(data) else {
                 let snippet = String(data: data, encoding: .utf8)?.prefix(120) ?? ""
-                GoCoRunLog.warning(.network, "qq-decode-failed op=get host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+                GoCoRunLog.warning(.network, "QQ 音乐响应解析失败 op=get host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.decoding(String(snippet))
             }
-            GoCoRunLog.debug(.network, "qq-ok op=get host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.debug(.network, "QQ 音乐请求成功 op=get host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             return json
         } catch {
             if !(error is ProviderRequestError) && !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "qq-error op=get host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "QQ 音乐请求出错 op=get host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
@@ -113,19 +113,19 @@ import Foundation
             let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                GoCoRunLog.warning(.network, "qq-http-failed op=musicu ops=\(ops) host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+                GoCoRunLog.warning(.network, "QQ 音乐 HTTP 失败 op=musicu ops=\(ops) host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.network
             }
             guard let json = parseJSON(data) else {
                 let snippet = String(data: data, encoding: .utf8)?.prefix(120) ?? ""
-                GoCoRunLog.warning(.network, "qq-decode-failed op=musicu ops=\(ops) host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+                GoCoRunLog.warning(.network, "QQ 音乐响应解析失败 op=musicu ops=\(ops) host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
                 throw ProviderRequestError.decoding(String(snippet))
             }
-            GoCoRunLog.debug(.network, "qq-ok op=musicu ops=\(ops) host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.debug(.network, "QQ 音乐请求成功 op=musicu ops=\(ops) host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             return json
         } catch {
             if !(error is ProviderRequestError) && !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "qq-error op=musicu ops=\(ops) host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "QQ 音乐请求出错 op=musicu ops=\(ops) host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
@@ -151,22 +151,22 @@ import Foundation
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "qq-error op=postForm host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "QQ 音乐请求出错 op=postForm host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            GoCoRunLog.warning(.network, "qq-http-failed op=postForm host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "QQ 音乐 HTTP 失败 op=postForm host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.network
         }
         guard let json = parseJSON(data) else {
             let snippet = String(data: data, encoding: .utf8)?.prefix(120) ?? ""
-            GoCoRunLog.warning(.network, "qq-decode-failed op=postForm host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "QQ 音乐响应解析失败 op=postForm host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.decoding(String(snippet))
         }
-        GoCoRunLog.debug(.network, "qq-ok op=postForm host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.network, "QQ 音乐请求成功 op=postForm host=\(host) path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return json
     }
 
@@ -1002,7 +1002,7 @@ import Foundation
     /// 播放器打不开的地址不能再从缓存里拿到；节点偏好一并重置。
      public func discardPlaybackAddresses() {
         if let host = streamHost.current { streamHost.forget(host) }
-        Task { await vkeyCache.removeAll() }
+        vkeyCache.invalidate()
     }
 
     /// 单次 vkey 请求（GET musicu.fcg，data 参数格式与 wp_MusicApi 完全一致）
@@ -1097,8 +1097,9 @@ import Foundation
             var tier: AudioQuality?
             if checksQuality {
                 tier = AudioQualityCheck.tier(header: probe.header, mimeType: probe.mimeType)
-                // 探测没带回足够的文件头时再单独读一次，保持原来的无损/Hi-Res 校验。
-                if tier == nil, probe.header.count < 42 {
+                // 探测没带回足够的文件头（或被前置 ID3v2 标签占满）时再单独读一次，保持原来的无损/Hi-Res 校验。
+                let required = AudioContainer.id3PayloadOffset([UInt8](probe.header)) + 42
+                if tier == nil, probe.header.count < required {
                     tier = await AudioQualityCheck.remoteTier(url: candidate.address, session: session)
                 }
             }
@@ -2182,7 +2183,7 @@ import Foundation
 
         let pattern = #""imgurl"\s*:\s*"([^"]+)".*?"dissname"\s*:\s*"([^"]*)".*?"listennum"\s*:\s*([0-9]+).*?"dissid"\s*:\s*([0-9]+)"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
-            throw ProviderRequestError.decoding("QQ 官网热门歌单解析器初始化失败")
+            throw ProviderRequestError.decoding("无法初始化 QQ 音乐热门播放列表解析器")
         }
         let range = NSRange(html.startIndex..<html.endIndex, in: html)
         var playlists: [ProviderPlaylist] = []
@@ -2419,7 +2420,7 @@ import Foundation
         if let mid, !mid.isEmpty, !mid.hasPrefix("qq-") { return mid }
         let candidates = try await searchArtists(keyword: name, limit: 20)
         guard let resolved = candidates.first(where: { $0.name == name && !$0.id.hasPrefix("qq-") && !$0.id.isEmpty }) else {
-            throw ProviderRequestError.unknown("未取得歌手 MID，请重新搜索并打开歌手页面")
+            throw ProviderRequestError.unknown("未获取艺人 MID，请重新搜索并打开艺人页")
         }
         return resolved.id
     }
@@ -2452,7 +2453,7 @@ import Foundation
         let name = try Self.playlistName(name)
         var params: [String: Any] = ["dirName": name]
         if isPrivate { params["dirShow"] = 2 }
-        let unconfirmed = ProviderRequestError.unknown("QQ 音乐尚未确认新歌单，请先刷新「我的歌单」，避免重复创建")
+        let unconfirmed = ProviderRequestError.unknown("QQ 音乐尚未确认新播放列表，请先刷新“我的播放列表”以避免重复创建")
         let data: [String: Any]
         do {
             data = try await collectionOperation("music.musicasset.PlaylistBaseWrite", "AddPlaylist", params, credential: credential)
@@ -2466,7 +2467,7 @@ import Foundation
             throw unconfirmed
         }
         guard let retCode = data["retCode"] as? Int else { throw unconfirmed }
-        guard retCode == 0 else { throw ProviderRequestError.unknown("QQ 音乐创建歌单失败（\(retCode)）") }
+        guard retCode == 0 else { throw ProviderRequestError.unknown("无法创建 QQ 音乐播放列表（\(retCode)）") }
         guard let result = data["result"] as? [String: Any],
               let tid = Int(Self.text(result["tid"])), tid > 0,
               let dirID = Int(Self.text(result["dirId"])), (1..<200).contains(dirID) else { throw unconfirmed }
@@ -2495,7 +2496,7 @@ import Foundation
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.unicodeScalars.count <= 20,
               !name.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
-            throw ProviderRequestError.unknown("QQ 音乐歌单名称须为 1 至 20 个字符，且不能包含换行或控制字符")
+            throw ProviderRequestError.unknown("QQ 音乐播放列表名称须为 1 至 20 个字符，且不能包含换行或控制字符")
         }
 
         return name
@@ -2506,7 +2507,7 @@ import Foundation
         guard matches.count == 1, let row = matches.first,
               let dirID = Int(Self.text(row["dirId"])), (1..<200).contains(dirID),
               row["dirType"] == nil || Self.integerValue(row["dirType"]) == 0 else {
-            throw ProviderRequestError.unknown("只能修改当前 QQ 音乐账号的自建歌单")
+            throw ProviderRequestError.unknown("仅可修改当前 QQ 音乐账户创建的播放列表")
         }
         return dirID
     }
@@ -2609,7 +2610,7 @@ import Foundation
     private func collectionCredential() throws -> QQMusicCollectionCredential {
         guard currentAuth.isLoggedIn else { throw NeteaseAPIError.needLogin }
         guard let credential = currentAuth.collectionCredential else {
-            throw ProviderRequestError.unknown("缺少 QQ 音乐收藏凭证，请重新登录 QQ 音乐")
+            throw ProviderRequestError.unknown("缺少 QQ 音乐收藏凭据，请重新登录 QQ 音乐")
         }
         return credential
     }

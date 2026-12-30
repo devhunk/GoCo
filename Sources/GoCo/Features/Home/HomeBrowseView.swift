@@ -8,7 +8,7 @@ struct HomeBrowseView: View {
         var title: LocalizedStringKey {
             switch self {
             case .albums: return "新碟上架"
-            case .artists: return "推荐歌手"
+            case .artists: return "推荐艺人"
             }
         }
     }
@@ -70,7 +70,7 @@ struct HomeBrowseView: View {
                     Button("加载更多") { Task { await loadMore() } }
                         .frame(minHeight: 44)
                 } else if albums.isEmpty && artists.isEmpty {
-                    Text("暂无内容").foregroundStyle(.secondary)
+                    Text("无内容").foregroundStyle(.secondary)
                 }
                 PlayerClearanceSpacer()
             }

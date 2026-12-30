@@ -100,11 +100,11 @@ enum WatchLocalPlaybackError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .offlineUnavailable:
-            return "当前离线且未缓存此歌曲"
+            return "当前处于离线状态，且未下载此歌曲"
         case .localFileNotOnWatch:
-            return "这首歌还没有传到手表，请先在 iPhone 传表"
+            return "此歌曲尚未传输至 Apple Watch，请先在 iPhone 上传输"
         case .cellularStreamingDisabled:
-            return "已关闭蜂窝网络播放"
+            return "已停用蜂窝网络播放"
         case .unplayable(let reason):
             return reason?.isEmpty == false ? reason : "音频暂时无法播放"
         }
@@ -389,7 +389,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         }
         wantsPlayback = true
         if let selectedItem {
-            if audioSessionActive {
+            if audioSessionActive && audioSession.category == .playback && audioSession.mode == .default {
                 player.play()
                 updateSpeakerKeepAlive()
                 preloadNext()
@@ -585,14 +585,14 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         if let offlineLease = await WatchOfflineManager.shared.acquireOfflinePlayback(for: track) {
             let mode = track.isGoCoLocal ? "local" : "offline"
             if !isPreload { lastAttemptedDeliveryMode = mode }
-            GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=offline quality=\(offlineLease.descriptor.identity.quality)")
+            GoCoRunLog.debug(.watch, "解析播放源 trackID=\(track.id) tier=offline quality=\(offlineLease.descriptor.identity.quality)")
             return ResolvedPlaybackItem(
                 url: offlineLease.url,
                 lease: .offline(offlineLease),
                 isOffline: true,
                 quality: AudioQuality(rawValue: offlineLease.descriptor.identity.quality),
                 bitrate: nil,
-                sourceName: track.isGoCoLocal ? "本地文件" : "离线缓存",
+                sourceName: track.isGoCoLocal ? "本地文件" : "已下载",
                 deliveryMode: mode,
                 unblockSource: nil,
                 pluginID: nil,
@@ -638,14 +638,14 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         if !isPreload { lastAttemptedDeliveryMode = "stream_official" }
         do {
             if let official = try await resolveOfficialStream(for: track, quality: requestedQuality) {
-                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=official network=\(connection.rawValue) quality=\(official.quality?.rawValue ?? requestedQuality.rawValue) source=\(official.sourceName)")
+                GoCoRunLog.debug(.watch, "解析播放源 trackID=\(track.id) tier=official network=\(connection.rawValue) quality=\(official.quality?.rawValue ?? requestedQuality.rawValue) source=\(official.sourceName)")
                 return official
             }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             officialError = error
-            GoCoRunLog.debug(.watch, "resolve-tier-failed trackID=\(track.id) tier=official network=\(connection.rawValue) reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.debug(.watch, "解析播放源失败（官方） trackID=\(track.id) network=\(connection.rawValue) reason=\(GoCoRunLog.describe(error))")
         }
 
         // Plugin code and credentials live on iPhone. The phone resolves the
@@ -665,9 +665,9 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     quality: requestedQuality
                 )
                 guard let url = proxy.streamURL, isAllowedRemotePlaybackURL(url) else {
-                    throw WatchLocalPlaybackError.unplayable("插件没有返回可播放地址。")
+                    throw WatchLocalPlaybackError.unplayable("插件未返回可播放地址。")
                 }
-                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=plugin-proxy network=\(connection.rawValue) quality=\(proxy.quality?.rawValue ?? requestedQuality.rawValue) source=\(proxy.sourceName ?? track.provider.name)")
+                GoCoRunLog.debug(.watch, "解析播放源 trackID=\(track.id) tier=plugin-proxy network=\(connection.rawValue) quality=\(proxy.quality?.rawValue ?? requestedQuality.rawValue) source=\(proxy.sourceName ?? track.provider.name)")
                 return ResolvedPlaybackItem(
                     url: url,
                     lease: .none,
@@ -684,7 +684,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 throw CancellationError()
             } catch {
                 officialError = error
-                GoCoRunLog.debug(.watch, "resolve-tier-failed trackID=\(track.id) tier=plugin-proxy reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.debug(.watch, "解析播放源失败（插件代理） trackID=\(track.id) reason=\(GoCoRunLog.describe(error))")
             }
         }
 
@@ -705,7 +705,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             }
             if let localQishui = QishuiAudio.localURL(source.url) {
                 let leaseURL = try createQishuiTempLease(from: localQishui)
-                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=unblock-local network=\(connection.rawValue) source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? requestedQuality.rawValue)")
+                GoCoRunLog.debug(.watch, "解析播放源 trackID=\(track.id) tier=unblock-local network=\(connection.rawValue) source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? requestedQuality.rawValue)")
                 return ResolvedPlaybackItem(
                     url: leaseURL,
                     lease: .qishuiTemp(leaseURL),
@@ -720,7 +720,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 )
             }
             if isAllowedRemotePlaybackURL(source.url) {
-                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=unblock network=\(connection.rawValue) source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? requestedQuality.rawValue)")
+                GoCoRunLog.debug(.watch, "解析播放源 trackID=\(track.id) tier=unblock network=\(connection.rawValue) source=\(source.id.rawValue) quality=\(source.quality?.rawValue ?? requestedQuality.rawValue)")
                 return ResolvedPlaybackItem(
                     url: source.url,
                     lease: .none,
@@ -745,7 +745,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                 for: track,
                 quality: requestedQuality
             ), let url = proxy.streamURL, isAllowedRemotePlaybackURL(url) {
-                GoCoRunLog.debug(.watch, "resolve trackID=\(track.id) tier=iphone-proxy network=\(connection.rawValue) source=\(proxy.sourceName ?? "iPhone") quality=\(proxy.quality?.rawValue ?? requestedQuality.rawValue)")
+                GoCoRunLog.debug(.watch, "解析播放源 trackID=\(track.id) tier=iphone-proxy network=\(connection.rawValue) source=\(proxy.sourceName ?? "iPhone") quality=\(proxy.quality?.rawValue ?? requestedQuality.rawValue)")
                 return ResolvedPlaybackItem(
                     url: url,
                     lease: .none,
@@ -759,7 +759,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
                     requestedQuality: requestedQuality
                 )
             }
-            GoCoRunLog.debug(.watch, "resolve-tier-failed trackID=\(track.id) tier=iphone-proxy")
+            GoCoRunLog.debug(.watch, "解析播放源失败（iPhone 代理） trackID=\(track.id)")
         }
 
         if !isPreload {
@@ -1120,7 +1120,9 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             supportsNativeSpeaker: WatchHardwareSpeakerSupport.supportsNativeLongFormSpeaker,
             isCharging: WatchHardwareSpeakerSupport.isCharging
         )
-        if activeAudioSessionPolicy == plan.primary {
+        if activeAudioSessionPolicy == plan.primary,
+           audioSession.category == .playback,
+           audioSession.mode == .default {
             updateSpeakerKeepAlive()
             return
         }
@@ -1136,7 +1138,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             if plan.fallbackToSpeakerCompat {
                 GoCoRunLog.warning(
                     .watch,
-                    "audio-session-longform-failed fallback=speakerCompat reason=\(GoCoRunLog.describe(error))"
+                    "系统长音频会话失败，回退至扬声器兼容模式 reason=\(GoCoRunLog.describe(error))"
                 )
                 try await activatePolicy(.speakerCompat)
             } else {
@@ -1159,7 +1161,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
             updateSpeakerKeepAlive()
             GoCoRunLog.info(
                 .watch,
-                "audio-session-speaker-compat machine=\(WatchHardwareSpeakerSupport.machineIdentifier) os=\(WatchHardwareSpeakerSupport.osMajorVersion)"
+                "启用扬声器兼容模式 machine=\(WatchHardwareSpeakerSupport.machineIdentifier) os=\(WatchHardwareSpeakerSupport.osMajorVersion)"
             )
         }
     }
@@ -1202,6 +1204,29 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         activeAudioSessionPolicy = nil
         guard wantsPlayback else {
             speakerKeepAlive.stop()
+            return
+        }
+        let generation = loadGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.activateAudioSession()
+                guard self.loadGeneration == generation, self.wantsPlayback else { return }
+                self.player.play()
+                self.updateBuffering()
+            } catch {
+                guard self.loadGeneration == generation, self.wantsPlayback else { return }
+                self.showFailure(error)
+            }
+        }
+    }
+
+    func reconcileAudioSessionAfterExternalAudio() {
+        // External video playback (e.g. .moviePlayback) mutates AVAudioSession category/mode/policy.
+        activeAudioSessionPolicy = nil
+        guard wantsPlayback else {
+            speakerKeepAlive.stop()
+            try? audioSession.setActive(false, options: [.notifyOthersOnDeactivation])
             return
         }
         let generation = loadGeneration
@@ -1460,11 +1485,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         errorMessage = shouldWait ? "等待网络恢复…" : error?.localizedDescription ?? "音频暂时无法播放"
         let trackID = currentTrack?.id ?? -1
         if shouldWait {
-            GoCoRunLog.warning(.watch, "playback-waiting trackID=\(trackID) reason=network-offline")
+            GoCoRunLog.warning(.watch, "等待网络恢复后播放 trackID=\(trackID) reason=network-offline")
         } else {
             GoCoRunLog.error(
                 .watch,
-                "playback-failed trackID=\(trackID) reason=\(error.map(GoCoRunLog.describe) ?? "unknown")"
+                "播放失败 trackID=\(trackID) reason=\(error.map(GoCoRunLog.describe) ?? "unknown")"
             )
         }
         trackPlaybackError(error, isWaitingForNetwork: shouldWait)

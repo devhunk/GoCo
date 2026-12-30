@@ -46,12 +46,30 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
         return clampElapsed(anchorElapsed + delta)
     }
 
+    private struct OptimisticSnapshot {
+        let queue: [Track]
+        let currentIndex: Int?
+        let queueWindowOffset: Int
+        let currentTrack: Track?
+        let elapsed: TimeInterval
+        let duration: TimeInterval
+        let wantsPlayback: Bool
+        let isBuffering: Bool
+        let volume: Float
+        let isFavorite: Bool
+        let repeatMode: RepeatMode
+        let isShuffleEnabled: Bool
+        let anchorElapsed: TimeInterval
+        let anchorDate: Date?
+    }
+
     private let companion: WatchCompanionClient
     private var cancellables: Set<AnyCancellable> = []
     private var interpolationTimer: Timer?
     private var anchorElapsed: TimeInterval = 0
     private var anchorDate: Date?
     private var commandTask: Task<Void, Never>?
+    private var pendingRevertSnapshot: OptimisticSnapshot?
 
     init(companion: WatchCompanionClient? = nil) {
         let companion = companion ?? .shared
@@ -93,6 +111,8 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
         let capped = WatchRemotePlaybackState.cappedWindow(queue: tracks, currentIndex: index)
         guard capped.tracks.indices.contains(capped.relativeIndex) else { return }
 
+        let rollback = captureSnapshot()
+
         // Optimistic update for responsive UI.
         queue = capped.tracks
         currentIndex = capped.relativeIndex
@@ -104,32 +124,36 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
         isBuffering = true
         errorMessage = nil
         resetInterpolationAnchor(elapsed: 0)
+        updateInterpolationTimer()
 
-        send(.playTracks(capped.tracks, startIndex: capped.relativeIndex))
+        send(.playTracks(capped.tracks, startIndex: capped.relativeIndex), rollback: rollback)
     }
 
     func togglePlayback() {
+        let rollback = captureSnapshot()
         let position = interpolatedElapsed
         elapsed = position
         wantsPlayback.toggle()
         resetInterpolationAnchor(elapsed: position)
         updateInterpolationTimer()
-        send(.togglePlayPause)
+        send(.togglePlayPause, rollback: rollback)
     }
 
     func resume() {
+        let rollback = captureSnapshot()
         wantsPlayback = true
         resetInterpolationAnchor(elapsed: elapsed)
         updateInterpolationTimer()
-        send(.play)
+        send(.play, rollback: rollback)
     }
 
     func pause() {
+        let rollback = captureSnapshot()
         elapsed = interpolatedElapsed
         wantsPlayback = false
         resetInterpolationAnchor(elapsed: elapsed)
         updateInterpolationTimer()
-        send(.pause)
+        send(.pause, rollback: rollback)
     }
 
     func stop() {
@@ -137,17 +161,22 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
     }
 
     func next() {
+        let rollback = captureSnapshot()
         isBuffering = true
-        send(.next)
+        updateInterpolationTimer()
+        send(.next, rollback: rollback)
     }
 
     func previous() {
+        let rollback = captureSnapshot()
         isBuffering = true
-        send(.previous)
+        updateInterpolationTimer()
+        send(.previous, rollback: rollback)
     }
 
     func jump(to index: Int) {
         guard queue.indices.contains(index) else { return }
+        let rollback = captureSnapshot()
         currentIndex = index
         currentTrack = queue[index]
         elapsed = 0
@@ -155,34 +184,39 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
         wantsPlayback = true
         isBuffering = true
         resetInterpolationAnchor(elapsed: 0)
-        send(.jumpToQueueIndex(queueWindowOffset + index))
+        updateInterpolationTimer()
+        send(.jumpToQueueIndex(queueWindowOffset + index), rollback: rollback)
     }
 
     func seek(to seconds: TimeInterval) {
         guard seconds.isFinite else { return }
+        let rollback = captureSnapshot()
         let clamped = clampElapsed(seconds)
         elapsed = clamped
         resetInterpolationAnchor(elapsed: clamped)
-        send(.seek(clamped))
+        send(.seek(clamped), rollback: rollback)
     }
 
     // MARK: - Extended Remote Controls
 
     func setVolume(_ newVolume: Float) {
+        let rollback = captureSnapshot()
         let clamped = min(max(newVolume, 0), 1)
         volume = clamped
-        send(.setVolume(clamped))
+        send(.setVolume(clamped), rollback: rollback)
     }
 
     func setFavorite(_ desired: Bool) {
         guard let track = currentTrack else { return }
+        let rollback = captureSnapshot()
         isFavorite = desired
-        send(.setFavorite(track: track, desired: desired))
+        send(.setFavorite(track: track, desired: desired), rollback: rollback)
     }
 
     func setRepeatMode(_ mode: RepeatMode) {
+        let rollback = captureSnapshot()
         repeatMode = mode
-        send(.setRepeatMode(mode))
+        send(.setRepeatMode(mode), rollback: rollback)
     }
 
     func cycleRepeatMode() {
@@ -190,8 +224,9 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
     }
 
     func setShuffle(_ enabled: Bool) {
+        let rollback = captureSnapshot()
         isShuffleEnabled = enabled
-        send(.setShuffle(enabled))
+        send(.setShuffle(enabled), rollback: rollback)
     }
 
     func toggleShuffle() {
@@ -233,6 +268,7 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
         if let track = state.currentTrack { PlatformMusicAPI.shared.restore(track) }
 
         latestState = state
+        pendingRevertSnapshot = nil
         queue = state.queue
         queueWindowOffset = state.queueWindowOffset
         currentIndex = state.queue.indices.contains(state.currentIndex) ? state.currentIndex : nil
@@ -257,7 +293,10 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
         updateInterpolationTimer()
     }
 
-    private func send(_ command: WatchRemoteCommand) {
+    private func send(_ command: WatchRemoteCommand, rollback: OptimisticSnapshot) {
+        if pendingRevertSnapshot == nil {
+            pendingRevertSnapshot = rollback
+        }
         commandTask?.cancel()
         commandTask = Task { [weak self] in
             guard let self else { return }
@@ -265,16 +304,60 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
                 if let updated = try await self.companion.sendRemoteCommand(command) {
                     guard !Task.isCancelled else { return }
                     self.apply(state: updated)
+                } else {
+                    guard !Task.isCancelled else { return }
+                    self.pendingRevertSnapshot = nil
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                if let snapshot = self.pendingRevertSnapshot {
+                    self.revertOptimisticState(to: snapshot)
+                }
+                self.pendingRevertSnapshot = nil
                 self.isBuffering = false
                 self.errorMessage = error.localizedDescription
+                self.stopInterpolationTimer()
                 self.trackRemoteError(error, for: command)
             }
         }
+    }
+
+    private func captureSnapshot() -> OptimisticSnapshot {
+        OptimisticSnapshot(
+            queue: queue,
+            currentIndex: currentIndex,
+            queueWindowOffset: queueWindowOffset,
+            currentTrack: currentTrack,
+            elapsed: elapsed,
+            duration: duration,
+            wantsPlayback: wantsPlayback,
+            isBuffering: isBuffering,
+            volume: volume,
+            isFavorite: isFavorite,
+            repeatMode: repeatMode,
+            isShuffleEnabled: isShuffleEnabled,
+            anchorElapsed: anchorElapsed,
+            anchorDate: anchorDate
+        )
+    }
+
+    private func revertOptimisticState(to snapshot: OptimisticSnapshot) {
+        queue = snapshot.queue
+        currentIndex = snapshot.currentIndex
+        queueWindowOffset = snapshot.queueWindowOffset
+        currentTrack = snapshot.currentTrack
+        elapsed = snapshot.elapsed
+        duration = snapshot.duration
+        wantsPlayback = snapshot.wantsPlayback
+        isBuffering = false
+        volume = snapshot.volume
+        isFavorite = snapshot.isFavorite
+        repeatMode = snapshot.repeatMode
+        isShuffleEnabled = snapshot.isShuffleEnabled
+        anchorElapsed = snapshot.anchorElapsed
+        anchorDate = snapshot.anchorDate
     }
 
     private func trackRemoteError(_ error: Error, for command: WatchRemoteCommand) {
@@ -325,7 +408,7 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
     }
 
     private func updateInterpolationTimer() {
-        let shouldRun = wantsPlayback && !isBuffering && currentTrack != nil
+        let shouldRun = wantsPlayback && !isBuffering && currentTrack != nil && errorMessage == nil
         if shouldRun {
             guard interpolationTimer == nil else { return }
             let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -336,14 +419,18 @@ final class WatchRemotePlayer: ObservableObject, WatchPlaybackEngine {
             RunLoop.main.add(timer, forMode: .common)
             interpolationTimer = timer
         } else {
-            interpolationTimer?.invalidate()
-            interpolationTimer = nil
+            stopInterpolationTimer()
         }
     }
 
+    private func stopInterpolationTimer() {
+        interpolationTimer?.invalidate()
+        interpolationTimer = nil
+    }
+
     private func tickInterpolation() {
-        guard wantsPlayback, !isBuffering else {
-            updateInterpolationTimer()
+        guard wantsPlayback, !isBuffering, currentTrack != nil, errorMessage == nil else {
+            stopInterpolationTimer()
             return
         }
         let nextElapsed = interpolatedElapsed

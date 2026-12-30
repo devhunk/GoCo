@@ -231,7 +231,7 @@ public actor GoCoPlaylistStore {
         state.nextSequence += 1
         let playlist = GoCoPlaylist(
             id: id,
-            name: trimmed.isEmpty ? String(localized: "未命名歌单") : trimmed,
+            name: trimmed.isEmpty ? String(localized: "未命名播放列表") : trimmed,
             version: 1,
             members: Self.deduplicated(members),
             followedSource: followedSource

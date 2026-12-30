@@ -196,7 +196,8 @@ describe("GoCo feedback push notifications", () => {
 
     const iosKey = registrationKey(identity.deviceID, "ios");
     assert.ok(iosKey.startsWith(REGISTRATION_KEY_PREFIX));
-    assert.equal(kv.store.size, 1);
+    assert.equal([...kv.store.keys()].filter((k) => k.startsWith(REGISTRATION_KEY_PREFIX)).length, 1);
+    assert.equal(kv.meta.get(iosKey)?.expirationTtl, 90 * 24 * 60 * 60);
     let stored = JSON.parse(kv.store.get(iosKey));
     assert.equal(stored.device_id, identity.deviceID);
     assert.equal(stored.platform, "ios");
@@ -205,14 +206,14 @@ describe("GoCo feedback push notifications", () => {
 
     const overwritten = await registerPushToken(env, identity, "ios", secondToken.toUpperCase(), "sandbox");
     assert.equal(overwritten.status, 200);
-    assert.equal(kv.store.size, 1);
+    assert.equal([...kv.store.keys()].filter((k) => k.startsWith(REGISTRATION_KEY_PREFIX)).length, 1);
     stored = JSON.parse(kv.store.get(iosKey));
     assert.equal(stored.token, secondToken);
     assert.equal(stored.environment, "sandbox");
 
     const registeredWatch = await registerPushToken(env, identity, "watchos", watchToken, "production");
     assert.equal(registeredWatch.status, 200);
-    assert.equal(kv.store.size, 2);
+    assert.equal([...kv.store.keys()].filter((k) => k.startsWith(REGISTRATION_KEY_PREFIX)).length, 2);
 
     const deleted = await worker.fetch(
       makeRequest("/v1/push/registrations?platform=ios", {
@@ -858,5 +859,55 @@ describe("GoCo feedback push notifications", () => {
     assert.equal((await failed.json()).failed, 1);
     assert.equal([...kv.store.keys()].some((key) => key.startsWith(SENT_KEY_PREFIX)), false);
     assert.equal(logs.join("\n").includes(apnsToken), false);
+  });
+
+  it("throttles push registrations, sets KV expirationTtl, and rejects bloated payloads", async () => {
+    const kv = createMemoryKV();
+    const env = { RATE_LIMIT_KV: kv };
+    const identity = makeIdentity("e");
+    const token = "a".repeat(64);
+
+    const bloated = await worker.fetch(
+      makeRequest("/v1/push/registrations", {
+        method: "POST",
+        headers: { ...identity.headers, "CF-Connecting-IP": "198.51.100.55" },
+        body: {
+          platform: "ios",
+          token,
+          environment: "production",
+          extra1: 1,
+          extra2: 2,
+          extra3: 3,
+          extra4: 4,
+          extra5: 5,
+          extra6: 6,
+        },
+      }),
+      env,
+    );
+    assert.equal(bloated.status, 400);
+
+    for (let i = 0; i < 19; i += 1) {
+      const ok = await worker.fetch(
+        makeRequest("/v1/push/registrations", {
+          method: "POST",
+          headers: { ...identity.headers, "CF-Connecting-IP": "198.51.100.55" },
+          body: { platform: "ios", token, environment: "production" },
+        }),
+        env,
+      );
+      assert.equal(ok.status, 200);
+    }
+    const throttled = await worker.fetch(
+      makeRequest("/v1/push/registrations", {
+        method: "POST",
+        headers: { ...identity.headers, "CF-Connecting-IP": "198.51.100.55" },
+        body: { platform: "ios", token, environment: "production" },
+      }),
+      env,
+    );
+    assert.equal(throttled.status, 429);
+    assert.ok(Number(throttled.headers.get("retry-after")) >= 1);
+    assert.equal(kv.meta.get(registrationKey(identity.deviceID, "ios"))?.expirationTtl, 90 * 24 * 60 * 60);
   });
 });

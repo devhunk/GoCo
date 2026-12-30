@@ -11,6 +11,15 @@ extension EnvironmentValues {
         get { self[NowPlayingTransitionNamespaceKey.self] }
         set { self[NowPlayingTransitionNamespaceKey.self] = newValue }
     }
+
+    var openGuideDestination: (Destination) -> Void {
+        get { self[OpenGuideDestinationKey.self] }
+        set { self[OpenGuideDestinationKey.self] = newValue }
+    }
+}
+
+private struct OpenGuideDestinationKey: EnvironmentKey {
+    static let defaultValue: (Destination) -> Void = { _ in }
 }
 
 /// Before iOS 18 the player is presented by UIKit rather than `fullScreenCover`.
@@ -674,6 +683,7 @@ public struct IOSMainWindow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLogin = false
+    @State private var isOnboardingPresented = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var transferPath: [Destination] = []
@@ -713,6 +723,7 @@ public struct IOSMainWindow: View {
             .onChange(of: settings.appearance) { Self.applyWindowStyle($0) }
             .environment(\.openLogin, { showLogin = true })
             .environment(\.openDestination, openDestination)
+            .environment(\.openGuideDestination, openGuideDestination)
             .modifier(PlaybackLifecycle())
             .modifier(ScreenAwake(enabled: settings.keepNowPlayingAwake && player.showNowPlaying))
             .task {
@@ -765,6 +776,7 @@ public struct IOSMainWindow: View {
             .sheet(item: $feedbackNotificationTicket) { ticket in
                 NavigationStack {
                     GoCoFeedbackDetailView(ticket: ticket)
+                        .id(ticket.id)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("完成") {
@@ -774,10 +786,12 @@ public struct IOSMainWindow: View {
                         }
                 }
             }
-            .modifier(FirstLaunchOnboarding())
+            .modifier(FirstLaunchOnboarding(onPresentationChange: { isOnboardingPresented = $0 },
+                                           onOpenTab: { tab in selectGuideTab(tab) },
+                                           onOpenDestination: { destination in openGuideDestination(destination) }))
             .modifier(
                 AppUpdateLaunchPresenter(
-                    isBlocked: showLogin || feedbackNotificationTicket != nil || player.showNowPlaying
+                    isBlocked: showLogin || feedbackNotificationTicket != nil || player.showNowPlaying || isOnboardingPresented
                 )
             )
             .modifier(PluginInterfaceHost())
@@ -891,7 +905,7 @@ public struct IOSMainWindow: View {
         guard let ticket = FeedbackTicketStore.loadTickets().first(where: {
             $0.issueNumber == issueNumber
         }) else {
-            ToastCenter.shared.show("工单 #\(issueNumber) 已从本机移除")
+            ToastCenter.shared.show("反馈 #\(issueNumber) 已从本机移除")
             return
         }
         player.showNowPlaying = false
@@ -1000,12 +1014,12 @@ public struct IOSMainWindow: View {
     @available(iOS 26.0, *)
     private var iOS26TabView: some View {
         TabView(selection: $nativeTab) {
-            Tab("推荐", systemImage: "house", value: .home) {
+            Tab("主页", systemImage: "house", value: .home) {
                 tabStack(.home) { HomeView() }
             }
             // A regular tab: the search field lives in the page, not the bar,
             // and the 精选 playlist shelves sit under it.
-            Tab("探索", systemImage: "safari", value: .search) {
+            Tab("浏览", systemImage: "safari", value: .search) {
                 tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
             }
             Tab("传输", systemImage: "applewatch", value: .transfer) {
@@ -1015,7 +1029,7 @@ public struct IOSMainWindow: View {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
                 Label {
-                    Text("音乐库")
+                    Text("资料库")
                 } icon: {
                     Image(uiImage: LibraryStackIcon.tabBarImage)
                 }
@@ -1228,6 +1242,30 @@ public struct IOSMainWindow: View {
         var destinations = path.wrappedValue
         destinations.appendIfNotCurrent(destination)
         path.wrappedValue = destinations
+    }
+
+    private func selectGuideTab(_ tab: IOSTab) {
+        player.showNowPlaying = false
+        popToRoot(tab)
+        if selectedTab != tab {
+            tabSelection.wrappedValue = tab
+        }
+    }
+
+    private func openGuideDestination(_ destination: Destination) {
+        player.showNowPlaying = false
+        switch destination {
+        case .plugins, .sidebar(.settings):
+            popToRoot(.library)
+            if selectedTab != .library { tabSelection.wrappedValue = .library }
+            if destination == .plugins {
+                libraryPath = [.plugins]
+            } else {
+                libraryPath = [.sidebar(.settings)]
+            }
+        default:
+            openDestination(destination)
+        }
     }
 
     @ViewBuilder
@@ -1685,14 +1723,14 @@ extension View {
 private struct AppUpdateLaunchPresenter: ViewModifier {
     let isBlocked: Bool
     @ObservedObject private var updateManager = AppUpdateManager.shared
-    @AppStorage("onboarding.completed") private var onboardingCompleted = false
+    @AppStorage(OnboardingGuidePolicy.guideVersionKey) private var guideVersion = 0
     @AppStorage(Disclaimer.acceptedVersionKey) private var acceptedDisclaimer = 0
 
     private var releaseBinding: Binding<AppReleaseInfo?> {
         Binding(
             get: {
                 guard acceptedDisclaimer >= Disclaimer.version,
-                      onboardingCompleted,
+                      guideVersion >= OnboardingGuidePolicy.currentGuideVersion,
                       !isBlocked else {
                     return nil
                 }

@@ -95,7 +95,7 @@ struct WatchFeedbackDeviceMessageView: View {
                             }
                             Text(manager.isSubmitting
                                 ? "发送中…"
-                                : (message.questions.isEmpty ? "知道了" : "提交回答"))
+                                : (message.questions.isEmpty ? "好" : "提交回答"))
                                 .fontWeight(.semibold)
                         }
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manager.isSubmitting)
@@ -116,7 +116,7 @@ struct WatchFeedbackDeviceMessageView: View {
         }
         .watchLibraryBackground()
         .navigationTitle("开发者留言")
-        .alert("关闭这条留言？", isPresented: $confirmsDecline) {
+        .alert("要关闭此留言吗？", isPresented: $confirmsDecline) {
             Button("取消", role: .cancel) {}
             Button("不再回答", role: .destructive) {
                 Task { await manager.declineCurrentMessage() }

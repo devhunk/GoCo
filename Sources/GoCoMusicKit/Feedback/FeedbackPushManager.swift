@@ -138,7 +138,7 @@ public final class FeedbackPushManager: NSObject, ObservableObject, UNUserNotifi
                 options: [.alert, .sound]
             )
         } catch {
-            GoCoRunLog.warning(.app, "反馈通知授权请求失败 \(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.app, "无法请求反馈通知权限 \(GoCoRunLog.describe(error))")
             await refreshAuthorizationStatus()
             return false
         }
@@ -169,7 +169,7 @@ public final class FeedbackPushManager: NSObject, ObservableObject, UNUserNotifi
 
     public func didRegisterRemoteNotifications(deviceToken: Data) {
         guard !deviceToken.isEmpty else {
-            GoCoRunLog.warning(.app, "反馈推送收到空 APNs token")
+            GoCoRunLog.warning(.app, "收到空的 APNs 推送令牌")
             return
         }
         let token = Self.hexEncodedToken(deviceToken)
@@ -184,7 +184,7 @@ public final class FeedbackPushManager: NSObject, ObservableObject, UNUserNotifi
     }
 
     public func didFailToRegisterRemoteNotifications(error: Error) {
-        GoCoRunLog.warning(.app, "反馈 APNs 注册失败 \(GoCoRunLog.describe(error))")
+        GoCoRunLog.warning(.app, "APNs 推送注册失败 \(GoCoRunLog.describe(error))")
     }
 
     public func unregister() async {
@@ -194,11 +194,11 @@ public final class FeedbackPushManager: NSObject, ObservableObject, UNUserNotifi
             await MainActor.run {
                 self.setRemotePushActiveOnMain(false)
             }
-            GoCoRunLog.info(.app, "反馈远程推送已注销 platform=\(platform.rawValue)")
+            GoCoRunLog.info(.app, "已注销反馈远程通知 platform=\(platform.rawValue)")
         } catch {
             GoCoRunLog.warning(
                 .network,
-                "反馈推送注销失败 platform=\(platform.rawValue) reason=\(GoCoRunLog.describe(error))"
+                "注销反馈远程通知失败 platform=\(platform.rawValue) reason=\(GoCoRunLog.describe(error))"
             )
         }
     }
@@ -248,7 +248,7 @@ public final class FeedbackPushManager: NSObject, ObservableObject, UNUserNotifi
             }
             GoCoRunLog.info(
                 .app,
-                "反馈远程推送已启用 platform=\(platform.rawValue) environment=\(environment.rawValue)"
+                "已启用反馈远程通知 platform=\(platform.rawValue) environment=\(environment.rawValue)"
             )
         } catch {
             guard currentToken() == token else { return }
@@ -257,7 +257,7 @@ public final class FeedbackPushManager: NSObject, ObservableObject, UNUserNotifi
             }
             GoCoRunLog.warning(
                 .network,
-                "反馈推送注册失败 platform=\(platform.rawValue) environment=\(environment.rawValue) reason=\(GoCoRunLog.describe(error))"
+                "注册反馈远程通知失败 platform=\(platform.rawValue) environment=\(environment.rawValue) reason=\(GoCoRunLog.describe(error))"
             )
         }
     }

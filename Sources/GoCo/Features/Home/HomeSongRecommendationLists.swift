@@ -108,10 +108,10 @@ final class HomeSongSuggestionsModel: ObservableObject {
         fetchedAt = Date()
         if !likedResult.failed { previousSeeds = Set(seeds) }
         likedTracks = HomeSongSuggestionSelection.select(likedResult.groups, excluding: Set(context.likedIDs))
-        likedError = likedResult.failed ? String(localized: "推荐加载失败，请重试") : nil
+        likedError = likedResult.failed ? String(localized: "无法载入推荐内容，请重试。") : nil
         seed = songResult.seed
         songTracks = HomeSongSuggestionSelection.select([songResult.tracks], excluding: Set([songResult.seed?.id].compactMap { $0 }))
-        songError = songResult.failed ? String(localized: "推荐加载失败，请重试") : nil
+        songError = songResult.failed ? String(localized: "无法载入推荐内容，请重试。") : nil
     }
 
     private static func likedSuggestions(ids: [Int]) async -> (groups: [[Track]], failed: Bool) {

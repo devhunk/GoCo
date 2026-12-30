@@ -57,10 +57,10 @@ public enum BilibiliError: LocalizedError, Equatable {
         case .rateLimited:
             return "哔哩哔哩请求过于频繁或触发风控，请稍后再试"
         case .notPlayable:
-            return "哔哩哔哩暂无此内容的可播放音频流"
+            return "哔哩哔哩无此内容的可播放音频流"
         case .business(let code, let message):
-            if let message, !message.isEmpty { return "哔哩哔哩请求失败（\(code)：\(message)）" }
-            return "哔哩哔哩请求被拒绝（\(code)），请稍后重试"
+            if let message, !message.isEmpty { return "哔哩哔哩请求出错（\(code)：\(message)）" }
+            return "哔哩哔哩拒绝了请求（\(code)），请稍后重试"
         case .invalidResponse:
             return "哔哩哔哩返回了无法识别的数据，请稍后重试"
         case .qrExpired:
@@ -448,7 +448,8 @@ public final class BilibiliMusicAPI {
     // MARK: - Playback & Qualities
 
     public func qualityOptions(_ reference: BilibiliTrackReference) async throws -> [AudioQualityOption] {
-        let streams = try await playStreams(reference: reference)
+        let detail = try await resolveTrackMetadata(reference)
+        let streams = try await playStreams(reference: detail.reference)
         var seen = Set<AudioQuality>()
         var options: [AudioQualityOption] = []
         for stream in streams where seen.insert(stream.quality).inserted {
@@ -469,7 +470,8 @@ public final class BilibiliMusicAPI {
         guard let selected = Self.selectStream(from: streams, quality: quality ?? .standard) else {
             throw BilibiliError.notPlayable
         }
-        let cookie = await cookieHeader()
+        let hasCookieCapableURL = selected.urls.contains { BilibiliAudio.allowsCookies(for: $0) }
+        let cookie = hasCookieCapableURL ? await cookieHeader(using: [:], includeGuest: true) : ""
         let cacheKey = "\(detail.reference.stableID):\(selected.id):\(selected.urls.first?.path ?? "")"
         let localURL = try await BilibiliAudio.downloadToCache(
             urls: selected.urls,
@@ -789,33 +791,33 @@ public final class BilibiliMusicAPI {
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "bilibili-error path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "哔哩哔哩请求出错 path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse else {
-            GoCoRunLog.warning(.network, "bilibili-invalid path=\(path) detail=non-http elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "哔哩哔哩响应无效（非 HTTP） path=\(path) elapsedMs=\(elapsedMS)")
             throw BilibiliError.invalidResponse
         }
         if http.statusCode == 412 {
-            GoCoRunLog.warning(.network, "bilibili-rate-limited path=\(path) status=412 elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "哔哩哔哩触发限流 path=\(path) status=412 elapsedMs=\(elapsedMS)")
             throw BilibiliError.rateLimited
         }
         guard (200..<300).contains(http.statusCode) else {
-            GoCoRunLog.warning(.network, "bilibili-http-failed path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "哔哩哔哩 HTTP 失败 path=\(path) status=\(http.statusCode) elapsedMs=\(elapsedMS)")
             throw ProviderRequestError.httpStatus(http.statusCode, "")
         }
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            GoCoRunLog.warning(.network, "bilibili-decode-failed path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "哔哩哔哩响应解析失败 path=\(path) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             throw BilibiliError.invalidResponse
         }
         let code = Self.int(root["code"]) ?? 0
         if code == 0 {
-            GoCoRunLog.debug(.network, "bilibili-ok path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.debug(.network, "哔哩哔哩请求成功 path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
             return root
         }
-        GoCoRunLog.warning(.network, "bilibili-business-error path=\(path) code=\(code) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.warning(.network, "哔哩哔哩业务错误 path=\(path) code=\(code) elapsedMs=\(elapsedMS)")
         switch code {
         case -101: throw BilibiliError.authRequired
         case -412, -509, -799: throw BilibiliError.rateLimited
@@ -837,17 +839,17 @@ public final class BilibiliMusicAPI {
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
-                GoCoRunLog.warning(.network, "bilibili-error host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
+                GoCoRunLog.warning(.network, "哔哩哔哩请求出错 host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             }
             throw error
         }
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            GoCoRunLog.warning(.network, "bilibili-http-failed host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
+            GoCoRunLog.warning(.network, "哔哩哔哩 HTTP 失败 host=\(host) path=\(path) status=\(status) elapsedMs=\(elapsedMS)")
             throw BilibiliError.invalidResponse
         }
-        GoCoRunLog.debug(.network, "bilibili-ok host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.network, "哔哩哔哩请求成功 host=\(host) path=\(path) status=\(http.statusCode) bytes=\(data.count) elapsedMs=\(elapsedMS)")
         return data
     }
 

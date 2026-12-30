@@ -183,13 +183,13 @@ final class SyncService: ObservableObject {
                 return false
             }
             try await activateConnection(activeConnectionID)
-            GoCoRunLog.info(.sync, "enabled")
+            GoCoRunLog.info(.sync, "已启用 iCloud 同步")
             return true
         } catch {
             guard connectionID == activeConnectionID else { throw CancellationError() }
             connected = false
             if !(error is CancellationError) {
-                GoCoRunLog.warning(.sync, "enable-failed reason=\(GoCoRunLog.describe(error))")
+                GoCoRunLog.warning(.sync, "启用 iCloud 同步失败 reason=\(GoCoRunLog.describe(error))")
             }
             throw error
         }
@@ -210,12 +210,12 @@ final class SyncService: ObservableObject {
             connectedRoot = Self.repositoryRoot(for: directory)
             connectedScopeURL = directory
             try await activateConnection(activeConnectionID)
-            GoCoRunLog.info(.sync, "connected")
+            GoCoRunLog.info(.sync, "已连接同步目录")
         } catch {
             guard connectionID == activeConnectionID else { return }
             connected = false
             errorMessage = error.localizedDescription
-            GoCoRunLog.warning(.sync, "connect-failed reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.sync, "连接同步目录失败 reason=\(GoCoRunLog.describe(error))")
         }
     }
 
@@ -252,7 +252,7 @@ final class SyncService: ObservableObject {
         if scoped { scopeURL?.stopAccessingSecurityScopedResource() }
         connectedRoot = nil
         connectedScopeURL = nil
-        GoCoRunLog.info(.sync, "disabled owned=\(owned)")
+        GoCoRunLog.info(.sync, "已停用 iCloud 同步 owned=\(owned)")
         return connectionID == disabledConnectionID
     }
 
@@ -382,7 +382,7 @@ final class SyncService: ObservableObject {
             guard enabled, connected, connection == connectionID, resumeRequestID == request else {
                 throw CancellationError()
             }
-            GoCoRunLog.warning(.sync, "resume-load-failed reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.sync, "恢复同步目录失败 reason=\(GoCoRunLog.describe(error))")
             throw error
         }
         try Task.checkCancellation()
@@ -392,7 +392,7 @@ final class SyncService: ObservableObject {
         else { throw CancellationError() }
         #if os(iOS)
         try PlayerService.shared.resume(session)
-        GoCoRunLog.debug(.sync, "resume-ok")
+        GoCoRunLog.debug(.sync, "已恢复同步目录")
         #else
         throw SyncError.unavailable
         #endif
@@ -423,7 +423,7 @@ final class SyncService: ObservableObject {
         await synchronizeNow(refreshing: [.login], publishing: [.login, .playback])
         await AccountStore.shared.refreshLibrary()
         let imported = AccountStore.shared.authenticatedAccountID == login.accountID
-        GoCoRunLog.info(.sync, "import-login completed=\(imported)")
+        GoCoRunLog.info(.sync, "已导入同步登录状态 completed=\(imported)")
         return imported
     }
 
@@ -521,7 +521,7 @@ final class SyncService: ObservableObject {
             } catch {
                 guard enabled, connectionID == self.connectionID else { return SyncRequest() }
                 if !(error is CancellationError) {
-                    GoCoRunLog.warning(.sync, "domain-failed domain=\(domain.rawValue) reason=\(GoCoRunLog.describe(error))")
+                    GoCoRunLog.warning(.sync, "同步域失败 domain=\(domain.rawValue) reason=\(GoCoRunLog.describe(error))")
                 }
                 retryRequest.refreshDomains.insert(domain)
                 retryRequest.publicationDomains.insert(domain)
@@ -531,7 +531,7 @@ final class SyncService: ObservableObject {
         }
         guard enabled, connected, self.connectionID == connectionID, !Task.isCancelled else { return SyncRequest() }
         let elapsedMS = GoCoRunLog.elapsedMS(since: startedAt)
-        GoCoRunLog.debug(.sync, "domains-sync refresh=[\(refreshList)] publish=[\(publishList)] failures=\(failures.count) elapsedMs=\(elapsedMS)")
+        GoCoRunLog.debug(.sync, "同步域完成 refresh=[\(refreshList)] publish=[\(publishList)] failures=\(failures.count) elapsedMs=\(elapsedMS)")
         let nonCancelledFailures = failures.filter { !($0 is CancellationError) }
         let syncedDomainCount = request.refreshDomains.union(request.publicationDomains).count
         if failures.isEmpty || !nonCancelledFailures.isEmpty {
@@ -554,7 +554,7 @@ final class SyncService: ObservableObject {
         }) {
             let previousConnectionID = invalidateConnection()
             errorMessage = message
-            GoCoRunLog.error(.sync, "disconnected reason=unavailable")
+            GoCoRunLog.error(.sync, "同步已断开（目录不可用）")
             await repository.disconnect(connectionID: previousConnectionID)
             return SyncRequest()
         }
@@ -671,14 +671,14 @@ final class SyncService: ObservableObject {
                 throw SyncError.invalidRecord
             }
             if let current = FileManager.default.ubiquityIdentityToken, previous.isEqual(current) { return false }
-            GoCoRunLog.warning(.sync, "disconnected reason=identity-changed")
+            GoCoRunLog.warning(.sync, "同步已断开（账户已更改）")
             guard await disable() else { return false }
             defaults.removeObject(forKey: Keys.bookmark)
             defaults.removeObject(forKey: Keys.identity)
             errorMessage = SyncError.identityChanged.localizedDescription
             return true
         } catch {
-            GoCoRunLog.warning(.sync, "identity-check-failed reason=\(GoCoRunLog.describe(error))")
+            GoCoRunLog.warning(.sync, "校验同步账户身份失败 reason=\(GoCoRunLog.describe(error))")
             guard await disable() else { return false }
             errorMessage = error.localizedDescription
             return true

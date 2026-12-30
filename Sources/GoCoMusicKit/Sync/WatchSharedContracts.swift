@@ -155,7 +155,7 @@ public enum WatchPlaybackMode: String, Codable, CaseIterable, Hashable, Identifi
     public var displayName: String {
         switch self {
         case .auto: return "自动切换"
-        case .standalone: return "仅手表独立播放"
+        case .standalone: return "仅在 Apple Watch 上播放"
         case .companionRemote: return "优先控制 iPhone"
         }
     }
@@ -178,7 +178,7 @@ public enum WatchStorageLimit: Int64, Codable, CaseIterable, Hashable, Identifia
         case .oneGB: return "1 GB"
         case .twoGB: return "2 GB"
         case .fourGB: return "4 GB"
-        case .unlimited: return "无限制"
+        case .unlimited: return "不限"
         }
     }
 }
@@ -240,7 +240,7 @@ public enum WatchTransferEncoding: String, Codable, CaseIterable, Identifiable, 
         switch self {
         case .aac256: return String(localized: "AAC 256 kbps")
         case .aac128: return String(localized: "AAC 128 kbps")
-        case .original: return String(localized: "原件直传")
+        case .original: return String(localized: "原始文件")
         }
     }
 
@@ -1002,10 +1002,12 @@ public struct WatchAccountCloudPayload: Codable, Equatable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    /// Always strips QQ Music `refresh_token` and `refresh_key` before persisting or activating
-    /// credentials on watchOS so Watch never rotates and invalidates iPhone's QQ session.
+    /// Always strips QQ Music `refresh_token` and `refresh_key`, and excludes
+    /// credentials for non-native third-party plugin providers that watchOS
+    /// cannot restore natively, before persisting or activating on watchOS.
     public static func sanitizedForWatch(_ accounts: [WatchAccount]) -> [WatchAccount] {
-        accounts.map { account in
+        accounts.compactMap { account in
+            guard MusicProvider.legacy.contains(account.provider) else { return nil }
             guard account.provider == .qq else { return account }
             var cleaned = account.credentials
             cleaned.removeValue(forKey: "refresh_token")

@@ -55,6 +55,10 @@ import os
         }
     }
 
+    deinit {
+        session.invalidateAndCancel()
+    }
+
     private func cookiesSnapshot() -> [String: String] { state.withLock { $0.cookies } }
 
      public var exportedCredentials: [String: String] { cookiesSnapshot() }
@@ -233,7 +237,7 @@ import os
     /// 返回网页登录 Cookie 缺少哪一部分，便于区分 QQ 登录和微信登录失败原因。
      public static func loginValidationMessage(_ dict: [String: String]) -> String? {
         guard hasUsableAccountID(accountID(from: dict)) else {
-            return "未读取到 QQ/微信账号标识，请确认网页登录已经完成"
+            return "未读取到 QQ 或微信账户标识，请确认网页登录已完成"
         }
 
         let credentialKeys = [
@@ -241,7 +245,7 @@ import os
             "music_key", "wxskey", "wx_skey", "musickey"
         ]
         guard credentialKeys.contains(where: { !(dict[$0] ?? "").isEmpty }) else {
-            return "已读取到账号，但缺少 QQ 音乐登录凭证，请在网页中重新登录后再同步"
+            return "已读取到账户，但缺少 QQ 音乐登录凭据，请在网页中重新登录后再同步"
         }
         return nil
     }
@@ -265,7 +269,7 @@ import os
     /// The "QQ音乐用户 <ID>" stand-in used until the real nickname is known.
      public static func isPlaceholderNickname(_ value: String) -> Bool {
         let nick = value.replacingOccurrences(of: " ", with: "")
-        return nick.isEmpty || nick.hasPrefix("QQ音乐用户")
+        return nick.isEmpty || nick.hasPrefix("QQ音乐用户") || nick.hasPrefix("QQ 音乐用户")
     }
 
      public static func fallbackNickname(_ dict: [String: String]) -> String {
@@ -274,7 +278,7 @@ import os
         let rawPTNicks = Set(dict.filter { $0.key.hasPrefix("ptnick") }.map(\.value))
         if let nick = usableNickname(dict["nick"]), !rawPTNicks.contains(nick) { return nick }
         let clean = normalizedUIN(accountID(from: dict))
-        return clean.isEmpty ? "QQ音乐用户" : "QQ音乐用户 \(clean)"
+        return clean.isEmpty ? "QQ 音乐用户" : "QQ 音乐用户 \(clean)"
     }
 
     private static func accountID(from cookies: [String: String]) -> String {
@@ -398,7 +402,7 @@ import os
         }
         switch parsed.code {
         case "0":
-            guard let url = parsed.url else { return .error("登录成功但凭证获取失败") }
+            guard let url = parsed.url else { return .error("登录成功，但未能获取凭据") }
             do {
                 try await completeOAuth(redirectURL: url, generation: generation)
             } catch is CancellationError {
@@ -499,7 +503,7 @@ import os
               Self.isQQURL(callback),
               let code = Self.extractCode(from: callback.absoluteString), !code.isEmpty else {
             let status = (authResponse as? HTTPURLResponse)?.statusCode ?? -1
-            throw ProviderRequestError.unknown("QQ 授权未返回凭证（HTTP \(status)），请重新扫码")
+            throw ProviderRequestError.unknown("QQ 授权未返回凭据（HTTP \(status)），请重新扫码")
         }
 
         let loginURL = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!
@@ -525,7 +529,7 @@ import os
             throw ProviderRequestError.unknown("QQ 音乐拒绝登录（\(code)），请重新扫码")
         }
         if let code = req?["code"] as? Int, code != 0 {
-            throw ProviderRequestError.unknown("QQ 音乐凭证换取失败（\(code)），请重新扫码")
+            throw ProviderRequestError.unknown("未能获取 QQ 音乐凭据（\(code)），请重新扫码")
         }
         collectCookies(from: loginResponse)
         let currentCookies = state.withLock { s -> [String: String] in
@@ -560,7 +564,7 @@ import os
         }
         let hasMusicKey = ["musickey", "qqmusic_key", "qm_keyst", "music_key"].contains { !(currentCookies[$0] ?? "").isEmpty }
         guard Self.hasUsableAccountID(Self.accountID(from: currentCookies)), hasMusicKey else {
-            throw ProviderRequestError.unknown("QQ 已授权，但未取得 QQ 音乐登录凭证，请重新扫码")
+            throw ProviderRequestError.unknown("QQ 已授权，但未能获取 QQ 音乐登录凭据，请重新扫码")
         }
     }
 

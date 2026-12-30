@@ -20,7 +20,7 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
     func downloadTrack(_ track: Track, playlistID: Int? = nil) async {
         let offline = WatchOfflineManager.shared
         if offline.isOffline(track) {
-            lastStatusMessage = "「\(track.name)」已在离线曲库中"
+            lastStatusMessage = "“\(track.name)”已在“已下载”中"
             return
         }
         guard !resolvingTrackIDs.contains(track.id), offline.activeDownloads[track.id] == nil else {
@@ -40,9 +40,9 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
                 lyrics: lyrics,
                 playlistID: playlistID
             )
-            lastStatusMessage = "已加入手表离线队列：\(track.name)"
+            lastStatusMessage = "已加入下载队列：\(track.name)"
         } catch {
-            lastStatusMessage = "下载失败：\(error.localizedDescription)"
+            lastStatusMessage = "无法下载：\(error.localizedDescription)"
         }
     }
 
@@ -53,7 +53,7 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
         let offline = WatchOfflineManager.shared
         let pending = tracks.filter { !offline.isOffline($0) }
         guard !pending.isEmpty else {
-            lastStatusMessage = "该歌单歌曲已全部离线缓存"
+            lastStatusMessage = "此播放列表中的歌曲已全部下载"
             return
         }
 
@@ -71,8 +71,8 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
         }
 
         lastStatusMessage = succeeded > 0
-            ? "已为歌单加入 \(succeeded) 首离线下载"
-            : "未能解析歌单中的可下载音源"
+            ? "已将播放列表中的 \(succeeded) 首歌曲加入下载队列"
+            : "未在播放列表中找到可下载的音源"
     }
 
     private func resolveAndEnqueue(
@@ -123,19 +123,35 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
             }
         }
 
-        // 2. Official NetEase / QQ / KuGou / BoDian stream.
+        // 2. Official NetEase / QQ / KuGou / BoDian / Bilibili stream.
         if let official = try? await resolveOfficialRemoteURL(for: track, quality: quality) {
-            offline.enqueueDownload(
-                track,
-                from: official.url,
-                quality: official.quality,
-                format: inferredFormat(for: official.url),
-                duration: duration,
-                lyrics: lyrics,
-                playlistID: playlistID,
-                isPinned: true
-            )
-            return
+            if track.provider == .bilibili, let localFile = BilibiliAudio.localURL(official.url) {
+                try await offline.saveLocalAudioOffline(
+                    track: track,
+                    localFileURL: localFile,
+                    provider: .bilibili,
+                    quality: official.quality,
+                    format: inferredFormat(for: localFile),
+                    duration: duration,
+                    lyrics: lyrics,
+                    playlistID: playlistID,
+                    isPinned: true
+                )
+                return
+            }
+            if isAllowedDownloadURL(official.url) {
+                offline.enqueueDownload(
+                    track,
+                    from: official.url,
+                    quality: official.quality,
+                    format: inferredFormat(for: official.url),
+                    duration: duration,
+                    lyrics: lyrics,
+                    playlistID: playlistID,
+                    isPinned: true
+                )
+                return
+            }
         }
 
         // Plugin runtime, package files and credentials remain on iPhone.
@@ -222,7 +238,7 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
         quality: AudioQuality
     ) async throws -> (url: URL, quality: AudioQuality)? {
         let provider = track.provider
-        guard MusicProvider.hasLiveSession(provider) || provider == .bodian else { return nil }
+        guard MusicProvider.hasLiveSession(provider) || provider == .bodian || provider == .bilibili else { return nil }
 
         switch provider {
         case .netease:
@@ -247,6 +263,24 @@ final class WatchOfflineDownloadCoordinator: ObservableObject {
                   data.code == nil || data.code == 200,
                   let address = data.url,
                   let url = track.remotePlaybackURL(address) else {
+                return nil
+            }
+            return (url, data.resolvedAudioQuality ?? quality)
+
+        case .bilibili:
+            let data = try await MusicProviderContext.scope(.bilibili) {
+                try await PlatformMusicAPI.shared.songURLs(ids: [track.id], level: quality.rawValue).first
+            }
+            guard let data,
+                  data.freeTrialInfo == nil,
+                  data.code == nil || data.code == 200,
+                  let address = data.url else {
+                return nil
+            }
+            if let rawURL = URL(string: address), let localURL = BilibiliAudio.localURL(rawURL) {
+                return (localURL, data.resolvedAudioQuality ?? quality)
+            }
+            guard let url = track.remotePlaybackURL(address) else {
                 return nil
             }
             return (url, data.resolvedAudioQuality ?? quality)

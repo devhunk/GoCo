@@ -6,6 +6,9 @@ import WatchKit
 final class GoCoWatchAppDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() {
         GoCoRunLog.recordLaunch()
+        // Preload cached iPhone-hosted plugin descriptors before WatchAccountStore
+        // decodes and normalizes persisted providerOrder on cold start.
+        WatchCompanionClient.preloadCachedPluginDescriptors()
         WatchAccountStore.shared.activate()
         WatchCompanionClient.shared.activate()
         WatchPlaybackCoordinator.shared.activate()

@@ -376,14 +376,14 @@
                 Text("反馈已收到")
                     .font(.title3.weight(.bold))
 
-                Text("工单 #\(ticket.issueNumber)")
+                Text("反馈 #\(ticket.issueNumber)")
                     .font(.subheadline.monospacedDigit().weight(.semibold))
                     .foregroundStyle(.green)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
                     .background(Color.green.opacity(0.12), in: Capsule())
 
-                Text("可以在“我的反馈”中查看处理状态、开发者回复和关联提交。")
+                Text("你可以在“我的反馈”中查看处理进度、开发者回复和关联提交。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -391,7 +391,7 @@
                 NavigationLink {
                     GoCoFeedbackDetailView(ticket: ticket)
                 } label: {
-                    Label("查看工单", systemImage: "arrow.right.circle")
+                    Label("查看反馈", systemImage: "arrow.right.circle")
                         .frame(minHeight: 32)
                 }
                 .buttonStyle(.borderedProminent)

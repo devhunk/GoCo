@@ -904,7 +904,7 @@ final class DownloadManager: ObservableObject {
             case .insufficientSpace: return String(localized: "存储空间不足，请释放空间后重试")
             case .busy: return String(localized: "歌曲正在使用中，请稍后重试")
             case .checksumMismatch, .invalidAudio, .incomplete, .invalidResponse, .changedResource:
-                return withCode(String(localized: "音频校验失败，请重试"), errorCode(error))
+                return withCode(String(localized: "音频验证失败，请重试"), errorCode(error))
             default: return withCode(String(localized: "无法保存音频，请重试"), errorCode(error))
             }
         }
@@ -938,21 +938,21 @@ final class DownloadManager: ObservableObject {
         case NSURLErrorNetworkConnectionLost: return String(localized: "网络连接中断，请重试")
         case NSURLErrorNotConnectedToInternet: return String(localized: "设备未联网，请连接网络后重试")
         case NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed:
-            return String(localized: "当前网络不允许下载，请检查蜂窝数据设置")
+            return String(localized: "当前网络不允许下载，请检查“蜂窝网络”设置")
         case NSURLErrorBadURL, NSURLErrorUnsupportedURL:
             return String(localized: "音源返回的地址无效，请更换音源")
         case NSURLErrorBadServerResponse, NSURLErrorZeroByteResource, NSURLErrorCannotDecodeRawData,
              NSURLErrorCannotDecodeContentData, NSURLErrorCannotParseResponse:
-            return String(localized: "音源返回了无效数据，请重试或更换音源")
+            return String(localized: "音源返回的数据无效，请重试或更换音源")
         case NSURLErrorResourceUnavailable, NSURLErrorFileDoesNotExist:
             return String(localized: "音源文件已失效，请重试或更换音源")
         case NSURLErrorHTTPTooManyRedirects, NSURLErrorRedirectToNonExistentLocation:
-            return String(localized: "音源地址跳转异常，请更换音源")
+            return String(localized: "音源地址重定向异常，请更换音源")
         case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate,
              NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
              NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected,
              NSURLErrorClientCertificateRequired, NSURLErrorAppTransportSecurityRequiresSecureConnection:
-            return String(localized: "与音源的安全连接失败，请检查网络或更换音源")
+            return String(localized: "无法与音源建立安全连接，请检查网络或更换音源")
         case NSURLErrorBackgroundSessionRequiresSharedContainer, NSURLErrorBackgroundSessionInUseByAnotherProcess,
              NSURLErrorBackgroundSessionWasDisconnected:
             return String(localized: "系统后台下载服务不可用，请保持应用在前台后重试")
@@ -972,8 +972,8 @@ final class DownloadManager: ObservableObject {
         case 401, 403: return String(localized: "无权访问，链接可能已过期，请重试")
         case 404, 410: return String(localized: "音源文件不存在，请更换音源")
         case 429: return String(localized: "请求过于频繁，请稍后重试")
-        case 500..<600: return String(localized: "音源服务器出错，请稍后重试")
-        case 200..<300: return String(localized: "返回的不是音频，请更换音源")
+        case 500..<600: return String(localized: "音源服务器出现错误，请稍后重试")
+        case 200..<300: return String(localized: "返回的文件不是音频，请更换音源")
         default: return nil
         }
     }
@@ -1045,7 +1045,7 @@ final class DownloadManager: ObservableObject {
                 if index(job.id) == nil { try? await store.removeRetention(id: assetID, owner: job.retentionOwner) }
             } else if catalog.jobs[i].status == .complete {
                 catalog.jobs[i].status = .failed
-                catalog.jobs[i].errorMessage = String(localized: "本地文件缺失，请重新下载")
+                catalog.jobs[i].errorMessage = String(localized: "找不到本地文件，请重新下载")
             }
         }
     }
@@ -1082,7 +1082,7 @@ final class DownloadManager: ObservableObject {
                scanned.assetID == id, scanned.attempt == job.attempt, !availableIDs.contains(id) {
                 catalog.jobs[i].status = .failed
                 catalog.jobs[i].attempt = nil
-                catalog.jobs[i].errorMessage = String(localized: "本地文件缺失，请重新下载")
+                catalog.jobs[i].errorMessage = String(localized: "找不到本地文件，请重新下载")
                 changed = true
             }
             if catalog.jobs[i].metadataPending { fetchMetadata(catalog.jobs[i]) }

@@ -109,12 +109,29 @@ import Foundation
         defer { importing.remove(id) }
         var record: OfflineAudioRecord
         if let existing = try db.record(id: id) {
-            guard existing.descriptor == descriptor else { throw OfflineAudioError.changedResource }
+            let canReplaceDescriptor = existing.state == .missing
+                || (!leases.values.contains(id)
+                    && existing.descriptor.identity.source == OfflineAudioIdentity.customSource
+                    && existing.descriptor.identity.contentMD5.isEmpty)
+            guard existing.descriptor == descriptor || canReplaceDescriptor else {
+                throw OfflineAudioError.changedResource
+            }
             // Removed while it plays: the file goes when playback lets go of it,
             // and this copy has to wait for that.
             guard existing.state != .deleting else { throw OfflineAudioError.busy }
-            if existing.state == .complete { return }
-            record = existing
+            if existing.descriptor != descriptor {
+                guard !leases.values.contains(id) else { throw OfflineAudioError.busy }
+                record = OfflineAudioRecord(
+                    descriptor: descriptor,
+                    state: .verifying,
+                    retainedBy: existing.retainedBy,
+                    lastPlayed: existing.lastPlayed
+                )
+            } else if existing.state == .complete {
+                return
+            } else {
+                record = existing
+            }
         } else {
             record = OfflineAudioRecord(descriptor: descriptor)
         }

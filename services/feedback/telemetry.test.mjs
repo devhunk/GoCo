@@ -857,6 +857,75 @@ describe("GoCo telemetry admin auth, analytics APIs, and dashboard", () => {
     assert.equal(kv.store.size, 1); // only 198.51.100.77 remains locked
   });
 
+  it("enforces atomic RATE_LIMITER DO brute-force protection for admin login", async () => {
+    const isolatedKV = createMemoryKV();
+    const doEnv = {
+      TELEMETRY_DB: db,
+      TELEMETRY_SIGNING_SECRET: "tl-secret",
+      TELEMETRY_DASHBOARD_PASSWORD: "dash-password-strong",
+      RATE_LIMITER: createRateLimiterNamespace(createSqliteDOStorage()),
+      RATE_LIMIT_KV: isolatedKV,
+    };
+
+    const attempts = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        worker.fetch(
+          new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/login", {
+            method: "POST",
+            headers: { "content-type": "application/json", "CF-Connecting-IP": "198.51.100.200" },
+            body: JSON.stringify({ password: "wrong" }),
+          }),
+          doEnv,
+        ),
+      ),
+    );
+    const statuses = attempts.map((r) => r.status);
+    assert.equal(statuses.filter((s) => s === 401).length, 10);
+    assert.equal(statuses.filter((s) => s === 429).length, 10);
+    assert.equal(isolatedKV.store.size, 0);
+
+    // Same IP is locked out even with the valid password
+    const lockedOk = await worker.fetch(
+      new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", "CF-Connecting-IP": "198.51.100.200" },
+        body: JSON.stringify({ password: "dash-password-strong" }),
+      }),
+      doEnv,
+    );
+    assert.equal(lockedOk.status, 429);
+    assert.ok(Number(lockedOk.headers.get("retry-after")) >= 1);
+
+    // Different IP still succeeds and rolls back its reserved slot
+    const otherOk = await worker.fetch(
+      new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", "CF-Connecting-IP": "198.51.100.201" },
+        body: JSON.stringify({ password: "dash-password-strong" }),
+      }),
+      doEnv,
+    );
+    assert.equal(otherOk.status, 200);
+
+    // DO failure fails closed with 503
+    const brokenDoEnv = {
+      ...doEnv,
+      RATE_LIMITER: {
+        idFromName: (name) => name,
+        get: () => ({ fetch: async () => { throw new Error("do down"); } }),
+      },
+    };
+    const failClosed = await worker.fetch(
+      new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", "CF-Connecting-IP": "198.51.100.202" },
+        body: JSON.stringify({ password: "dash-password-strong" }),
+      }),
+      brokenDoEnv,
+    );
+    assert.equal(failClosed.status, 503);
+  });
+
   it("computes overview/retention/features/events/ips accurately and excludes debug under channel=prod", async () => {
     const today = utcDay(0);
     const d1Ago = utcDay(-1);

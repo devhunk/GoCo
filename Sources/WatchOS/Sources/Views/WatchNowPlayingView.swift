@@ -158,7 +158,7 @@ private struct WatchNowPlayingControlsPage: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("专辑封面")
-                            .accessibilityHint("轻点放大封面")
+                            .accessibilityHint("放大封面")
                             .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                             .padding(.bottom, PlayerMetrics.artworkSpacing)
 
@@ -200,7 +200,7 @@ private struct WatchNowPlayingControlsPage: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: skipHapticTrigger)
         .sensoryFeedback(.selection, trigger: playPauseHapticTrigger)
         .sensoryFeedback(.success, trigger: actionHapticTrigger)
-        .sheet(isPresented: $showMoreSheet, onDismiss: presentPendingBilibiliVideoIfNeeded) {
+        .sheet(isPresented: $showMoreSheet, onDismiss: handleMoreSheetDismiss) {
             moreOptionsSheet(track: coordinator.currentTrack)
         }
         .sheet(isPresented: $showTrackActions, onDismiss: presentPendingBilibiliVideoIfNeeded) {
@@ -240,20 +240,29 @@ private struct WatchNowPlayingControlsPage: View {
     }
 
     private func trackDetails(_ track: Track) -> some View {
-        VStack(spacing: 2) {
-            Text(track.name)
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .accessibilityAddTraits(.isHeader)
-                .contentTransition(.interpolate)
-            Text(coordinator.errorMessage ?? coordinator.handoffMessage ?? track.artistNames)
-                .font(.caption)
-                .foregroundStyle(.primary.opacity(0.72))
-                .contentTransition(.opacity)
+        Button {
+            actionHapticTrigger += 1
+            showTrackActions = true
+        } label: {
+            VStack(spacing: 2) {
+                Text(track.name)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+                    .contentTransition(.interpolate)
+                Text(coordinator.errorMessage ?? coordinator.handoffMessage ?? track.artistNames)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.72))
+                    .contentTransition(.opacity)
+            }
+            .lineLimit(1)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .lineLimit(1)
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .disabled(isLuminanceReduced)
+        .accessibilityHint("轻点打开歌曲操作")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: track.name)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.errorMessage ?? coordinator.handoffMessage)
     }
@@ -359,9 +368,19 @@ private struct WatchNowPlayingControlsPage: View {
     // MARK: - More Options
 
     @State private var showTrackActions = false
+    @State private var pendingShowTrackActions = false
     @State private var bilibiliVideo: WatchBilibiliVideoPresentation?
     @State private var pendingBilibiliVideo: WatchBilibiliVideoPresentation?
     @State private var actionError: String?
+
+    private func handleMoreSheetDismiss() {
+        if pendingShowTrackActions {
+            pendingShowTrackActions = false
+            showTrackActions = true
+            return
+        }
+        presentPendingBilibiliVideoIfNeeded()
+    }
 
     private func presentPendingBilibiliVideoIfNeeded() {
         guard let pending = pendingBilibiliVideo else { return }
@@ -409,7 +428,7 @@ private struct WatchNowPlayingControlsPage: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("隔空播放，\(routeDisplayName)")
-                .accessibilityHint("轻点选择音频输出设备")
+                .accessibilityHint("选择音频输出设备")
 
                 // 待播清单
                 Button {
@@ -425,6 +444,22 @@ private struct WatchNowPlayingControlsPage: View {
                     }
                 }
                 .accessibilityLabel("待播清单")
+
+                if track != nil {
+                    Button {
+                        pendingShowTrackActions = true
+                        showMoreSheet = false
+                    } label: {
+                        HStack {
+                            Text("歌曲操作")
+                                .font(.headline)
+                            Spacer(minLength: 6)
+                            Image(systemName: "ellipsis.circle")
+                                .font(.system(size: 17, weight: .semibold))
+                        }
+                    }
+                    .accessibilityHint("下载、移除或安排下一首播放")
+                }
             }
 
             Section {
@@ -598,14 +633,14 @@ private struct WatchNowPlayingControlsPage: View {
                         showMoreSheet = false
                         Task { await coordinator.handoffToIPhone() }
                     } label: {
-                        Label("接力到 iPhone", systemImage: "iphone.and.arrow.forward")
+                        Label("接续至 iPhone", systemImage: "iphone.and.arrow.forward")
                     }
                 } else {
                     Button {
                         showMoreSheet = false
                         Task { await coordinator.handoffToWatch() }
                     } label: {
-                        Label("接力到手表", systemImage: "applewatch.and.arrow.forward")
+                        Label("接续至 Apple Watch", systemImage: "applewatch.and.arrow.forward")
                     }
                 }
             }
@@ -664,7 +699,7 @@ private struct WatchNowPlayingControlsPage: View {
                                     .font(.system(size: 17, weight: .semibold))
                             }
                         }
-                        .accessibilityHint("从手表离线曲库中删除这首歌")
+                        .accessibilityHint("从已下载中移除这首歌")
 
                         Button {
                             Task { await offlineManager.removeTrack(trackID: track.id) }
@@ -682,7 +717,7 @@ private struct WatchNowPlayingControlsPage: View {
                             Task { await downloader.downloadTrack(track) }
                         } label: {
                             HStack {
-                                Text("下载到手表")
+                                Text("下载至 Apple Watch")
                                     .font(.headline)
                                 Spacer(minLength: 6)
                                 Image(systemName: "arrow.down.circle")
@@ -692,14 +727,16 @@ private struct WatchNowPlayingControlsPage: View {
                     }
 
                     Button {
+                        actionHapticTrigger += 1
+                        coordinator.playNext(track)
                         showTrackActions = false
                         router.nowPlayingSubPage = .queueOutput
                     } label: {
                         HStack {
-                            Text("添加到播放列表…")
+                            Text("下一首播放")
                                 .font(.headline)
                             Spacer(minLength: 6)
-                            Image(systemName: "music.note.list")
+                            Image(systemName: "text.line.first.and.arrowtriangle.forward")
                                 .font(.system(size: 17, weight: .semibold))
                         }
                     }
@@ -751,7 +788,7 @@ private struct WatchNowPlayingControlsPage: View {
             coordinator.play(queue, startingAt: index, source: .daily)
             actionError = nil
         } catch {
-            actionError = "减少推荐失败：\(error.localizedDescription)"
+            actionError = "无法减少推荐：\(error.localizedDescription)"
         }
     }
 
@@ -779,7 +816,7 @@ private struct WatchNowPlayingControlsPage: View {
                     Button("控制", systemImage: "iphone") {
                         coordinator.switchRoute(to: .remoteIPhone)
                     }
-                    Button("接力", systemImage: "applewatch.and.arrow.forward") {
+                    Button("接续", systemImage: "applewatch.and.arrow.forward") {
                         Task { await coordinator.handoffToWatch() }
                     }
                 } else {
@@ -790,7 +827,7 @@ private struct WatchNowPlayingControlsPage: View {
                     }
                     .disabled(isLoadingQuickStart)
                     Button(
-                        offlineManager.items.isEmpty ? "每日推荐" : "已下载音乐",
+                        offlineManager.items.isEmpty ? "每日推荐" : "已下载",
                         systemImage: offlineManager.items.isEmpty ? "sparkles" : "arrow.down.circle"
                     ) {
                         if offlineManager.items.isEmpty {
@@ -935,7 +972,7 @@ private struct WatchArtworkZoomView: View {
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("专辑封面大图")
-        .accessibilityHint("轻点关闭")
+        .accessibilityHint("关闭")
         .accessibilityAddTraits(.isButton)
     }
 

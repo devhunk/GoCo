@@ -5,6 +5,8 @@ import Foundation
 
 public enum QMCAudio {
     public static let directory = FileManager.default.temporaryDirectory.appendingPathComponent("GoCo-QMC-Audio", isDirectory: true)
+    static let maxDownloadBytes: Int64 = 128 * 1024 * 1024
+    private static let allowedSchemes: Set<String> = ["http", "https"]
     private static let encryptedExtensions: Set<String> = [
         "mflac", "mflac0", "mflac1", "mgg", "mgg0", "mgg1", "mggl", "mmp4", "qmcflac", "qmcogg"
     ]
@@ -12,9 +14,16 @@ public enum QMCAudio {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
-        return URLSession(configuration: configuration)
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 120
+        return URLSession(
+            configuration: configuration,
+            delegate: ExternalURLGuard.RedirectDelegate(allowedSchemes: allowedSchemes),
+            delegateQueue: nil
+        )
     }()
 
     public enum Failure: LocalizedError {
@@ -24,8 +33,8 @@ public enum QMCAudio {
             switch self {
             case .noKey: "QMC 音频缺少解密密钥"
             case .invalidAudio: "QMC 解密后没有识别到音频，请检查密钥和文件"
-            case .unreadable(let format): "QMC 解密后的 \(format) 音频损坏或当前系统无法解码"
-            case .unsupportedTransfer(let format): "手表不支持原样传输 \(format)，请改用 AAC 转码"
+            case .unreadable(let format): "解密后的 \(format) 音频已损坏或当前系统无法解码"
+            case .unsupportedTransfer(let format): "Apple Watch 不支持原文件传输 \(format)，请改用 AAC 转码"
             }
         }
     }
@@ -63,7 +72,17 @@ public enum QMCAudio {
     }
 
     static func playable(_ url: URL, ekey: String?, pluginID: String) async throws -> URL {
-        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else {
+        try await playable(url, ekey: ekey, pluginID: pluginID, session: session, maxDownloadBytes: maxDownloadBytes)
+    }
+
+    static func playable(
+        _ url: URL,
+        ekey: String?,
+        pluginID: String,
+        session: URLSession,
+        maxDownloadBytes: Int64 = maxDownloadBytes
+    ) async throws -> URL {
+        guard ExternalURLGuard.isAllowed(url, allowedSchemes: allowedSchemes) else {
             throw Failure.invalidAudio
         }
         let files = FileManager.default
@@ -78,16 +97,217 @@ public enum QMCAudio {
         }
 
         var request = URLRequest(url: url)
-        if let host = url.host?.lowercased(), host == "qq.com" || host.hasSuffix(".qq.com") {
+        if let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+           host == "qq.com" || host.hasSuffix(".qq.com") {
             request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
             request.setValue("https://y.qq.com", forHTTPHeaderField: "Origin")
         }
-        let (download, response) = try await session.download(for: request)
+        let (download, _) = try await streamDownload(
+            request: request,
+            session: session,
+            maxBytes: maxDownloadBytes
+        )
         defer { try? files.removeItem(at: download) }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw ProviderRequestError.httpStatus((response as? HTTPURLResponse)?.statusCode ?? 0, "")
-        }
         return try publish(download, remote: url, ekey: ekey, pluginID: pluginID)
+    }
+
+    private static func streamDownload(
+        request: URLRequest,
+        session: URLSession,
+        maxBytes: Int64
+    ) async throws -> (URL, HTTPURLResponse) {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("goco-qmc-dl-\(UUID().uuidString)")
+        let delegate = StreamingDownloadDelegate(
+            destinationURL: tempURL,
+            maxBytes: maxBytes,
+            allowedSchemes: allowedSchemes
+        )
+        let task = session.dataTask(with: request)
+        task.delegate = delegate
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    delegate.cancelAndCleanup()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                delegate.start(task: task, continuation: continuation)
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private let destinationURL: URL
+        private let maxBytes: Int64
+        private let allowedSchemes: Set<String>
+        private var fileHandle: FileHandle?
+        private var httpResponse: HTTPURLResponse?
+        private var receivedBytes: Int64 = 0
+        private var blockedRedirect = false
+        private var terminalError: Error?
+        private var continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>?
+        private var finished = false
+
+        init(destinationURL: URL, maxBytes: Int64, allowedSchemes: Set<String>) {
+            self.destinationURL = destinationURL
+            self.maxBytes = maxBytes
+            self.allowedSchemes = allowedSchemes
+        }
+
+        func start(task: URLSessionDataTask, continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>) {
+            lock.withLock {
+                self.continuation = continuation
+            }
+            task.resume()
+        }
+
+        func cancelAndCleanup() {
+            let handle = lock.withLock { () -> FileHandle? in
+                finished = true
+                let current = fileHandle
+                fileHandle = nil
+                return current
+            }
+            try? handle?.close()
+            try? FileManager.default.removeItem(at: destinationURL)
+        }
+
+        private func fail(_ error: Error, task: URLSessionTask) {
+            let shouldCancel = lock.withLock { () -> Bool in
+                if terminalError == nil { terminalError = error }
+                return !finished
+            }
+            if shouldCancel { task.cancel() }
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            let origin = response.url ?? task.currentRequest?.url ?? task.originalRequest?.url
+            let next = ExternalURLGuard.sanitizedRedirect(
+                originalURL: origin,
+                newRequest: request,
+                allowedSchemes: allowedSchemes
+            )
+            if next == nil {
+                lock.withLock {
+                    blockedRedirect = true
+                    if terminalError == nil { terminalError = Failure.invalidAudio }
+                }
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            completionHandler(next)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let http = response as? HTTPURLResponse else {
+                fail(ProviderRequestError.httpStatus(0, ""), task: dataTask)
+                completionHandler(.cancel)
+                return
+            }
+            let wasBlocked = lock.withLock { blockedRedirect }
+            if wasBlocked {
+                fail(Failure.invalidAudio, task: dataTask)
+                completionHandler(.cancel)
+                return
+            }
+            guard http.statusCode == 200 else {
+                fail(ProviderRequestError.httpStatus(http.statusCode, ""), task: dataTask)
+                completionHandler(.cancel)
+                return
+            }
+            guard let finalURL = http.url, ExternalURLGuard.isAllowed(finalURL, allowedSchemes: allowedSchemes) else {
+                fail(Failure.invalidAudio, task: dataTask)
+                completionHandler(.cancel)
+                return
+            }
+            if http.expectedContentLength > 0, http.expectedContentLength > maxBytes {
+                fail(Failure.invalidAudio, task: dataTask)
+                completionHandler(.cancel)
+                return
+            }
+            do {
+                try Data().write(to: destinationURL, options: .withoutOverwriting)
+                let handle = try FileHandle(forWritingTo: destinationURL)
+                lock.withLock {
+                    httpResponse = http
+                    fileHandle = handle
+                }
+                completionHandler(.allow)
+            } catch {
+                fail(error, task: dataTask)
+                completionHandler(.cancel)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard !data.isEmpty else { return }
+            let state: (handle: FileHandle?, exceeded: Bool) = lock.withLock {
+                if terminalError != nil { return (nil, false) }
+                let nextCount = receivedBytes + Int64(data.count)
+                if nextCount > maxBytes {
+                    terminalError = Failure.invalidAudio
+                    return (nil, true)
+                }
+                receivedBytes = nextCount
+                return (fileHandle, false)
+            }
+            if state.exceeded {
+                dataTask.cancel()
+                return
+            }
+            guard let handle = state.handle else { return }
+            do {
+                try handle.write(contentsOf: data)
+            } catch {
+                fail(error, task: dataTask)
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            let outcome: (
+                continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>?,
+                handle: FileHandle?,
+                result: Result<(URL, HTTPURLResponse), Error>
+            ) = lock.withLock {
+                guard !finished else { return (nil, nil, .failure(CancellationError())) }
+                finished = true
+                let cont = continuation
+                continuation = nil
+                let handle = fileHandle
+                fileHandle = nil
+                if let terminalError {
+                    return (cont, handle, .failure(terminalError))
+                }
+                if let error {
+                    return (cont, handle, .failure(error))
+                }
+                guard let httpResponse, receivedBytes > 0 else {
+                    return (cont, handle, .failure(Failure.invalidAudio))
+                }
+                return (cont, handle, .success((destinationURL, httpResponse)))
+            }
+            try? outcome.handle?.close()
+            if case .failure = outcome.result {
+                try? FileManager.default.removeItem(at: destinationURL)
+            }
+            outcome.continuation?.resume(with: outcome.result)
+        }
     }
 
     static func publish(_ download: URL, remote: URL, ekey: String?, pluginID: String) throws -> URL {
