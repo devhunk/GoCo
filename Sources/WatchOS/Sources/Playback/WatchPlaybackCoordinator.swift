@@ -310,7 +310,13 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         activate()
         await coldStartTask?.value
         guard currentTrack == nil else { return false }
-        guard let checkpoint = restorableCheckpoint ?? await restoreCloudCheckpointIfNeeded() else {
+        let checkpoint: WatchPlaybackCheckpoint?
+        if let existing = restorableCheckpoint {
+            checkpoint = existing
+        } else {
+            checkpoint = await restoreCloudCheckpointIfNeeded()
+        }
+        guard let checkpoint else {
             return false
         }
         applyRestoredCheckpoint(checkpoint, autoplay: autoplayIfRestored)

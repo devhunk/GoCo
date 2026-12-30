@@ -79,7 +79,7 @@ struct WatchFeedbackView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: push.isRemotePushActive)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isRefreshing)
-        .navigationTitle("反馈助理"))
+        .navigationTitle("反馈助理")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.count)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
