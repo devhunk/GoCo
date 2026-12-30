@@ -7,6 +7,7 @@ struct WatchNowPlayingView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showMoreSheet = false
+    @Namespace private var artworkZoomNamespace
 
     private var showsControls: Bool {
         router.nowPlayingSubPage == .controls
@@ -15,7 +16,10 @@ struct WatchNowPlayingView: View {
     var body: some View {
         NavigationStack {
             TabView(selection: $router.nowPlayingSubPage) {
-                WatchNowPlayingControlsPage(showMoreSheet: $showMoreSheet)
+                WatchNowPlayingControlsPage(
+                    showMoreSheet: $showMoreSheet,
+                    artworkZoomNamespace: artworkZoomNamespace
+                )
                     .tag(WatchNowPlayingSubPage.controls)
 
                 WatchLyricsPageView()
@@ -25,6 +29,9 @@ struct WatchNowPlayingView: View {
                     .tag(WatchNowPlayingSubPage.queueOutput)
             }
             .tabViewStyle(.verticalPage)
+            .navigationDestination(for: WatchArtworkZoomDestination.self) { _ in
+                WatchArtworkZoomView(namespace: artworkZoomNamespace)
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -92,8 +99,8 @@ private struct WatchNowPlayingControlsPage: View {
     @State private var playPauseHapticTrigger = 0
     @State private var actionHapticTrigger = 0
     @State private var isLoadingQuickStart = false
-    @State private var showArtworkZoom = false
     @Binding var showMoreSheet: Bool
+    let artworkZoomNamespace: Namespace.ID
 
     private var shouldFocusVolumeCrown: Bool {
         router.isShowingNowPlaying && router.nowPlayingSubPage == .controls
@@ -131,10 +138,7 @@ private struct WatchNowPlayingControlsPage: View {
                             Spacer(minLength: 0)
                         } else {
                             Spacer(minLength: 0)
-                            Button {
-                                playPauseHapticTrigger += 1
-                                showArtworkZoom = true
-                            } label: {
+                            NavigationLink(value: WatchArtworkZoomDestination()) {
                                 WatchArtworkView(
                                     urlString: track.album.picUrl,
                                     cgImage: coordinator.artworkImage,
@@ -147,6 +151,10 @@ private struct WatchNowPlayingControlsPage: View {
                                     reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78),
                                     value: coordinator.isPlaying
                                 )
+                                .modifier(WatchArtworkZoomSourceModifier(
+                                    namespace: artworkZoomNamespace,
+                                    isEnabled: !reduceMotion
+                                ))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("专辑封面")
@@ -202,9 +210,6 @@ private struct WatchNowPlayingControlsPage: View {
             NavigationStack {
                 WatchBilibiliVideoView(reference: presentation.reference, title: presentation.title)
             }
-        }
-        .fullScreenCover(isPresented: $showArtworkZoom) {
-            WatchArtworkZoomView()
         }
     }
 
@@ -852,18 +857,35 @@ private extension View {
     }
 }
 
+private struct WatchArtworkZoomDestination: Hashable {}
+
+private struct WatchArtworkZoomSourceModifier: ViewModifier {
+    let namespace: Namespace.ID
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if #available(watchOS 11.0, *), isEnabled {
+            content
+                .matchedTransitionSource(id: "watchArtwork", in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
 private struct WatchArtworkZoomView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let namespace: Namespace.ID
 
     var body: some View {
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height)
             ZStack {
-                Color.black
                 if isLuminanceReduced {
+                    Color.black
                     VStack(spacing: 4) {
                         Text(coordinator.currentTrack?.name ?? "")
                             .font(.headline)
@@ -878,28 +900,28 @@ private struct WatchArtworkZoomView: View {
                 } else if let cgImage = coordinator.artworkImage {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
-                        .scaledToFit()
-                        .frame(width: side * 0.86, height: side * 0.86)
-                        .clipShape(.rect(cornerRadius: side * 0.07, style: .continuous))
-                        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
-                        .transition(.opacity)
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                        .modifier(WatchArtworkZoomDestinationModifier(
+                            namespace: namespace,
+                            isEnabled: !reduceMotion
+                        ))
                 } else {
                     AsyncImage(url: artworkURL) { phase in
                         if let image = phase.image {
                             image
                                 .resizable()
-                                .scaledToFit()
-                                .transition(.opacity)
-                        } else {
-                            ProgressView()
-                                .tint(.white)
-                                .transition(.opacity)
+                                .scaledToFill()
                         }
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: artworkURL)
-                    .frame(width: side * 0.86, height: side * 0.86)
-                    .clipShape(.rect(cornerRadius: side * 0.07, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .modifier(WatchArtworkZoomDestinationModifier(
+                        namespace: namespace,
+                        isEnabled: !reduceMotion
+                    ))
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -910,6 +932,7 @@ private struct WatchArtworkZoomView: View {
         }
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("专辑封面大图")
         .accessibilityHint("轻点关闭")
@@ -921,5 +944,19 @@ private struct WatchArtworkZoomView: View {
             return nil
         }
         return URL(string: urlString)
+    }
+}
+
+private struct WatchArtworkZoomDestinationModifier: ViewModifier {
+    let namespace: Namespace.ID
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if #available(watchOS 11.0, *), isEnabled {
+            content
+                .navigationTransition(.zoom(sourceID: "watchArtwork", in: namespace))
+        } else {
+            content
+        }
     }
 }
