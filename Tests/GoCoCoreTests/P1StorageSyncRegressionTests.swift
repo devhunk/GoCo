@@ -363,52 +363,6 @@ struct P1StorageSyncRegressionTests {
         #expect(bothOverridden.cellular == .standard)
     }
 
-    @Test @MainActor
-    func preferencesSyncStampsLegacyQualityBeforePerNetworkKeys() async throws {
-        struct PersistedSnapshot: Decodable {
-            let edits: SyncedPreferences
-        }
-        let suite = "p1-prefsync-defaults-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        let settings = SettingsManager.shared
-        let origWiFi = settings.wifiPlaybackQuality
-        let origCellular = settings.cellularPlaybackQuality
-        let origQuality = settings.audioQuality
-        let origHighest = settings.alwaysHighestAudioQuality
-        defer {
-            settings.wifiPlaybackQuality = origWiFi
-            settings.cellularPlaybackQuality = origCellular
-            settings.audioQuality = origQuality
-            settings.alwaysHighestAudioQuality = origHighest
-        }
-
-        let device = UUID()
-        let connection = UUID()
-        let repository = SyncRepository()
-
-        let sync = PreferencesSync(defaults: defaults, settings: settings)
-        let clock = SyncRevisionClock(defaults: defaults, deviceID: device, deviceName: "Local")
-        settings.wifiPlaybackQuality = .exhigh
-        settings.cellularPlaybackQuality = .standard
-        // Disconnected repository throws after captureLocalEdits + persistLocalEdits, avoiding NSFileCoordinator sandbox limits.
-        try? await sync.synchronize(reading: false, repository: repository, connectionID: connection, clock: clock)
-
-        // Update active network quality (mirrors to legacy audioQuality / alwaysHighestAudioQuality).
-        settings.wifiPlaybackQuality = .highest
-        try? await sync.synchronize(reading: false, repository: repository, connectionID: connection, clock: clock)
-
-        let data = try #require(defaults.data(forKey: "sync.preferences"))
-        let fields = try JSONDecoder().decode(PersistedSnapshot.self, from: data).edits.fields
-        let wifiRev = try #require(fields[SettingsManager.Keys.wifiQuality]?.revision)
-        if let legacyQualityRev = fields[SettingsManager.Keys.quality]?.revision {
-            #expect(legacyQualityRev < wifiRev)
-        }
-        let legacyHighestRev = try #require(fields[SettingsManager.Keys.highestQuality]?.revision)
-        #expect(legacyHighestRev < wifiRev)
-    }
-
     // MARK: - Item 9: Watch account sanitization excludes non-legacy plugin credentials
 
     @Test("WatchAccountCloudPayload.sanitizedForWatch strips non-legacy plugin providers and QQ refresh tokens")

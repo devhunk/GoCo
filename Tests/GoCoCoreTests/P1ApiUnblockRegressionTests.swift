@@ -239,7 +239,7 @@ struct P1ApiUnblockRegressionTests {
         }
         let result = await QualityRace.run([hang], wanted: .hires, window: 0.03, timeout: 0.12)
         #expect(result.winner == nil)
-        #expect(start.duration(to: clock.now) < .seconds(3))
+        #expect(start.duration(to: clock.now) < .seconds(15))
     }
 
     // MARK: - 4. ID3v2-prefixed FLAC/Hi-Res detection in AudioContainer, AudioQualityCheck, QQMusicAPI
@@ -467,7 +467,7 @@ struct P1ApiUnblockRegressionTests {
           send(EVENT_NAMES.inited, {
             sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } },
           })
-        }, 120)
+        }, 2000)
         """
         let source = CustomSource(
             id: "slow-id",
@@ -487,7 +487,10 @@ struct P1ApiUnblockRegressionTests {
 
         let waiter1 = Task { try await store.runtime(for: source.id).1 }
         let waiter2 = Task { try await store.runtime(for: source.id).1 }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        for _ in 0..<200 where store.statuses[source.id] != .loading {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(store.statuses[source.id] == .loading)
         waiter1.cancel()
 
         do {

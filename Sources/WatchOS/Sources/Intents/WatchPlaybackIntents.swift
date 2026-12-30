@@ -110,7 +110,7 @@ struct PlayDailyMixIntent: AudioPlaybackIntent {
 /// Launches GoCo on Apple Watch and immediately plays the downloaded offline library.
 struct PlayOfflineFavoritesIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "播放已下载音乐"
-    static var description = IntentDescription("打开 GoCo 并播放已下载至 Apple Watch 的歌曲。")
+    static var description = IntentDescription("打开 GoCo 并播放已下载的歌曲。")
     static var openAppWhenRun: Bool = true
 
     init() {}
