@@ -143,13 +143,46 @@ final class FileAudioSource: NSObject, CoreAudioStreamSource {
     }
 
     func performMp4Restructure(inputStream: InputStream, mp4OptimizeInfo: Mp4OptimizeInfo) throws {
+        guard mp4OptimizeInfo.moovOffset >= 0 else {
+            delegate?.errorOccurred(source: self, error: Mp4RestructureError.invalidOffset)
+            return
+        }
         let offsetAccepted = inputStream.setProperty(mp4OptimizeInfo.moovOffset, forKey: .fileCurrentOffsetKey)
         if offsetAccepted {
-            let moovDataBuffer = UnsafeMutablePointer.uint8pointer(of: mp4OptimizeInfo.moovSize)
+            var data = Data()
+            let chunkSize = max(readSize, 1)
+            let moovDataBuffer = UnsafeMutablePointer.uint8pointer(of: chunkSize)
             defer { moovDataBuffer.deallocate() }
-            let moovRead = inputStream.read(moovDataBuffer, maxLength: mp4OptimizeInfo.moovSize)
-            if moovRead > 0 {
-                let data = Data(bytes: moovDataBuffer, count: moovRead)
+
+            if mp4OptimizeInfo.moovSize > 0 {
+                var remaining = mp4OptimizeInfo.moovSize
+                while remaining > 0 {
+                    let moovRead = inputStream.read(moovDataBuffer, maxLength: min(remaining, chunkSize))
+                    if moovRead > 0 {
+                        data.append(moovDataBuffer, count: moovRead)
+                        remaining -= moovRead
+                    } else if moovRead == 0 {
+                        break
+                    } else {
+                        delegate?.errorOccurred(source: self, error: inputStream.streamError ?? AudioSystemError.playerStartError)
+                        return
+                    }
+                }
+            } else {
+                while true {
+                    let moovRead = inputStream.read(moovDataBuffer, maxLength: chunkSize)
+                    if moovRead > 0 {
+                        data.append(moovDataBuffer, count: moovRead)
+                    } else if moovRead == 0 {
+                        break
+                    } else {
+                        delegate?.errorOccurred(source: self, error: inputStream.streamError ?? AudioSystemError.playerStartError)
+                        return
+                    }
+                }
+            }
+
+            if !data.isEmpty {
                 let moovData = try mp4Restructure.restructureMoov(data: data)
                 delegate?.dataAvailable(source: self, data: moovData.initialData)
                 if !inputStream.setProperty(moovData.mdatOffset, forKey: .fileCurrentOffsetKey) {

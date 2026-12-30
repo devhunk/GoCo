@@ -43,16 +43,30 @@ final class IcycastHeadersProcessor {
         let stopProcessingCheckTwo: [UInt8] = Array("\r\n\r\n".utf8)
         let icyPrefix: [UInt8] = Array("ICY ".utf8)
         let httpPrefix: [UInt8] = Array("HTTP".utf8)
+        guard !searchComplete else { return (nil, data) }
         return data.withUnsafeBytes { buffer -> (Data?, Data) in
             guard !buffer.isEmpty else { return (nil, data) }
             var bytesRead = 0
             let bytes = buffer.baseAddress!.assumingMemoryBound(to: UInt8.self)
             // Read through the bytes and stop when our search is complete
             // Since we don't know the amount of bytes to be processed
-            // we add each character up until we found on of the checks as defined above.
+            // we add each character up until we found one of the checks as defined above.
             while bytesRead < buffer.count, !searchComplete {
                 let pointer = bytes + bytesRead
                 icecastHeaders.append(pointer, count: 1)
+                bytesRead += 1
+
+                if icecastHeaders.count <= icyPrefix.count {
+                    // Reject as soon as accumulated prefix cannot match "ICY " or "HTTP".
+                    if !icyPrefix.starts(with: icecastHeaders),
+                       !httpPrefix.starts(with: icecastHeaders)
+                    {
+                        iceHeaderAvailable = false
+                        searchComplete = true
+                        break
+                    }
+                    continue
+                }
 
                 if icecastHeaders.count >= stopProcessingCheckOne.count {
                     if icecastHeaders.suffix(stopProcessingCheckOne.count) == stopProcessingCheckOne {
@@ -69,25 +83,22 @@ final class IcycastHeadersProcessor {
                         break
                     }
                 }
-
-                if icecastHeaders.count >= icyPrefix.count {
-                    // in case the first 4 chars are not "ICY " nor "HTTP" then we stop the flow
-                    if icecastHeaders[..<icyPrefix.count].elementsEqual(icyPrefix) == false,
-                       icecastHeaders[..<httpPrefix.count].elementsEqual(httpPrefix) == false
-                    {
-                        iceHeaderAvailable = false
-                        searchComplete = true
-                    }
-                }
-
-                bytesRead += 1
             }
+            if !searchComplete {
+                return (nil, Data())
+            }
+            let splitIndex = data.index(data.startIndex, offsetBy: bytesRead)
+            let remaining = data[splitIndex...]
             if !iceHeaderAvailable {
-                return (nil, data)
+                var passthrough = icecastHeaders
+                icecastHeaders = Data()
+                passthrough.append(remaining)
+                return (nil, passthrough)
             }
-            let extractedAudio = data[icecastHeaders.count...]
+            let extractedHeader = icecastHeaders
+            icecastHeaders = Data()
             iceHeaderAvailable = false
-            return (icecastHeaders, extractedAudio)
+            return (extractedHeader, Data(remaining))
         }
     }
 }

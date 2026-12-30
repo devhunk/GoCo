@@ -191,7 +191,16 @@ public enum AudioTagWriter {
             throw AudioTagError.verificationFailed(path: url.path)
         }
 
-        _ = try fileManager.replaceItemAt(url, withItemAt: stagingURL)
+        // Same-directory rename is POSIX-atomic and avoids Foundation.replaceItemAt
+        // deadlocking when multiple writers saturate Swift's cooperative thread pool.
+        let replaced = stagingURL.path.withCString { src in
+            url.path.withCString { dst in
+                Darwin.rename(src, dst) == 0
+            }
+        }
+        guard replaced else {
+            throw AudioTagError.writeFailed(path: url.path)
+        }
         didReplace = true
     }
 

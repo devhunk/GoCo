@@ -560,7 +560,7 @@ describe("GoCo feedback push notifications", () => {
           },
           comment: {
             id: 9400,
-            body: "仅靠设备标记也能匹配",
+            body: "缺少 source/app-feedback 标签时不应仅凭设备标记发送",
             author_association: "OWNER",
             created_at: "2026-12-28T01:05:00Z",
           },
@@ -569,8 +569,112 @@ describe("GoCo feedback push notifications", () => {
       env,
     );
     assert.equal(markerOnlyIssue.status, 200);
-    assert.equal((await markerOnlyIssue.json()).delivered, 1);
-    assert.equal(payloads.length, 3);
+    assert.deepEqual(await markerOnlyIssue.json(), {
+      ok: true,
+      ignored: true,
+      reason: "not_feedback_issue",
+    });
+    assert.equal(payloads.length, 2);
+  });
+
+  it("ignores unlabeled issues even when they contain a feedback device marker", async () => {
+    const kv = createMemoryKV();
+    const env = makeApnsEnv(kv);
+    const identity = makeIdentity("1");
+    const apnsToken = "b".repeat(64);
+    assert.equal((await registerPushToken(env, identity, "ios", apnsToken)).status, 200);
+
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response("", { status: 200 });
+    };
+
+    const spoofedIssue = {
+      number: 101,
+      state: "open",
+      labels: [],
+      body: `spoofed issue\n\n<!-- goco-feedback:device-id:${identity.deviceID} -->`,
+    };
+
+    const openedSpoof = await worker.fetch(
+      await signedWebhookRequest(
+        "webhook-secret",
+        "issues",
+        issuesPayload(identity.deviceID, {
+          action: "opened",
+          issue: spoofedIssue,
+        }),
+      ),
+      env,
+    );
+    assert.equal(openedSpoof.status, 200);
+    assert.deepEqual(await openedSpoof.json(), {
+      ok: true,
+      ignored: true,
+      reason: "not_feedback_issue",
+    });
+
+    const closedSpoof = await worker.fetch(
+      await signedWebhookRequest(
+        "webhook-secret",
+        "issues",
+        issuesPayload(identity.deviceID, {
+          action: "closed",
+          issue: { ...spoofedIssue, state: "closed" },
+        }),
+      ),
+      env,
+    );
+    assert.equal(closedSpoof.status, 200);
+    assert.deepEqual(await closedSpoof.json(), {
+      ok: true,
+      ignored: true,
+      reason: "not_feedback_issue",
+    });
+
+    const commentSpoof = await worker.fetch(
+      await signedWebhookRequest(
+        "webhook-secret",
+        "issue_comment",
+        issueCommentPayload(identity.deviceID, {
+          issue: spoofedIssue,
+          comment: {
+            id: 9500,
+            body: `external comment\n\n<!-- goco-feedback:device-id:${identity.deviceID} -->`,
+            author_association: "NONE",
+            created_at: "2026-12-28T02:00:00Z",
+          },
+        }),
+      ),
+      env,
+    );
+    assert.equal(commentSpoof.status, 200);
+    assert.deepEqual(await commentSpoof.json(), {
+      ok: true,
+      ignored: true,
+      reason: "not_feedback_issue",
+    });
+    assert.equal(calls.length, 0);
+
+    const legitimateClosed = await worker.fetch(
+      await signedWebhookRequest(
+        "webhook-secret",
+        "issues",
+        issuesPayload(identity.deviceID, {
+          action: "closed",
+          issue: {
+            number: 102,
+            state: "closed",
+            labels: [{ name: "source/app-feedback" }],
+          },
+        }),
+      ),
+      env,
+    );
+    assert.equal(legitimateClosed.status, 200);
+    assert.equal((await legitimateClosed.json()).delivered, 1);
+    assert.equal(calls.length, 1);
   });
 
   it("uses production/sandbox APNs hosts and platform-specific topics", async () => {

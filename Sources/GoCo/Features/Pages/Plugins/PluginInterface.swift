@@ -95,8 +95,13 @@ final class PluginInterface: ObservableObject, PluginInterfaceServices {
 
     func pickFile(types: [String], plugin: PluginManifest) async throws -> URL? {
         guard loginAdapter == nil || isSigningIn(plugin) else { throw CancellationError() }
-        let contentTypes = types.compactMap { UTType(filenameExtension: $0) ?? UTType($0) }
-        let allowed = contentTypes.isEmpty ? [UTType.item] : contentTypes
+        let contentTypes = types
+            .compactMap { UTType(filenameExtension: $0) ?? UTType($0) }
+            .filter { !$0.conforms(to: .directory) && !$0.conforms(to: .folder) }
+        if !types.isEmpty && contentTypes.isEmpty {
+            throw PluginError.host("invalid-argument", String(localized: "不支持选择文件夹或无效的文件类型"))
+        }
+        let allowed = contentTypes.isEmpty ? [UTType.data] : contentTypes
         #if os(macOS)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = allowed

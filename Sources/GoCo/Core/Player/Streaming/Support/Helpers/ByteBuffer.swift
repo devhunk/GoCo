@@ -85,18 +85,21 @@ struct ByteBuffer {
     // Write data into the buffer
     @discardableResult
     mutating func writeBytes(_ value: Data) -> Self {
-        // If the offset is at the end, append the value to the data
-        if offset == storage.count {
+        guard !value.isEmpty else { return self }
+        if offset >= storage.count {
+            if offset > storage.count {
+                storage.append(Data(repeating: 0, count: offset - storage.count))
+            }
             storage.append(value)
-            offset = storage.count
+            offset += value.count
             return self
         }
-        // Otherwise, write the value into the buffer at the current offset
-        let length: Int = min(storage.count, value.count)
-        storage[offset ..< offset + length] = value[0 ..< length]
-        // If the value is longer than the remaining space, append the rest to the data
-        if length == storage.count {
-            storage.append(value[length ..< value.count])
+        let overwriteCount = min(max(0, storage.count - offset), value.count)
+        let storageStart = storage.startIndex + offset
+        let valueOverwriteEnd = value.startIndex + overwriteCount
+        storage[storageStart ..< storageStart + overwriteCount] = value[value.startIndex ..< valueOverwriteEnd]
+        if overwriteCount < value.count {
+            storage.append(value[valueOverwriteEnd ..< value.endIndex])
         }
         offset += value.count
         return self
@@ -171,14 +174,20 @@ extension ExpressibleByIntegerLiteral {
 
     // Initialize from Data
     init(data: Data) {
-        let diff: Int = MemoryLayout<Self>.size - data.count
+        let size = MemoryLayout<Self>.size
+        let diff = size - data.count
         if diff > 0 {
             var buffer = Data(repeating: 0, count: diff)
             buffer.append(data)
-            self = buffer.withUnsafeBytes { $0.baseAddress!.assumingMemoryBound(to: Self.self).pointee }
+            self = buffer.withUnsafeBytes { $0.loadUnaligned(as: Self.self) }
             return
         }
-        self = data.withUnsafeBytes { $0.baseAddress!.assumingMemoryBound(to: Self.self).pointee }
+        if data.count > size {
+            let sliced = data[data.startIndex ..< data.startIndex + size]
+            self = sliced.withUnsafeBytes { $0.loadUnaligned(as: Self.self) }
+            return
+        }
+        self = data.withUnsafeBytes { $0.loadUnaligned(as: Self.self) }
     }
 
     // Initialize from Data slice

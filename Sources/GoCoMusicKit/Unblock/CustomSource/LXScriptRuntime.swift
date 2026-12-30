@@ -166,13 +166,38 @@ enum ExternalURLGuard {
      public let name: String
      public var onUpdateNotice: (@Sendable (UpdateNotice) -> Void)?
 
+    private final class CancellationFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+
+        func cancel() {
+            lock.withLock { cancelled = true }
+        }
+
+        var isCancelled: Bool {
+            lock.withLock { cancelled }
+        }
+    }
+
+    private struct DrainedState {
+        var initContinuation: CheckedContinuation<Capabilities, Error>?
+        var calls: [CheckedContinuation<String, Error>] = []
+        var workItems: [DispatchWorkItem] = []
+        var tasks: [URLSessionTask] = []
+    }
+
     private let queue = DispatchQueue(label: "com.iodevo.goco.custom-source")
+    private let watchdogQueue = DispatchQueue(label: "com.iodevo.goco.custom-source.watchdog", qos: .utility)
+    private let stateLock = NSLock()
     private let session: URLSession
     private let key = UUID().uuidString
     private var context: JSContext?
-    private var initContinuation: CheckedContinuation<Capabilities, Error>?
+    private var initState: (id: UUID, continuation: CheckedContinuation<Capabilities, Error>)?
+    private var initTimeoutWorkItem: DispatchWorkItem?
     private var calls: [String: CheckedContinuation<String, Error>] = [:]
+    private var callTimeoutWorkItems: [String: DispatchWorkItem] = [:]
     private var tasks: [String: URLSessionTask] = [:]
+    private var isLoaded = false
     private var isClosed = false
 
      public init(name: String) {
@@ -197,88 +222,227 @@ enum ExternalURLGuard {
 
     /// Evaluates the script and waits for its `inited` event.
      public func load(script: String, info: [String: String]) async throws -> Capabilities {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Capabilities, Error>) in
-            queue.async { [self] in
-                guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
-                    continuation.resume(throwing: RuntimeError.unavailable)
+        let loadID = UUID()
+        let cancelled = CancellationFlag()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Capabilities, Error>) in
+                let timeoutItem = DispatchWorkItem { [weak self] in
+                    self?.taintAndClose(matchingInitID: loadID, initError: RuntimeError.initTimedOut, callError: RuntimeError.notLoaded)
+                }
+                enum Registration {
+                    case started
+                    case notLoaded
+                    case cancelled(DrainedState)
+                }
+                let registration: Registration = stateLock.withLock {
+                    guard !isClosed else { return .notLoaded }
+                    if cancelled.isCancelled {
+                        return .cancelled(drainClosedLocked())
+                    }
+                    initState = (loadID, continuation)
+                    initTimeoutWorkItem?.cancel()
+                    initTimeoutWorkItem = timeoutItem
+                    return .started
+                }
+                switch registration {
+                case .notLoaded:
+                    continuation.resume(throwing: RuntimeError.notLoaded)
                     return
-                }
-                context.name = "GoCo custom source: \(name)"
-                context.exceptionHandler = { [name, weak context] _, exception in
-                    // Keep it readable through `context.exception`, like the default handler.
-                    context?.exception = exception
-                    Self.log.error("script=\(name, privacy: .public) exception=\(exception?.toString() ?? "", privacy: .public)")
-                }
-                self.context = context
-                initContinuation = continuation
-                installHost(in: context)
-                context.evaluateScript(LXHostPreload.script)
-                context.objectForKeyedSubscript("__goco_setup__")?.call(withArguments: [key, info])
-                if let error = takeException(context) {
-                    finishInit(.failure(RuntimeError.script(String(localized: "运行环境初始化失败：\(error)"))))
+                case .cancelled(let drained):
+                    resumeDrained(drained, initError: RuntimeError.notLoaded, callError: RuntimeError.notLoaded)
+                    continuation.resume(throwing: CancellationError())
+                    queue.async { [weak self] in self?.context = nil }
                     return
+                case .started:
+                    break
                 }
-                context.evaluateScript(script)
-                if let error = takeException(context) {
-                    finishInit(.failure(RuntimeError.script(String(localized: "脚本错误：\(error)"))))
-                    return
-                }
-                queue.asyncAfter(deadline: .now() + Self.initTimeout) { [weak self] in
-                    self?.finishInit(.failure(RuntimeError.initTimedOut))
+                watchdogQueue.asyncAfter(deadline: .now() + Self.initTimeout, execute: timeoutItem)
+                queue.async { [self] in
+                    guard !isRuntimeClosed() else {
+                        finishInit(.failure(RuntimeError.notLoaded), loadID: loadID)
+                        return
+                    }
+                    guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
+                        finishInit(.failure(RuntimeError.unavailable), loadID: loadID)
+                        return
+                    }
+                    context.name = "GoCo custom source: \(name)"
+                    context.exceptionHandler = { [name, weak context] _, exception in
+                        // Keep it readable through `context.exception`, like the default handler.
+                        context?.exception = exception
+                        Self.log.error("script=\(name, privacy: .public) exception=\(exception?.toString() ?? "", privacy: .public)")
+                    }
+                    self.context = context
+                    installHost(in: context)
+                    context.evaluateScript(LXHostPreload.script)
+                    context.objectForKeyedSubscript("__goco_setup__")?.call(withArguments: [key, info])
+                    if let error = takeException(context) {
+                        self.context = nil
+                        finishInit(.failure(RuntimeError.script(String(localized: "运行环境初始化失败：\(error)"))), loadID: loadID)
+                        return
+                    }
+                    context.evaluateScript(script)
+                    if let error = takeException(context) {
+                        self.context = nil
+                        finishInit(.failure(RuntimeError.script(String(localized: "脚本错误：\(error)"))), loadID: loadID)
+                        return
+                    }
+                    if isRuntimeClosed() {
+                        self.context = nil
+                    }
                 }
             }
+        } onCancel: {
+            cancelled.cancel()
+            taintAndClose(matchingInitID: loadID, initError: CancellationError(), callError: RuntimeError.notLoaded)
         }
     }
 
     /// Asks the script for a playable URL.
      public func musicURL(platform: String, quality: String, musicInfo: [String: Any]) async throws -> String {
         let id = UUID().uuidString
+        let cancelled = CancellationFlag()
         let payload: [String: Any] = [
             "id": id, "source": platform, "action": "musicUrl",
             "info": ["type": quality, "musicInfo": musicInfo],
         ]
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+                let timeoutItem = DispatchWorkItem { [weak self] in
+                    self?.handleCallTimeout(id: id)
+                }
+                enum Registration {
+                    case started
+                    case notLoaded
+                    case cancelled
+                }
+                let registration: Registration = stateLock.withLock {
+                    guard isLoaded, !isClosed else { return .notLoaded }
+                    if cancelled.isCancelled { return .cancelled }
+                    calls[id] = continuation
+                    callTimeoutWorkItems[id] = timeoutItem
+                    return .started
+                }
+                switch registration {
+                case .notLoaded:
+                    continuation.resume(throwing: RuntimeError.notLoaded)
+                    return
+                case .cancelled:
+                    continuation.resume(throwing: CancellationError())
+                    return
+                case .started:
+                    break
+                }
+                watchdogQueue.asyncAfter(deadline: .now() + Self.callTimeout, execute: timeoutItem)
                 queue.async { [self] in
-                    guard context != nil, !isClosed else {
-                        continuation.resume(throwing: RuntimeError.notLoaded)
+                    guard !isRuntimeClosed() else {
+                        finishCall(id, .failure(RuntimeError.notLoaded))
                         return
                     }
-                    calls[id] = continuation
                     callJS("call", payload)
-                    queue.asyncAfter(deadline: .now() + Self.callTimeout) { [weak self] in
-                        self?.finishCall(id, .failure(RuntimeError.requestTimedOut))
-                    }
                 }
             }
         } onCancel: {
-            queue.async { [weak self] in self?.finishCall(id, .failure(CancellationError())) }
+            cancelled.cancel()
+            finishCall(id, .failure(CancellationError()))
         }
     }
 
     /// Stops every request and releases the context.
      public func close() {
-        queue.async { [self] in
-            isClosed = true
-            tasks.values.forEach { $0.cancel() }
-            tasks.removeAll()
-            finishInit(.failure(RuntimeError.notLoaded))
-            for id in Array(calls.keys) { finishCall(id, .failure(RuntimeError.notLoaded)) }
-            context = nil
+        let drained = stateLock.withLock { drainClosedLocked() }
+        resumeDrained(drained, initError: RuntimeError.notLoaded, callError: RuntimeError.notLoaded)
+        queue.async { [weak self] in
+            self?.context = nil
         }
     }
 
-    // MARK: - Queue-confined helpers
+    // MARK: - Continuation and lifecycle helpers
 
-    private func finishInit(_ result: Result<Capabilities, Error>) {
-        guard let continuation = initContinuation else { return }
-        initContinuation = nil
-        if case .failure = result { context = nil }
-        continuation.resume(with: result)
+    private func isRuntimeClosed() -> Bool {
+        stateLock.withLock { isClosed }
+    }
+
+    private func drainClosedLocked() -> DrainedState {
+        isClosed = true
+        isLoaded = false
+        var drained = DrainedState()
+        drained.initContinuation = initState?.continuation
+        initState = nil
+        if let item = initTimeoutWorkItem {
+            drained.workItems.append(item)
+            initTimeoutWorkItem = nil
+        }
+        drained.calls = Array(calls.values)
+        calls.removeAll()
+        drained.workItems.append(contentsOf: callTimeoutWorkItems.values)
+        callTimeoutWorkItems.removeAll()
+        drained.tasks = Array(tasks.values)
+        tasks.removeAll()
+        return drained
+    }
+
+    private func resumeDrained(_ drained: DrainedState, initError: Error, callError: Error) {
+        drained.workItems.forEach { $0.cancel() }
+        drained.tasks.forEach { $0.cancel() }
+        drained.initContinuation?.resume(throwing: initError)
+        drained.calls.forEach { $0.resume(throwing: callError) }
+    }
+
+    private func taintAndClose(matchingInitID loadID: UUID, initError: Error, callError: Error) {
+        let drained: DrainedState? = stateLock.withLock {
+            guard initState?.id == loadID else { return nil }
+            return drainClosedLocked()
+        }
+        guard let drained else { return }
+        resumeDrained(drained, initError: initError, callError: callError)
+        queue.async { [weak self] in self?.context = nil }
+    }
+
+    private func handleCallTimeout(id: String) {
+        let result: (timedOut: CheckedContinuation<String, Error>, drained: DrainedState)? = stateLock.withLock {
+            guard let continuation = calls.removeValue(forKey: id) else { return nil }
+            let item = callTimeoutWorkItems.removeValue(forKey: id)
+            var drained = drainClosedLocked()
+            if let item { drained.workItems.append(item) }
+            return (continuation, drained)
+        }
+        guard let result else { return }
+        resumeDrained(result.drained, initError: RuntimeError.notLoaded, callError: RuntimeError.notLoaded)
+        result.timedOut.resume(throwing: RuntimeError.requestTimedOut)
+        queue.async { [weak self] in self?.context = nil }
+    }
+
+    private func finishInit(_ result: Result<Capabilities, Error>, loadID: UUID? = nil) {
+        var continuation: CheckedContinuation<Capabilities, Error>?
+        var workItem: DispatchWorkItem?
+        var shouldClearContext = false
+        stateLock.withLock {
+            guard let current = initState, loadID == nil || current.id == loadID else { return }
+            initState = nil
+            workItem = initTimeoutWorkItem
+            initTimeoutWorkItem = nil
+            if case .success = result, !isClosed {
+                isLoaded = true
+            } else {
+                isLoaded = false
+                shouldClearContext = true
+            }
+            continuation = current.continuation
+        }
+        workItem?.cancel()
+        if shouldClearContext {
+            queue.async { [weak self] in self?.context = nil }
+        }
+        continuation?.resume(with: result)
     }
 
     private func finishCall(_ id: String, _ result: Result<String, Error>) {
-        calls.removeValue(forKey: id)?.resume(with: result)
+        let popped: (continuation: CheckedContinuation<String, Error>?, workItem: DispatchWorkItem?) = stateLock.withLock {
+            (calls.removeValue(forKey: id), callTimeoutWorkItems.removeValue(forKey: id))
+        }
+        popped.workItem?.cancel()
+        popped.continuation?.resume(with: result)
     }
 
     private func takeException(_ context: JSContext) -> String? {
@@ -288,7 +452,7 @@ enum ExternalURLGuard {
     }
 
     private func callJS(_ action: String, _ payload: Any) {
-        guard let context, !isClosed,
+        guard let context, !isRuntimeClosed(),
               let function = context.objectForKeyedSubscript("__goco_native__"), !function.isUndefined,
               let json = Self.json(payload) else { return }
         function.call(withArguments: [key, action, json])
@@ -366,7 +530,10 @@ enum ExternalURLGuard {
         case "request":
             perform(data)
         case "cancel":
-            if let id = data["id"] as? String { tasks.removeValue(forKey: id)?.cancel() }
+            if let id = data["id"] as? String {
+                let task = stateLock.withLock { tasks.removeValue(forKey: id) }
+                task?.cancel()
+            }
         case "updateAlert":
             let notice = UpdateNotice(log: data["log"] as? String ?? "",
                                       url: (data["updateUrl"] as? String).flatMap(URL.init(string:)))
@@ -414,7 +581,12 @@ enum ExternalURLGuard {
         let binary = data["binary"] as? Bool == true
         let task = session.dataTask(with: request) { [weak self] body, response, error in
             self?.queue.async { [weak self] in
-                guard let self, self.tasks.removeValue(forKey: id) != nil else { return }
+                guard let self else { return }
+                let removed = self.stateLock.withLock { () -> URLSessionTask? in
+                    guard !self.isClosed else { return nil }
+                    return self.tasks.removeValue(forKey: id)
+                }
+                guard removed != nil else { return }
                 if let error {
                     self.callJS("response", ["id": id, "error": error.localizedDescription])
                     return
@@ -438,8 +610,16 @@ enum ExternalURLGuard {
                 self.callJS("response", ["id": id, "response": payload])
             }
         }
-        tasks[id] = task
-        task.resume()
+        let accepted = stateLock.withLock { () -> Bool in
+            guard !isClosed else { return false }
+            tasks[id] = task
+            return true
+        }
+        if accepted {
+            task.resume()
+        } else {
+            task.cancel()
+        }
     }
 
     /// Scripts build addresses with unescaped spaces or Chinese names; `URL(string:)`
@@ -465,9 +645,25 @@ enum ExternalURLGuard {
 
     /// `aes-128-cbc` uses PKCS#7 padding; `aes-128-ecb` uses none, like LX.
      public static func aesEncrypt(data: String, key: String, iv: String, mode: String) -> String? {
-        guard let input = Data(base64Encoded: data), let keyData = Data(base64Encoded: key) else { return nil }
+        guard let input = Data(base64Encoded: data),
+              let keyData = Data(base64Encoded: key),
+              [kCCKeySizeAES128, kCCKeySizeAES192, kCCKeySizeAES256].contains(keyData.count) else {
+            return nil
+        }
         let isCBC = mode.lowercased().contains("cbc")
-        let ivData = isCBC ? (Data(base64Encoded: iv) ?? Data(count: kCCBlockSizeAES128)) : Data()
+        let ivData: Data?
+        if isCBC {
+            if iv.isEmpty {
+                ivData = nil
+            } else {
+                guard let decodedIV = Data(base64Encoded: iv), decodedIV.count == kCCBlockSizeAES128 else {
+                    return nil
+                }
+                ivData = decodedIV
+            }
+        } else {
+            ivData = nil
+        }
         var output = Data(count: input.count + kCCBlockSizeAES128)
         let outputCapacity = output.count
         var written = 0
@@ -475,11 +671,15 @@ enum ExternalURLGuard {
         let status = output.withUnsafeMutableBytes { out in
             input.withUnsafeBytes { inBytes in
                 keyData.withUnsafeBytes { keyBytes in
-                    ivData.withUnsafeBytes { ivBytes in
+                    let encrypt = { (ivPointer: UnsafeRawPointer?) in
                         CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), options,
-                                keyBytes.baseAddress, keyData.count, isCBC ? ivBytes.baseAddress : nil,
+                                keyBytes.baseAddress, keyData.count, ivPointer,
                                 inBytes.baseAddress, input.count, out.baseAddress, outputCapacity, &written)
                     }
+                    if let ivData {
+                        return ivData.withUnsafeBytes { encrypt($0.baseAddress) }
+                    }
+                    return encrypt(nil)
                 }
             }
         }

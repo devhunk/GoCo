@@ -65,6 +65,8 @@ struct AppUpdateSheetView: View {
             didTrackShown = true
             trackUpdatePrompt(action: "shown", channel: distributionChannel)
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .accessibilityIdentifier("update.sheet")
     }
 

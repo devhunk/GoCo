@@ -66,22 +66,48 @@ final class BilibiliVideoPlayerModel: ObservableObject {
     }
 
     private func install(_ playback: BilibiliMusicAPI.VideoPlayback) async throws {
+        loaders.forEach { $0.cancel() }
+        loaders.removeAll()
+
         guard let videoURL = playback.videoURLs.first else { throw BilibiliError.notPlayable }
         let videoLoader = BilibiliVideoResourceLoader(remoteURL: videoURL, headers: playback.headers)
-        guard let videoAsset = videoLoader.makeAsset() else { throw BilibiliError.invalidResponse }
+        guard let videoAsset = videoLoader.makeAsset() else {
+            videoLoader.cancel()
+            throw BilibiliError.invalidResponse
+        }
         var newLoaders = [videoLoader]
 
-        let item: AVPlayerItem
+        let audioAsset: AVURLAsset?
         if let audioURL = playback.audioURLs.first {
             let audioLoader = BilibiliVideoResourceLoader(remoteURL: audioURL, headers: playback.headers)
             newLoaders.append(audioLoader)
-            guard let audioAsset = audioLoader.makeAsset() else { throw BilibiliError.invalidResponse }
-            item = try await Self.compose(video: videoAsset, audio: audioAsset)
+            guard let made = audioLoader.makeAsset() else {
+                newLoaders.forEach { $0.cancel() }
+                throw BilibiliError.invalidResponse
+            }
+            audioAsset = made
         } else {
-            item = AVPlayerItem(asset: videoAsset)
+            audioAsset = nil
         }
 
+        // Retain loaders before awaiting composition so teardown can cancel them.
         loaders = newLoaders
+        let item: AVPlayerItem
+        do {
+            if let audioAsset {
+                item = try await Self.compose(video: videoAsset, audio: audioAsset)
+            } else {
+                item = AVPlayerItem(asset: videoAsset)
+            }
+            try Task.checkCancellation()
+        } catch {
+            newLoaders.forEach { $0.cancel() }
+            if loaders.elementsEqual(newLoaders, by: ===) {
+                loaders.removeAll()
+            }
+            throw error
+        }
+
         statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             let status = item.status
             let message = item.error?.localizedDescription

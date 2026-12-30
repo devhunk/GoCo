@@ -344,8 +344,7 @@ function extractDeviceID(issueBody) {
 
 function isFeedbackIssue(issue) {
   const labels = issueLabelNames(issue).map((label) => label.toLowerCase());
-  if (labels.includes("source/app-feedback")) return true;
-  return /goco-feedback:device-id:/i.test(String(issue?.body || ""));
+  return labels.includes("source/app-feedback");
 }
 
 function inferWebhookEventName(request, payload) {

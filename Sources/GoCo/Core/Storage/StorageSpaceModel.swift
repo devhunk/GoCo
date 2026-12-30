@@ -41,7 +41,8 @@ final class StorageSpaceModel: ObservableObject {
         let temporary: [AppDataLocation] = []
         #endif
         return temporary
-            + at(.library, support, "playlists", "platform-catalog.json", "LocalLibrary", "GoCoPlaylists")
+            + at(.library, support, "playlists", "platform-catalog.json")
+            + at(.localLibrary, support, "LocalLibrary", "GoCoPlaylists")
             + at(.networkCache, network, "Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData")
             + at(.analysis, support, "Analysis")
             + at(.models, support, "Models")

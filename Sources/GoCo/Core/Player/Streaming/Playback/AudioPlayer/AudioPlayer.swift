@@ -142,8 +142,15 @@ open class AudioPlayer {
 
     /// The underlying `AVAudioEngine` object
     private let audioEngine: AVAudioEngine
+    private let playerUnitLock = UnfairLock()
+    private var _player = AVAudioUnit()
+    private var isPlayerUnitReady = false
+    private var pendingStartResetBuffers: Bool?
+    private var isDisposed = false
     /// An `AVAudioUnit` object that represents the audio player
-    private(set) var player = AVAudioUnit()
+    var player: AVAudioUnit {
+        playerUnitLock.withLock { _player }
+    }
     /// An `AVAudioUnitTimePitch` that controls the playback rate of the audio engine
     private let rateNode = AVAudioUnitTimePitch()
 
@@ -171,7 +178,7 @@ open class AudioPlayer {
         self.configuration = configuration.normalizeValues()
         let engine = AVAudioEngine()
         audioEngine = engine
-        rendererContext = AudioRendererContext(configuration: configuration, outputAudioFormat: outputAudioFormat)
+        rendererContext = AudioRendererContext(configuration: self.configuration, outputAudioFormat: outputAudioFormat)
         playerContext = AudioPlayerContext()
         entriesQueue = PlayerQueueEntries()
 
@@ -210,8 +217,17 @@ open class AudioPlayer {
         // A quick track change can release this player right after a pass on
         // `sourceQueue` restarted its output. Stop every render path before
         // freeing the buffers the render callback reads.
+        playerContext.setInternalState(to: .disposed)
+        rendererContext.signalRenderWaiters()
+        let unitToStop: AUAudioUnit? = playerUnitLock.withLock {
+            isDisposed = true
+            pendingStartResetBuffers = nil
+            guard isPlayerUnitReady else { return nil }
+            isPlayerUnitReady = false
+            return _player.auAudioUnit as AUAudioUnit?
+        }
         audioEngine.stop()
-        if let unit = outputUnit {
+        if let unit = unitToStop {
             unit.stopHardware()
             unit.deallocateRenderResources()
             unit.outputProvider = nil
@@ -224,8 +240,13 @@ open class AudioPlayer {
         rendererContext.clean()
     }
 
-    /// The output unit, or nil while it failed to instantiate.
-    private var outputUnit: AUAudioUnit? { player.auAudioUnit as AUAudioUnit? }
+    /// The output unit, or nil while it is not yet ready or disposed.
+    private var outputUnit: AUAudioUnit? {
+        playerUnitLock.withLock {
+            guard isPlayerUnitReady, !isDisposed else { return nil }
+            return _player.auAudioUnit as AUAudioUnit?
+        }
+    }
 
     // MARK: Public
 
@@ -269,7 +290,6 @@ open class AudioPlayer {
     private func play(audioEntry: AudioEntry) {
         audioEntry.delegate = self
 
-        checkRenderWaitingAndNotifyIfNeeded()
         serializationQueue.sync {
             clearQueue()
             entriesQueue.enqueue(item: audioEntry, type: .upcoming)
@@ -280,6 +300,7 @@ open class AudioPlayer {
                 self.raiseUnexpected(error: .audioSystemError(.engineFailure))
             }
         }
+        checkRenderWaitingAndNotifyIfNeeded()
 
         sourceQueue.async { [weak self] in
             guard let self = self else { return }
@@ -288,7 +309,6 @@ open class AudioPlayer {
     }
 
     public func playNextInQueue() {
-        checkRenderWaitingAndNotifyIfNeeded()
         serializationQueue.sync {
             if entriesQueue.count(for: .upcoming) > 0 {
                 playerContext.setInternalState(to: .pendingNext)
@@ -299,6 +319,7 @@ open class AudioPlayer {
                 self.raiseUnexpected(error: .audioSystemError(.engineFailure))
             }
         }
+        checkRenderWaitingAndNotifyIfNeeded()
 
         sourceQueue.async { [weak self] in
             guard let self = self else { return }
@@ -335,14 +356,21 @@ open class AudioPlayer {
     }
 
     public func removeFromQueue(url: URL) {
+        var shouldStop = false
         serializationQueue.sync {
             if let item = entriesQueue.items(type: .upcoming).first(where: { $0.id.id == url.absoluteString }) {
                 entriesQueue.remove(item: item, type: .upcoming)
 
-                if playerContext.audioPlayingEntry?.id.id == item.id.id {
-                    stop(clearQueue: false)
+                let playingId = playerContext.entriesLock.withLock {
+                    playerContext.audioPlayingEntry?.id.id
+                }
+                if playingId == item.id.id {
+                    shouldStop = true
                 }
             }
+        }
+        if shouldStop {
+            stop(clearQueue: false)
         }
         checkRenderWaitingAndNotifyIfNeeded()
         sourceQueue.async { [weak self] in
@@ -564,9 +592,56 @@ open class AudioPlayer {
             guard let self = self else { return }
             switch result {
             case let .success(unit):
-                self.player = unit
+                let shouldDiscard = self.playerUnitLock.withLock {
+                    self.isDisposed
+                        || self.playerContext.internalState == .stopped
+                        || self.playerContext.internalState == .disposed
+                }
+                if shouldDiscard {
+                    unit.auAudioUnit.stopHardware()
+                    unit.auAudioUnit.deallocateRenderResources()
+                    unit.auAudioUnit.outputProvider = nil
+                    return
+                }
                 self.playerRenderProcessor.attachCallback(on: unit, audioFormat: self.outputAudioFormat)
+                var pendingReset: Bool?
+                let discardedAfterAttach = self.playerUnitLock.withLock {
+                    if self.isDisposed
+                        || self.playerContext.internalState == .stopped
+                        || self.playerContext.internalState == .disposed
+                    {
+                        return true
+                    }
+                    self._player = unit
+                    self.isPlayerUnitReady = true
+                    pendingReset = self.pendingStartResetBuffers
+                    self.pendingStartResetBuffers = nil
+                    return false
+                }
+                if discardedAfterAttach {
+                    unit.auAudioUnit.stopHardware()
+                    unit.auAudioUnit.deallocateRenderResources()
+                    unit.auAudioUnit.outputProvider = nil
+                    return
+                }
+                if let resetBuffers = pendingReset {
+                    self.sourceQueue.async { [weak self] in
+                        guard let self else { return }
+                        let isActive = self.playerUnitLock.withLock {
+                            !self.isDisposed
+                                && self.playerContext.internalState != .stopped
+                                && self.playerContext.internalState != .disposed
+                                && self.playerContext.internalState != .paused
+                        }
+                        guard isActive else { return }
+                        self.startPlayer(resetBuffers: resetBuffers)
+                    }
+                }
             case let .failure(error):
+                let shouldRaise = self.playerUnitLock.withLock {
+                    !self.isDisposed && self.playerContext.internalState != .disposed
+                }
+                guard shouldRaise else { return }
                 assertionFailure("couldn't create player unit: \(error)")
                 self.raiseUnexpected(error: .audioSystemError(.playerNotFound))
             }
@@ -661,10 +736,14 @@ open class AudioPlayer {
     /// - parameter reason: A value of `AudioPlayerStopReason` indicating the reason the engine stopped.
     private func stopEngine(reason: AudioPlayerStopReason) {
         audioEngine.stop()
+        playerUnitLock.withLock {
+            pendingStartResetBuffers = nil
+        }
         outputUnit?.stopHardware()
         rendererContext.resetBuffers()
         playerContext.setInternalState(to: .stopped)
         playerContext.stopReason.write { $0 = reason }
+        checkRenderWaitingAndNotifyIfNeeded()
         StreamingLogger.debug("engine stopped 🛑", category: .generic)
     }
 
@@ -674,8 +753,20 @@ open class AudioPlayer {
     private func startPlayer(resetBuffers: Bool) {
         // `stop()` may have landed while this pass was queued on `sourceQueue`;
         // restarting the hardware then would keep a released player rendering.
-        guard playerContext.internalState != .stopped else { return }
-        guard let unit = outputUnit else {
+        guard playerContext.internalState != .stopped,
+              playerContext.internalState != .disposed else { return }
+        var unitReady = false
+        let unit: AUAudioUnit? = playerUnitLock.withLock {
+            guard !isDisposed else { return nil }
+            guard isPlayerUnitReady else {
+                pendingStartResetBuffers = (pendingStartResetBuffers ?? false) || resetBuffers
+                return nil
+            }
+            unitReady = true
+            return _player.auAudioUnit as AUAudioUnit?
+        }
+        guard unitReady else { return }
+        guard let unit = unit else {
             raiseUnexpected(error: .audioSystemError(.playerNotFound))
             return
         }
@@ -936,9 +1027,7 @@ open class AudioPlayer {
 
     /// Signals the packet process
     private func checkRenderWaitingAndNotifyIfNeeded() {
-        if rendererContext.waiting.value {
-            rendererContext.packetsSemaphore.signal()
-        }
+        rendererContext.signalRenderWaiters()
     }
 
     private func raiseUnexpected(error: AudioPlayerError) {

@@ -272,7 +272,11 @@ import Foundation
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 6
-        return URLSession(configuration: configuration)
+        return URLSession(
+            configuration: configuration,
+            delegate: ExternalURLGuard.RedirectDelegate(allowedSchemes: ["http", "https"]),
+            delegateQueue: nil
+        )
     }()
 
     /// Reads the first bytes of the address to learn its format and size, and
@@ -280,7 +284,8 @@ import Foundation
     /// low bitrate. Only a definite refusal rejects the address; a probe that
     /// cannot connect or times out leaves the verdict to the player.
      public static func stream(_ address: String, durationMS: Int) async throws -> UnblockStream {
-        guard let url = LXScriptRuntime.url(address), url.host != nil else {
+        guard let url = LXScriptRuntime.url(address),
+              ExternalURLGuard.isAllowed(url, allowedSchemes: ["http", "https"]) else {
             throw UnblockMiss.noStream(String(localized: "返回的播放地址无效"))
         }
         guard let (file, bitrate) = try await audioFile(at: url, durationMS: durationMS) else {
@@ -347,7 +352,8 @@ import Foundation
                 let clock = ContinuousClock()
                 let start = clock.now
                 let address = try await runtime.musicURL(platform: platform, quality: token, musicInfo: info)
-                guard let url = LXScriptRuntime.url(address), url.host != nil else {
+                guard let url = LXScriptRuntime.url(address),
+                      ExternalURLGuard.isAllowed(url, allowedSchemes: ["http", "https"]) else {
                     throw UnblockMiss.noStream(String(localized: "返回的播放地址无效"))
                 }
                 guard try await audioFile(at: url, durationMS: latencyQuery.durationMS) != nil else {
@@ -369,6 +375,9 @@ import Foundation
     /// The first bytes and total size of a resolved address, for a download
     /// that has to know both before the transfer starts.
      public static func downloadProbe(_ url: URL) async throws -> (header: Data, byteCount: Int64) {
+        guard ExternalURLGuard.isAllowed(url, allowedSchemes: ["http", "https"]) else {
+            throw UnblockMiss.noStream(String(localized: "返回的播放地址无效"))
+        }
         var result = await probe(url, ranged: true)
         if case .refused = result { result = await probe(url, ranged: false) }
         switch result {

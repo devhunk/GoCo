@@ -62,6 +62,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     nonisolated private let downloadImportTracker = WatchPendingWorkTracker()
     #if os(watchOS)
     private var pendingRefreshTasks: [WKURLSessionRefreshBackgroundTask] = []
+    private var didFinishBackgroundEvents = false
     #endif
 
     public init(store: WatchOfflineStore = WatchOfflineStore()) {
@@ -81,7 +82,10 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.backgroundSessionIdentifier)
         configuration.sessionSendsLaunchEvents = true
         configuration.isDiscretionary = false
-        configuration.allowsCellularAccess = config.qualityPolicy.allowCellularDownloads
+        // Allow cellular at the session level so live changes to
+        // config.qualityPolicy.allowCellularDownloads take effect per request
+        // without recreating the background URLSession.
+        configuration.allowsCellularAccess = true
         self.backgroundSession = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         Task { await refreshState() }
     }
@@ -261,6 +265,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         pendingRefreshTasks.append(task)
         // Touch backgroundSession so delegate callbacks are delivered for any completed tasks.
         _ = backgroundSession
+        completePendingRefreshTasksIfIdle()
     }
     #endif
 
@@ -853,6 +858,7 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
     nonisolated public func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         #if os(watchOS)
         Task { @MainActor in
+            self.didFinishBackgroundEvents = true
             self.completePendingRefreshTasksIfIdle()
         }
         #endif
@@ -860,9 +866,12 @@ extension WatchOfflineManager: URLSessionDownloadDelegate {
 
     private func completePendingRefreshTasksIfIdle() {
         #if os(watchOS)
-        guard downloadImportTracker.isIdle else { return }
+        guard didFinishBackgroundEvents,
+              downloadImportTracker.isIdle,
+              !pendingRefreshTasks.isEmpty else { return }
         let tasks = pendingRefreshTasks
         pendingRefreshTasks.removeAll()
+        didFinishBackgroundEvents = false
         for task in tasks {
             task.setTaskCompletedWithSnapshot(false)
         }

@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 /// media requests. AVURLAsset cannot set request headers itself, so the asset
 /// points at a private scheme and this loader re-issues every byte-range
 /// request through URLSession with the headers attached.
-final class BilibiliVideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
+final class BilibiliVideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     private static let scheme = "goco-bilibili-stream"
+    private static let queueKey = DispatchSpecificKey<ObjectIdentifier>()
 
     private let remoteURL: URL
     private let headers: [String: String]
@@ -18,8 +19,16 @@ final class BilibiliVideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate
     init(remoteURL: URL, headers: [String: String]) {
         self.remoteURL = remoteURL
         self.headers = headers
-        self.queue = DispatchQueue(label: "com.iodevo.goco.bilibili.video.resourceLoader")
+        let queue = DispatchQueue(label: "com.iodevo.goco.bilibili.video.resourceLoader")
+        queue.setSpecific(key: Self.queueKey, value: ObjectIdentifier(queue))
+        self.queue = queue
         super.init()
+    }
+
+    deinit {
+        let activeTasks = Array(tasks.values)
+        tasks.removeAll()
+        for task in activeTasks { task.cancel() }
     }
 
     /// An AVURLAsset that asks this loader for its bytes. The loader has to
@@ -37,11 +46,19 @@ final class BilibiliVideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate
     }
 
     func cancel() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            for task in self.tasks.values { task.cancel() }
-            self.tasks.removeAll()
+        if DispatchQueue.getSpecific(key: Self.queueKey) == ObjectIdentifier(queue) {
+            cancelOnQueue()
+        } else {
+            queue.async { [weak self] in
+                self?.cancelOnQueue()
+            }
         }
+    }
+
+    private func cancelOnQueue() {
+        let activeTasks = Array(tasks.values)
+        tasks.removeAll()
+        for task in activeTasks { task.cancel() }
     }
 
     // MARK: AVAssetResourceLoaderDelegate
@@ -49,9 +66,14 @@ final class BilibiliVideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
         let key = ObjectIdentifier(loadingRequest)
-        let task = BilibiliVideoStreamTask(loadingRequest: loadingRequest, remoteURL: remoteURL, headers: headers) { [weak self] in
-            guard let self else { return }
-            self.queue.async { self.tasks.removeValue(forKey: key) }
+        let task = BilibiliVideoStreamTask(
+            loadingRequest: loadingRequest,
+            remoteURL: remoteURL,
+            headers: headers,
+            queue: queue,
+            queueKey: Self.queueKey
+        ) { [weak self] in
+            self?.tasks.removeValue(forKey: key)
         }
         tasks[key] = task
         task.start()
@@ -61,17 +83,20 @@ final class BilibiliVideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
                         didCancel loadingRequest: AVAssetResourceLoadingRequest) {
         let key = ObjectIdentifier(loadingRequest)
-        tasks[key]?.cancel()
-        tasks.removeValue(forKey: key)
+        let task = tasks.removeValue(forKey: key)
+        task?.cancel()
     }
 }
 
 /// One URLSession byte-range fetch feeding one AVAssetResourceLoadingRequest.
-private final class BilibiliVideoStreamTask: NSObject, URLSessionDataDelegate {
+/// All mutable state and delegate callbacks run on the loader's serial queue.
+private final class BilibiliVideoStreamTask: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let loadingRequest: AVAssetResourceLoadingRequest
     private let headers: [String: String]
     private let request: URLRequest
-    private let completion: () -> Void
+    private let queue: DispatchQueue
+    private let queueKey: DispatchSpecificKey<ObjectIdentifier>
+    private var completion: (() -> Void)?
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var isFinished = false
@@ -79,9 +104,18 @@ private final class BilibiliVideoStreamTask: NSObject, URLSessionDataDelegate {
     private var expectedLength: Int64?
     private var delivered: Int64 = 0
 
-    init(loadingRequest: AVAssetResourceLoadingRequest, remoteURL: URL, headers: [String: String], completion: @escaping () -> Void) {
+    init(
+        loadingRequest: AVAssetResourceLoadingRequest,
+        remoteURL: URL,
+        headers: [String: String],
+        queue: DispatchQueue,
+        queueKey: DispatchSpecificKey<ObjectIdentifier>,
+        completion: @escaping () -> Void
+    ) {
         self.loadingRequest = loadingRequest
         self.headers = headers
+        self.queue = queue
+        self.queueKey = queueKey
         self.completion = completion
         var request = URLRequest(url: remoteURL)
         for (name, value) in headers {
@@ -110,30 +144,49 @@ private final class BilibiliVideoStreamTask: NSObject, URLSessionDataDelegate {
         super.init()
     }
 
+    private func performOnQueue(_ work: @escaping @Sendable () -> Void) {
+        if DispatchQueue.getSpecific(key: queueKey) == ObjectIdentifier(queue) {
+            work()
+        } else {
+            queue.async(execute: work)
+        }
+    }
+
     func start() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieStorage = nil
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let queue = OperationQueue()
-        queue.name = "goco.bilibili.video.stream"
-        queue.maxConcurrentOperationCount = 1
-        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
-        self.session = session
-        let task = session.dataTask(with: request)
-        self.task = task
-        task.resume()
+        performOnQueue {
+            guard !self.isFinished else { return }
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpShouldSetCookies = false
+            configuration.httpCookieStorage = nil
+            configuration.urlCache = nil
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            let delegateQueue = OperationQueue()
+            delegateQueue.name = "goco.bilibili.video.stream"
+            delegateQueue.maxConcurrentOperationCount = 1
+            delegateQueue.underlyingQueue = self.queue
+            let session = URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
+            self.session = session
+            let task = session.dataTask(with: self.request)
+            self.task = task
+            task.resume()
+        }
     }
 
     /// Called when AVPlayer drops the request: it expects no `finishLoading`.
     func cancel() {
-        guard !isFinished else { return }
-        isFinished = true
-        task?.cancel()
-        session?.invalidateAndCancel()
-        session = nil
-        completion()
+        performOnQueue {
+            guard !self.isFinished else { return }
+            self.isFinished = true
+            let activeTask = self.task
+            let activeSession = self.session
+            self.task = nil
+            self.session = nil
+            activeTask?.cancel()
+            activeSession?.invalidateAndCancel()
+            let handler = self.completion
+            self.completion = nil
+            handler?()
+        }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -182,9 +235,13 @@ private final class BilibiliVideoStreamTask: NSObject, URLSessionDataDelegate {
         if let error {
             if (error as? URLError)?.code == .cancelled {
                 isFinished = true
-                session.invalidateAndCancel()
+                let activeSession = self.session
+                self.task = nil
                 self.session = nil
-                completion()
+                activeSession?.invalidateAndCancel()
+                let handler = completion
+                completion = nil
+                handler?()
                 return
             }
             fail(error)
@@ -225,19 +282,31 @@ private final class BilibiliVideoStreamTask: NSObject, URLSessionDataDelegate {
     private func finish() {
         guard !isFinished else { return }
         isFinished = true
-        loadingRequest.finishLoading()
-        session?.finishTasksAndInvalidate()
+        let activeTask = task
+        let activeSession = session
+        task = nil
         session = nil
-        completion()
+        loadingRequest.finishLoading()
+        activeTask?.cancel()
+        activeSession?.invalidateAndCancel()
+        let handler = completion
+        completion = nil
+        handler?()
     }
 
     private func fail(_ error: Error) {
         guard !isFinished else { return }
         isFinished = true
-        loadingRequest.finishLoading(with: error)
-        session?.invalidateAndCancel()
+        let activeTask = task
+        let activeSession = session
+        task = nil
         session = nil
-        completion()
+        loadingRequest.finishLoading(with: error)
+        activeTask?.cancel()
+        activeSession?.invalidateAndCancel()
+        let handler = completion
+        completion = nil
+        handler?()
     }
 }
 

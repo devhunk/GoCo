@@ -183,10 +183,39 @@ if [[ "$UPLOAD" == 1 ]]; then
     echo "ERROR: UPLOAD=1 needs ASC_KEY_ID and ASC_KEY_ISSUER_ID." >&2
     exit 2
   fi
-  UPLOAD_ARGS=(--upload-package "$IPA" --api-key "$ASC_KEY_ID" --api-issuer "$ASC_KEY_ISSUER_ID")
+  UPLOAD_ARGS=(--upload-app --type ios -f "$IPA" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_KEY_ISSUER_ID")
   if [[ -n "${ASC_KEY_PATH:-}" ]]; then
-    UPLOAD_ARGS+=(--p8-file-path "$ASC_KEY_PATH")
+    if [[ ! -f "$ASC_KEY_PATH" ]]; then
+      echo "ERROR: ASC_KEY_PATH does not exist: $ASC_KEY_PATH" >&2
+      exit 2
+    fi
+    # Stage AuthKey_<id>.p8 in a private temp dir so both current and legacy
+    # altool locate it via API_PRIVATE_KEYS_DIR without clobbering EXIT traps.
+    KEY_DIR="$(mktemp -d)"
+    PREV_EXIT_TRAP="$(trap -p EXIT || true)"
+    PREV_EXIT_CMD=""
+    if [[ -n "$PREV_EXIT_TRAP" ]]; then
+      PREV_EXIT_SPEC="${PREV_EXIT_TRAP#trap -- }"
+      PREV_EXIT_SPEC="${PREV_EXIT_SPEC% EXIT}"
+      eval "PREV_EXIT_CMD=$PREV_EXIT_SPEC"
+    fi
+    cleanup_asc_key_dir() {
+      local rc=$?
+      if [[ -n "${KEY_DIR:-}" ]]; then
+        rm -rf "$KEY_DIR"
+        KEY_DIR=""
+      fi
+      if [[ -n "$PREV_EXIT_CMD" ]]; then
+        eval "$PREV_EXIT_CMD"
+      fi
+      return "$rc"
+    }
+    trap cleanup_asc_key_dir EXIT
+    cp "$ASC_KEY_PATH" "$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+    chmod 600 "$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+    API_PRIVATE_KEYS_DIR="$KEY_DIR" xcrun altool "${UPLOAD_ARGS[@]}"
+  else
+    xcrun altool "${UPLOAD_ARGS[@]}"
   fi
-  xcrun altool "${UPLOAD_ARGS[@]}"
   printf 'Uploaded %s to App Store Connect (processing continues server-side).\n' "$IPA"
 fi

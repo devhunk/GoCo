@@ -8,11 +8,16 @@ import Foundation
 
 /// An object that coordinates the retrying of a method (closure)
 final class Retrier {
+    private let lock = UnfairLock()
     private var interval: DispatchTimeInterval = .seconds(1)
     private var callback: (() -> Void)?
 
     private let maxInterval: Int
     private let timeoutTimer: DispatchTimerSource
+
+    var currentInterval: DispatchTimeInterval {
+        lock.withLock { interval }
+    }
 
     /// Initializes a new object with the given parameters
     /// - Parameters:
@@ -32,28 +37,42 @@ final class Retrier {
     ///
     /// - Parameter callback: The method to be executed when timer is fired.
     func retry(callback: @escaping () -> Void) {
-        guard !timeoutTimer.isRunning else { return }
+        lock.lock()
+        guard !timeoutTimer.isRunning else {
+            lock.unlock()
+            return
+        }
         self.callback = callback
-        internalRetry()
+        internalRetryLocked()
+        lock.unlock()
     }
 
     /// Cancels retrying
     func cancel() {
+        lock.lock()
         interval = .seconds(1)
+        callback = nil
         timeoutTimer.removeHandler()
         timeoutTimer.suspend()
+        lock.unlock()
     }
 
     // MARK: - Private
 
-    private func internalRetry() {
-        cancel()
-        timeoutTimer.schedule(interval: interval, repeats: false)
+    private func internalRetryLocked() {
+        let scheduledInterval = interval
+        timeoutTimer.schedule(interval: scheduledInterval, repeats: false)
         timeoutTimer.add { [weak self] in
-            self?.callback?()
+            guard let self else { return }
+            let callback = self.lock.withLock { () -> (() -> Void)? in
+                self.timeoutTimer.removeHandler()
+                self.timeoutTimer.suspend()
+                return self.callback
+            }
+            callback?()
         }
         timeoutTimer.activate()
-        switch interval {
+        switch scheduledInterval {
         case let .seconds(value):
             interval = .seconds(min(value + 1, maxInterval))
         default:

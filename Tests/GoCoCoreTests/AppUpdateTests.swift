@@ -304,8 +304,8 @@ struct AppUpdateManagerTests {
         #expect(first.activeLaunchPrompt == nil)
         #expect(first.availableUpdate?.version == "1.2.0")
 
-        // Cold launch with same skipped version stays silent on launch prompt,
-        // keeps availableUpdate, and manual check still returns updateAvailable.
+        // Every cold launch still prompts for an available update even if a
+        // previous version was marked skipped.
         let second = AppUpdateManager(
             service: service120,
             currentVersionProvider: { "1.0.1" },
@@ -313,7 +313,7 @@ struct AppUpdateManagerTests {
             isOfflineUITestProvider: { false }
         )
         await second.checkOnLaunch()
-        #expect(second.activeLaunchPrompt == nil)
+        #expect(second.activeLaunchPrompt?.version == "1.2.0")
         #expect(second.availableUpdate?.version == "1.2.0")
         let manualOutcome = await second.checkManually()
         if case .updateAvailable(let release) = manualOutcome {

@@ -8,13 +8,13 @@ import AVFoundation
 
 @discardableResult
 func fileStreamGetProperty<Value>(value: inout Value, fileStream streamId: AudioFileStreamID, propertyId: AudioFileStreamPropertyID) -> OSStatus {
-    var (size, _) = fileStreamGetPropertyInfo(fileStream: streamId, propertyId: propertyId)
+    let (infoSize, infoStatus) = fileStreamGetPropertyInfo(fileStream: streamId, propertyId: propertyId)
+    guard infoStatus == noErr, infoSize <= UInt32(MemoryLayout<Value>.size) else {
+        return infoStatus != noErr ? infoStatus : OSStatus(kAudioFileStreamError_BadPropertySize)
+    }
+    var size = infoSize
     return withUnsafeMutablePointer(to: &value) { pointer in
-        let status = AudioFileStreamGetProperty(streamId, propertyId, &size, pointer)
-        guard status == noErr else {
-            return status
-        }
-        return status
+        AudioFileStreamGetProperty(streamId, propertyId, &size, pointer)
     }
 }
 

@@ -17,6 +17,26 @@ struct DownloadSourceSearchTests {
         """
     }
 
+    private nonisolated static func localProbe(_ url: URL) async throws -> (header: Data, byteCount: Int64) {
+        var request = URLRequest(url: url, timeoutInterval: 4)
+        request.setValue("bytes=0-41", forHTTPHeaderField: "Range")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        let total: Int64
+        if http.statusCode == 206,
+           let range = http.value(forHTTPHeaderField: "Content-Range"),
+           let size = range.split(separator: "/").last.flatMap({ Int64($0) }) {
+            total = size
+        } else if http.expectedContentLength > 0 {
+            total = http.expectedContentLength
+        } else {
+            total = Int64(data.count)
+        }
+        return (Data(data.prefix(42)), total)
+    }
+
     @Test func listsEveryTierOfEverySourceWithWhatItServes() async throws {
         let fixture = try OfflineAudioFixture()
         let server = try await AudioFixtureServer(fixture: fixture)
@@ -28,7 +48,7 @@ struct DownloadSourceSearchTests {
                                      fileName: "a.js")
         try await store.importScript(Data(Self.script("乙", tokens: [], address: nil).utf8), fileName: "b.js")
         let track = try JSONDecoder().decode(Track.self, from: Data(#"{"id":7,"name":"歌","dt":3000,"ar":[{"id":1,"name":"人"}]}"#.utf8))
-        let search = DownloadSourceSearch(track: track, store: store)
+        let search = DownloadSourceSearch(track: track, store: store, probe: { try await Self.localProbe($0) })
         search.start()
         for _ in 0..<1000 where search.isSearching { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!search.isSearching)
@@ -37,7 +57,7 @@ struct DownloadSourceSearchTests {
         let rows = try #require(first.platforms.first).rows
         #expect(rows.map(\.pin.token) == ["flac", "128k"])
         for row in rows {
-            guard case .found(let found)? = row.result else { Issue.record("expected a result for \(row.pin.token)"); continue }
+            guard case .found(let found)? = row.result else { Issue.record("expected a result for \(row.pin.token), got \(String(describing: row.result))"); continue }
             #expect(found.format == .mp3 && found.byteCount == Int64(fixture.data.count))
         }
         #expect(search.bestPin?.sourceName == "甲")
@@ -60,11 +80,11 @@ struct DownloadSourceSearchTests {
         try await store.importScript(Data(Self.script("甲", tokens: ["128k", "320k", "flac"], address: server.url.absoluteString).utf8),
                                      fileName: "a.js")
         let track = try JSONDecoder().decode(Track.self, from: Data(#"{"id":7,"name":"歌","dt":3000,"ar":[{"id":1,"name":"人"}]}"#.utf8))
-        let search = DownloadSourceSearch(track: track, store: store, firstFoundOnly: true)
+        let search = DownloadSourceSearch(track: track, store: store, firstFoundOnly: true, probe: { try await Self.localProbe($0) })
         await search.run()
         let rows = try #require(search.sources.first?.platforms.first?.rows)
         #expect(rows.map(\.pin.token) == ["flac", "320k", "128k"])
-        guard case .found? = rows[0].result else { Issue.record("the highest tier should be checked"); return }
+        guard case .found? = rows[0].result else { Issue.record("the highest tier should be checked, got \(String(describing: rows[0].result))"); return }
         #expect(rows.dropFirst().allSatisfy { if case .failed? = $0.result { return true }; return false })
         #expect(server.ranges.count <= 2)
         #expect(search.best?.pin.token == "flac")

@@ -226,6 +226,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     private var lastWidgetSignature: WidgetSyncSignature?
     private var lastCheckpointSavedAt: Date = .distantPast
     private var lastReportedCheckpointTrackIDs: Set<Int>?
+    private var hasCompletedColdStartSweep = false
     private var isActivated = false
 
     init(
@@ -258,12 +259,17 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         // start puts the checkpoint on screen.
         WatchOfflineManager.shared.currentCheckpointTrackIDs = { [weak self] in
             guard let self else { return Set<Int>() }
-            let checkpoint = self.restorableCheckpoint ?? self.readLocalCheckpoint()
+            let checkpoint = (self.restorableCheckpoint ?? self.readLocalCheckpoint())
+                .flatMap { $0.currentTrack.id != 0 ? $0 : nil }
             guard let checkpoint else { return Set<Int>() }
-            // The current track is the actual resume point; a queue run that
-            // lost its file no longer needs guarding against a cleanup.
-            let playable = Set(WatchOfflineManager.shared.items.map(\.id))
-            guard playable.isEmpty || playable.contains(checkpoint.currentTrack.id) else { return Set<Int>() }
+            // Keep unindexed local checkpoint tracks protected during cold
+            // start until the sweep has adopted any crash-orphaned files.
+            if self.hasCompletedColdStartSweep {
+                // The current track is the actual resume point; a queue run that
+                // lost its file no longer needs guarding against a cleanup.
+                let playable = Set(WatchOfflineManager.shared.items.map(\.id))
+                guard playable.isEmpty || playable.contains(checkpoint.currentTrack.id) else { return Set<Int>() }
+            }
             return Self.trackIDs(of: checkpoint)
         }
 
@@ -289,8 +295,8 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         WatchCompanionClient.shared.activate()
         refreshQuickPlaySnapshot()
         Task { [weak self] in
-            await self?.restoreCloudCheckpointIfNeeded()
             await self?.sweepOfflineStorageOnColdStart()
+            await self?.restoreCloudCheckpointIfNeeded()
         }
     }
 
@@ -301,23 +307,29 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     /// first, those bytes and files left by an interrupted import are only
     /// findable here.
     private func sweepOfflineStorageOnColdStart() async {
+        let localCheckpointTrackIDs = readLocalCheckpoint()
+            .flatMap { $0.currentTrack.id != 0 ? $0 : nil }
+            .map(Self.trackIDs(of:)) ?? []
+        let protectedCheckpointIDs = checkpointTrackIDs.union(localCheckpointTrackIDs)
         if hasUnreadableLocalCheckpoint() {
             await WatchOfflineManager.shared.reportOfflineTransferState(
-                checkpointTrackIDs: checkpointTrackIDs
+                checkpointTrackIDs: protectedCheckpointIDs
             )
             return
         }
         let manifests = await WatchOfflineManager.shared.playlists()
         var keep = Set(manifests.flatMap(\.members).map(\.trackID))
         // The resume point needs its files at the next launch even when no
-        // manifest lists them any more.
-        keep.formUnion(checkpointTrackIDs)
+        // manifest lists them any more. Read directly from disk so cold-start
+        // sweep adopts crash-orphaned files before checkpoint validation runs.
+        keep.formUnion(protectedCheckpointIDs)
         // Files this launch has already imported belong to the watch even
         // when the manifest that named them never made it here.
         keep.formUnion(WatchOfflineManager.shared.recentlyImportedTrackIDs)
         await WatchOfflineManager.shared.collectOrphans(keepingTrackIDs: keep)
+        hasCompletedColdStartSweep = true
         await WatchOfflineManager.shared.reportOfflineTransferState(
-            checkpointTrackIDs: checkpointTrackIDs
+            checkpointTrackIDs: protectedCheckpointIDs
         )
     }
 

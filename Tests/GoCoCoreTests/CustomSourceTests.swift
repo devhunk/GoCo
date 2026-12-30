@@ -138,7 +138,7 @@ struct CustomSourceTests {
     @Test @MainActor func scriptsLookAtTheSameTime() async throws {
         let (store, file) = try await store([
             Self.timedScript("甲", delay: 1500, address: nil),
-            Self.timedScript("乙", delay: 1500, address: "https://127.0.0.1:1/b.mp3"),
+            Self.timedScript("乙", delay: 1500, address: "https://example.invalid:1/b.mp3"),
         ])
         defer { try? FileManager.default.removeItem(at: file) }
         let clock = ContinuousClock()
@@ -151,8 +151,8 @@ struct CustomSourceTests {
     /// A faster later script waits for an earlier one still inside its window.
     @Test @MainActor func earlierScriptStillWins() async throws {
         let (store, file) = try await store([
-            Self.timedScript("甲", delay: 400, address: "https://127.0.0.1:1/a.mp3"),
-            Self.timedScript("乙", delay: 0, address: "https://127.0.0.1:1/b.mp3"),
+            Self.timedScript("甲", delay: 400, address: "https://example.invalid:1/a.mp3"),
+            Self.timedScript("乙", delay: 0, address: "https://example.invalid:1/b.mp3"),
         ])
         defer { try? FileManager.default.removeItem(at: file) }
         let stream = try await CustomUnblockSource().resolve(Self.parallelQuery, quality: .standard, store: store)
@@ -162,8 +162,8 @@ struct CustomSourceTests {
     /// Past the window, a ready later script no longer waits.
     @Test @MainActor func windowEndsTheWait() async throws {
         let (store, file) = try await store([
-            Self.timedScript("甲", delay: 6000, address: "https://127.0.0.1:1/a.mp3"),
-            Self.timedScript("乙", delay: 0, address: "https://127.0.0.1:1/b.mp3"),
+            Self.timedScript("甲", delay: 6000, address: "https://example.invalid:1/a.mp3"),
+            Self.timedScript("乙", delay: 0, address: "https://example.invalid:1/b.mp3"),
         ])
         defer { try? FileManager.default.removeItem(at: file) }
         let stream = try await CustomUnblockSource().resolve(Self.parallelQuery, quality: .standard, store: store,

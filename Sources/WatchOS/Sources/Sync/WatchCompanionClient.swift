@@ -168,6 +168,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
     public func handleBackgroundTask(_ task: WKWatchConnectivityRefreshBackgroundTask) {
         pendingBackgroundTasks.append(task)
+        guard WCSession.isSupported() else {
+            completePendingBackgroundTasks()
+            return
+        }
         activate()
         let session = WCSession.default
         if contentPendingObservation == nil {
@@ -196,6 +200,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             if self.lastAccountSyncError == nil {
                 self.lastAccountSyncError = CompanionError.activationTimedOut.localizedDescription
             }
+            self.completePendingBackgroundTasks()
         }
     }
 
@@ -245,11 +250,18 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             }
         }
         hasContentPending = session.hasContentPending
-        completePendingBackgroundTasksIfIdle()
+        if error != nil || !isActivated {
+            completePendingBackgroundTasks()
+        } else {
+            completePendingBackgroundTasksIfIdle()
+        }
     }
 
     private func completePendingBackgroundTasksIfIdle() {
-        guard !hasContentPending, inboundWorkTracker.isIdle else { return }
+        guard isActivated,
+              WCSession.default.activationState == .activated,
+              !hasContentPending,
+              inboundWorkTracker.isIdle else { return }
         completePendingBackgroundTasks()
     }
 
@@ -264,7 +276,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
         }
     }
 
-    private func enqueueInboundWork(_ operation: @escaping @MainActor () async -> Void) {
+    private nonisolated func enqueueInboundWork(_ operation: @escaping @MainActor () async -> Void) {
         let tracker = inboundWorkTracker
         tracker.begin()
         Task { @MainActor [weak self] in
@@ -1208,9 +1220,9 @@ extension WatchCompanionClient: WCSessionDelegate {
         } catch {
             let trackID = Self.trackID(fromRawMetadata: file.metadata)
             GoCoRunLog.error(.watch, "manifest-unreadable trackID=\(trackID.map(String.init) ?? "unknown") reason=\(GoCoRunLog.describe(error))")
-            Task { @MainActor in
+            enqueueInboundWork { [weak self] in
                 if let trackID {
-                    sendFailureReceipt(
+                    self?.sendFailureReceipt(
                         trackID: trackID,
                         sourceName: "unknown",
                         reason: String(localized: "手表无法读取传输文件"),
@@ -1226,8 +1238,8 @@ extension WatchCompanionClient: WCSessionDelegate {
         }
         guard let stagedURL = Self.stageReceivedFile(file) else {
             GoCoRunLog.error(.watch, "file-stage-failed trackID=\(manifest.track.id)")
-            Task { @MainActor in
-                sendFailureReceipt(
+            enqueueInboundWork { [weak self] in
+                self?.sendFailureReceipt(
                     trackID: manifest.track.id,
                     sourceName: manifest.sourceName,
                     assetHash: manifest.assetHash,

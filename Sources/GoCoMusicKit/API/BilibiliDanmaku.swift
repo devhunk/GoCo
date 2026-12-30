@@ -72,13 +72,8 @@ public enum BilibiliDanmakuCodec {
     }
 
     private static func unescape(_ text: String) -> String {
-        var result = text.replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&apos;", with: "'")
-            .replacingOccurrences(of: "&amp;", with: "&")
-        // Numeric entities (&#123; / &#x1F600;).
+        var result = text
+        // Numeric entities (&#123; / &#x1F600;) must be decoded before `&amp;` so `&amp;#65;` stays literal `&#65;`.
         if result.contains("&#") {
             var scalars = String.UnicodeScalarView()
             var index = result.startIndex
@@ -96,12 +91,17 @@ public enum BilibiliDanmakuCodec {
                         continue
                     }
                 }
-                scalars.append(contentsOf: String(result[index...result.index(after: index)]).unicodeScalars)
+                scalars.append(contentsOf: result[index].unicodeScalars)
                 index = result.index(after: index)
             }
             result = String(scalars)
         }
-        return result
+        return result.replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 }
 

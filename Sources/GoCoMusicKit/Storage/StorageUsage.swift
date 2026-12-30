@@ -7,7 +7,7 @@ import Foundation
 /// What sits inside the "应用数据" total, so the page can say what each part is
 /// and offer to delete the parts that are safe to rebuild.
  public enum AppDataKind: String, CaseIterable, Hashable {
-    case temporary, library, networkCache, analysis, models, diagnostics, offlineIndex, account, application, other
+    case temporary, library, localLibrary, networkCache, analysis, models, diagnostics, offlineIndex, account, application, other
 
     /// Removing these only costs a refetch, a re-analysis or a re-download.
      public var isDeletable: Bool {

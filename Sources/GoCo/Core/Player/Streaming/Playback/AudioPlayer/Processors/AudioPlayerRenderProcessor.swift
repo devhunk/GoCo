@@ -66,9 +66,10 @@ final class AudioPlayerRenderProcessor: NSObject {
         let frameSizeInBytes = bufferContext.sizeInBytes
         let used = bufferContext.frameUsedCount
         let start = bufferContext.frameStartIndex
-        let end = (bufferContext.frameStartIndex + bufferContext.frameUsedCount) % bufferContext.totalFrameCount
+        let totalFrames = bufferContext.totalFrameCount
+        let end = totalFrames > 0 ? (bufferContext.frameStartIndex + bufferContext.frameUsedCount) % totalFrames : 0
         let generation = bufferContext.resetGeneration
-        let signal = rendererContext.waiting.value && used < bufferContext.totalFrameCount / 2
+        var shouldSignalSpace = totalFrames > 0 && used < totalFrames / 2
 
         if let playingEntry = playingEntry {
             playingEntry.lock.lock()
@@ -157,15 +158,21 @@ final class AudioPlayerRenderProcessor: NSObject {
                 totalFramesCopied = frameToCopy + moreFramesToCopy
             }
 
+            var usedAfterConsume = used
             rendererContext.lock.lock()
             if bufferContext.resetGeneration == generation {
                 let framesToConsume = min(totalFramesCopied, bufferContext.frameUsedCount)
                 bufferContext.frameStartIndex = (bufferContext.frameStartIndex + framesToConsume) % bufferContext.totalFrameCount
                 bufferContext.frameUsedCount -= framesToConsume
+                usedAfterConsume = bufferContext.frameUsedCount
             } else {
                 discardedDueToReset = true
+                usedAfterConsume = bufferContext.frameUsedCount
             }
             rendererContext.lock.unlock()
+            if totalFrames > 0 && (usedAfterConsume < totalFrames / 2 || usedAfterConsume == 0) {
+                shouldSignalSpace = true
+            }
 
             if discardedDueToReset {
                 totalFramesCopied = 0
@@ -193,6 +200,9 @@ final class AudioPlayerRenderProcessor: NSObject {
         }
 
         guard let currentPlayingEntry = playingEntry else {
+            if shouldSignalSpace {
+                rendererContext.signalRenderWaitersIfWaiting()
+            }
             return nil
         }
         currentPlayingEntry.lock.lock()
@@ -213,11 +223,11 @@ final class AudioPlayerRenderProcessor: NSObject {
             && currentPlayingEntry.framesState.played == currentPlayingEntry.framesState.lastFrameQueued
 
         currentPlayingEntry.lock.unlock()
-        if signal || lastFramePlayed {
+        if lastFramePlayed {
             playerContext.entriesLock.lock()
             let entry = playerContext.audioPlayingEntry
             playerContext.entriesLock.unlock()
-            if lastFramePlayed, playingEntry === entry {
+            if playingEntry === entry {
                 audioFinishedPlaying?(playingEntry)
 
                 var previousEntry = playingEntry
@@ -254,9 +264,9 @@ final class AudioPlayerRenderProcessor: NSObject {
                     }
                 }
             }
-            if rendererContext.waiting.value {
-                rendererContext.packetsSemaphore.signal()
-            }
+        }
+        if shouldSignalSpace || lastFramePlayed {
+            rendererContext.signalRenderWaitersIfWaiting()
         }
 
         rendererContext.inputAudioBufferList[0].mBuffers.mDataByteSize = bufferList.mBuffers.mDataByteSize

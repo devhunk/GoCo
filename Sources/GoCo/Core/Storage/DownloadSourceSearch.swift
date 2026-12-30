@@ -73,17 +73,26 @@ final class DownloadSourceSearch: ObservableObject {
     @Published private(set) var sources: [Source] = []
     @Published private(set) var isSearching = false
 
+    typealias Probe = @Sendable (URL) async throws -> (header: Data, byteCount: Int64)
+
     let track: Track
     private let store: CustomSourceStore
     /// Stops each platform at its first tier that answers, highest first:
     /// enough to learn the best a source offers, at a fraction of the requests.
     private let firstFoundOnly: Bool
+    private let probe: Probe
     private var task: Task<Void, Never>?
 
-    init(track: Track, store: CustomSourceStore? = nil, firstFoundOnly: Bool = false) {
+    init(
+        track: Track,
+        store: CustomSourceStore? = nil,
+        firstFoundOnly: Bool = false,
+        probe: @escaping Probe = { try await CustomUnblockSource.downloadProbe($0) }
+    ) {
         self.track = track
         self.store = store ?? .shared
         self.firstFoundOnly = firstFoundOnly
+        self.probe = probe
     }
 
     /// Runs the whole search and returns once every source has answered.
@@ -133,12 +142,13 @@ final class DownloadSourceSearch: ObservableObject {
         let scripts = sources.map { (id: $0.id, name: $0.name) }
         let store = store
         let firstFoundOnly = firstFoundOnly
+        let probe = probe
         task = Task { [weak self] in
             await withTaskGroup(of: Void.self) { group in
                 for script in scripts {
                     group.addTask { [weak self] in
                         await Self.search(script: script, query: query, duration: duration, store: store,
-                                          firstFoundOnly: firstFoundOnly) { [weak self] update in
+                                          firstFoundOnly: firstFoundOnly, probe: probe) { [weak self] update in
                             await self?.apply(sourceID: script.id, update)
                         }
                     }
@@ -196,6 +206,7 @@ final class DownloadSourceSearch: ObservableObject {
 
     private nonisolated static func search(script: (id: String, name: String), query: UnblockQuery, duration: TimeInterval,
                                            store: CustomSourceStore, firstFoundOnly: Bool,
+                                           probe: @escaping Probe,
                                            report: @escaping @Sendable (Update) async -> Void) async {
         let runtime: LXScriptRuntime
         let capabilities: LXScriptRuntime.Capabilities
@@ -240,7 +251,8 @@ final class DownloadSourceSearch: ObservableObject {
                             await report(.result(platform: platform, token: token, .failed(String(localized: "已找到更高音质，未查询"))))
                             continue
                         }
-                        let result = await check(platform: platform, token: token, info: info, runtime: runtime, duration: duration)
+                        let result = await check(platform: platform, token: token, info: info, runtime: runtime,
+                                                 duration: duration, probe: probe)
                         await report(.result(platform: platform, token: token, result))
                         if firstFoundOnly, case .found = result { answered = true }
                     }
@@ -252,7 +264,8 @@ final class DownloadSourceSearch: ObservableObject {
 
     /// Asks the script for one tier's address and reads its first bytes.
     nonisolated static func check(platform: String, token: String, info: [String: Any], runtime: LXScriptRuntime,
-                                  duration: TimeInterval) async -> DownloadCandidateResult {
+                                  duration: TimeInterval,
+                                  probe: Probe = { try await CustomUnblockSource.downloadProbe($0) }) async -> DownloadCandidateResult {
         let clock = ContinuousClock()
         let start = clock.now
         do {
@@ -261,7 +274,7 @@ final class DownloadSourceSearch: ObservableObject {
                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 return .failed(String(localized: "返回的下载地址无效"))
             }
-            let probe = try await CustomUnblockSource.downloadProbe(url)
+            let probe = try await probe(url)
             guard let format = CustomSourceDownload.format(header: probe.header) else {
                 return .failed(String(localized: "音源返回的音频格式不支持下载"))
             }

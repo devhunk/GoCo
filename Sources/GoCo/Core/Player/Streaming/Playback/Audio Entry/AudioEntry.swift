@@ -177,11 +177,16 @@ class AudioEntry {
     }
 
     func audioDataLengthBytes() -> UInt {
+        lock.lock(); defer { lock.unlock() }
         if let byteCount = audioStreamState.dataByteCount {
-            return UInt(byteCount)
+            return UInt(min(byteCount, UInt64(UInt.max)))
         }
-        guard source.length > 0 else { return 0 }
-        return UInt(source.length) - UInt(audioStreamState.dataOffset)
+        let sourceLen = source.length
+        guard sourceLen > 0, UInt64(sourceLen) > audioStreamState.dataOffset else {
+            return 0
+        }
+        let remaining = UInt64(sourceLen) - audioStreamState.dataOffset
+        return UInt(min(remaining, UInt64(UInt.max)))
     }
 }
 

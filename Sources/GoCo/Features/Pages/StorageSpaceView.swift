@@ -379,6 +379,7 @@ extension AppDataKind {
         switch self {
         case .temporary: String(localized: "临时文件")
         case .library: String(localized: "歌单与曲库快照")
+        case .localLibrary: String(localized: "本地音乐与自建歌单")
         case .networkCache: String(localized: "网络缓存")
         case .analysis: String(localized: "音频分析")
         case .models: String(localized: "人声分离模型")
@@ -394,6 +395,7 @@ extension AppDataKind {
         switch self {
         case .temporary: String(localized: "未完成或中断的网络下载、上传等临时文件，可放心删除。")
         case .library: String(localized: "已打开歌单与平台曲库目录的本地副本，用于加快加载和离线浏览。删除后联网时重新获取。")
+        case .localLibrary: String(localized: "已导入的本地音频、封面与 GoCo 自建歌单。请在本地音乐或歌单页面单独管理删除。")
         case .networkCache: String(localized: "系统保存的接口响应。删除后部分页面首次加载会稍慢。")
         case .analysis: String(localized: "自动混音为播放过的歌曲计算的节拍与响度分析。删除后在需要时重新分析。")
         case .models: String(localized: "已停用的增强过渡曾下载的模型文件，可放心删除。")
@@ -409,6 +411,7 @@ extension AppDataKind {
         switch self {
         case .temporary: "clock.arrow.circlepath"
         case .library: "music.note.list"
+        case .localLibrary: "music.quarternote.3"
         case .networkCache: "network"
         case .analysis: "waveform"
         case .models: "cpu"

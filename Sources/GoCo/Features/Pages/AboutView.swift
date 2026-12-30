@@ -11,6 +11,7 @@ struct AboutSections<LicensesRoute: Hashable>: View {
     @Binding var manualUpdateRelease: AppReleaseInfo?
     @ObservedObject private var updateManager = AppUpdateManager.shared
     @State private var copiedQQGroup = false
+    @State private var manualCheckMessage: String?
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -28,15 +29,17 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             .textSelection(.enabled)
 
             Button {
+                manualCheckMessage = nil
                 Task {
                     let outcome = await updateManager.checkManually()
                     switch outcome {
                     case .updateAvailable(let release):
+                        manualCheckMessage = nil
                         manualUpdateRelease = release
                     case .upToDate:
-                        ToastCenter.shared.show(String(localized: "当前已是最新版本（v\(info.version)）"))
+                        manualCheckMessage = String(localized: "当前已是最新版本（v\(info.version)）")
                     case .failed(let message):
-                        ToastCenter.shared.show(message)
+                        manualCheckMessage = message
                     }
                 }
             } label: {
@@ -62,6 +65,23 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             .buttonStyle(.plain)
             .disabled(updateManager.isChecking)
             .accessibilityIdentifier("about.checkUpdates")
+
+            if updateManager.isChecking {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在检查更新…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("about.updateStatus")
+            } else if let manualCheckMessage {
+                Text(manualCheckMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("about.updateStatus")
+            }
 
             if let url = info.repositoryURL {
                 AboutLinkRow(title: "开源仓库", systemImage: "chevron.left.forwardslash.chevron.right",

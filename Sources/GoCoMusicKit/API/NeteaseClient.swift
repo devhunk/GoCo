@@ -254,11 +254,7 @@ import os.log
         let json = try JSONSerialization.data(withJSONObject: body)
         let form = NeteaseCrypto.weapi(payload: json)
 
-        var fullPath = path
-        if let csrf, !csrf.isEmpty {
-            fullPath += (fullPath.contains("?") ? "&" : "?") + "csrf_token=\(csrf)"
-        }
-        let url = URL(string: "https://music.163.com/weapi\(fullPath)")!
+        let url = try Self.weapiURL(path: path, csrf: csrf)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
@@ -268,6 +264,21 @@ import os.log
                          forHTTPHeaderField: "Cookie")
         request.httpBody = Self.encodeForm(form)
         return try await perform(request, authentication: authentication, absorbResponseCookies: absorbResponseCookies)
+    }
+
+    static func weapiURL(path: String, csrf: String?) throws -> URL {
+        guard var components = URLComponents(string: "https://music.163.com/weapi\(path)") else {
+            throw URLError(.badURL)
+        }
+        if let csrf, !csrf.isEmpty {
+            var items = components.queryItems ?? []
+            items.append(URLQueryItem(name: "csrf_token", value: csrf))
+            components.queryItems = items
+        }
+        guard let url = components.url else {
+            throw URLError(.badURL)
+        }
+        return url
     }
 
     /// These endpoints reject EAPI with -460; send an ordinary HTTPS web form.

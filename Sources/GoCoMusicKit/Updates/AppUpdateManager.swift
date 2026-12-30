@@ -191,7 +191,7 @@ public final class AppUpdateManager: ObservableObject {
         }
 
         availableUpdate = release
-        if allowLaunchPrompt, skippedVersion != release.version {
+        if allowLaunchPrompt {
             pendingLaunchUpdate = release
         }
     }

@@ -26,10 +26,17 @@ final class FilePicker: ObservableObject {
     @Published var isPresented = false
     @Published private(set) var request: Request?
 
+    private static func sanitizedContentTypes(_ types: [UTType], asCopy: Bool) -> [UTType] {
+        guard asCopy else { return types }
+        let filtered = types.filter { !$0.conforms(to: .directory) && !$0.conforms(to: .folder) }
+        return filtered.isEmpty ? [.data] : filtered
+    }
+
     func present(_ allowedContentTypes: [UTType], asCopy: Bool = false, allowsMultipleSelection: Bool = false,
                  reportCancellation: Bool = false,
                  completion: @escaping @MainActor (Result<[URL], Error>) -> Void) {
-        let request = Request(allowedContentTypes: allowedContentTypes, asCopy: asCopy,
+        let safeTypes = Self.sanitizedContentTypes(allowedContentTypes, asCopy: asCopy)
+        let request = Request(allowedContentTypes: safeTypes, asCopy: asCopy,
                               allowsMultipleSelection: allowsMultipleSelection, reportCancellation: reportCancellation,
                               completion: completion)
         #if os(iOS)
@@ -60,7 +67,8 @@ final class FilePicker: ObservableObject {
             request.completion(.failure(CocoaError(.fileReadUnknown)))
             return
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
+        let safeTypes = Self.sanitizedContentTypes(request.allowedContentTypes, asCopy: request.asCopy)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: safeTypes,
                                                     asCopy: request.asCopy)
         picker.allowsMultipleSelection = request.allowsMultipleSelection
         let delegate = PickerDelegate { [weak self] urls in
