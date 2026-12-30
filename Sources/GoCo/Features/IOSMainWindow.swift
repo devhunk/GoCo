@@ -16,10 +16,19 @@ extension EnvironmentValues {
         get { self[OpenGuideDestinationKey.self] }
         set { self[OpenGuideDestinationKey.self] = newValue }
     }
+
+    var openGuideTab: (IOSTab) -> Void {
+        get { self[OpenGuideTabKey.self] }
+        set { self[OpenGuideTabKey.self] = newValue }
+    }
 }
 
 private struct OpenGuideDestinationKey: EnvironmentKey {
     static let defaultValue: (Destination) -> Void = { _ in }
+}
+
+private struct OpenGuideTabKey: EnvironmentKey {
+    static let defaultValue: (IOSTab) -> Void = { _ in }
 }
 
 /// Before iOS 18 the player is presented by UIKit rather than `fullScreenCover`.
@@ -724,6 +733,7 @@ public struct IOSMainWindow: View {
             .environment(\.openLogin, { showLogin = true })
             .environment(\.openDestination, openDestination)
             .environment(\.openGuideDestination, openGuideDestination)
+            .environment(\.openGuideTab, selectGuideTab)
             .modifier(PlaybackLifecycle())
             .modifier(ScreenAwake(enabled: settings.keepNowPlayingAwake && player.showNowPlaying))
             .task {
@@ -788,7 +798,8 @@ public struct IOSMainWindow: View {
             }
             .modifier(FirstLaunchOnboarding(onPresentationChange: { isOnboardingPresented = $0 },
                                            onOpenTab: { tab in selectGuideTab(tab) },
-                                           onOpenDestination: { destination in openGuideDestination(destination) }))
+                                           onOpenDestination: { destination in openGuideDestination(destination) },
+                                           onRequestSignIn: { openGuideDestination(.sidebar(.settings)) }))
             .modifier(
                 AppUpdateLaunchPresenter(
                     isBlocked: showLogin || feedbackNotificationTicket != nil || player.showNowPlaying || isOnboardingPresented

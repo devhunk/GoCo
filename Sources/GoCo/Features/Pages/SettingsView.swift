@@ -6,8 +6,12 @@ struct SettingsView: View {
     @EnvironmentObject private var account: AccountStore
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.openGuideTab) private var openGuideTab
+    @Environment(\.openGuideDestination) private var openGuideDestination
     @StateObject private var storageModel = StorageSpaceModel()
     @State private var showsGuide = false
+    @State private var pendingGuideAction: (() -> Void)?
+    @State private var scrollToAccountsTrigger = 0
     @State private var showsDisclaimer = false
     @State private var showsSponsor = false
     @State private var manualUpdateRelease: AppReleaseInfo?
@@ -36,13 +40,24 @@ struct SettingsView: View {
         #endif
     }
 
+    private enum ScrollAnchor {
+        static let top = "settings.top"
+    }
+
     var body: some View {
         // Login sheets hang off this plain container, not the Form:
         // a sheet on the Form is rebuilt when iOS snapshots the app on the way to
         // the background, which reset a QR login the user was scanning elsewhere.
-        VStack(spacing: 0) {
-            settingsForm
-                .accessibilityIdentifier("settingsForm")
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                settingsForm
+                    .accessibilityIdentifier("settingsForm")
+            }
+            .onChange(of: scrollToAccountsTrigger) { _ in
+                withAnimation {
+                    proxy.scrollTo(ScrollAnchor.top, anchor: .top)
+                }
+            }
         }
         .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
     }
@@ -56,6 +71,7 @@ struct SettingsView: View {
                     } label: {
                         PluginSettingsLabel()
                     }
+                    .id(ScrollAnchor.top)
                 }
 
                 MusicAccountsSection(presentation: accountsPresentation)
@@ -174,8 +190,24 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
-        .sheet(isPresented: $showsGuide) {
-            OnboardingView(mode: .review, onFinish: { showsGuide = false })
+        .sheet(isPresented: $showsGuide, onDismiss: {
+            let action = pendingGuideAction
+            pendingGuideAction = nil
+            action?()
+        }) {
+            OnboardingView(
+                mode: .review,
+                onFinish: { showsGuide = false },
+                onOpenTab: { tab in
+                    pendingGuideAction = { openGuideTab(tab) }
+                },
+                onOpenDestination: { destination in
+                    pendingGuideAction = { openGuideDestination(destination) }
+                },
+                onRequestSignIn: {
+                    pendingGuideAction = { scrollToAccountsTrigger += 1 }
+                }
+            )
         }
         .sheet(isPresented: $showsSponsor) { SponsorView() }
         .sheet(item: $manualUpdateRelease) { release in

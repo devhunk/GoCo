@@ -176,6 +176,11 @@ struct OnboardingView: View {
         onOpenDestination(destination)
     }
 
+    private func requestSignIn() {
+        finish()
+        onRequestSignIn()
+    }
+
     // MARK: - 1. Welcome
 
     private var welcomePage: some View {
@@ -353,7 +358,7 @@ struct OnboardingView: View {
                 }
 
                 if let first = loginProviders.first {
-                    Button("前往“账户”登录") { onRequestSignIn() }
+                    Button("前往“账户”登录") { requestSignIn() }
                         .font(.caption)
                         .foregroundStyle(Theme.accent)
                         .accessibilityIdentifier("onboarding.requestSignIn")
@@ -622,6 +627,7 @@ struct FirstLaunchOnboarding: ViewModifier {
     var onPresentationChange: (Bool) -> Void = { _ in }
     var onOpenTab: (IOSTab) -> Void = { _ in }
     var onOpenDestination: (Destination) -> Void = { _ in }
+    var onRequestSignIn: () -> Void = {}
 
     func body(content: Content) -> some View {
         content
@@ -647,7 +653,7 @@ struct FirstLaunchOnboarding: ViewModifier {
             .onChange(of: isPresented) { presented in
                 onPresentationChange(presented)
             }
-            .sheet(isPresented: $isPresented) {
+            .sheet(isPresented: $isPresented, onDismiss: handleDismiss) {
                 OnboardingView(
                     mode: .firstLaunch,
                     steps: steps,
@@ -657,7 +663,8 @@ struct FirstLaunchOnboarding: ViewModifier {
                     onDeclineDisclaimer: declineHandler,
                     onFinish: completeGuide,
                     onOpenTab: onOpenTab,
-                    onOpenDestination: onOpenDestination
+                    onOpenDestination: onOpenDestination,
+                    onRequestSignIn: onRequestSignIn
                 )
                 .environmentObject(account)
             }
@@ -684,6 +691,18 @@ struct FirstLaunchOnboarding: ViewModifier {
         legacyCompleted = true
         steps = []
         isPresented = false
+    }
+
+    private func handleDismiss() {
+        if OnboardingGuidePolicy.shouldCompleteOnDismiss(
+            acceptedDisclaimer: acceptedDisclaimer,
+            currentDisclaimerVersion: Disclaimer.version,
+            guideVersion: guideVersion
+        ) {
+            completeGuide()
+        } else {
+            steps = []
+        }
     }
 
     private var declineHandler: (() -> Void)? {

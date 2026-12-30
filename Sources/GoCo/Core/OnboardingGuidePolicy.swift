@@ -53,6 +53,14 @@ public enum OnboardingGuidePolicy {
         ).isEmpty
     }
 
+    public static func shouldCompleteOnDismiss(
+        acceptedDisclaimer: Int,
+        currentDisclaimerVersion: Int,
+        guideVersion: Int
+    ) -> Bool {
+        acceptedDisclaimer >= currentDisclaimerVersion && guideVersion < currentGuideVersion
+    }
+
     public static func complete(in defaults: UserDefaults = .standard) {
         defaults.set(currentGuideVersion, forKey: guideVersionKey)
         defaults.set(true, forKey: legacyCompletedKey)

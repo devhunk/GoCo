@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @Binding var showLogin: Bool
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.openGuideTab) private var openGuideTab
+    @Environment(\.openGuideDestination) private var openGuideDestination
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var downloads = DownloadManager.shared
@@ -82,6 +84,14 @@ struct LibraryView: View {
             .environment(\.openDestination, { destination in
                 showSettings = false
                 openDestination(destination)
+            })
+            .environment(\.openGuideTab, { tab in
+                showSettings = false
+                openGuideTab(tab)
+            })
+            .environment(\.openGuideDestination, { destination in
+                showSettings = false
+                openGuideDestination(destination)
             })
         }
     }

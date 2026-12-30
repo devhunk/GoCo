@@ -90,4 +90,22 @@ struct OnboardingGuidePolicyTests {
         #expect(defaults.object(forKey: OnboardingGuidePolicy.guideVersionKey) == nil)
         #expect(defaults.object(forKey: OnboardingGuidePolicy.legacyCompletedKey) == nil)
     }
+
+    @Test func dismissOnlyCompletesAfterDisclaimerIsAccepted() {
+        #expect(!OnboardingGuidePolicy.shouldCompleteOnDismiss(
+            acceptedDisclaimer: currentDisclaimer - 1,
+            currentDisclaimerVersion: currentDisclaimer,
+            guideVersion: 0
+        ))
+        #expect(OnboardingGuidePolicy.shouldCompleteOnDismiss(
+            acceptedDisclaimer: currentDisclaimer,
+            currentDisclaimerVersion: currentDisclaimer,
+            guideVersion: 0
+        ))
+        #expect(!OnboardingGuidePolicy.shouldCompleteOnDismiss(
+            acceptedDisclaimer: currentDisclaimer,
+            currentDisclaimerVersion: currentDisclaimer,
+            guideVersion: OnboardingGuidePolicy.currentGuideVersion
+        ))
+    }
 }
