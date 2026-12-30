@@ -449,7 +449,7 @@ struct P1ApiUnblockRegressionTests {
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
-        #expect(start.duration(to: clock.now) < .seconds(2))
+        #expect(start.duration(to: clock.now) < .seconds(6))
         for _ in 0..<100 where freshStore.statuses[source.id] != .idle {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }

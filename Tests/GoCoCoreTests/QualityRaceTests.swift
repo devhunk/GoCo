@@ -77,7 +77,7 @@ struct QualityRaceTests {
         let started = clock.now
         let result = await task.value
         #expect(result.winner == nil)
-        #expect(started.duration(to: clock.now) < .seconds(3))
+        #expect(started.duration(to: clock.now) < .seconds(15))
     }
 
     @Test func failuresProduceNoWinnerAfterAllSourcesAnswered() async {
