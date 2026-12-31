@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 struct StorageSpaceSections: View {
     @ObservedObject var model: StorageSpaceModel
-    @Binding var pendingDeletion: StorageItem?
+    var onRequestDelete: (StorageItem) -> Void
     var automaticLimitMB: Int?
     var groupedIntoSections = false
     let onManageDownloads: () -> Void
@@ -272,7 +272,7 @@ struct StorageSpaceSections: View {
                 let clearing = isClearing(item)
                 let disabled = busy || (size ?? 0) == 0
                 ZStack {
-                    Button("删除", role: .destructive) { pendingDeletion = item }
+                    Button("删除", role: .destructive) { onRequestDelete(item) }
                         .buttonStyle(.borderless)
                         .disabled(disabled)
                         .opacity(clearing ? 0 : 1)
@@ -299,6 +299,7 @@ struct StorageSpaceSections: View {
 struct StorageSpaceContent: View {
     @ObservedObject var model: StorageSpaceModel
     @State private var pendingDeletion: StorageItem?
+    @State private var showsDeletionConfirmation = false
     @State private var automaticLimitMB: Int?
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var settings: SettingsManager
@@ -309,7 +310,10 @@ struct StorageSpaceContent: View {
             Group {
                 StorageSpaceSections(
                     model: model,
-                    pendingDeletion: $pendingDeletion,
+                    onRequestDelete: { item in
+                        pendingDeletion = item
+                        showsDeletionConfirmation = true
+                    },
                     automaticLimitMB: automaticLimitMB,
                     groupedIntoSections: true
                 ) {
@@ -329,7 +333,8 @@ struct StorageSpaceContent: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .refreshable { await model.reload() }
-        .storageSpaceHost(model: model, pendingDeletion: $pendingDeletion, automaticLimitMB: $automaticLimitMB)
+        .storageSpaceHost(model: model, showsDeletionConfirmation: $showsDeletionConfirmation,
+                          pendingDeletion: $pendingDeletion, automaticLimitMB: $automaticLimitMB)
     }
 }
 
@@ -347,6 +352,7 @@ struct StorageSpaceView: View {
 @MainActor
 private struct StorageSpaceHost: ViewModifier {
     @ObservedObject var model: StorageSpaceModel
+    @Binding var showsDeletionConfirmation: Bool
     @Binding var pendingDeletion: StorageItem?
     @Binding var automaticLimitMB: Int?
     @EnvironmentObject private var settings: SettingsManager
@@ -354,13 +360,16 @@ private struct StorageSpaceHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog(pendingDeletion.map { String(localized: "要删除\($0.title)吗？") } ?? "",
-                                isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
-                                titleVisibility: .visible, presenting: pendingDeletion) { item in
-                Button("删除", role: .destructive) { Task { await model.clear(item) } }
+            .alert(pendingDeletion.map { String(localized: "要删除\($0.title)吗？") } ?? "",
+                   isPresented: $showsDeletionConfirmation) {
+                if let item = pendingDeletion {
+                    Button("删除", role: .destructive) { Task { await model.clear(item) } }
+                }
                 Button("取消", role: .cancel) {}
-            } message: { item in
-                Text(item.detail)
+            } message: {
+                if let item = pendingDeletion {
+                    Text(item.detail)
+                }
             }
             .task(id: scenePhase) {
                 if scenePhase == .active, !model.isClearing {
@@ -385,9 +394,10 @@ private struct StorageSpaceHost: ViewModifier {
 }
 
 extension View {
-    func storageSpaceHost(model: StorageSpaceModel, pendingDeletion: Binding<StorageItem?>,
-                          automaticLimitMB: Binding<Int?>) -> some View {
-        modifier(StorageSpaceHost(model: model, pendingDeletion: pendingDeletion, automaticLimitMB: automaticLimitMB))
+    func storageSpaceHost(model: StorageSpaceModel, showsDeletionConfirmation: Binding<Bool>,
+                          pendingDeletion: Binding<StorageItem?>, automaticLimitMB: Binding<Int?>) -> some View {
+        modifier(StorageSpaceHost(model: model, showsDeletionConfirmation: showsDeletionConfirmation,
+                                  pendingDeletion: pendingDeletion, automaticLimitMB: automaticLimitMB))
     }
 }
 

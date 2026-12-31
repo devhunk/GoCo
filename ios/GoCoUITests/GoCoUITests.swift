@@ -167,3 +167,35 @@ final class GoCoUITests: XCTestCase {
 }
 
 
+
+
+extension GoCoUITests {
+    @MainActor
+    func testTempStorageDialogTap() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let agreeButton = app.buttons["同意并继续"]
+        if agreeButton.waitForExistence(timeout: 2) { agreeButton.tap() }
+        let skipButton = app.buttons["onboarding.skip"]
+        if skipButton.waitForExistence(timeout: 2) { skipButton.tap() }
+        let libraryTab = app.tabBars.buttons["资料库"].exists ? app.tabBars.buttons["资料库"] : app.buttons["资料库"]
+        libraryTab.tap()
+        app.buttons["设置"].tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        let form = app.collectionViews["settingsForm"].exists ? app.collectionViews["settingsForm"] : app.tables["settingsForm"]
+        let storageRow = app.buttons["settingsStorageLink"].exists ? app.buttons["settingsStorageLink"] : app.staticTexts["存储空间"]
+        for _ in 0..<8 where !storageRow.exists { form.swipeUp() }
+        storageRow.tap()
+        XCTAssertTrue(app.navigationBars["存储空间"].waitForExistence(timeout: 5))
+        let del = app.buttons["删除 图片缓存"]
+        XCTAssertTrue(del.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 2)
+        del.tap()
+        Thread.sleep(forTimeInterval: 3)
+        // Also test normal .alert? No, just cancel
+        let cancel = app.buttons["取消"]
+        if cancel.exists { cancel.tap() }
+        Thread.sleep(forTimeInterval: 1)
+    }
+}
