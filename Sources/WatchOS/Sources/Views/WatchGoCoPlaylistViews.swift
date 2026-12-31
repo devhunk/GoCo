@@ -6,6 +6,7 @@ import SwiftUI
 struct WatchGoCoPlaylistSummaryRow: View {
     let playlist: WatchPlaylistManifest
     let status: WatchPlaylistStatus?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 9) {
@@ -25,9 +26,12 @@ struct WatchGoCoPlaylistSummaryRow: View {
                 Text(subtitle)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
             }
             Spacer(minLength: 2)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: subtitle)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(playlist.name)，\(subtitle)")
     }
@@ -85,6 +89,8 @@ struct WatchGoCoPlaylistDetailView: View {
                         Text(status.map { "已同步 \($0.readyCount)/\($0.memberCount) 首" } ?? "正在核对已下载歌曲…")
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .opacity : .numericText())
                     }
 
                     if readyCount > 0 {
@@ -120,6 +126,8 @@ struct WatchGoCoPlaylistDetailView: View {
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                             .multilineTextAlignment(.center)
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .opacity : .numericText())
                             .transition(.opacity)
                     }
                 }
@@ -155,6 +163,8 @@ struct WatchGoCoPlaylistDetailView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: startError)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: manifest?.members.count)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: status)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.map(\.id))
         .watchLibraryBackground()
         .navigationTitle(manifest?.name ?? "播放列表")
         .toolbar {

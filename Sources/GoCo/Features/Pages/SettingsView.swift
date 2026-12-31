@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct SettingsView: View {
+    var usesSharedDestinations: Bool = false
     @EnvironmentObject private var settings: SettingsManager
     @EnvironmentObject private var account: AccountStore
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
@@ -9,12 +10,20 @@ struct SettingsView: View {
     @Environment(\.openGuideTab) private var openGuideTab
     @Environment(\.openGuideDestination) private var openGuideDestination
     @StateObject private var storageModel = StorageSpaceModel()
-    @State private var showsGuide = false
+    private enum ActiveSheet: Identifiable {
+        case guide
+        case update(AppReleaseInfo)
+
+        var id: String {
+            switch self {
+            case .guide: return "guide"
+            case .update(let release): return "update-\(release.version)"
+            }
+        }
+    }
+    @State private var activeSheet: ActiveSheet?
     @State private var pendingGuideAction: (() -> Void)?
     @State private var scrollToAccountsTrigger = 0
-    @State private var showsDisclaimer = false
-    @State private var showsSponsor = false
-    @State private var manualUpdateRelease: AppReleaseInfo?
     @State private var didDeferLaunchUpdate = false
     @StateObject private var fileImporter = FilePicker()
     /// Edit mode for the whole Form; used by the accounts section to reorder.
@@ -24,6 +33,7 @@ struct SettingsView: View {
     /// show them in the main content column and push shared destinations.
     private enum SettingsPage: Hashable {
         case licenses
+        case about
         case runLog
         case feedback
         #if os(iOS)
@@ -44,6 +54,10 @@ struct SettingsView: View {
         static let top = "settings.top"
     }
 
+    @ObservedObject private var updateManager = AppUpdateManager.shared
+    @State private var manualCheckMessage: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         // Login sheets hang off this plain container, not the Form:
         // a sheet on the Form is rebuilt when iOS snapshots the app on the way to
@@ -54,7 +68,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settingsForm")
             }
             .onChange(of: scrollToAccountsTrigger) { _ in
-                withAnimation {
+                withAnimation(reduceMotion ? nil : AppAnimation.standard) {
                     proxy.scrollTo(ScrollAnchor.top, anchor: .top)
                 }
             }
@@ -65,16 +79,8 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             Group {
-                Section("插件") {
-                    NavigationLink {
-                        PluginsView()
-                    } label: {
-                        PluginSettingsLabel()
-                    }
-                    .id(ScrollAnchor.top)
-                }
-
                 MusicAccountsSection(presentation: accountsPresentation)
+                    .id(ScrollAnchor.top)
 
                 Section("通用") {
                     Picker("外观", selection: $settings.appearance) {
@@ -104,8 +110,35 @@ struct SettingsView: View {
                     .accessibilityHint("允许与其他 App 同时播放音频")
                 }
 
-                Section("存储") {
-                    if usesMainColumn {
+                Section("音乐与同步") {
+                    NavigationLink {
+                        PluginsView()
+                    } label: {
+                        PluginSettingsLabel()
+                    }
+                    .accessibilityIdentifier("settings.plugins")
+
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        if usesSharedDestinations {
+                            NavigationLink(value: Destination.watchSync) {
+                                Label("Apple Watch 同步", systemImage: "applewatch")
+                            }
+                            .pageFormNavigationRow()
+                        } else {
+                            NavigationLink(value: SettingsPage.watchSync) {
+                                Label("Apple Watch 同步", systemImage: "applewatch")
+                            }
+                            .pageFormNavigationRow()
+                        }
+                    }
+                }
+
+                if account.provider.isBuiltInNetease {
+                    SyncSettingsSection()
+                }
+
+                Section("存储与诊断") {
+                    if usesMainColumn || usesSharedDestinations {
                         NavigationLink(value: Destination.storageSpace) {
                             storageNavigationLabel
                         }
@@ -118,52 +151,117 @@ struct SettingsView: View {
                         .pageFormNavigationRow()
                         .accessibilityIdentifier("settingsStorageLink")
                     }
-                }
-
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    Section("Apple Watch") {
-                        NavigationLink(value: SettingsPage.watchSync) {
-                            Label("Apple Watch 同步", systemImage: "applewatch")
+                    if usesSharedDestinations {
+                        NavigationLink(value: Destination.runLog) {
+                            Label("运行日志", systemImage: "doc.text.magnifyingglass")
+                        }
+                        .pageFormNavigationRow()
+                    } else {
+                        NavigationLink(value: SettingsPage.runLog) {
+                            Label("运行日志", systemImage: "doc.text.magnifyingglass")
                         }
                         .pageFormNavigationRow()
                     }
                 }
 
-                Section("诊断") {
-                    NavigationLink(value: SettingsPage.runLog) {
-                        Label("运行日志", systemImage: "doc.text.magnifyingglass")
+                Section("支持") {
+                    if usesSharedDestinations {
+                        NavigationLink(value: Destination.feedback) {
+                            Label("问题反馈", systemImage: "exclamationmark.bubble")
+                        }
+                        .pageFormNavigationRow()
+                        .accessibilityIdentifier("settings.feedback")
+                    } else {
+                        NavigationLink(value: SettingsPage.feedback) {
+                            Label("问题反馈", systemImage: "exclamationmark.bubble")
+                        }
+                        .pageFormNavigationRow()
+                        .accessibilityIdentifier("settings.feedback")
                     }
-                    .pageFormNavigationRow()
 
-                    NavigationLink(value: SettingsPage.feedback) {
-                        Label("问题反馈", systemImage: "exclamationmark.bubble")
+                    Button {
+                        manualCheckMessage = nil
+                        Task {
+                            let outcome = await updateManager.checkManually()
+                            switch outcome {
+                            case .updateAvailable(let release):
+                                manualCheckMessage = nil
+                                activeSheet = .update(release)
+                            case .upToDate:
+                                manualCheckMessage = String(localized: "当前已是最新版本（\(info.version)）")
+                            case .failed(let message):
+                                manualCheckMessage = message
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            if updateManager.isChecking {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .transition(.opacity)
+                            } else if let update = updateManager.availableUpdate {
+                                Text("新版本 \(update.version)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.accent)
+                                    .monospacedDigit()
+                                    .transition(.opacity)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: updateManager.isChecking)
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: updateManager.availableUpdate?.version)
                     }
-                    .pageFormNavigationRow()
-                    .accessibilityIdentifier("settings.feedback")
-                }
+                    .disabled(updateManager.isChecking)
+                    .accessibilityIdentifier("about.checkUpdates")
 
-                if account.provider.isBuiltInNetease { SyncSettingsSection() }
+                    if updateManager.isChecking || manualCheckMessage != nil {
+                        HStack(spacing: 6) {
+                            if updateManager.isChecking {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .transition(.opacity)
+                            }
+                            Text(updateManager.isChecking ? "正在检查更新…" : (manualCheckMessage ?? ""))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .contentTransition(reduceMotion ? .identity : .opacity)
+                        }
+                        .accessibilityIdentifier("about.updateStatus")
+                        .transition(.opacity)
+                    }
 
-                if usesMainColumn {
-                    AboutSections(
-                        licensesRoute: Destination.openSourceLicenses,
-                        showsGuide: $showsGuide,
-                        showsDisclaimer: $showsDisclaimer,
-                        showsSponsor: $showsSponsor,
-                        manualUpdateRelease: $manualUpdateRelease
-                    )
-                } else {
-                    AboutSections(
-                        licensesRoute: SettingsPage.licenses,
-                        showsGuide: $showsGuide,
-                        showsDisclaimer: $showsDisclaimer,
-                        showsSponsor: $showsSponsor,
-                        manualUpdateRelease: $manualUpdateRelease
-                    )
+                    Button {
+                        activeSheet = .guide
+                    } label: {
+                        Label("使用指南", systemImage: "sparkles.rectangle.stack")
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("about.guide")
+
+                    if usesSharedDestinations {
+                        NavigationLink(value: Destination.about) {
+                            aboutLabel
+                        }
+                        .pageFormNavigationRow()
+                    } else {
+                        NavigationLink(value: SettingsPage.about) {
+                            aboutLabel
+                        }
+                        .pageFormNavigationRow()
+                    }
                 }
             }
             .pageFormRows()
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: account.provider.isBuiltInNetease)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: updateManager.isChecking)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: manualCheckMessage)
         .pageFormStyle()
         .nativeTabBarScrolling()
         .filePickerHost(fileImporter)
@@ -189,43 +287,45 @@ struct SettingsView: View {
                 Task { await storageModel.reload() }
             }
         }
-        .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
-        .sheet(isPresented: $showsGuide, onDismiss: {
+        .sheet(item: $activeSheet, onDismiss: {
             let action = pendingGuideAction
             pendingGuideAction = nil
             action?()
-        }) {
-            OnboardingView(
-                mode: .review,
-                onFinish: { showsGuide = false },
-                onOpenTab: { tab in
-                    pendingGuideAction = { openGuideTab(tab) }
-                },
-                onOpenDestination: { destination in
-                    pendingGuideAction = { openGuideDestination(destination) }
-                },
-                onRequestSignIn: {
-                    pendingGuideAction = { scrollToAccountsTrigger += 1 }
-                }
-            )
-        }
-        .sheet(isPresented: $showsSponsor) { SponsorView() }
-        .sheet(item: $manualUpdateRelease) { release in
-            AppUpdateSheetView(
-                release: release,
-                currentVersion: AppUpdateManager.shared.currentVersion,
-                distributionChannel: AppUpdateManager.shared.distributionChannel,
-                onPostpone: { manualUpdateRelease = nil },
-                onSkip: {
-                    AppUpdateManager.shared.skipVersion(release.version)
-                    manualUpdateRelease = nil
-                }
-            )
+        }) { sheet in
+            switch sheet {
+            case .guide:
+                OnboardingView(
+                    mode: .review,
+                    onFinish: { activeSheet = nil },
+                    onOpenTab: { tab in
+                        pendingGuideAction = { openGuideTab(tab) }
+                    },
+                    onOpenDestination: { destination in
+                        pendingGuideAction = { openGuideDestination(destination) }
+                    },
+                    onRequestSignIn: {
+                        pendingGuideAction = { scrollToAccountsTrigger += 1 }
+                    }
+                )
+            case .update(let release):
+                AppUpdateSheetView(
+                    release: release,
+                    currentVersion: AppUpdateManager.shared.currentVersion,
+                    distributionChannel: AppUpdateManager.shared.distributionChannel,
+                    onPostpone: { activeSheet = nil },
+                    onSkip: {
+                        AppUpdateManager.shared.skipVersion(release.version)
+                        activeSheet = nil
+                    }
+                )
+            }
         }
         .navigationDestination(for: SettingsPage.self) { page in
             switch page {
             case .licenses:
                 OpenSourceLicensesView()
+            case .about:
+                AboutDetailView(licensesRoute: SettingsPage.licenses)
             case .runLog:
                 RunLogView()
             case .feedback:
@@ -240,6 +340,20 @@ struct SettingsView: View {
         }
     }
 
+    private let info = AppAboutInfo()
+
+    private var aboutLabel: some View {
+        HStack {
+            Label("关于 GoCo", systemImage: "info.circle")
+            Spacer(minLength: 8)
+            Text(updateManager.availableUpdate.map { "新版本 \($0.version)" } ?? info.version)
+                .font(.subheadline)
+                .foregroundStyle(updateManager.availableUpdate != nil ? Theme.accent : Color.secondary)
+                .contentTransition(reduceMotion ? .identity : .opacity)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: updateManager.availableUpdate?.version)
+        }
+    }
+
     #if os(iOS)
     private var storageNavigationLabel: some View {
         HStack {
@@ -249,14 +363,17 @@ struct SettingsView: View {
                 Text(ByteCountFormatter.string(fromByteCount: snapshot.appBytes, countStyle: .file))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .transition(.opacity)
             } else if storageModel.isLoading {
                 ProgressView()
                     .controlSize(.small)
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: storageModel.isLoading)
-        .animation(.easeInOut(duration: 0.2), value: storageModel.snapshot != nil)
+        .animation(reduceMotion ? nil : AppAnimation.smooth, value: storageModel.snapshot?.appBytes)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: storageModel.isLoading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: storageModel.snapshot != nil)
     }
     #endif
 
@@ -264,19 +381,26 @@ struct SettingsView: View {
 
 struct PluginSettingsLabel: View {
     @ObservedObject private var manager = PluginManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack {
             Label("插件", systemImage: "puzzlepiece.extension")
             Spacer()
             if !manager.updates.isEmpty {
-                Text("\(manager.updates.count) 个可更新").foregroundStyle(.secondary)
+                Text("\(manager.updates.count) 个可更新")
+                    .foregroundStyle(.secondary)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .transition(.opacity)
             } else if !manager.plugins.isEmpty {
-                Text("\(manager.plugins.count) 个").foregroundStyle(.secondary)
+                Text("\(manager.plugins.count) 个")
+                    .foregroundStyle(.secondary)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: manager.updates.count)
-        .animation(.easeInOut(duration: 0.2), value: manager.plugins.count)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manager.updates.count)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manager.plugins.count)
     }
 }
 

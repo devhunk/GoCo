@@ -65,6 +65,7 @@ struct PlaylistDetailView: View {
     @State private var isRenaming = false
     @State private var playlistName = ""
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchFocused = false
     #if os(iOS)
     @State private var showSearch = false
@@ -199,6 +200,10 @@ struct PlaylistDetailView: View {
                 playlistContents
             }
             .loadingCrossfade(displayedDetail == nil && model.isLoading)
+            .loadingCrossfade(model.tracks.isEmpty && (model.isLoading || model.isLoadingMore))
+            .contentCrossfade(on: model.isLoadingMore)
+            .contentCrossfade(on: model.errorMessage != nil)
+            .contentCrossfade(on: model.filteredTracks.isEmpty)
             .contentCrossfade(on: !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .contentCrossfade(on: model.sortOrder.rawValue)
             .id("playlistTop")
@@ -224,9 +229,9 @@ struct PlaylistDetailView: View {
                     Button("取消") {
                         model.filter = ""
                         searchFocused = false
-                        withAnimation(AppAnimation.standard) { showSearch = false }
+                        withAnimation(reduceMotion ? nil : AppAnimation.standard) { showSearch = false }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .padding(.trailing, Theme.Spacing.small)
                 }
                 .frame(height: 52)
@@ -242,7 +247,7 @@ struct PlaylistDetailView: View {
                     if !isSearchActive {
                         Spacer()
                         Button("清空搜索") {
-                            withAnimation(AppAnimation.standard) { model.filter = "" }
+                            withAnimation(reduceMotion ? nil : AppAnimation.standard) { model.filter = "" }
                         }
                     }
                 }

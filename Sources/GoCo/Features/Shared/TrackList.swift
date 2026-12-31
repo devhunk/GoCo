@@ -113,6 +113,7 @@ struct TrackRow: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var compactArtworkSize: CGFloat = Theme.Layout.trackArtworkSize
     @ScaledMetric(relativeTo: .body) private var compactRowHeight: CGFloat = Theme.Layout.trackRowHeight
     @ScaledMetric(relativeTo: .body) private var denseArtworkSize: CGFloat = Theme.Layout.denseTrackArtworkSize
@@ -126,8 +127,6 @@ struct TrackRow: View {
     // transient state and asynchronous completions to the song they belong to.
     @State private var hoveredTrackID: Int?
     #if os(iOS)
-    @State private var addToPlaylistTrack: Track?
-    @State private var watchPlaylistTrack: Track?
     /// The song whose row is showing the tap highlight (cell-reuse safe).
     @State private var tapHighlightTrackID: Int?
     @State private var tapHighlightTask: Task<Void, Never>?
@@ -290,19 +289,9 @@ struct TrackRow: View {
         }
         #endif
         .contextMenu { contextMenuItems }
-        #if os(iOS)
-        .sheet(item: $addToPlaylistTrack) { selectedTrack in
-            AddToPlaylistSheet(track: selectedTrack)
-        }
-        .sheet(item: $watchPlaylistTrack) { selectedTrack in
-            GoCoAddToPlaylistSheet(track: selectedTrack)
-        }
-        #endif
         .onChange(of: track.id) { _ in
             hoveredTrackID = nil
             #if os(iOS)
-            addToPlaylistTrack = nil
-            watchPlaylistTrack = nil
             tapHighlightTask?.cancel()
             tapHighlightTask = nil
             tapHighlightTrackID = nil
@@ -484,8 +473,10 @@ struct TrackRow: View {
             if showsLikeButton && account.provider(for: track).supportsFavoriteChanges {
                 let liked = account.isLiked(track.id)
                 PlayerHeartIcon(liked: liked, size: 18)
+                    .id(track.id)
                     .frame(width: 24, height: 24)
                     .opacity(liked ? 1 : 0)
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: liked)
                     .allowsHitTesting(false)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("已喜爱")
@@ -498,6 +489,7 @@ struct TrackRow: View {
                         PlayingIndicator(animating: playback.snapshot.isPlaying && !playback.snapshot.showNowPlaying)
                             .foregroundStyle(Theme.accent)
                             .accessibilityLabel(playback.snapshot.isPlaying ? "正在播放" : "已暂停")
+                            .transition(.opacity)
                     } else {
                         VStack(alignment: .center, spacing: 3) {
                             Text(String(chartRank))
@@ -505,9 +497,11 @@ struct TrackRow: View {
                                 .foregroundStyle(chartRank <= 3 ? Theme.accent : Color.secondary)
                             chartMovement(rank: chartRank)
                         }
+                        .transition(.opacity)
                     }
                 }
                 .frame(width: Self.chartRankColumnWidth, alignment: .center)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: isCurrent)
             } else if showsDuration {
                 // Keep duration text and its playback replacement on the same centerline.
                 ZStack(alignment: .center) {
@@ -520,9 +514,11 @@ struct TrackRow: View {
                         PlayingIndicator(animating: playback.snapshot.isPlaying && !playback.snapshot.showNowPlaying)
                             .foregroundStyle(Theme.accent)
                             .accessibilityLabel(playback.snapshot.isPlaying ? "正在播放" : "已暂停")
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: 36, alignment: .center)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: isCurrent)
             }
         }
     }
@@ -579,7 +575,7 @@ struct TrackRow: View {
             }
         }
         Button("添加到 Apple Watch 播放列表…", systemImage: "text.badge.plus") {
-            watchPlaylistTrack = track
+            TrackRowSheetPresenter.shared.sheet = .watchPlaylist(track)
         }
         #endif
         Button("下一首播放") {
@@ -607,7 +603,7 @@ struct TrackRow: View {
             #if os(macOS)
             AddToPlaylistPresenter.shared.track = track
             #else
-            addToPlaylistTrack = track
+            TrackRowSheetPresenter.shared.sheet = .addToPlaylist(track)
             #endif
         }
         }
@@ -995,9 +991,10 @@ struct TrackListView: View {
     var body: some View {
         if let horizontalLayout {
             let limit = min(tracks.count, max(0, displayLimit ?? tracks.count))
+            let ids = resolvedRowIDs(count: limit)
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(horizontalLayout.rowHeight), spacing: rowSpacing),
                                  count: max(1, horizontalLayout.rows)), alignment: .top, spacing: Theme.Spacing.group) {
-                ForEach((0..<limit).map { (index: $0, id: rowID(at: $0)) }, id: \.id) { index, _ in
+                ForEach((0..<limit).map { (index: $0, id: ids[$0]) }, id: \.id) { index, _ in
                     row(at: index)
                         .frame(width: horizontalLayout.columnWidth)
                 }
@@ -1034,15 +1031,26 @@ struct TrackListView: View {
         }
     }
 
-    private func rowID(at index: Int) -> String {
-        if let rowIDs, rowIDs.indices.contains(index) { return rowIDs[index] }
-        return String(tracks[index].id)
+    private func resolvedRowIDs(count: Int) -> [String] {
+        var counts: [String: Int] = [:]
+        var result: [String] = []
+        result.reserveCapacity(count)
+        for index in 0..<count {
+            let base = (rowIDs != nil && rowIDs!.indices.contains(index))
+                ? rowIDs![index]
+                : String(tracks[index].id)
+            let occurrence = counts[base, default: 0]
+            counts[base] = occurrence + 1
+            result.append(occurrence == 0 ? base : "\(base)#\(occurrence)")
+        }
+        return result
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func rows(in range: Range<Int>) -> some View {
-        ForEach(range.map { (index: $0, id: rowID(at: $0)) }, id: \.id) { index, _ in
+        let ids = resolvedRowIDs(count: range.upperBound)
+        return ForEach(range.map { (index: $0, id: ids[$0]) }, id: \.id) { index, _ in
             row(at: index)
         }
     }
@@ -1083,7 +1091,7 @@ struct TrackListView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.rowPress)
                 .accessibilityLabel(Text("\(track.name), \(track.artistNames)"))
                 .accessibilityValue(selected ? Text("已选择") : Text("未选择"))
                 .accessibilityIdentifier("select-download-\(track.id)")
@@ -1138,6 +1146,43 @@ struct AddToPlaylistPresentation: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(item: $presenter.track) { track in
             AddToPlaylistSheet(track: track)
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+/// Single window-level sheet presenter for track-row actions on iOS 16+,
+/// avoiding sibling `.sheet(item:)` modifiers inside `LazyVStack`/`LazyHGrid`.
+@MainActor
+final class TrackRowSheetPresenter: ObservableObject {
+    enum Sheet: Identifiable {
+        case addToPlaylist(Track)
+        case watchPlaylist(Track)
+
+        var id: String {
+            switch self {
+            case .addToPlaylist(let track): return "playlist-\(track.id)"
+            case .watchPlaylist(let track): return "watch-\(track.id)"
+            }
+        }
+    }
+
+    static let shared = TrackRowSheetPresenter()
+    @Published var sheet: Sheet?
+}
+
+struct TrackRowSheetPresentation: ViewModifier {
+    @ObservedObject private var presenter = TrackRowSheetPresenter.shared
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $presenter.sheet) { sheet in
+            switch sheet {
+            case .addToPlaylist(let track):
+                AddToPlaylistSheet(track: track)
+            case .watchPlaylist(let track):
+                GoCoAddToPlaylistSheet(track: track)
+            }
         }
     }
 }

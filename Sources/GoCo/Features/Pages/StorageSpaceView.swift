@@ -12,6 +12,16 @@ struct StorageSpaceSections: View {
     var groupedIntoSections = false
     let onManageDownloads: () -> Void
     @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum OverviewPhase: Equatable {
+        case ready, loading, unavailable
+    }
+
+    private var overviewPhase: OverviewPhase {
+        if model.snapshot?.device != nil { return .ready }
+        return model.isLoading ? .loading : .unavailable
+    }
 
     var body: some View {
         if groupedIntoSections {
@@ -23,6 +33,7 @@ struct StorageSpaceSections: View {
                             .font(Theme.Typography.caption)
                             .foregroundStyle(.secondary)
                             .accessibilityAddTraits(.updatesFrequently)
+                            .transition(.opacity)
                     }
                 }
 
@@ -38,6 +49,7 @@ struct StorageSpaceSections: View {
                             .font(Theme.Typography.caption)
                             .foregroundStyle(.secondary)
                             .accessibilityAddTraits(.updatesFrequently)
+                            .transition(.opacity)
                     }
                 } header: {
                     Text("存储明细")
@@ -53,7 +65,11 @@ struct StorageSpaceSections: View {
                 cacheLimitRows
 
                 if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
-                    Text(message).font(Theme.Typography.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
+                    Text(message)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.updatesFrequently)
+                        .transition(.opacity)
                 }
             } header: {
                 Text("存储空间")
@@ -87,12 +103,15 @@ struct StorageSpaceSections: View {
                     .transition(.opacity)
             }
         }
-        .loadingCrossfade(model.snapshot?.device == nil)
+        .loadingCrossfade(overviewPhase)
         .padding(.vertical, Theme.Spacing.tight)
 
         LabeledContent {
             Text(model.snapshot.map { format($0.appBytes) } ?? "—")
-                .font(Theme.Typography.body.weight(.semibold)).monospacedDigit()
+                .font(Theme.Typography.body.weight(.semibold))
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : AppAnimation.smooth, value: model.snapshot?.appBytes)
         } label: {
             Label(model.snapshot?.partial == true ? "已统计的 \(GoCoIdentity.displayName) 占用" : "\(GoCoIdentity.displayName) 占用",
                   systemImage: "internaldrive")
@@ -105,13 +124,16 @@ struct StorageSpaceSections: View {
             HStack {
                 Label("已下载", systemImage: "arrow.down.circle")
                 Spacer()
-                Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
+                Text(size(.downloads))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : AppAnimation.smooth, value: model.snapshot?[.downloads])
                 DisclosureChevron()
             }
             .foregroundStyle(.primary)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("storageManageDownloads")
     }
 
@@ -154,6 +176,7 @@ struct StorageSpaceSections: View {
             } label: {
                 Label("上限", systemImage: "arrow.up.to.line")
             }
+            .transition(.opacity)
         }
         #endif
     }
@@ -201,7 +224,11 @@ struct StorageSpaceSections: View {
     private func format(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
     private func capacityText(_ capacity: DeviceStorageCapacity) -> some View {
         Text("已用 \(format(capacity.used))，共 \(format(capacity.total))")
-            .font(Theme.Typography.secondary).foregroundStyle(.secondary).monospacedDigit()
+            .font(Theme.Typography.secondary)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .animation(reduceMotion ? nil : AppAnimation.smooth, value: capacity.used)
     }
     private func bytes(_ item: StorageItem) -> Int64? {
         guard let snapshot = model.snapshot else { return nil }
@@ -227,7 +254,11 @@ struct StorageSpaceSections: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(item.title)
                         Spacer()
-                        Text(size.map(format) ?? "—").monospacedDigit().foregroundStyle(.secondary)
+                        Text(size.map(format) ?? "—")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : AppAnimation.smooth, value: size)
                     }
                     Text(item.detail)
                         .font(Theme.Typography.caption)
@@ -238,19 +269,27 @@ struct StorageSpaceSections: View {
                 Image(systemName: item.icon)
             }
             if item.isDeletable {
-                if isClearing(item) {
-                    ProgressView().controlSize(.small)
-                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                } else {
+                let clearing = isClearing(item)
+                let disabled = busy || (size ?? 0) == 0
+                ZStack {
                     Button("删除", role: .destructive) { pendingDeletion = item }
                         .buttonStyle(.borderless)
-                        .disabled(busy || (size ?? 0) == 0)
+                        .disabled(disabled)
+                        .opacity(clearing ? 0 : 1)
+                        .allowsHitTesting(!clearing)
+                        .accessibilityHidden(clearing)
                         .accessibilityLabel(Text("删除 \(item.title)"))
-                        .transition(.opacity)
+                    if clearing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
+                    }
                 }
+                .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.2), value: clearing)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: busy)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: (size ?? 0) == 0)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: isClearing(item))
         .accessibilityElement(children: .contain)
     }
 }
@@ -262,6 +301,8 @@ struct StorageSpaceContent: View {
     @State private var pendingDeletion: StorageItem?
     @State private var automaticLimitMB: Int?
     @Environment(\.openDestination) private var openDestination
+    @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Form {
@@ -277,6 +318,9 @@ struct StorageSpaceContent: View {
             }
             .pageFormRows()
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: model.message)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: model.snapshot?.partial)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: settings.enableAudioCache)
         .accessibilityIdentifier("storageSpaceForm")
         .pageFormStyle()
         .nativeTabBarScrolling()

@@ -42,6 +42,7 @@ struct TrackDownloadButton: View {
         .animation(reduceMotion ? nil : AppAnimation.quick, value: showsControl)
         .animation(reduceMotion ? nil : AppAnimation.quick, value: isDownloaded)
         .animation(reduceMotion ? nil : AppAnimation.quick, value: isSubmitting)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: status)
         .allowsHitTesting(showsControl)
         .accessibilityHidden(!showsControl)
         .disabled(isSubmitting || isRemoving)

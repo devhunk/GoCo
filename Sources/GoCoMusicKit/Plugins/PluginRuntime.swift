@@ -159,7 +159,11 @@ final class PluginRuntime: @unchecked Sendable {
     private let session: URLSession
     private var context: JSContext?
     private var calls: [Int: (Result<JSONValue, PluginError>) -> Void] = [:]
+    private var timeoutWorkItems: [Int: DispatchWorkItem] = [:]
+    private var networkTasks: [Int: Task<Void, Never>] = [:]
     private var nextCall = 1
+    private static let maxResponseBytes: Int64 = 16 * 1_024 * 1_024
+    private static let maxUploadChunkBytes: Int = 16 * 1_024 * 1_024
     private let registrationsLock = OSAllocatedUnfairLock<[String: PluginSourceRegistration]>(initialState: [:])
     private struct HandleState<Value> {
         var closed = false
@@ -250,8 +254,15 @@ final class PluginRuntime: @unchecked Sendable {
             isClosed = true
             let pending = calls
             calls.removeAll()
+            let timers = timeoutWorkItems.values
+            timeoutWorkItems.removeAll()
+            for timer in timers { timer.cancel() }
+            let pendingNetwork = networkTasks.values
+            networkTasks.removeAll()
+            for task in pendingNetwork { task.cancel() }
             for (_, finish) in pending { finish(.failure(.notRunning)) }
             context = nil
+            session.invalidateAndCancel()
             let openFiles = filesState.withLock { state -> [URL] in
                 state.closed = true
                 let urls = Array(state.items.values)
@@ -301,12 +312,23 @@ final class PluginRuntime: @unchecked Sendable {
         return min(declared ?? 30, Self.maxTimeout)
     }
 
+    func collectGarbage() {
+        queue.async { [weak self] in
+            guard let self, !self.isClosed, let context = self.context else { return }
+            JSGarbageCollect(context.jsGlobalContextRef)
+        }
+    }
+
     /// Starts a call on the queue and waits for the plugin to settle it.
     private func run(timeout: TimeInterval, _ start: @escaping (Int) throws -> Void) async throws -> JSONValue {
         let box = CallBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<JSONValue, Error>) in
                 queue.async { [self] in
+                    if box.cancelled {
+                        continuation.resume(throwing: PluginError.host("cancelled", "cancelled"))
+                        return
+                    }
                     let id = nextCall
                     nextCall += 1
                     box.id = id
@@ -315,19 +337,29 @@ final class PluginRuntime: @unchecked Sendable {
                         finish(id, .failure(error as? PluginError ?? .host("script", error.localizedDescription)))
                         return
                     }
-                    queue.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(id, .failure(.timedOut)) }
+                    let timer = DispatchWorkItem { [weak self] in
+                        self?.finish(id, .failure(.timedOut))
+                    }
+                    timeoutWorkItems[id] = timer
+                    let safeTimeout = timeout.isFinite ? min(max(0, timeout), 86_400) : Self.callTimeout
+                    queue.asyncAfter(deadline: .now() + safeTimeout, execute: timer)
                 }
             }
         } onCancel: {
             queue.async { [weak self] in
+                box.cancelled = true
                 if let id = box.id { self?.finish(id, .failure(.host("cancelled", "cancelled"))) }
             }
         }
     }
 
-    private final class CallBox: @unchecked Sendable { var id: Int? }
+    private final class CallBox: @unchecked Sendable {
+        var id: Int?
+        var cancelled = false
+    }
 
     private func finish(_ id: Int, _ result: Result<JSONValue, PluginError>) {
+        timeoutWorkItems.removeValue(forKey: id)?.cancel()
         calls.removeValue(forKey: id)?(result)
     }
 
@@ -398,11 +430,11 @@ final class PluginRuntime: @unchecked Sendable {
     }
 
     private func installNative(in context: JSContext) {
-        let native = JSValue(newObjectIn: context)!
+        guard let native = JSValue(newObjectIn: context) else { return }
         native.setObject(setupObject(in: context), forKeyedSubscript: "setup" as NSString)
 
         let sync: @convention(block) (String, JSValue) -> JSValue = { [weak self] name, arguments in
-            let context = JSContext.current()!
+            guard let context = JSContext.current() else { return JSValue() }
             guard let self else { return JSValue(undefinedIn: context) }
             do {
                 let args = try Self.extractElements(arguments, maxCount: Self.maxBridgeArgs)
@@ -432,6 +464,7 @@ final class PluginRuntime: @unchecked Sendable {
             guard let self else { return }
             if ok {
                 let text = value.toString() ?? "null"
+                self.timeoutWorkItems.removeValue(forKey: id)?.cancel()
                 guard let callback = self.calls.removeValue(forKey: id) else { return }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let decoded = (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))) ?? .null
@@ -448,7 +481,9 @@ final class PluginRuntime: @unchecked Sendable {
     }
 
     private func errorValue(_ error: PluginError, in context: JSContext) -> JSValue {
-        let value = JSValue(newErrorFromMessage: error.message, in: context)!
+        guard let value = JSValue(newErrorFromMessage: error.message, in: context) else {
+            return JSValue(undefinedIn: context)
+        }
         value.setObject(error.code, forKeyedSubscript: "code" as NSString)
         return value
     }
@@ -744,10 +779,12 @@ final class PluginRuntime: @unchecked Sendable {
                 let options = args.first?.toDictionary() as? [String: Any] ?? [:]
                 let redirect = RedirectControl.Mode(rawValue: options["redirect"] as? String ?? "") ?? .follow
                 let useCookies = options["cookies"] as? Bool ?? true
-                Task { [weak self] in
+                let task = Task { [weak self] in
                     guard let self else { return }
+                    defer { self.queue.async { [weak self] in self?.networkTasks.removeValue(forKey: id) } }
                     settle(await self.perform(request, body: body, redirect: redirect, cookies: useCookies))
                 }
+                networkTasks[id] = task
             case "net.upload":
                 try requirePermission("net")
                 var request = try netRequest(args.first)
@@ -759,10 +796,12 @@ final class PluginRuntime: @unchecked Sendable {
                 let length = try Self.parseOptionalLength(options["length"])
                 if request.httpMethod == "GET" { request.httpMethod = "POST" }
                 let useCookies = options["cookies"] as? Bool ?? true
-                Task { [weak self] in
+                let task = Task { [weak self] in
                     guard let self else { return }
+                    defer { self.queue.async { [weak self] in self?.networkTasks.removeValue(forKey: id) } }
                     settle(await self.upload(request, file: file, offset: offset, length: length, cookies: useCookies, progressID: id))
                 }
+                networkTasks[id] = task
             case "files.pick":
                 try requirePermission("files.pick")
                 let types = (args.first?.toDictionary()?["types"] as? [String]) ?? ["audio"]
@@ -967,10 +1006,12 @@ final class PluginRuntime: @unchecked Sendable {
         var redirected: Bool
 
         func value(in context: JSContext) -> JSValue {
-            let object = JSValue(object: [
+            guard let object = JSValue(object: [
                 "status": status, "statusText": HTTPURLResponse.localizedString(forStatusCode: status),
                 "url": url, "headers": headers, "setCookies": setCookies, "redirected": redirected,
-            ], in: context)!
+            ], in: context) else {
+                return JSValue(undefinedIn: context)
+            }
             object.setObject(JSBytes.value(body, in: context), forKeyedSubscript: "body" as NSString)
             return object
         }
@@ -1106,6 +1147,174 @@ final class PluginRuntime: @unchecked Sendable {
         }
     }
 
+    private final class BoundedFetchDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private let maxBytes: Int64
+        private let mode: RedirectControl.Mode
+        private let allows: (URL) -> Bool
+        private let cookieHeader: ((URL) -> String?)?
+        private let onResponse: ((HTTPURLResponse, URL) -> Void)?
+
+        private var buffer = Data()
+        private var urlResponse: URLResponse?
+        private var redirected = false
+        private var refused = false
+        private var terminalError: Error?
+        private var terminalResult: Result<(Data, URLResponse, Bool), Error>?
+        private var continuation: CheckedContinuation<(Data, URLResponse, Bool), Error>?
+        private var finished = false
+
+        init(
+            maxBytes: Int64,
+            mode: RedirectControl.Mode,
+            allows: @escaping (URL) -> Bool,
+            cookieHeader: ((URL) -> String?)? = nil,
+            onResponse: ((HTTPURLResponse, URL) -> Void)? = nil
+        ) {
+            self.maxBytes = maxBytes
+            self.mode = mode
+            self.allows = allows
+            self.cookieHeader = cookieHeader
+            self.onResponse = onResponse
+        }
+
+        func start(task: URLSessionDataTask, continuation: CheckedContinuation<(Data, URLResponse, Bool), Error>) {
+            let immediate: Result<(Data, URLResponse, Bool), Error>? = lock.withLock {
+                if finished {
+                    return terminalResult ?? .failure(terminalError ?? CancellationError())
+                }
+                self.continuation = continuation
+                return nil
+            }
+            if let immediate {
+                continuation.resume(with: immediate)
+                return
+            }
+            task.resume()
+        }
+
+        func cancel(task: URLSessionDataTask) {
+            let (cont, shouldCancel): (CheckedContinuation<(Data, URLResponse, Bool), Error>?, Bool) = lock.withLock {
+                guard !finished else { return (nil, false) }
+                finished = true
+                terminalError = CancellationError()
+                terminalResult = .failure(CancellationError())
+                let cont = continuation
+                continuation = nil
+                return (cont, true)
+            }
+            if shouldCancel { task.cancel() }
+            cont?.resume(throwing: CancellationError())
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            if mode == .error {
+                lock.withLock { refused = true }
+                completionHandler(nil)
+                return
+            }
+            guard mode == .follow else {
+                completionHandler(nil)
+                return
+            }
+            let origin = response.url ?? task.currentRequest?.url ?? task.originalRequest?.url
+            let capturedSetCookie: Bool
+            if let origin, allows(origin) {
+                capturedSetCookie = PluginRuntime.hasSetCookieHeader(response)
+                onResponse?(response, origin)
+            } else {
+                capturedSetCookie = false
+            }
+            guard var next = PluginRuntime.sanitizedRedirectRequest(
+                originalURL: origin,
+                newRequest: request,
+                allows: allows,
+                cookieHeader: cookieHeader
+            ) else {
+                completionHandler(nil)
+                return
+            }
+            if capturedSetCookie, let targetURL = next.url, let header = cookieHeader?(targetURL) {
+                next.setValue(header, forHTTPHeaderField: "Cookie")
+            }
+            lock.withLock { redirected = true }
+            completionHandler(next)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            if response.expectedContentLength > maxBytes {
+                lock.withLock {
+                    if terminalError == nil {
+                        terminalError = PluginError.host("network", "Response body exceeds size limit")
+                    }
+                }
+                completionHandler(.cancel)
+                return
+            }
+            lock.withLock {
+                urlResponse = response
+                if response.expectedContentLength > 0 {
+                    buffer.reserveCapacity(Int(min(response.expectedContentLength, maxBytes)))
+                }
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard !data.isEmpty else { return }
+            let exceeded: Bool = lock.withLock {
+                if terminalError != nil { return false }
+                let nextCount = Int64(buffer.count) + Int64(data.count)
+                if nextCount > maxBytes {
+                    terminalError = PluginError.host("network", "Response body exceeds size limit")
+                    buffer = Data()
+                    return true
+                }
+                buffer.append(data)
+                return false
+            }
+            if exceeded {
+                dataTask.cancel()
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            let outcome: (CheckedContinuation<(Data, URLResponse, Bool), Error>?, Result<(Data, URLResponse, Bool), Error>) = lock.withLock {
+                guard !finished else { return (nil, .failure(CancellationError())) }
+                finished = true
+                let cont = continuation
+                continuation = nil
+                let result: Result<(Data, URLResponse, Bool), Error>
+                if refused {
+                    result = .failure(PluginError.host("network", "Unexpected redirect"))
+                } else if let terminalError {
+                    result = .failure(terminalError)
+                } else if let error {
+                    result = .failure(error)
+                } else if let urlResponse {
+                    result = .success((buffer, urlResponse, redirected))
+                } else {
+                    result = .failure(URLError(.badServerResponse))
+                }
+                buffer = Data()
+                terminalResult = result
+                return (cont, result)
+            }
+            outcome.0?.resume(with: outcome.1)
+        }
+    }
+
     private func perform(_ request: URLRequest, body: Data?, redirect: RedirectControl.Mode, cookies useCookies: Bool) async -> Result<Any, PluginError> {
         var request = request
         if let body { request.httpBody = body }
@@ -1114,16 +1323,31 @@ final class PluginRuntime: @unchecked Sendable {
         }
         let manifest = manifest
         let cookieJar = cookies
-        let control = RedirectControl(
+        let delegate = BoundedFetchDelegate(
+            maxBytes: Self.maxResponseBytes,
             mode: redirect,
             allows: { url in url.host.map(manifest.allows(host:)) ?? false },
             cookieHeader: useCookies ? { url in cookieJar.header(for: url) } : nil,
             onResponse: useCookies ? { response, url in cookieJar.store(from: response, url: url) } : nil
         )
+        let task = session.dataTask(with: request)
+        task.delegate = delegate
         do {
-            let (data, received) = try await session.data(for: request, delegate: control)
-            if control.refused { return .failure(.host("network", "Unexpected redirect")) }
-            return .success(response(from: received, data: data, request: request, useCookies: useCookies, redirected: control.redirected))
+            let (data, received, wasRedirected): (Data, URLResponse, Bool) = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, URLResponse, Bool), Error>) in
+                    if Task.isCancelled {
+                        delegate.cancel(task: task)
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    delegate.start(task: task, continuation: continuation)
+                }
+            } onCancel: {
+                delegate.cancel(task: task)
+            }
+            return .success(response(from: received, data: data, request: request, useCookies: useCookies, redirected: wasRedirected))
+        } catch let pluginError as PluginError {
+            return .failure(pluginError)
         } catch {
             return .failure(.host("network", error.localizedDescription))
         }
@@ -1168,6 +1392,9 @@ final class PluginRuntime: @unchecked Sendable {
                     count = min(requested, remaining)
                 } else {
                     return .failure(.host("invalid-argument", "Invalid length"))
+                }
+                guard count <= Self.maxUploadChunkBytes else {
+                    return .failure(.host("invalid-argument", "Upload slice exceeds 16 MiB limit"))
                 }
                 let chunk = count > 0 ? (try handle.read(upToCount: count) ?? Data()) : Data()
                 (data, response) = try await session.upload(for: request, from: chunk, delegate: progress)

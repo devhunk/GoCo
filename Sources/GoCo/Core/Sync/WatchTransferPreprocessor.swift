@@ -117,17 +117,29 @@ public enum WatchTransferPreprocessor {
         }
     }
 
-    /// Removes artifact directories older than one hour so a crashed push
-    /// cannot grow the temporary folder without bound.
-    public static func cleanUpStaleArtifacts(in directory: URL, olderThan age: TimeInterval = 3600) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.contentModificationDateKey]
-        ) else { return }
+    /// Removes stale regular files older than `age` so a crashed push cannot
+    /// grow the temporary folder without bound. Never deletes shared
+    /// subdirectories (such as `prepared/` or `playlists/`) or files in
+    /// `preserving` (still queued in `WCSession.outstandingFileTransfers`).
+    public static func cleanUpStaleArtifacts(
+        in directory: URL,
+        olderThan age: TimeInterval = 3600,
+        preserving: Set<URL> = []
+    ) {
+        let fileManager = FileManager.default
+        let preservedPaths = Set(preserving.map { $0.standardizedFileURL.path })
         let cutoff = Date().addingTimeInterval(-age)
-        for entry in entries {
-            let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            if let modified, modified < cutoff {
-                try? FileManager.default.removeItem(at: entry)
+        guard let enumerator = fileManager.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for case let entry as URL in enumerator {
+            let values = try? entry.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
+            guard values?.isRegularFile == true else { continue }
+            guard !preservedPaths.contains(entry.standardizedFileURL.path) else { continue }
+            if let modified = values?.contentModificationDate, modified < cutoff {
+                try? fileManager.removeItem(at: entry)
             }
         }
     }
@@ -148,7 +160,9 @@ public enum WatchTransferPreprocessor {
             throw Failure.unreadable
         }
         let format = input.processingFormat
-        guard format.channelCount > 0, input.length > 0 else { throw Failure.emptyTrack }
+        guard format.channelCount > 0, format.sampleRate.isFinite, format.sampleRate > 0, input.length > 0 else {
+            throw Failure.emptyTrack
+        }
 
         // AAC accepts 1–2 channels; mono stays mono, anything wider is mixed
         // to stereo. Sample rate is kept so lyrics timing and duration do not
@@ -176,32 +190,44 @@ public enum WatchTransferPreprocessor {
             }
         }
 
-        guard let converter = AVAudioConverter(from: format, to: writer.processingFormat) else {
+        let targetFormat = writer.processingFormat
+        guard targetFormat.sampleRate.isFinite, targetFormat.sampleRate > 0,
+              let converter = AVAudioConverter(from: format, to: targetFormat) else {
             throw Failure.encodeFailed(String(localized: "无法创建音频转换器"))
         }
-        converter.bitRate = bitRate
 
         let chunkFrames: AVAudioFrameCount = 16_384
-        let ratio = writer.processingFormat.sampleRate / format.sampleRate
-        let outputCapacity = AVAudioFrameCount(Double(chunkFrames) * ratio) + 512
+        let ratio = max(0.01, targetFormat.sampleRate / format.sampleRate)
+        let outputCapacity = AVAudioFrameCount(min(Double(UInt32.max / 2), (Double(chunkFrames) * ratio).rounded(.up) + 512))
+        guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outputCapacity) else {
+            throw Failure.encodeFailed(String(localized: "无法分配音频缓冲区"))
+        }
 
         try input.loop(chunkFrames: chunkFrames) { buffer in
-            try Self.convert(buffer, converter: converter, into: writer, capacity: outputCapacity)
+            try autoreleasepool {
+                try Self.convert(buffer, converter: converter, into: writer, output: outputBuffer)
+            }
         }
-        // Flush the tail the converter is still holding.
-        try Self.convert(nil, converter: converter, into: writer, capacity: outputCapacity)
+        // Drain any remaining samples the converter is holding at end-of-stream.
+        for _ in 0..<64 {
+            let done = try autoreleasepool {
+                try Self.convert(nil, converter: converter, into: writer, output: outputBuffer)
+            }
+            if done { break }
+        }
     }
 
+    @discardableResult
     private static func convert(
         _ buffer: AVAudioPCMBuffer?,
         converter: AVAudioConverter,
         into writer: AVAudioFile,
-        capacity: AVAudioFrameCount
-    ) throws {
-        let output = AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: capacity)
-        guard let output else { throw Failure.encodeFailed(String(localized: "无法分配音频缓冲区")) }
+        output: AVAudioPCMBuffer
+    ) throws -> Bool {
+        output.frameLength = 0
         var inputProvided = false
-        let status = converter.convert(to: output, error: nil) { _, outStatus in
+        var convertError: NSError?
+        let status = converter.convert(to: output, error: &convertError) { _, outStatus in
             if let buffer, !inputProvided {
                 inputProvided = true
                 outStatus.pointee = .haveData
@@ -213,10 +239,13 @@ public enum WatchTransferPreprocessor {
         switch status {
         case .haveData, .inputRanDry:
             if output.frameLength > 0 { try writer.write(from: output) }
+            return buffer == nil && output.frameLength == 0
         case .endOfStream:
             if output.frameLength > 0 { try writer.write(from: output) }
+            return true
         case .error:
-            throw Failure.encodeFailed(String(localized: "音频编码出错"))
+            let detail = convertError?.localizedDescription ?? String(localized: "音频编码出错")
+            throw Failure.encodeFailed(detail)
         @unknown default:
             throw Failure.encodeFailed(String(localized: "未知的音频编码状态"))
         }
@@ -231,21 +260,26 @@ public enum WatchTransferPreprocessor {
     // MARK: - Artwork
 
     private static func artworkSidecar(from source: URL?, in directory: URL) throws -> URL? {
-        guard let source, let data = try? Data(contentsOf: source) else { return nil }
-        let output = directory.appendingPathComponent("\(UUID().uuidString)-300.jpg")
-        guard let thumbnail = downsample(data, to: 300),
-              let jpeg = encodeJPEG(thumbnail, quality: 0.7) else {
-            throw Failure.artworkFailed
+        guard let source, FileManager.default.fileExists(atPath: source.path) else { return nil }
+        return try autoreleasepool {
+            let output = directory.appendingPathComponent("\(UUID().uuidString)-300.jpg")
+            guard let thumbnail = downsample(url: source, to: 300),
+                  let jpeg = encodeJPEG(thumbnail, quality: 0.7) else {
+                throw Failure.artworkFailed
+            }
+            try jpeg.write(to: output, options: .atomic)
+            return output
         }
-        try jpeg.write(to: output, options: .atomic)
-        return output
     }
 
     /// Crops the shorter side to a square and scales it to `side` pixels, so
     /// the watch receives a predictable 300×300 cover rather than a stretched
     /// rectangle.
-    private static func downsample(_ data: Data, to side: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    private static func downsample(url: URL, to side: Int) -> CGImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            return nil
+        }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

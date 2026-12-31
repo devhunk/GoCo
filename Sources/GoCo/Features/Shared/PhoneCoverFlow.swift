@@ -207,6 +207,8 @@ struct PhoneCoverFlow: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard,
+                       value: isLandscape && (hasRow(displayed) || isTurning))
             .onAppear { size = proxy.size }
             .onChange(of: proxy.size) { next in
                 // A turned phone lays everything out anew.
@@ -271,9 +273,13 @@ struct PhoneCoverFlow: View {
             // iOS 16 gives touches to the hosted view's container even when the view declines
             // them; the row below ignores its own while it turns.
             CoverFlowFlipHost(flip: flip).allowsHitTesting(false)
-            if isWaiting { ProgressView().controlSize(.large) }
+            if isWaiting {
+                ProgressView().controlSize(.large)
+                    .transition(.opacity)
+            }
             titleBar
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: isWaiting)
     }
 
     /// The page's name, centered at the top, level with the main window's back button.
@@ -439,20 +445,26 @@ struct PhoneCoverFlow: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if isLoadingRow {
-            ProgressView().controlSize(.large)
-        } else {
-            VStack(spacing: 10) {
-                Image(systemName: "music.note.list")
-                    .font(.system(size: 40, weight: .regular))
-                    .foregroundStyle(.secondary)
-                Text(emptyMessage)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.secondary)
+        Group {
+            if isLoadingRow {
+                ProgressView().controlSize(.large)
+                    .transition(.opacity)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 40, weight: .regular))
+                        .foregroundStyle(.secondary)
+                    Text(emptyMessage)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.bottom, Self.barHeight + Self.barInset)
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
             }
-            .padding(.bottom, Self.barHeight + Self.barInset)
-            .accessibilityElement(children: .combine)
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: isLoadingRow)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: emptyMessage)
     }
 
     private var emptyMessage: String {

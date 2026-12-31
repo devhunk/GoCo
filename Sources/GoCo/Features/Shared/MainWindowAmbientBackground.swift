@@ -7,6 +7,7 @@ struct MainWindowAmbientBackground: View {
     let intensity: Double
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var gradientOpacity: Double {
         MainWindowAmbientOpacity.gradient(
@@ -41,11 +42,11 @@ struct MainWindowAmbientBackground: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .animation(
-            Platform.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.6),
+            reduceMotion ? nil : .easeInOut(duration: 0.6),
             value: colors
         )
         .animation(
-            Platform.isReduceMotionEnabled ? nil : .easeInOut(duration: 0.6),
+            reduceMotion ? nil : .easeInOut(duration: 0.6),
             value: intensity
         )
     }

@@ -57,10 +57,14 @@ struct PlaybackHandoffBanner: View {
                             .background(Theme.accent, in: Capsule())
                             .opacity(sync.resumingDeviceID == record.id ? 0 : 1)
                             .overlay {
-                                if sync.resumingDeviceID == record.id { ProgressView().controlSize(.small) }
+                                if sync.resumingDeviceID == record.id {
+                                    ProgressView().controlSize(.small)
+                                        .transition(.opacity)
+                                }
                             }
+                            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: sync.resumingDeviceID)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .disabled(sync.resumingDeviceID == record.id)
 
                     Button {
@@ -78,7 +82,7 @@ struct PlaybackHandoffBanner: View {
                             .frame(width: 22, height: 22)
                             .background(Color.primary.opacity(0.06), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityLabel("关闭")
                 }
                 .padding(.horizontal, Theme.Spacing.control)
@@ -93,7 +97,7 @@ struct PlaybackHandoffBanner: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: activeSessionRecord?.id)
+        .animation(reduceMotion ? AppAnimation.quick : .spring(response: 0.35, dampingFraction: 0.8), value: activeSessionRecord?.id)
     }
 }
 #endif

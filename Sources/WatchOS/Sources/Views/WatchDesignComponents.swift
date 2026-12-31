@@ -87,7 +87,10 @@ struct WatchArtworkView: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                AsyncImage(url: url) { phase in
+                AsyncImage(
+                    url: url,
+                    transaction: Transaction(animation: reduceMotion ? nil : .easeInOut(duration: 0.22))
+                ) { phase in
                     if let image = phase.image {
                         image
                             .resizable()
@@ -97,13 +100,13 @@ struct WatchArtworkView: View {
                         placeholder
                     }
                 }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: urlString)
             }
         }
         .frame(width: width, height: height)
         .clipShape(.rect(cornerRadius: min(width, height) * cornerRadiusRatio, style: .continuous))
         .accessibilityHidden(true)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: urlString)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: cgImage != nil)
     }
 
     private var placeholder: some View {
@@ -130,6 +133,7 @@ struct WatchArtworkBackdrop: View {
     var bleed: CGFloat = 0
 
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -160,6 +164,8 @@ struct WatchArtworkBackdrop: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3), value: urlString)
+        .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3), value: cgImage != nil)
     }
 
     @ViewBuilder
@@ -168,12 +174,17 @@ struct WatchArtworkBackdrop: View {
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .scaledToFill()
+                .transition(.opacity)
         } else if let urlString, let url = URL(string: urlString) {
-            AsyncImage(url: url) { phase in
+            AsyncImage(
+                url: url,
+                transaction: Transaction(animation: (reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3))
+            ) { phase in
                 if let image = phase.image {
                     image
                         .resizable()
                         .scaledToFill()
+                        .transition(.opacity)
                 }
             }
         }
@@ -357,6 +368,7 @@ struct WatchTrackRowView: View {
                 ProgressView(value: downloadProgress)
                     .progressViewStyle(.circular)
                     .frame(width: 16, height: 16)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.2), value: downloadProgress)
                     .transition(.opacity)
             } else if isCurrent {
                 Image(systemName: "waveform")

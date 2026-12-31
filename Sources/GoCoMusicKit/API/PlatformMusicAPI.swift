@@ -161,7 +161,19 @@ import Foundation
      public static func decode<T: Decodable>(_ type: T.Type = T.self, _ object: [String: Any]) throws -> T {
         try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: object))
     }
-     public func register(_ song: ProviderSong) throws -> Track {
+    private static let maxCachedSongs = 4_000
+
+    private func pruneSongsIfNeeded(preserving keepingID: Int) {
+        guard catalog.songs.count > Self.maxCachedSongs else { return }
+        var overflow = catalog.songs.count - Self.maxCachedSongs
+        for key in catalog.songs.keys where key != keepingID {
+            catalog.songs.removeValue(forKey: key)
+            overflow -= 1
+            if overflow <= 0 { break }
+        }
+    }
+
+    public func register(_ song: ProviderSong) throws -> Track {
         let provider = source(song.source)
         let handles = provider == .qq ? [song.qqMid] : [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
         let isPluginPayload = song.pluginData != nil
@@ -175,6 +187,7 @@ import Foundation
         registerQishuiReferences(song)
         registerBodianReferences(song)
         catalog.songs[id] = Self.preferredPlaybackMetadata(cached: catalog.songs[id], incoming: song)
+        pruneSongsIfNeeded(preserving: id)
         persist()
         var artists = [ArtistRef(id: 0, name: song.artists)]
         var album = AlbumRef(id: 0, name: song.album, picUrl: song.coverURL?.absoluteString ?? "")

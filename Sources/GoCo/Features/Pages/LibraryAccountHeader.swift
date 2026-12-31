@@ -78,6 +78,8 @@ struct LibraryAccountHeader<More: View>: View {
             }
             .frame(height: 16)
             .foregroundStyle(.secondary)
+            .id(provider)
+            .transition(.opacity)
             .accessibilityElement(children: .combine)
         } else {
             Text("本地音乐 · 插件扩展")
@@ -108,7 +110,7 @@ struct LibraryAccountHeader<More: View>: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.headerPress)
         } else {
             Button {
                 onManagePlugins?()
@@ -118,7 +120,7 @@ struct LibraryAccountHeader<More: View>: View {
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.headerPress)
         }
     }
 
@@ -131,6 +133,7 @@ struct LibraryAccountHeader<More: View>: View {
                 .buttonStyle(.pressable)
                 .disabled(!hasCloud)
                 .opacity(hasCloud ? 1 : 0.4)
+                .animation(reduceMotion ? nil : AppAnimation.standard, value: hasCloud)
                 .accessibilityLabel("云盘")
                 .accessibilityIdentifier("profileCloud")
             Spacer(minLength: 8)

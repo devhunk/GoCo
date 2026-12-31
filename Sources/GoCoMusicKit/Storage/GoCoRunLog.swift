@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import os
+#endif
 
 public enum GoCoLogCategory: String, CaseIterable, Identifiable, Sendable {
     case app = "应用"
@@ -225,6 +228,28 @@ public final class GoCoRunLogStore: @unchecked Sendable {
         }
     }
 
+    public func writeSync(
+        _ level: GoCoLogLevel,
+        category: GoCoLogCategory,
+        message: String,
+        at date: Date = Date()
+    ) {
+        let redacted = GoCoLogRedactor.redact(message)
+        let bounded = redacted.count > Self.maximumMessageCharacters
+            ? String(redacted.prefix(Self.maximumMessageCharacters)) + "…"
+            : redacted
+        let limit = effectiveMaximumBytes
+        queue.sync { [self] in
+            let timestamp = formatter.string(from: date)
+            let line = "\(timestamp) [\(category.rawValue)][\(level.rawValue)] \(bounded)\n"
+            append(Data(line.utf8), maximumBytes: limit)
+        }
+    }
+
+    public func flush() {
+        queue.sync {}
+    }
+
     public func read() async -> String {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
@@ -340,10 +365,21 @@ public enum GoCoRunLog {
         await shared.clear()
     }
 
+    public static func flush() {
+        shared.flush()
+    }
+
     public static func recordLaunch() {
         let app = AppAboutInfo()
         let os = ProcessInfo.processInfo.operatingSystemVersionString
-        GoCoRunLog.info(.app, "启动 \(app.name) \(app.version) (\(app.build)) · \(os) · 详细日志=\(isVerboseEnabled ? "已开启" : "已关闭")")
+        let physicalMB = ProcessInfo.processInfo.physicalMemory / 1_048_576
+        #if os(iOS)
+        let headroomMB = os_proc_available_memory() / 1_048_576
+        let memoryInfo = " · RAM=\(physicalMB)MB 可用=\(headroomMB)MB"
+        #else
+        let memoryInfo = " · RAM=\(physicalMB)MB"
+        #endif
+        GoCoRunLog.info(.app, "启动 \(app.name) \(app.version) (\(app.build)) · \(os)\(memoryInfo) · 详细日志=\(isVerboseEnabled ? "已开启" : "已关闭")")
     }
 
     public static func describe(_ error: Error) -> String {

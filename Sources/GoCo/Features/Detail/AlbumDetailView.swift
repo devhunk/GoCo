@@ -53,6 +53,7 @@ struct AlbumDetailView: View {
                 DownloadedMusicView(collectionID: savedCollectionID)
             } else { onlineContent }
         }
+        .contentCrossfade(on: savedCollectionID != nil && (!downloads.network.connected || errorMessage != nil))
         .panelRefresh(key: "album:\(albumID):\(account.libraryRevision):\(MusicProviderContext.shared.authenticationKey ?? "guest")") { force in
             if downloads.network.connected || savedCollectionID == nil { await load(force: force) }
         }
@@ -126,6 +127,7 @@ struct AlbumDetailView: View {
             }
         }
         .loadingCrossfade(album == nil && isLoading)
+        .contentCrossfade(on: otherAlbums.isEmpty)
         .contentCrossfade(on: filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         .musicLibraryArtworkBackground(album?.picUrl)
         .musicLibraryNavigationTitle(album?.name ?? String(localized: "专辑"), enabled: true)

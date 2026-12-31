@@ -8,7 +8,17 @@ struct WatchFeedbackView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var didTrackOpen = false
-    @State private var refreshIconRotation: Double = 0
+
+    private var showsNotificationPrompt: Bool {
+        switch push.authorizationStatus {
+        case .notDetermined, .denied:
+            return true
+        case .authorized, .provisional:
+            return !push.isRemotePushActive
+        @unknown default:
+            return true
+        }
+    }
 
     var body: some View {
         List {
@@ -16,52 +26,29 @@ struct WatchFeedbackView: View {
                 NavigationLink {
                     WatchFeedbackCategoryView()
                 } label: {
-                    WatchHomeListRow(
-                        title: "新建反馈",
-                        subtitle: "提交问题或建议",
-                        systemImage: "square.and.pencil",
-                        tint: WatchTheme.accent
-                    )
+                    Label("新建反馈", systemImage: "square.and.pencil")
+                        .font(.headline)
+                        .foregroundStyle(WatchTheme.accent)
                 }
+                .accessibilityHint("提交问题或建议")
             }
 
-            Section("系统通知") {
-                switch push.authorizationStatus {
-                case .notDetermined:
-                    Button {
-                        Task { await push.requestAuthorizationAndRegister() }
-                    } label: {
-                        Label("开启反馈通知", systemImage: "bell.badge")
-                    }
-                    .transition(.opacity)
-                case .denied:
-                    Text("请在 Apple Watch 的“设置”>“通知”中允许 GoCo 通知。")
-                        .font(.caption)
+            if showsNotificationPrompt {
+                Section {
+                    notificationPrompt
+                } footer: {
+                    Text("开启后可在回复或解决时收到提醒。")
+                        .font(.caption2)
                         .foregroundStyle(WatchTheme.secondaryText)
-                        .transition(.opacity)
-                case .authorized, .provisional:
-                    if push.isRemotePushActive {
-                        Label("已开启反馈通知", systemImage: "bell.badge.fill")
-                            .foregroundStyle(.green)
-                            .transition(.opacity)
-                    } else {
-                        Button {
-                            Task { await push.prepareForFeedbackUpdates() }
-                        } label: {
-                            Label("未能开启，轻点重试", systemImage: "bell.badge")
-                        }
-                        .transition(.opacity)
-                    }
                 }
             }
 
-            Section("我的反馈") {
+            Section {
                 if model.tickets.isEmpty {
-                    Text(model.isRefreshing ? "正在刷新…" : "无反馈记录")
+                    Text(model.isRefreshing ? "正在刷新…" : "暂无反馈记录")
                         .font(.caption)
                         .foregroundStyle(WatchTheme.secondaryText)
                         .contentTransition(.opacity)
-                        .transition(.opacity)
                 } else {
                     ForEach(model.tickets) { ticket in
                         NavigationLink {
@@ -69,36 +56,40 @@ struct WatchFeedbackView: View {
                         } label: {
                             WatchFeedbackTicketRow(ticket: ticket)
                         }
-                        .transition(.opacity)
                     }
                 }
+            } header: {
+                Text("我的反馈")
+            } footer: {
+                Text("反馈内容保存于开发者私有仓库，请勿填写密码或验证码。")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
             }
         }
         .watchLibraryBackground()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: push.authorizationStatus)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: push.isRemotePushActive)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.map { "\($0.id):\($0.lastKnownStatus.rawValue)" })
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isRefreshing)
-        .navigationTitle("反馈助理")
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.tickets.count)
+        .navigationTitle("问题反馈")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await model.refreshAll() }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .rotationEffect(.degrees(refreshIconRotation))
-                        .animation(
-                            model.isRefreshing && !reduceMotion
-                                ? .linear(duration: 1.1).repeatForever(autoreverses: false)
-                                : .default,
-                            value: refreshIconRotation
-                        )
-                        .onChange(of: model.isRefreshing && !reduceMotion) { _, active in
-                            refreshIconRotation = active ? 360 : 0
+                    ZStack {
+                        if model.isRefreshing {
+                            ProgressView()
+                                .transition(.opacity)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .transition(.opacity)
                         }
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isRefreshing)
                 }
-                .disabled(model.isRefreshing || model.tickets.isEmpty)
+                .disabled(model.isRefreshing)
                 .accessibilityLabel("刷新反馈")
             }
         }
@@ -131,6 +122,30 @@ struct WatchFeedbackView: View {
         }
     }
 
+    @ViewBuilder
+    private var notificationPrompt: some View {
+        switch push.authorizationStatus {
+        case .notDetermined:
+            Button {
+                Task { await push.requestAuthorizationAndRegister() }
+            } label: {
+                Label("开启回复提醒", systemImage: "bell.badge")
+            }
+        case .denied:
+            Label("通知已关闭，可在系统设置中开启", systemImage: "bell.slash")
+                .font(.caption)
+                .foregroundStyle(WatchTheme.secondaryText)
+        case .authorized, .provisional:
+            Button {
+                Task { await push.prepareForFeedbackUpdates() }
+            } label: {
+                Label("回复提醒未开启，轻点重试", systemImage: "bell.badge")
+            }
+        @unknown default:
+            EmptyView()
+        }
+    }
+
     private var deviceMessageBinding: Binding<FeedbackDeviceMessage?> {
         Binding(
             get: { deviceMessages.currentMessage },
@@ -151,7 +166,8 @@ private struct WatchFeedbackTicketRow: View {
             Image(systemName: ticket.lastKnownStatus.systemImage)
                 .font(.caption)
                 .foregroundStyle(statusColor)
-                .frame(width: 20)
+                .frame(width: 18)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("#\(ticket.issueNumber) · \(ticket.lastKnownStatus.title)")
                     .font(.caption2.weight(.semibold))
@@ -162,6 +178,7 @@ private struct WatchFeedbackTicketRow: View {
                     .lineLimit(2)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var statusColor: Color {
@@ -183,12 +200,7 @@ struct WatchFeedbackCategoryView: View {
                     NavigationLink {
                         WatchFeedbackComposeView(category: item)
                     } label: {
-                        WatchHomeListRow(
-                            title: item.title,
-                            subtitle: item.shortSubtitle,
-                            systemImage: item.systemImage,
-                            tint: item.watchFeedbackTint
-                        )
+                        Label(item.title, systemImage: item.systemImage)
                     }
                 }
             } footer: {
@@ -199,18 +211,5 @@ struct WatchFeedbackCategoryView: View {
         }
         .watchLibraryBackground()
         .navigationTitle("问题类型")
-    }
-}
-
-private extension FeedbackCategory {
-    var watchFeedbackTint: Color {
-        switch self {
-        case .playback: return WatchTheme.accent
-        case .syncOffline: return .blue
-        case .searchLyrics: return .purple
-        case .accountPlugin: return .orange
-        case .suggestion: return .yellow
-        case .other: return .gray
-        }
     }
 }

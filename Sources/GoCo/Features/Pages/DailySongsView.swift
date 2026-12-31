@@ -19,6 +19,7 @@ struct DailySongsView: View {
 
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let displayed = isLoading || errorMessage != nil ? [] : sort.tracks(tracks, matching: filter)
@@ -51,7 +52,9 @@ struct DailySongsView: View {
                         context: .daily,
                         recommendationContext: account.provider.supports(.recommendationFeedback) ? .daily : nil,
                         onRecommendationReduced: { rejected, replacement in
-                            replacements[rejected.id] = replacement
+                            withAnimation(reduceMotion ? nil : AppAnimation.standard) {
+                                replacements[rejected.id] = replacement
+                            }
                         }
                     )
                 }
@@ -59,6 +62,8 @@ struct DailySongsView: View {
             }
         }
         .loadingCrossfade(isLoading)
+        .contentCrossfade(on: sort.rawValue)
+        .contentCrossfade(on: displayed.isEmpty)
         .phoneCoverFlow(title: pageTitle, tracks: errorMessage == nil ? tracks : [], isLoading: isLoading && errorMessage == nil,
                         cover: nil, source: .daily, context: .daily)
         // Applied to the content (not inside `.background`) so the artwork's

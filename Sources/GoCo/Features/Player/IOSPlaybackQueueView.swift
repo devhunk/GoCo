@@ -19,6 +19,9 @@ struct IOSInlinePlaybackQueueView: View {
                     Text("\(player.upcomingTracks.count) 首歌曲")
                         .font(Theme.Typography.secondary.weight(.medium))
                         .foregroundStyle(.white.opacity(0.55))
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: player.upcomingTracks.count)
                 }
                 Spacer(minLength: 8)
             }
@@ -118,7 +121,7 @@ struct IOSInlinePlaybackQueueView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.rowPress)
         .contextMenu {
             Button(role: .destructive) {
                 player.removeUpcoming(at: upcomingIndex, matching: track.id)
@@ -141,7 +144,7 @@ struct IOSInlinePlaybackQueueView: View {
     private func moveRow(at index: Int, to destination: Int) {
         let offsets = IndexSet(integer: index)
         if player.moveUpcoming(from: offsets, to: destination, matching: rows.map { $0.track.id }) {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 rows.move(fromOffsets: offsets, toOffset: destination)
             }
         }

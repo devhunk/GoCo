@@ -39,7 +39,7 @@ struct ToastOverlay: ViewModifier {
                 }
             }
             .allowsHitTesting(false)
-            .animation(reduceMotion ? nil : .spring(duration: 0.3), value: center.current)
+            .animation(reduceMotion ? AppAnimation.quick : .spring(duration: 0.3), value: enabled ? center.current : nil)
         }
     }
 }

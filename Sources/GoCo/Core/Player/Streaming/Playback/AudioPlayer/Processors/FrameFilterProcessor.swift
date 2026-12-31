@@ -98,12 +98,11 @@ final class FrameFilterProcessor: NSObject, FrameFiltering {
         lock.withLock {
             entries.append(entry)
             if !hasInstalledTap {
-                hasInstalledTap = true
                 shouldInstallTap = true
             }
         }
-        if shouldInstallTap {
-            installTap()
+        if shouldInstallTap, installTap() {
+            lock.withLock { hasInstalledTap = true }
         }
     }
 
@@ -121,12 +120,11 @@ final class FrameFilterProcessor: NSObject, FrameFiltering {
                 entries.insert(entry, at: entryIndex + 1)
             }
             if !hasInstalledTap {
-                hasInstalledTap = true
                 shouldInstallTap = true
             }
         }
-        if shouldInstallTap {
-            installTap()
+        if shouldInstallTap, installTap() {
+            lock.withLock { hasInstalledTap = true }
         }
     }
 
@@ -201,8 +199,11 @@ final class FrameFilterProcessor: NSObject, FrameFiltering {
         }
     }
 
-    private func installTap() {
+    private func installTap() -> Bool {
         let format = mixerNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            return false
+        }
         mixerNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, when in
             guard let self = self else { return }
             guard self.hasEntries else { return }
@@ -211,6 +212,7 @@ final class FrameFilterProcessor: NSObject, FrameFiltering {
                 when: when
             )
         }
+        return true
     }
 
     private func removeTap() {

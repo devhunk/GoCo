@@ -175,16 +175,7 @@ struct PluginLoginSheet: View {
                     }
                     .disabled(isWorking)
                 }
-                ZStack {
-                    if let qrImage {
-                        LoginQRCodeFrame(image: qrImage) { EmptyView() }
-                            .transition(.opacity.combined(with: reduceMotion ? .identity : .scale(scale: 0.96)))
-                    } else {
-                        ProgressView().frame(width: 180, height: 180)
-                            .transition(.opacity)
-                    }
-                }
-                .animation(reduceMotion ? nil : AppAnimation.standard, value: qrImage != nil)
+                LoginQRCodeFrame(image: qrImage) { EmptyView() }
                 Text(status).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .contentTransition(reduceMotion ? .identity : .opacity)
                     .animation(reduceMotion ? nil : AppAnimation.quick, value: status)
@@ -199,9 +190,11 @@ struct PluginLoginSheet: View {
                 }
                 #endif
                 Button("刷新二维码") { Task { await startQR() } }
-                    .buttonStyle(.plain).font(.footnote).foregroundStyle(Theme.accent)
+                    .buttonStyle(.pressable).font(.footnote).foregroundStyle(Theme.accent)
                     .disabled(isWorking)
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: channel)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: activeChannel?.singleDeviceHint)
         case .sms:
             VStack(spacing: Theme.Spacing.component) {
                 TextField("手机号", text: $phone)
@@ -215,23 +208,52 @@ struct PluginLoginSheet: View {
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         #endif
-                    Button(resendSeconds > 0 ? "\(resendSeconds) 秒" : "发送验证码") {
+                    Button {
                         Task { await sendCode() }
+                    } label: {
+                        Text(resendSeconds > 0 ? "\(resendSeconds) 秒" : "发送验证码")
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : AppAnimation.quick, value: resendSeconds)
                     }
                     .disabled(resendSeconds > 0 || phone.trimmingCharacters(in: .whitespaces).isEmpty || isWorking)
                 }
-                Button("登录") { Task { await smsLogin() } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(phone.isEmpty || code.isEmpty || isWorking)
+                Button {
+                    Task { await smsLogin() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isWorking {
+                            ProgressView()
+                                .controlSize(.small)
+                                .transition(.opacity)
+                        }
+                        Text("登录")
+                    }
+                    .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: isWorking)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(phone.isEmpty || code.isEmpty || isWorking)
             }
             .padding(.horizontal)
         case .web:
             VStack(spacing: Theme.Spacing.component) {
                 Text("将打开 \(provider.name) 的登录网页，并由插件读取登录结果。")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("打开网页登录") { Task { await webLogin() } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isWorking)
+                Button {
+                    Task { await webLogin() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isWorking {
+                            ProgressView()
+                                .controlSize(.small)
+                                .transition(.opacity)
+                        }
+                        Text("打开网页登录")
+                    }
+                    .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: isWorking)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isWorking)
             }
             .padding(.horizontal)
         }
@@ -380,7 +402,7 @@ struct PluginLoginSheet: View {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(value.utf8)
         guard let output = filter.outputImage?.transformed(by: .init(scaleX: 8, y: 8)),
-              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+              let cg = CIContext(options: [.useSoftwareRenderer: true]).createCGImage(output, from: output.extent) else { return nil }
         #if os(macOS)
         return NSImage(cgImage: cg, size: NSSize(width: 200, height: 200))
         #else

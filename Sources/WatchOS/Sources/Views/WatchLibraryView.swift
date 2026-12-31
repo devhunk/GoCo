@@ -170,6 +170,9 @@ struct WatchLibraryView: View {
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentlyAddedItems.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentlyAddedItems.prefix(8).map(\.id))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: catalog.lastWarning)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: accountStore.accounts.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
         .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)|\(refreshNonce)") {
             await loadPlaylists()
@@ -364,6 +367,8 @@ struct WatchRadioView: View {
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: busyKind)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: accountStore.accounts.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.isEmpty)
     }
 
     private func runFeed(_ kind: FeedKind, action: @escaping () async -> Bool) {
@@ -395,6 +400,7 @@ struct WatchLibraryRow: View {
     let title: LocalizedStringKey
     let systemImage: String
     var detail: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 6) {
@@ -412,9 +418,12 @@ struct WatchLibraryRow: View {
                 Text(detail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: detail)
     }
 }
 
@@ -530,8 +539,11 @@ struct WatchPlaylistsDirectoryView: View {
             await loadPlaylists()
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoading)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: library.pinnedPlaylists.count)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: library.pinnedPlaylists.map(\.id))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: library.allPlaylists.count)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.playlists.map(\.id))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: catalog.lastWarning)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: accountStore.accounts.isEmpty)
     }
 
     private func playlistLink(_ playlist: WatchProviderPlaylist) -> some View {
@@ -677,6 +689,8 @@ struct WatchPlaylistDetailView: View {
                         Text("\(playlist.provider.name) · \(tracks.isEmpty ? playlist.trackCount : tracks.count) 首")
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .opacity : .numericText())
                     }
 
                     if !tracks.isEmpty {
@@ -738,6 +752,7 @@ struct WatchPlaylistDetailView: View {
                             }
                         }
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: downloader.activePlaylistDownloads[playlist.id]?.completed)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineCountInPlaylist)
                     }
                     .disabled(downloader.activePlaylistDownloads[playlist.id] != nil)
                     .accessibilityLabel("下载播放列表至 Apple Watch")

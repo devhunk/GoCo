@@ -414,6 +414,7 @@ struct SearchView: View {
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchText: String = ""
     @State private var searchKeywords: [String] = []
     #if os(iOS)
@@ -498,10 +499,12 @@ struct SearchView: View {
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("清除搜索")
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
             }
         }
         .padding(.leading, Theme.Spacing.component)
         .padding(.trailing, searchText.isEmpty ? 16 : 4)
+        .animation(AppAnimation.quick, value: searchText.isEmpty)
         .frame(minHeight: 48)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
@@ -576,6 +579,7 @@ struct SearchView: View {
                                 subtitle: "在“设置”>“插件”中安装插件后，即可搜索在线音乐；你也可以直接搜索已导入的本地音乐。"
                             )
                             .frame(maxWidth: .infinity, minHeight: 280)
+                            .transition(.opacity)
                         } else {
                             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                                 Text("本地音乐")
@@ -583,6 +587,7 @@ struct SearchView: View {
                                     .padding(.horizontal, phoneLayout.contentInset)
                                 MusicTrackPanel(tracks: matched.map(\.track), showsLikeButton: false)
                             }
+                            .transition(.opacity)
                         }
                         #else
                         EmptyStateView(
@@ -601,6 +606,7 @@ struct SearchView: View {
             }
             .appTabRootTitleLift()
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentCrossfade(on: searchText.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         #if os(iOS)
         .onAppear {
@@ -634,7 +640,7 @@ struct SearchView: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .animation(.easeOut(duration: 0.2), value: searchKeywords)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: searchKeywords)
     }
 
     private func resultsSource(aggregating: Bool) -> SearchKindRoute.Source {
@@ -726,6 +732,7 @@ private struct SearchResultsView: View {
     private var phoneLayout = PhonePageLayout()
     @ObservedObject private var aggregate: AggregateSearch
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(model: SearchViewModel, query: String, merged: SearchSession?, providers: [MusicProvider],
          source: SearchKindRoute.Source) {
@@ -752,7 +759,10 @@ private struct SearchResultsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: model.tab == .all ? HomeLayout.sectionSpacing : 0) {
-            if merged != nil, !aggregate.failedProviders.isEmpty, model.errorMessage == nil { failureNotice }
+            if merged != nil, !aggregate.failedProviders.isEmpty, model.errorMessage == nil {
+                failureNotice
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
             ZStack(alignment: .topLeading) {
                 if let error = model.errorMessage {
                     ErrorStateView(message: error) { Task { await model.load(tab: model.tab) } }
@@ -779,6 +789,7 @@ private struct SearchResultsView: View {
         .environment(\.showsTrackPlatformMarks, false)
         .contentCrossfade(on: model.tab)
         .loadingCrossfade(isPending)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: aggregate.failedProviders.isEmpty)
         .task(id: LoadKey(tab: model.tab, query: query, providers: merged == nil ? [] : providers)) {
             if !model.loadedTabs.contains(model.tab) {
                 do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
@@ -835,14 +846,18 @@ private struct SearchResultsView: View {
 
     @ViewBuilder
     private var songPageFooter: some View {
-        if model.isLoadingMoreSongs, model.tab == .songs {
-            MusicLibraryLoadingView(rowsPerColumn: 2)
-        } else if model.songPageError != nil {
-            Button("无法载入更多，轻点重试") {
-                Task { await model.loadMoreSongs() }
+        Group {
+            if model.isLoadingMoreSongs, model.tab == .songs {
+                MusicLibraryLoadingView(rowsPerColumn: 2)
+            } else if model.songPageError != nil {
+                Button("无法载入更多，轻点重试") {
+                    Task { await model.loadMoreSongs() }
+                }
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
         }
+        .contentCrossfade(on: model.isLoadingMoreSongs)
+        .contentCrossfade(on: model.songPageError != nil)
     }
 
     @ViewBuilder

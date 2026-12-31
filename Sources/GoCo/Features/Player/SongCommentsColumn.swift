@@ -7,6 +7,7 @@ struct SongCommentsColumn: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openLogin) private var openLogin
     @Environment(\.nowPlayingFlushPanelEdges) private var flushPanelEdges
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isComposing: Bool
     @State private var deleting: SongComment?
 
@@ -100,6 +101,19 @@ struct SongCommentsColumn: View {
         .padding(.bottom, flushPanelEdges ? 0 : Theme.Spacing.small)
     }
 
+    private enum CommentsPhase: Equatable {
+        case loading, error, empty, ready
+    }
+
+    private var commentsPhase: CommentsPhase {
+        if model.comments.isEmpty {
+            if model.isLoading { return .loading }
+            if model.errorMessage != nil { return .error }
+            return .empty
+        }
+        return .ready
+    }
+
     private var content: some View {
         // Keep this ScrollView mounted throughout loading and refreshing. Its
         // refreshable task belongs to the scroll view's lifetime.
@@ -109,6 +123,7 @@ struct SongCommentsColumn: View {
                     if model.isLoading {
                         ProgressView().tint(.white)
                             .frame(maxWidth: .infinity, minHeight: 140)
+                            .transition(.opacity)
                     } else if let error = model.errorMessage {
                         VStack(spacing: Theme.Spacing.component) {
                             Text(error).foregroundStyle(.white.opacity(0.65))
@@ -120,11 +135,13 @@ struct SongCommentsColumn: View {
                         }
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity, minHeight: 140)
+                        .transition(.opacity)
                     } else {
                         Text("尚无评论")
                             .font(Theme.Typography.body)
                             .foregroundStyle(.white.opacity(0.6))
                             .frame(maxWidth: .infinity, minHeight: 140)
+                            .transition(.opacity)
                     }
                 }
                 if let error = model.refreshError {
@@ -133,27 +150,43 @@ struct SongCommentsColumn: View {
                         Button("刷新") { Task { await model.reload() } }
                     }
                     .frame(maxWidth: .infinity)
+                    .transition(.opacity)
                 }
                 ForEach(model.comments) { comment in
                     commentRow(comment)
+                        .transition(.opacity)
                 }
                 if model.hasMore {
                     VStack(spacing: Theme.Spacing.small) {
                         if let error = model.loadMoreError {
                             Text(error).font(Theme.Typography.caption).foregroundStyle(.white.opacity(0.6))
+                                .transition(.opacity)
                         }
                         Button {
                             Task { await model.loadMore() }
                         } label: {
-                            if model.isLoadingMore { ProgressView().tint(.white) }
-                            else { Text(model.loadMoreError == nil ? "加载更多" : "重试") }
+                            Group {
+                                if model.isLoadingMore {
+                                    ProgressView().tint(.white)
+                                        .transition(.opacity)
+                                } else {
+                                    Text(model.loadMoreError == nil ? "加载更多" : "重试")
+                                        .transition(.opacity)
+                                }
+                            }
+                            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: model.isLoadingMore)
                         }
                         .disabled(model.isLoading || model.isLoadingMore)
                         .frame(maxWidth: .infinity, minHeight: 44)
                     }
+                    .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: model.loadMoreError != nil)
                 }
             }
             .padding(.vertical, Theme.Spacing.control)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: commentsPhase)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: model.sort)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: model.refreshError != nil)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: model.comments.map(\.id))
         }
         #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
@@ -182,15 +215,21 @@ struct SongCommentsColumn: View {
                         Task { await model.toggleLike(comment) }
                     } label: {
                         HStack(spacing: Theme.Spacing.tight) {
-                            Text(comment.likedCount.formatted()).font(Theme.Typography.caption)
+                            Text(comment.likedCount.formatted())
+                                .font(Theme.Typography.caption)
+                                .monospacedDigit()
+                                .contentTransition(reduceMotion ? .identity : .numericText())
                             Image(systemName: comment.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
                                 .font(.system(size: 14))
+                                .symbolTransition(comment.liked ? "hand.thumbsup.fill" : "hand.thumbsup")
                         }
                         .foregroundStyle(.white.opacity(comment.liked ? 1 : 0.5))
+                        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: comment.liked)
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: comment.likedCount)
                         .frame(minWidth: 44, minHeight: 34)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .disabled(model.busyCommentIDs.contains(comment.id) || !canLike)
                     .accessibilityLabel(comment.liked ? "取消点赞" : "点赞评论")
                 }
@@ -216,7 +255,7 @@ struct SongCommentsColumn: View {
                 .disabled(!canPost)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.5))
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
         }
         .contextMenu {
@@ -241,7 +280,7 @@ struct SongCommentsColumn: View {
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cardPress)
         } else {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {
                 if let reply = model.replyingTo {
@@ -256,8 +295,10 @@ struct SongCommentsColumn: View {
                                 .foregroundStyle(.white.opacity(0.6))
                                 .frame(width: 32, height: 32)
                         }
+                        .buttonStyle(.pressable)
                         .accessibilityLabel("取消回复")
                     }
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
                 HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
                     TextField("发表评论…", text: $model.draft, axis: .vertical)
@@ -276,17 +317,24 @@ struct SongCommentsColumn: View {
                         }
                     } label: {
                         Group {
-                            if model.isSubmitting { ProgressView().tint(.white) }
-                            else { Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)) }
+                            if model.isSubmitting {
+                                ProgressView().tint(.white)
+                                    .transition(.opacity)
+                            } else {
+                                Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold))
+                                    .transition(.opacity)
+                            }
                         }
                         .frame(width: 42, height: 42)
                         .background(.white.opacity(0.15), in: Circle())
+                        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: model.isSubmitting)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .disabled(model.isSubmitting || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel(model.replyingTo == nil ? "发送评论" : "发送回复")
                 }
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: model.replyingTo?.id)
         }
     }
 

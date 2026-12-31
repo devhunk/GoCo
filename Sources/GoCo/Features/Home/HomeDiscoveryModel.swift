@@ -57,7 +57,21 @@ final class HomeDiscoveryModel: ObservableObject {
         }
         let slots = availableSlots()
         let provider = MusicProviderContext.shared.current
-        let server = (try? await fetchHome(force)) ?? [:]
+        let allSlotsRequireLogin = !provider.isBuiltIn && !loggedIn && !slots.isEmpty
+            && slots.allSatisfy { $0.requiresLogin(on: provider) || $0.isOptional(on: provider) }
+        var server: [Slot: Content] = [:]
+        var authGated = false
+        if !allSlotsRequireLogin {
+            do {
+                server = try await fetchHome(force)
+            } catch let error as PluginError where error.code == "auth-required" {
+                authGated = true
+            } catch NeteaseAPIError.needLogin {
+                authGated = true
+            } catch {
+                server = [:]
+            }
+        }
         guard !Task.isCancelled, request == token, binding == MusicProviderContext.shared.authenticationKey else { return }
         // Make server modules visible before any slower fallback completes.
         for slot in slots {
@@ -65,6 +79,15 @@ final class HomeDiscoveryModel: ObservableObject {
                 contents[slot] = fresh
                 loadingSlots.remove(slot)
             }
+        }
+        if authGated && !loggedIn {
+            for slot in slots where server[slot] == nil {
+                contents[slot] = slot.showsSongRows(on: provider) ? .songs([]) : .playlists([])
+                loadingSlots.remove(slot)
+            }
+            failedSlots = []
+            fetchedAt = now
+            return
         }
         await withTaskGroup(of: (Slot, Content?).self) { group in
             for slot in slots where server[slot] == nil {

@@ -11,6 +11,7 @@ struct NowPlayingPortraitArtwork: View {
     let image: PlatformImage?
     let isArtworkPage: Bool
     let isPlaying: Bool
+    var artworkKey: String? = nil
 
     @State private var bounceScale: CGFloat = 1
     @State private var bounceTask: Task<Void, Never>?
@@ -19,15 +20,21 @@ struct NowPlayingPortraitArtwork: View {
         Rectangle()
             .fill(.white.opacity(0.06))
             .overlay {
-                if let image {
-                    Image(platformImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 48, weight: .light))
-                        .foregroundStyle(.white.opacity(0.3))
+                Group {
+                    if let image {
+                        Image(platformImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .id(artworkKey)
+                            .transition(.opacity)
+                    } else {
+                        Image(systemName: "music.note")
+                            .font(.system(size: 48, weight: .light))
+                            .foregroundStyle(.white.opacity(0.3))
+                            .transition(.opacity)
+                    }
                 }
+                .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.25), value: artworkKey)
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .scaleEffect(bounceScale)

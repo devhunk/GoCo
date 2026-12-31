@@ -13,9 +13,7 @@ struct WatchFeedbackComposeView: View {
     @State private var selectedPrompts: Set<String> = []
     @State private var detail = ""
     @State private var title = ""
-    @State private var reproductionSteps = ""
     @State private var expectedBehavior = ""
-    @State private var actualBehavior = ""
     @State private var extraContext = ""
     @State private var includeRunLog = true
     @State private var isSubmitting = false
@@ -23,6 +21,8 @@ struct WatchFeedbackComposeView: View {
     @State private var errorMessage: String?
     @State private var didTrackOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let aboutInfo = AppAboutInfo()
 
     private var composedDetail: String {
         FeedbackMessageComposer.compose(
@@ -32,9 +32,13 @@ struct WatchFeedbackComposeView: View {
         )
     }
 
+    private var isOverLimit: Bool {
+        composedDetail.count > FeedbackService.maxDetailLength
+    }
+
     private var canSubmit: Bool {
         !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && composedDetail.count <= FeedbackService.maxDetailLength
+            && !isOverLimit
             && title.count <= FeedbackService.maxTitleLength
             && !isSubmitting
     }
@@ -43,14 +47,14 @@ struct WatchFeedbackComposeView: View {
         Group {
             if let submittedTicket {
                 successView(ticket: submittedTicket)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95)))
+                    .transition(.opacity)
             } else {
                 form
                     .transition(.opacity)
             }
         }
         .watchLibraryBackground()
-        .navigationTitle(category.title)
+        .navigationTitle("新建反馈")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: submittedTicket != nil)
         .onAppear {
             guard !didTrackOpen else { return }
@@ -63,25 +67,37 @@ struct WatchFeedbackComposeView: View {
     }
 
     private var form: some View {
-        List {
+        Form {
             Section {
-                TextField("听写或输入详细描述", text: $detail, axis: .vertical)
+                HStack {
+                    Text("问题类型")
+                    Spacer(minLength: 8)
+                    Text(category.title)
+                        .font(.caption)
+                        .foregroundStyle(WatchTheme.secondaryText)
+                }
+                .font(.footnote)
+                .accessibilityElement(children: .combine)
+            }
+
+            Section {
+                TextField("描述遇到的问题或建议（必填）", text: $detail, axis: .vertical)
                     .lineLimit(3...7)
                     .accessibilityLabel("详细描述，必填")
             } header: {
                 Text("详细描述")
             } footer: {
                 Text(
-                    composedDetail.count > FeedbackService.maxDetailLength
-                        ? "内容已超出 \(FeedbackService.maxDetailLength) 字上限"
-                        : "必填"
+                    isOverLimit
+                        ? "内容已超出 \(FeedbackService.maxDetailLength) 字上限（当前 \(composedDetail.count) 字）"
+                        : "连同所选现象共 \(composedDetail.count)/\(FeedbackService.maxDetailLength) 字"
                 )
                 .font(.caption2)
-                .foregroundStyle(
-                    composedDetail.count > FeedbackService.maxDetailLength
-                        ? .red
-                        : WatchTheme.secondaryText
-                )
+                .foregroundStyle(isOverLimit ? Color.red : WatchTheme.secondaryText)
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .opacity : .numericText())
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isOverLimit)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: composedDetail.count)
             }
 
             Section("常见现象（选填）") {
@@ -99,11 +115,8 @@ struct WatchFeedbackComposeView: View {
                         HStack(spacing: 8) {
                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(
-                                    selected ? tint(for: category) : WatchTheme.secondaryText
+                                    selected ? WatchTheme.accent : WatchTheme.secondaryText
                                 )
-                                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
-                                .symbolEffectsRemoved(reduceMotion)
-                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selected)
                             Text(prompt)
                                 .font(.footnote.weight(selected ? .semibold : .regular))
                                 .foregroundStyle(WatchTheme.primaryText)
@@ -118,15 +131,13 @@ struct WatchFeedbackComposeView: View {
 
             Section("补充信息（选填）") {
                 TextField("标题（留空自动生成）", text: $title)
-                TextField("可复现步骤", text: $reproductionSteps, axis: .vertical)
-                TextField("预期行为", text: $expectedBehavior, axis: .vertical)
-                TextField("实际行为", text: $actualBehavior, axis: .vertical)
+                TextField("预期表现", text: $expectedBehavior, axis: .vertical)
                 TextField("其他补充", text: $extraContext, axis: .vertical)
             }
 
             Section {
                 Toggle("附带运行日志", isOn: $includeRunLog)
-                    .accessibilityHint("提交时附带运行日志")
+                    .accessibilityHint("提交时附带脱敏运行日志")
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2)
@@ -141,11 +152,10 @@ struct WatchFeedbackComposeView: View {
                         if isSubmitting {
                             ProgressView()
                                 .transition(.opacity)
-                            Text("正在提交…")
-                        } else {
-                            Text("提交反馈")
-                                .fontWeight(.semibold)
                         }
+                        Text(isSubmitting ? "正在提交…" : "提交反馈")
+                            .fontWeight(.semibold)
+                            .contentTransition(reduceMotion ? .opacity : .opacity)
                         Spacer(minLength: 0)
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSubmitting)
@@ -155,19 +165,20 @@ struct WatchFeedbackComposeView: View {
                 .disabled(!canSubmit)
                 .listRowBackground(Color.clear)
             } footer: {
-                Text("日志已脱敏。提交后可在“我的反馈”查看进展。")
+                Text("版本 \(aboutInfo.version)（\(aboutInfo.build)）· 请勿提交密码或密钥")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
     }
 
     private func successView(ticket: FeedbackTicket) -> some View {
         List {
             Section {
-                VStack(spacing: 8) {
+                VStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 34))
+                        .font(.system(size: 30))
                         .foregroundStyle(WatchTheme.connected)
                     Text("反馈已收到")
                         .font(.headline)
@@ -178,6 +189,7 @@ struct WatchFeedbackComposeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
             }
+
             Section {
                 NavigationLink {
                     WatchFeedbackTicketDetailView(ticket: ticket)
@@ -187,15 +199,13 @@ struct WatchFeedbackComposeView: View {
                 Button("完成") {
                     dismiss()
                 }
-                Button("新建反馈") {
+                Button("继续反馈") {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
                         submittedTicket = nil
                         selectedPrompts.removeAll()
                         detail = ""
                         title = ""
-                        reproductionSteps = ""
                         expectedBehavior = ""
-                        actualBehavior = ""
                         extraContext = ""
                         errorMessage = nil
                     }
@@ -204,21 +214,12 @@ struct WatchFeedbackComposeView: View {
         }
     }
 
-    private func tint(for category: FeedbackCategory) -> Color {
-        switch category {
-        case .playback: return WatchTheme.accent
-        case .syncOffline: return .blue
-        case .searchLyrics: return .purple
-        case .accountPlugin: return .orange
-        case .suggestion: return .yellow
-        case .other: return .gray
-        }
-    }
-
     @MainActor
     private func submitFeedback() async {
         guard canSubmit else { return }
-        isSubmitting = true
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            isSubmitting = true
+        }
         errorMessage = nil
         defer {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
@@ -240,9 +241,9 @@ struct WatchFeedbackComposeView: View {
             category: category,
             title: title,
             detail: composedDetail,
-            reproductionSteps: reproductionSteps,
+            reproductionSteps: "",
             expectedBehavior: expectedBehavior,
-            actualBehavior: actualBehavior,
+            actualBehavior: "",
             extraContext: extraContext
         )
         do {

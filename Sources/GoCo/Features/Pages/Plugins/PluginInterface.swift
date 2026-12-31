@@ -262,6 +262,7 @@ final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNaviga
 
 struct PluginWebSessionView: View {
     @ObservedObject var session: PluginWebSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -274,10 +275,15 @@ struct PluginWebSessionView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                if session.isLoading { ProgressView().controlSize(.small) }
+                if session.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .transition(.opacity)
+                }
                 Button("取消") { session.cancel() }
                 if let finish = session.request.finishButton { Button(finish) { session.complete() }.bold() }
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: session.isLoading)
             .padding(Theme.Layout.contentInset)
             PluginWebBrowser(webView: session.webView)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

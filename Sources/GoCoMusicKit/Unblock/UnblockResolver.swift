@@ -53,7 +53,8 @@ import os.log
         let plugins = await MainActor.run { PluginManager.shared.foreignAudioSources }
         sources.insert(contentsOf: plugins, at: min(1, sources.count))
 #endif
-        return sources
+        var seen: Set<AudioSourceID> = []
+        return sources.filter { seen.insert($0.id).inserted }
     }
 
      public static func resolve(
@@ -302,15 +303,16 @@ import os.log
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let gate = TimeoutGate<T>()
+        let safeSeconds = seconds.isFinite ? min(max(0, seconds), 86_400) : 0
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                gate.start(continuation)
+                guard gate.start(continuation) else { return }
                 let work = Task {
                     do { gate.finish(.success(try await operation())) }
                     catch { gate.finish(.failure(error)) }
                 }
                 let timer = Task {
-                    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                    try await Task.sleep(nanoseconds: UInt64(safeSeconds * 1_000_000_000))
                     gate.finish(.failure(TimeoutError()))
                 }
                 gate.own([work], timer)
@@ -327,12 +329,13 @@ import os.log
         private var work: [Task<Void, Never>] = []
         private var timer: Task<Void, Error>?
 
-        func start(_ continuation: CheckedContinuation<T, Error>) {
+        func start(_ continuation: CheckedContinuation<T, Error>) -> Bool {
             lock.lock()
             // Cancelled before it began.
-            if let result { lock.unlock(); continuation.resume(with: result); return }
+            if let result { lock.unlock(); continuation.resume(with: result); return false }
             self.continuation = continuation
             lock.unlock()
+            return true
         }
 
         func own(_ work: [Task<Void, Never>], _ timer: Task<Void, Error>) {
@@ -340,6 +343,10 @@ import os.log
             self.work = work
             self.timer = timer
             let done = result != nil
+            if done {
+                self.work = []
+                self.timer = nil
+            }
             lock.unlock()
             if done { work.forEach { $0.cancel() }; timer.cancel() }
         }
@@ -352,6 +359,8 @@ import os.log
             continuation = nil
             let tasks = work
             let timer = timer
+            self.work = []
+            self.timer = nil
             lock.unlock()
             tasks.forEach { $0.cancel() }
             timer?.cancel()

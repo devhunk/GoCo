@@ -102,7 +102,7 @@ import Foundation
     }
 }
 
- public struct MusicMembershipSnapshot: Codable {
+ public struct MusicMembershipSnapshot: Codable, Equatable {
      public let membership: MusicMembership
      public let checkedAt: Date
 }

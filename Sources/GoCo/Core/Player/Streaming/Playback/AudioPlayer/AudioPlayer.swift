@@ -228,6 +228,7 @@ open class AudioPlayer {
             isPlayerUnitReady = false
             return _player.auAudioUnit as AUAudioUnit?
         }
+        frameFilterProcessor.removeAll()
         audioEngine.stop()
         if let unit = unitToStop {
             unit.stopHardware()

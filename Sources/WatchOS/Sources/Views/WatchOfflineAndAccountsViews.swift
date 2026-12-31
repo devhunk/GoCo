@@ -56,6 +56,7 @@ struct WatchOfflineManagementView: View {
                     } label: {
                         Label("播放全部（\(offlineManager.items.count)）", systemImage: "play.fill")
                             .foregroundStyle(WatchTheme.accent)
+                            .contentTransition(reduceMotion ? .opacity : .numericText())
                     }
                     .accessibilityLabel("播放全部 \(offlineManager.items.count) 首离线歌曲")
                 }
@@ -85,7 +86,10 @@ struct WatchOfflineManagementView: View {
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.activeDownloads.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.activeDownloads.keys.sorted())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.map(\.id))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.contains(where: { !$0.isPinned }))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: playlistGroups.map(\.id))
         .confirmationDialog(
             "要删除此播放列表的已下载内容吗？",
@@ -124,18 +128,25 @@ struct WatchOfflineManagementView: View {
                     Text(WatchFormatters.byteCount(offlineManager.usedBytes))
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(WatchTheme.accent)
+                        .contentTransition(reduceMotion ? .opacity : .numericText())
                 }
 
                 if let quotaFraction {
                     ProgressView(value: quotaFraction)
                         .tint(WatchTheme.accent)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction)
+                        .transition(.opacity)
                 }
 
                 Text("共 \(offlineManager.items.count) 首 · 上限 \(offlineManager.config.storageLimit.displayName)")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: offlineManager.usedBytes)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.count)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction == nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，上限 \(offlineManager.config.storageLimit.displayName)")
 
@@ -171,6 +182,8 @@ struct WatchOfflineManagementView: View {
                         Text("\(Int((progress * 100).rounded()))%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(WatchTheme.accent)
+                            .contentTransition(reduceMotion ? .opacity : .numericText())
+                            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: Int((progress * 100).rounded()))
                     }
                     ProgressView(value: progress)
                         .tint(WatchTheme.accent)
@@ -194,6 +207,10 @@ struct WatchOfflineManagementView: View {
                         Text("\(group.trackCount) 首 · \(WatchFormatters.byteCount(group.totalBytes))")
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .opacity : .numericText())
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: group.trackCount)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: group.totalBytes)
                     }
                     Spacer()
                     Button(role: .destructive) {
@@ -271,6 +288,7 @@ struct WatchAccountsSyncView: View {
                         .contentTransition(.opacity)
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isActivated)
                 .accessibilityElement(children: .combine)
 
                 Button {
@@ -317,6 +335,7 @@ struct WatchAccountsSyncView: View {
                     .disabled(accountStore.isSyncing)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.isSyncing)
                     .accessibilityHint("通过 iCloud 同步音乐账户")
+                    .transition(.opacity)
                 }
 
                 if let error = companionClient.lastAccountSyncError ?? accountStore.statusMessage {
@@ -326,6 +345,7 @@ struct WatchAccountsSyncView: View {
                         .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineManager.config.iCloudAutoSyncEnabled)
 
             Section {
                 if accountStore.providerOrder.isEmpty {
@@ -414,6 +434,7 @@ struct WatchAccountsSyncView: View {
                         ? "平台账户"
                         : "平台账户（\(accountStore.signedInProviders.count)/\(accountStore.providerOrder.count)）"
                 )
+                .contentTransition(reduceMotion ? .opacity : .numericText())
             } footer: {
                 Text(CloudSyncEngine.shared.isEnabled
                      ? "可在 iPhone 的 GoCo 设置中开启 iCloud 自动同步。账户凭据（不含 QQ 音乐刷新令牌）与插件目录将同步至 Apple Watch。"
@@ -439,6 +460,8 @@ struct WatchAccountsSyncView: View {
         .watchLibraryBackground()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.lastAccountSyncError ?? accountStore.statusMessage)
         .navigationTitle("账户")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: accountStore.providerOrder)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.signedInProviders.count)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.accounts.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: removalError)
         .toolbar {

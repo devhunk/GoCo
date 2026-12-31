@@ -3,6 +3,9 @@ import Combine
 import CryptoKit
 import Foundation
 import os.log
+#if os(iOS)
+import UIKit
+#endif
 
 public enum PluginSourceState: String, Codable, CaseIterable, Sendable {
     case enabled, matchOnly, disabled
@@ -126,6 +129,9 @@ public final class PluginManager: ObservableObject {
     private var adapters: [String: PluginPlatformAdapter] = [:]
     var onCatalogChange: ((String?) -> Void)?
     private var bootstrapTask: Task<Void, Never>?
+    #if os(iOS)
+    private var memoryWarningObserver: NSObjectProtocol?
+    #endif
 
     private static let registryFile = "registry.json"
     private static let startingKey = "plugins.startingPlugin"
@@ -136,7 +142,29 @@ public final class PluginManager: ObservableObject {
         var indexes: [PluginIndex] = []
     }
 
-    private init() {}
+    private init() {
+        #if os(iOS)
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMemoryWarning()
+            }
+        }
+        #endif
+    }
+
+    private func handleMemoryWarning() {
+        for runtime in runtimes.values {
+            runtime.collectGarbage()
+        }
+        Task {
+            await UnblockFailureMemory.shared.removeAll()
+            await UnblockMatchCache.shared.removeAll()
+        }
+    }
 
     // MARK: Lifecycle
 

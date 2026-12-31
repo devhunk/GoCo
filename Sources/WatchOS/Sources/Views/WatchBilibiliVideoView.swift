@@ -445,8 +445,10 @@ struct WatchBilibiliVideoView: View {
                             isAnimating: model.isPlaying && page == .player && canAnimateDanmaku
                         )
                         .allowsHitTesting(false)
+                        .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: danmakuEnabled)
                 .rotationEffect(.degrees(isFullScreen ? rotationAngle : 0))
                 .frame(
                     width: isFullScreen ? bounds.height : bounds.width,
@@ -463,6 +465,7 @@ struct WatchBilibiliVideoView: View {
                         resetZoom()
                     }
                 )
+                .animation(reduceMotion ? nil : .smooth, value: isFullScreen)
                 .animation(reduceMotion ? nil : .smooth, value: zoom)
                 .animation(reduceMotion ? nil : .smooth, value: zoomOffset)
                 .onChange(of: isFullScreen) { _, _ in
@@ -524,8 +527,10 @@ struct WatchBilibiliVideoView: View {
         List {
             Section("画面") {
                 Button {
-                    isFullScreen.toggle()
-                    page = .player
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                        isFullScreen.toggle()
+                        page = .player
+                    }
                 } label: {
                     Label(
                         isFullScreen ? "恢复" : "全屏",
@@ -535,8 +540,10 @@ struct WatchBilibiliVideoView: View {
                     )
                 }
                 Button {
-                    toggleZoom()
-                    page = .player
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                        toggleZoom()
+                        page = .player
+                    }
                 } label: {
                     Label(
                         zoom > 1.01 ? "还原画面" : "放大画面",

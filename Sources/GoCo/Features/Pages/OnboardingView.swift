@@ -25,6 +25,7 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var index = 0
+    @State private var navigatingBackward = false
     @State private var isSavingLogin = false
     @State private var signedInMessage: String?
     @State private var didLoadPlugins = false
@@ -53,7 +54,10 @@ struct OnboardingView: View {
     private var stepTransition: AnyTransition {
         reduceMotion
             ? .opacity
-            : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading)).combined(with: .opacity)
+            : .asymmetric(
+                insertion: .move(edge: navigatingBackward ? .leading : .trailing),
+                removal: .move(edge: navigatingBackward ? .trailing : .leading)
+            ).combined(with: .opacity)
     }
 
     var body: some View {
@@ -114,7 +118,7 @@ struct OnboardingView: View {
                         .frame(width: 36, height: 36)
                         .background(Color.secondary.opacity(0.12), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel("上一步")
             } else {
                 Color.clear.frame(width: 36, height: 36)
@@ -148,6 +152,7 @@ struct OnboardingView: View {
 
     private func back() {
         guard index > 0 else { return }
+        navigatingBackward = true
         withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) {
             index -= 1
         }
@@ -156,6 +161,7 @@ struct OnboardingView: View {
     private func advance(from expected: Step) {
         guard current == expected else { return }
         if index + 1 < resolvedSteps.count {
+            navigatingBackward = false
             withAnimation(reduceMotion ? nil : .spring(duration: 0.4)) { index += 1 }
         } else {
             finish()
@@ -233,12 +239,17 @@ struct OnboardingView: View {
                             await pluginManager.refreshIndexes()
                         }
                     } label: {
-                        if pluginManager.isRefreshingIndex {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label("刷新", systemImage: "arrow.clockwise")
-                                .font(.caption)
+                        ZStack {
+                            if pluginManager.isRefreshingIndex {
+                                ProgressView().controlSize(.small)
+                                    .transition(.opacity)
+                            } else {
+                                Label("刷新", systemImage: "arrow.clockwise")
+                                    .font(.caption)
+                                    .transition(.opacity)
+                            }
                         }
+                        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: pluginManager.isRefreshingIndex)
                     }
                     .disabled(pluginManager.isRefreshingIndex || pluginFlow.isWorking)
                     .accessibilityIdentifier("onboarding.plugins.refresh")
@@ -251,6 +262,7 @@ struct OnboardingView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 12)
+                    .transition(.opacity)
                 } else if featuredPluginEntries.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(pluginManager.indexError.map { "无法载入插件源：\($0)" } ?? "暂时无法获取插件列表，请检查网络后重试。")
@@ -265,8 +277,10 @@ struct OnboardingView: View {
                         }
                         .font(.subheadline.weight(.medium))
                     }
+                    .transition(.opacity)
                 } else {
                     ForEach(featuredPluginEntries) { entry in
+                        let isSameVersion = pluginManager.plugin(entry.id)?.manifest.version == entry.version
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.name)
@@ -279,19 +293,24 @@ struct OnboardingView: View {
                                 }
                             }
                             Spacer(minLength: 8)
-                            if let installed = pluginManager.plugin(entry.id)?.manifest.version, installed == entry.version {
-                                Label("已安装", systemImage: "checkmark.circle.fill")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.green)
-                            } else {
-                                Button(installedLabel(pluginID: entry.id)) {
-                                    pluginFlow.install(entry, from: pluginManager.builtInIndex)
+                            Group {
+                                if isSameVersion {
+                                    Label("已安装", systemImage: "checkmark.circle.fill")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.green)
+                                        .transition(.opacity)
+                                } else {
+                                    Button(installedLabel(pluginID: entry.id)) {
+                                        pluginFlow.install(entry, from: pluginManager.builtInIndex)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(Theme.accent)
+                                    .controlSize(.small)
+                                    .disabled(pluginFlow.isWorking || pluginManager.isRefreshingIndex)
+                                    .transition(.opacity)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Theme.accent)
-                                .controlSize(.small)
-                                .disabled(pluginFlow.isWorking || pluginManager.isRefreshingIndex)
                             }
+                            .contentCrossfade(on: isSameVersion)
                         }
                         .padding(12)
                         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -304,6 +323,7 @@ struct OnboardingView: View {
                         ProgressView().controlSize(.small)
                         Text("正在读取插件…").font(.caption).foregroundStyle(.secondary)
                     }
+                    .transition(.opacity)
                 }
 
                 Text("如需添加自建插件源或更多插件，请打开插件管理。")
@@ -311,6 +331,9 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .loadingCrossfade(pluginManager.isRefreshingIndex && pluginManager.builtInIndex.entries.isEmpty)
+            .contentCrossfade(on: featuredPluginEntries.isEmpty)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: pluginFlow.isWorking)
         } footer: {
             VStack(spacing: 10) {
                 primaryButton(isLastGuideStep ? "下一步" : "下一步：登录账户") { advance(from: .plugins) }
@@ -355,6 +378,7 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                         .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
 
                 if let first = loginProviders.first {
@@ -384,6 +408,7 @@ struct OnboardingView: View {
                         .padding(.vertical, 16)
                         Button("返回安装插件") {
                             if let pluginIndex = resolvedSteps.firstIndex(of: .plugins) {
+                                navigatingBackward = true
                                 withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) {
                                     index = pluginIndex
                                 }
@@ -394,6 +419,7 @@ struct OnboardingView: View {
                     }
                 }
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: signedInMessage != nil)
         } footer: {
             VStack(spacing: 8) {
                 primaryButton("继续") { advance(from: .signIn) }

@@ -111,7 +111,7 @@ public enum QMCAudio {
         return try publish(download, remote: url, ekey: ekey, pluginID: pluginID)
     }
 
-    private static func streamDownload(
+    static func streamDownload(
         request: URLRequest,
         session: URLSession,
         maxBytes: Int64
@@ -128,14 +128,14 @@ public enum QMCAudio {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 if Task.isCancelled {
-                    delegate.cancelAndCleanup()
+                    delegate.cancel(task: task)
                     continuation.resume(throwing: CancellationError())
                     return
                 }
                 delegate.start(task: task, continuation: continuation)
             }
         } onCancel: {
-            task.cancel()
+            delegate.cancel(task: task)
         }
     }
 
@@ -149,6 +149,7 @@ public enum QMCAudio {
         private var receivedBytes: Int64 = 0
         private var blockedRedirect = false
         private var terminalError: Error?
+        private var terminalResult: Result<(URL, HTTPURLResponse), Error>?
         private var continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>?
         private var finished = false
 
@@ -159,21 +160,55 @@ public enum QMCAudio {
         }
 
         func start(task: URLSessionDataTask, continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>) {
-            lock.withLock {
+            let immediate: Result<(URL, HTTPURLResponse), Error>? = lock.withLock {
+                if finished {
+                    return terminalResult ?? .failure(terminalError ?? CancellationError())
+                }
                 self.continuation = continuation
+                return nil
+            }
+            if let immediate {
+                continuation.resume(with: immediate)
+                return
             }
             task.resume()
         }
 
-        func cancelAndCleanup() {
-            let handle = lock.withLock { () -> FileHandle? in
+        func cancel(task: URLSessionDataTask) {
+            let (cont, handle, shouldCancel): (CheckedContinuation<(URL, HTTPURLResponse), Error>?, FileHandle?, Bool) = lock.withLock {
+                guard !finished else { return (nil, nil, false) }
                 finished = true
+                terminalError = CancellationError()
+                terminalResult = .failure(CancellationError())
+                let cont = continuation
+                continuation = nil
                 let current = fileHandle
                 fileHandle = nil
-                return current
+                return (cont, current, true)
+            }
+            if shouldCancel {
+                task.cancel()
             }
             try? handle?.close()
             try? FileManager.default.removeItem(at: destinationURL)
+            cont?.resume(throwing: CancellationError())
+        }
+
+        func cancelAndCleanup() {
+            let (cont, handle): (CheckedContinuation<(URL, HTTPURLResponse), Error>?, FileHandle?) = lock.withLock {
+                guard !finished else { return (nil, nil) }
+                finished = true
+                terminalError = CancellationError()
+                terminalResult = .failure(CancellationError())
+                let cont = continuation
+                continuation = nil
+                let current = fileHandle
+                fileHandle = nil
+                return (cont, current)
+            }
+            try? handle?.close()
+            try? FileManager.default.removeItem(at: destinationURL)
+            cont?.resume(throwing: CancellationError())
         }
 
         private func fail(_ error: Error, task: URLSessionTask) {
@@ -292,9 +327,11 @@ public enum QMCAudio {
                 let handle = fileHandle
                 fileHandle = nil
                 if let terminalError {
+                    terminalResult = .failure(terminalError)
                     return (cont, handle, .failure(terminalError))
                 }
                 if let error {
+                    terminalResult = .failure(error)
                     return (cont, handle, .failure(error))
                 }
                 guard let httpResponse, receivedBytes > 0 else {

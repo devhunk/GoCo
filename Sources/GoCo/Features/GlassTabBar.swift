@@ -107,6 +107,7 @@ struct GlassTabBar: View {
                 selectionPill
                     .frame(width: cellW - 8, height: geo.size.height)
                     .position(x: pillX, y: geo.size.height / 2)
+                    .animation(isDragging ? nil : settle, value: selection)
 
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button {
@@ -116,7 +117,7 @@ struct GlassTabBar: View {
                     } label: {
                         itemLabel(item)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(InstantPressFeedbackStyle(reduceMotion: true))
                     .accessibilityAddTraits(selection == item.tab ? .isSelected : [])
                     .frame(width: cellW, height: geo.size.height)
                     .position(x: cellW * (CGFloat(index) + 0.5), y: geo.size.height / 2)
@@ -257,7 +258,7 @@ struct IOSMiniPlayerBar: View {
             Button(action: showNowPlaying) {
                 trackSummary
             }
-            .buttonStyle(.plain)
+            .buttonStyle(InstantPressFeedbackStyle(reduceMotion: reduceMotion))
             .accessibilityLabel(nowPlayingAccessibilityLabel)
             .accessibilityHint("打开正在播放")
 
@@ -285,6 +286,7 @@ struct IOSMiniPlayerBar: View {
         // accessory is system-hosted and grows by only 2pt (42 → 44pt).
         .padding(.vertical, presentation.isInline ? 0 : 4)
         .frame(maxWidth: .infinity)
+        .animation(AppAnimation.quick, value: presentation.isInline)
     }
 
     private var trackSummary: some View {
@@ -361,13 +363,24 @@ struct IOSMiniPlayerBar: View {
         if #available(iOS 18.0, *) {
             player.showNowPlaying = true
         } else {
-            withAnimation(NowPlayingPresentationMetrics.presentationAnimation) {
+            withAnimation(reduceMotion ? AppAnimation.quick : NowPlayingPresentationMetrics.presentationAnimation) {
                 player.showNowPlaying = true
             }
         }
         #else
-        withAnimation(AppAnimation.smooth) { player.showNowPlaying = true }
+        withAnimation(reduceMotion ? AppAnimation.quick : AppAnimation.smooth) { player.showNowPlaying = true }
         #endif
+    }
+}
+
+private struct InstantPressFeedbackStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.98 : 1)
+            .animation(AppAnimation.quick, value: configuration.isPressed)
     }
 }
 

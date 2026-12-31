@@ -198,7 +198,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                     if isLoading {
                         SkeletonView(cornerRadius: circularArtwork ? 150 : 12)
                     } else {
-                        CachedAsyncImage(url: artworkURL?.resizedImageURL(1536), animated: false)
+                        CachedAsyncImage(url: artworkURL?.resizedImageURL(ImageCache.preferredHeroArtworkPixels), animated: false)
                     }
                 }
                 .containerRelativeFrame(.horizontal) { width, _ in
@@ -212,7 +212,7 @@ struct PlaylistDetailHero<Actions: View>: View {
                     // Size the skeleton itself, independently of an empty image's proposal.
                     SkeletonView(cornerRadius: circularArtwork ? size / 2 : 12)
                 } else {
-                    CachedAsyncImage(url: artworkURL?.resizedImageURL(1536), animated: false)
+                    CachedAsyncImage(url: artworkURL?.resizedImageURL(ImageCache.preferredHeroArtworkPixels), animated: false)
                 }
             }
             .frame(width: size, height: size)
@@ -421,6 +421,8 @@ struct HistorySourceMenu: View {
             .pickerStyle(.inline)
         } label: {
             icon
+                .id(selection)
+                .transition(.opacity)
                 .frame(width: PlaylistActionMetrics.height, height: PlaylistActionMetrics.height)
                 #if os(macOS)
                 .compatGlass(in: Circle())
@@ -428,6 +430,7 @@ struct HistorySourceMenu: View {
                 #else
                 .compatGlass(interactive: true, in: Circle())
                 #endif
+                .contentCrossfade(on: selection)
         }
         .accessibilityLabel(title)
         .accessibilityValue(selection?.name ?? allTitle)

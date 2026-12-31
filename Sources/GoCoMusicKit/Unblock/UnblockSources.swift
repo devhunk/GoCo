@@ -55,6 +55,10 @@ private func probeTiers(_ source: any UnblockSource, _ query: UnblockQuery,
         entries[key] = (now.addingTimeInterval(Self.lifetime), song)
         return song
     }
+
+    public func removeAll() {
+        entries.removeAll()
+    }
 }
 
 // MARK: - NetEase song lookup

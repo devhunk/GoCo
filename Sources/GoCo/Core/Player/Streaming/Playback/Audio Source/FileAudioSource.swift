@@ -53,6 +53,7 @@ final class FileAudioSource: NSObject, CoreAudioStreamSource {
     }
 
     deinit {
+        close()
         buffer.deallocate()
         mp4Restructure.clear()
     }

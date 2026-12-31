@@ -14,6 +14,7 @@ struct CurrentPlaybackDeviceButton: View {
     var tint: Color = .white.opacity(0.85)
     @State private var deviceName = ""
     @State private var deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    @State private var isPressed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if targetEnvironment(simulator)
     @State private var showsSimulatorRouteNotice = false
@@ -37,6 +38,9 @@ struct CurrentPlaybackDeviceButton: View {
             }
         }
         .foregroundStyle(tint)
+        .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1)
+        .opacity(isPressed ? 0.72 : 1)
+        .animation(AppAnimation.quick, value: isPressed)
         .animation(reduceMotion ? nil : AppAnimation.standard, value: deviceSymbol)
         .animation(reduceMotion ? nil : AppAnimation.standard, value: deviceName)
         .padding(.horizontal, showsName ? 8 : 0)
@@ -51,7 +55,7 @@ struct CurrentPlaybackDeviceButton: View {
             } label: {
                 Color.clear.contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityLabel("隔空播放，当前设备：\(deviceName)")
             .accessibilityIdentifier("iPadAirPlayButton")
             .alert("播放设备", isPresented: $showsSimulatorRouteNotice) {
@@ -60,7 +64,9 @@ struct CurrentPlaybackDeviceButton: View {
                 Text("当前为 iOS 模拟器，声音通过 Mac 输出。请在 Mac 的声音设置中切换输出设备；AirPlay 和蓝牙设备选择需在 iPhone 或 iPad 真机上使用。")
             }
             #else
-            AnchoredAirPlayPicker(accessibilityName: "隔空播放，当前设备：\(deviceName)")
+            AnchoredAirPlayPicker(accessibilityName: "隔空播放，当前设备：\(deviceName)") { pressed in
+                isPressed = pressed
+            }
             #endif
         }
         .onAppear(perform: updateDeviceName)
@@ -116,6 +122,7 @@ struct CurrentPlaybackDeviceButton: View {
 /// when that entry point is absent. This path is not App Store safe.
 private struct AnchoredAirPlayPicker: UIViewRepresentable {
     let accessibilityName: String
+    var onPressChange: (Bool) -> Void = { _ in }
 
     final class PickerView: UIView {
         let button = UIButton(type: .custom)
@@ -151,10 +158,37 @@ private struct AnchoredAirPlayPicker: UIViewRepresentable {
 
     final class Coordinator: NSObject, AVRoutePickerViewDelegate {
         private var controls: NSObject?
+        private var backgroundObserver: NSObjectProtocol?
         weak var picker: PickerView?
+        var onPressChange: (Bool) -> Void = { _ in }
+
+        override init() {
+            super.init()
+            backgroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.controls = nil
+                self?.picker?.button.accessibilityValue = "已收起"
+            }
+        }
+
+        deinit {
+            if let backgroundObserver {
+                NotificationCenter.default.removeObserver(backgroundObserver)
+            }
+        }
+
+        @objc func pressDown() { onPressChange(true) }
+        @objc func pressUp() { onPressChange(false) }
 
         @objc func showPicker(_ sender: UIButton) {
             guard controls == nil, let picker, picker.window != nil else { return }
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                showFallback(in: picker)
+                return
+            }
             guard let controlsType = NSClassFromString("MPMediaControls") as? NSObject.Type else {
                 showFallback(in: picker)
                 return
@@ -203,12 +237,16 @@ private struct AnchoredAirPlayPicker: UIViewRepresentable {
     func makeUIView(context: Context) -> PickerView {
         let view = PickerView()
         context.coordinator.picker = view
+        context.coordinator.onPressChange = onPressChange
         view.fallback.delegate = context.coordinator
+        view.button.addTarget(context.coordinator, action: #selector(Coordinator.pressDown), for: [.touchDown, .touchDragEnter])
+        view.button.addTarget(context.coordinator, action: #selector(Coordinator.pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         view.button.addTarget(context.coordinator, action: #selector(Coordinator.showPicker(_:)), for: .touchUpInside)
         return view
     }
     func updateUIView(_ view: PickerView, context: Context) {
         view.button.accessibilityLabel = accessibilityName
+        context.coordinator.onPressChange = onPressChange
     }
     static func dismantleUIView(_ view: PickerView, coordinator: Coordinator) {
         coordinator.dismiss()

@@ -127,6 +127,7 @@ struct GoCoFeedbackDetailView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .transition(.opacity)
             }
 
             if let labels = snapshot?.labels, !labels.isEmpty {
@@ -142,6 +143,7 @@ struct GoCoFeedbackDetailView: View {
                         }
                     }
                 }
+                .transition(.opacity)
             }
 
             if let url = snapshot?.publicURL ?? ticket.publicURL {
@@ -149,12 +151,14 @@ struct GoCoFeedbackDetailView: View {
                     Label("查看反馈链接", systemImage: "link")
                         .font(.footnote.weight(.medium))
                 }
+                .transition(.opacity)
             }
 
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundStyle(.red)
+                    .transition(.opacity)
             }
         }
         .padding(16)
@@ -162,6 +166,10 @@ struct GoCoFeedbackDetailView: View {
             Theme.LikedMusic.surface(colorScheme),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: errorMessage)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: snapshot?.labels ?? [])
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: (snapshot?.publicURL ?? ticket.publicURL) != nil)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: currentStatus)
     }
 
     private var submittedCard: some View {
@@ -206,6 +214,8 @@ struct GoCoFeedbackDetailView: View {
 
             if timelineEvents.isEmpty {
                 Text(isLoading ? "正在读取最新进展…" : "尚无评论或状态更新。")
+                    .contentTransition(reduceMotion ? .identity : .opacity)
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: isLoading)
                     .transition(.opacity)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -343,7 +353,7 @@ struct GoCoFeedbackDetailView: View {
                             .transition(.opacity)
                     }
                     Text(isSendingComment ? "正在发送…" : "发送评论")
-                        .transition(.opacity)
+                        .contentTransition(reduceMotion ? .identity : .opacity)
                         .fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity, minHeight: 40)

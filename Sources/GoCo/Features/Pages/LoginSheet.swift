@@ -76,11 +76,16 @@ struct NeteaseLoginSheet: View {
             .disabled(isBusy || smsActivity == .signingIn)
             .accessibilityIdentifier("neteaseLoginMethod")
 
-            if method == .qr {
-                qrSection
-            } else {
-                smsSection
+            Group {
+                if method == .qr {
+                    qrSection
+                        .transition(.opacity)
+                } else {
+                    smsSection
+                        .transition(.opacity)
+                }
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: method)
         }
         .onChange(of: phase) { _ in syncBusy() }
         .onChange(of: smsActivity) { _ in syncBusy() }
@@ -264,6 +269,7 @@ struct NeteaseLoginSheet: View {
                 Text("验证码已发送")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
+                    .transition(.opacity)
             }
 
             if let smsMessage {
@@ -271,16 +277,20 @@ struct NeteaseLoginSheet: View {
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.accent)
                     .multilineTextAlignment(.center)
+                    .transition(.opacity)
             }
 
             Button(action: signInWithSMS) {
                 Group {
                     if smsActivity == .signingIn {
                         ProgressView().controlSize(.small)
+                            .transition(.opacity)
                     } else if smsCompleted {
                         Text("登录成功")
+                            .transition(.opacity)
                     } else {
                         Text("登录")
+                            .transition(.opacity)
                     }
                 }
                 .font(Theme.Typography.body.weight(.semibold))
@@ -292,8 +302,11 @@ struct NeteaseLoginSheet: View {
                         : AnyShapeStyle(Color.secondary.opacity(0.25)))
                 )
                 .contentShape(Capsule())
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: smsActivity)
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: smsCompleted)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: canSignIn)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .disabled(!canSignIn)
             .accessibilityIdentifier("neteaseLoginSMSSubmit")
 
@@ -304,6 +317,8 @@ struct NeteaseLoginSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Theme.Layout.contentInset)
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: codeSent && smsMessage == nil)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: smsMessage)
     }
 
     private var canSignIn: Bool {
@@ -329,18 +344,27 @@ struct NeteaseLoginSheet: View {
             Group {
                 if smsActivity == .sendingCode {
                     ProgressView().controlSize(.small)
+                        .transition(.opacity)
                 } else if wait > 0 {
-                    Text("\(wait) 秒后重发").monospacedDigit()
+                    Text("\(wait) 秒后重发")
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: wait)
+                        .transition(.opacity)
                 } else {
                     Text("获取验证码")
+                        .transition(.opacity)
                 }
             }
             .font(Theme.Typography.body.weight(.medium))
             .foregroundStyle(enabled ? Theme.accent : Color.secondary)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: smsActivity)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: wait > 0)
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: enabled)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .disabled(!enabled)
         .accessibilityLabel(Text(wait > 0 ? "\(wait) 秒后可重新获取验证码" : "获取验证码"))
         .accessibilityIdentifier("neteaseSendSMSCode")
@@ -541,7 +565,7 @@ struct NeteaseLoginSheet: View {
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
-        let context = CIContext()
+        let context = CIContext(options: [.useSoftwareRenderer: true])
         guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
         #if os(macOS)
         return NSImage(cgImage: cgImage, size: NSSize(width: 180, height: 180))

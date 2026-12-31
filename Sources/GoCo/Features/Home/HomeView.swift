@@ -318,9 +318,11 @@ struct CoverCardBody: View {
                         CoverPlatformMarks(providers: [badge])
                     }
                 }
-                // One bitmap per cover instead of a masked layer stack; the
-                // play control stays outside so it remains a live control.
+                // One bitmap per cover instead of a masked layer stack on macOS;
+                // avoid per-card offscreen Metal render targets on iOS.
+                #if os(macOS)
                 .drawingGroup()
+                #endif
                 .overlay(alignment: .bottomLeading) {
                     if let onPlay {
                         PlayOverlayButton(visible: isHovering, action: onPlay)
@@ -446,6 +448,7 @@ struct HomeToplistsSection: View {
                 .frame(height: model.toplists.isEmpty ? 0 : toplistHeight)
             }
         }
+        .loadingCrossfade(model.loadingModules.contains(.toplists))
     }
 }
 
@@ -522,8 +525,19 @@ private struct HomeToplistPreview: View, Equatable {
             .buttonStyle(.rowPress)
             .padding(.bottom, Self.headerGap)
             if let tracks, !tracks.isEmpty {
+                let topTracks = Array(tracks.prefix(10))
+                let keyedTracks: [(key: String, index: Int, track: Track)] = {
+                    var seen: [Int: Int] = [:]
+                    return topTracks.enumerated().map { index, track in
+                        let occurrence = seen[track.id, default: 0]
+                        seen[track.id] = occurrence + 1
+                        return (occurrence == 0 ? "\(track.id)" : "\(track.id)#\(occurrence)", index, track)
+                    }
+                }()
                 LazyVStack(spacing: 1) {
-                    ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.id) { index, track in
+                    ForEach(keyedTracks, id: \.key) { item in
+                        let index = item.index
+                        let track = item.track
                         TrackRow(track: track, index: index + 1, style: .likedMusic,
                                  showsLikeButton: false,
                                  showsAlbumSubtitle: true,

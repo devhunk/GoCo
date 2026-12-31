@@ -1,181 +1,146 @@
 #if os(iOS)
 import SwiftUI
 
-/// Product information, updates, project links and notices, shown inline in
-/// Settings. `licensesRoute` is pushed on the hosting stack, which differs per
-/// platform; the disclaimer sheet is hosted on the Form by the caller.
-struct AboutSections<LicensesRoute: Hashable>: View {
+/// Product information, project links and notices, pushed from Settings.
+/// `licensesRoute` is pushed on the hosting stack.
+struct AboutDetailView<LicensesRoute: Hashable>: View {
     let licensesRoute: LicensesRoute
-    @Binding var showsGuide: Bool
-    @Binding var showsDisclaimer: Bool
-    @Binding var showsSponsor: Bool
-    @Binding var manualUpdateRelease: AppReleaseInfo?
-    @ObservedObject private var updateManager = AppUpdateManager.shared
     @State private var copiedQQGroup = false
-    @State private var manualCheckMessage: String?
+    @State private var copyResetTask: Task<Void, Never>?
+    private enum AboutSheet: String, Identifiable {
+        case disclaimer
+        case sponsor
+
+        var id: String { rawValue }
+    }
+    @State private var activeSheet: AboutSheet?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let info = AppAboutInfo()
 
     var body: some View {
-        Section {
-            AboutHeader(info: info)
-
+        Form {
             Group {
-                LabeledContent { Text(info.version) } label: { Label("版本", systemImage: "number") }
-                LabeledContent { Text(info.build) } label: { Label("构建号", systemImage: "hammer") }
-                if let commit = info.commit {
-                    LabeledContent { Text(commit) } label: { Label("提交", systemImage: "arrow.triangle.branch") }
-                }
-                LabeledContent { Text(info.developer) } label: { Label("开发者", systemImage: "person") }
-            }
-            .textSelection(.enabled)
-
-            Button {
-                manualCheckMessage = nil
-                Task {
-                    let outcome = await updateManager.checkManually()
-                    switch outcome {
-                    case .updateAvailable(let release):
-                        manualCheckMessage = nil
-                        manualUpdateRelease = release
-                    case .upToDate:
-                        manualCheckMessage = String(localized: "当前已是最新版本（\(info.version)）")
-                    case .failed(let message):
-                        manualCheckMessage = message
+                Section {
+                    AboutHeader(info: info)
+                    LabeledContent("版本") {
+                        Text("\(info.version) (\(info.build))").monospacedDigit()
                     }
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(.primary)
-                    Spacer(minLength: 8)
-                    if updateManager.isChecking {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else if let update = updateManager.availableUpdate {
-                        Text("新版本 \(update.version)")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.accent)
-                            .monospacedDigit()
-                        DisclosureChevron()
-                    } else {
-                        DisclosureChevron()
+                    Group {
+                        if let commit = info.commit {
+                            LabeledContent { Text(commit) } label: {
+                                Label("提交", systemImage: "arrow.triangle.branch")
+                            }
+                        }
+                        LabeledContent { Text(info.developer) } label: {
+                            Label("开发者", systemImage: "person")
+                        }
                     }
+                    .textSelection(.enabled)
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(updateManager.isChecking)
-            .accessibilityIdentifier("about.checkUpdates")
 
-            if updateManager.isChecking {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("正在检查更新…")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("about.updateStatus")
-            } else if let manualCheckMessage {
-                Text(manualCheckMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("about.updateStatus")
-            }
-
-            if let url = info.repositoryURL {
-                AboutLinkRow(title: "开源仓库", systemImage: "chevron.left.forwardslash.chevron.right",
-                             detail: info.repository, url: url)
-            }
-
-            Button {
-                Platform.copyToPasteboard(string: info.qqGroup)
-                ToastCenter.shared.show(String(localized: "已拷贝 QQ 群号：\(info.qqGroup)"))
-                withAnimation { copiedQQGroup = true }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1.5))
-                    withAnimation { copiedQQGroup = false }
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    Label("QQ 交流群", systemImage: "bubble.left.and.bubble.right")
-                    Spacer(minLength: 8)
-                    if copiedQQGroup {
-                        Label("已拷贝", systemImage: "checkmark")
-                            .font(.subheadline)
-                            .foregroundStyle(.green)
-                    } else {
-                        Text(info.qqGroup)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                        Image(systemName: "doc.on.doc")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                Section {
+                    if let url = info.repositoryURL {
+                        AboutLinkRow(title: "开源仓库", systemImage: "chevron.left.forwardslash.chevron.right",
+                                     detail: info.repository, url: url)
                     }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("about.qqGroup")
 
-            NavigationLink(value: licensesRoute) {
-                HStack {
-                    Label("开源协议", systemImage: "doc.text")
-                    Spacer(minLength: 8)
-                    Text("GNU AGPL v3.0")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .pageFormNavigationRow()
-            .accessibilityIdentifier("about.license")
+                    Button {
+                        Platform.copyToPasteboard(string: info.qqGroup)
+                        copyResetTask?.cancel()
+                        withAnimation(reduceMotion ? AppAnimation.quick : AppAnimation.standard) { copiedQQGroup = true }
+                        copyResetTask = Task { @MainActor in
+                            do { try await Task.sleep(for: .seconds(1.5)) }
+                            catch { return }
+                            guard !Task.isCancelled else { return }
+                            withAnimation(reduceMotion ? AppAnimation.quick : AppAnimation.standard) { copiedQQGroup = false }
+                            copyResetTask = nil
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Label("QQ 交流群", systemImage: "bubble.left.and.bubble.right")
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            if copiedQQGroup {
+                                Label("已拷贝", systemImage: "checkmark")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.green)
+                                    .transition(.opacity)
+                            } else {
+                                HStack(spacing: 12) {
+                                    Text(info.qqGroup)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .transition(.opacity)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("about.qqGroup")
 
-            Button {
-                showsSponsor = true
-            } label: {
-                HStack {
-                    Label {
-                        Text("赞助支持")
+                    NavigationLink(value: licensesRoute) {
+                        HStack {
+                            Label("开源协议", systemImage: "doc.text")
+                            Spacer(minLength: 8)
+                            Text("GNU AGPL v3.0")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .pageFormNavigationRow()
+                    .accessibilityIdentifier("about.license")
+
+                    Button {
+                        activeSheet = .sponsor
+                    } label: {
+                        HStack {
+                            Label {
+                                Text("赞助支持")
+                                    .foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "heart.fill")
+                                    .foregroundStyle(.pink)
+                            }
+                            Spacer(minLength: 8)
+                            DisclosureChevron()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("about.sponsor")
+
+                    Button {
+                        activeSheet = .disclaimer
+                    } label: {
+                        Label("免责声明", systemImage: "exclamationmark.shield")
                             .foregroundStyle(.primary)
-                    } icon: {
-                        Image(systemName: "heart.fill")
-                            .foregroundStyle(.pink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                    Spacer(minLength: 8)
-                    DisclosureChevron()
+                } header: {
+                    Text("项目与支持")
+                } footer: {
+                    Text("\(info.name) 以 GNU AGPL v3.0 开源。非官方第三方客户端，与各音乐平台无关；音乐内容与数据来自当前选择的音乐平台，版权归原权利人所有。")
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("about.sponsor")
-
-            Button {
-                showsGuide = true
-            } label: {
-                Label("使用指南", systemImage: "sparkles.rectangle.stack")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+        }
+        .pageFormStyle()
+        .navigationTitle("关于")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .disclaimer: DisclaimerView()
+            case .sponsor: SponsorView()
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("about.guide")
-
-            Button {
-                showsDisclaimer = true
-            } label: {
-                Label("免责声明", systemImage: "exclamationmark.shield")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        } header: {
-            Text("关于")
-        } footer: {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                Text("\(info.name) 以 GNU AGPL v3.0 开源，使用并参考了多个开源项目。")
-                Text("\(info.name) 是非官方的第三方客户端，与各音乐平台无关。音乐内容与数据均来自当前选择的音乐平台，版权归原权利人所有。")
-            }
+        }
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
         }
     }
 }
@@ -218,6 +183,7 @@ struct SponsorView: View {
 
     @State private var channel: SponsorChannel = .wechat
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
@@ -242,11 +208,14 @@ struct SponsorView: View {
                                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                         )
                         .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+                        .id(channel)
+                        .transition(.opacity)
 
                     VStack(spacing: Theme.Spacing.tight) {
                         Text(channel.tip)
                             .font(Theme.Typography.secondary)
                             .foregroundStyle(.secondary)
+                            .contentTransition(reduceMotion ? .identity : .opacity)
                         Text("感谢支持 GoCo 的持续开发与维护。")
                             .font(Theme.Typography.caption)
                             .foregroundStyle(.tertiary)
@@ -271,6 +240,7 @@ struct SponsorView: View {
                 .padding(.horizontal, Theme.Spacing.page)
                 .padding(.vertical, Theme.Spacing.largeSection)
                 .frame(maxWidth: .infinity)
+                .contentCrossfade(on: channel)
             }
             .navigationTitle("赞助支持")
             #if os(iOS)
@@ -352,6 +322,7 @@ private struct AboutLinkRow: View {
         Link(destination: url) {
             HStack(spacing: 12) {
                 Label(title, systemImage: systemImage)
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 if let detail {
                     Text(detail)
@@ -366,7 +337,6 @@ private struct AboutLinkRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityHint(Text(url.absoluteString))
     }
 }
@@ -431,6 +401,7 @@ struct OpenSourceLicensesView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
+                        .foregroundStyle(.primary)
                     Text(license)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -442,7 +413,6 @@ struct OpenSourceLicensesView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -452,7 +422,6 @@ private struct ProjectRow: View {
     var body: some View {
         if let url = entry.url {
             Link(destination: url) { content(showsArrow: true) }
-                .buttonStyle(.plain)
         } else {
             content(showsArrow: false)
         }
@@ -462,6 +431,7 @@ private struct ProjectRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: entry.name)
+                    .foregroundStyle(.primary)
                 if let license = entry.license {
                     Text(LocalizedStringKey(license))
                         .font(.caption)

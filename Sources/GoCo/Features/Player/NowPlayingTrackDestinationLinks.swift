@@ -27,7 +27,7 @@ struct NowPlayingTrackDestinationLinks: View {
                             .contentShape(Rectangle())
                             .padding(.vertical, 3)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.headerPress)
                     .accessibilityLabel("查看艺人：\(artist.name)")
                 }
             }

@@ -10,6 +10,7 @@ struct PlatformLoginSheet: View {
     /// Called once the account is saved; nil dismisses the presenting sheet.
     var onDone: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var account: AccountStore
     @State private var image: PlatformImage?
     @State private var qqChannel = QQMusicLoginChannel.qq
@@ -33,20 +34,31 @@ struct PlatformLoginSheet: View {
                 .onChange(of: qqChannel) { _ in requestNewQR() }
             }
             Text(provider == .qishui ? "请使用已登录的汽水音乐 App 扫码并确认登录" : provider == .bodian ? "请使用波点音乐 App 扫码并确认登录" : provider == .bilibili ? "请使用哔哩哔哩 App 扫码并确认登录" : provider == .qq ? "请使用\(qqChannel.name)扫描二维码并确认登录" : "请使用酷狗音乐扫描二维码并确认登录")
-                .font(Theme.Typography.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .contentTransition(reduceMotion ? .identity : .opacity)
             LoginQRCodeFrame(image: image) { EmptyView() }
-            Text(status).font(Theme.Typography.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(status)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .contentTransition(reduceMotion ? .identity : .opacity)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: status)
             #if os(iOS)
             if let singleDeviceHint {
                 Text(singleDeviceHint)
                     .font(Theme.Typography.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
                     .padding(.horizontal, Theme.Layout.contentInset)
+                    .transition(.opacity)
             }
             #endif
             Button("刷新二维码") { requestNewQR() }
-                .buttonStyle(.plain).font(Theme.Typography.caption).foregroundStyle(Theme.accent)
+                .buttonStyle(.pressable).font(Theme.Typography.caption).foregroundStyle(Theme.accent)
                 .disabled(isSaving)
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: qqChannel)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: singleDeviceHint)
         .onChange(of: isSaving) { isBusy = $0 }
         .task(id: refresh) { await login() }
         .onDisappear {
@@ -339,7 +351,7 @@ struct PlatformLoginSheet: View {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(value.utf8)
         guard let output = filter.outputImage?.transformed(by: .init(scaleX: 8, y: 8)),
-              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+              let cg = CIContext(options: [.useSoftwareRenderer: true]).createCGImage(output, from: output.extent) else { return nil }
         #if os(macOS)
         return NSImage(cgImage: cg, size: NSSize(width: 200, height: 200))
         #else

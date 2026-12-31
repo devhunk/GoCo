@@ -49,8 +49,16 @@ struct WatchSyncSettingsView: View {
             storageAndQualitySection
             if !bridge.transfers.isEmpty {
                 transfersSection
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.transfers.isEmpty)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.transfers.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: hasFailedTransfers)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: hasInFlightTransfers)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: cloud.isEnabled)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.lastSyncError)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: availablePlaylists.isEmpty)
         .navigationTitle("Apple Watch 同步")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -89,6 +97,7 @@ struct WatchSyncSettingsView: View {
                 Text(syncError)
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .transition(.opacity)
             }
         }
     }
@@ -121,11 +130,14 @@ struct WatchSyncSettingsView: View {
                         } label: {
                             HStack {
                                 Label(isSyncingAccounts ? "正在同步账户…" : "将账户同步至 Apple Watch", systemImage: "applewatch")
+                                    .contentTransition(reduceMotion ? .identity : .opacity)
                                 Spacer()
                                 if isSyncingAccounts {
                                     ProgressView()
+                                        .transition(.opacity)
                                 }
                             }
+                            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: isSyncingAccounts)
                         }
                         .disabled(isSyncingAccounts || manager.isSwitching)
                     }
@@ -162,7 +174,7 @@ struct WatchSyncSettingsView: View {
                         $0.rawPlaylistID == Int64(entry.playlist.id)
                     }
                     Button {
-                        withAnimation(AppAnimation.snappy) {
+                        withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
                             togglePinnedPlaylist(entry.playlist, provider: entry.provider)
                         }
                     } label: {
@@ -189,12 +201,14 @@ struct WatchSyncSettingsView: View {
                 HStack {
                     Label(bridge.isPushingOfflineTracks ? "正在准备离线歌曲…" : "立即传输离线歌曲至 Apple Watch",
                           systemImage: "arrow.down.circle")
+                        .contentTransition(reduceMotion ? .identity : .opacity)
                     Spacer()
                     if bridge.isPushingOfflineTracks {
                         ProgressView()
                             .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: bridge.isPushingOfflineTracks)
             }
             .disabled(bridge.isPushingOfflineTracks || !bridge.isPaired || !bridge.isWatchAppInstalled)
         } header: {
@@ -275,17 +289,13 @@ struct WatchSyncSettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.red)
                                 .help(err)
-                        } else if item.isStored {
-                            // Only a receipt from the watch may read as done.
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .modifier(PlayerSymbolTransition(symbol: "checkmark.circle.fill"))
+                                .transition(.opacity)
                         } else if item.isFinished {
-                            // Handed to the system, not yet confirmed on the
-                            // watch; the receipt is still on its way.
-                            Image(systemName: "clock.badge.checkmark")
-                                .foregroundStyle(.secondary)
-                                .modifier(PlayerSymbolTransition(symbol: "clock.badge.checkmark"))
+                            // Only a receipt from the watch may read as done.
+                            let symbol = item.isStored ? "checkmark.circle.fill" : "clock.badge.checkmark"
+                            Image(systemName: symbol)
+                                .foregroundStyle(item.isStored ? .green : .secondary)
+                                .modifier(PlayerSymbolTransition(symbol: symbol))
                         } else {
                             Button(role: .destructive) {
                                 bridge.cancelTransfer(id: item.id)
@@ -294,6 +304,7 @@ struct WatchSyncSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
+                            .transition(.opacity)
                         }
                     }
 
@@ -344,8 +355,10 @@ struct WatchSyncSettingsView: View {
                     .frame(width: 8, height: 8)
                 Text(value)
                     .foregroundStyle(.secondary)
+                    .contentTransition(reduceMotion ? .identity : .opacity)
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: active)
     }
 
     private func togglePinnedPlaylist(_ playlist: PlaylistSummary, provider: MusicProvider) {

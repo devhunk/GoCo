@@ -264,7 +264,7 @@ Worker 根据 Issue 正文中的设备 ID 查找该设备的 `ios`、`watchos` �
   - `GET /v1/admin/telemetry/features`：播放、手表传输、同步、插件、搜索、歌词、更新提示与反馈漏斗聚合指标。
   - `GET /v1/admin/telemetry/events`：原始事件分页查询（支持 `days`、`event_name`、`platform`、`channel`、`ip`、`install_id`、`limit<=200`、`offset`）。
   - `GET /v1/admin/telemetry/ips`：IP 与地理/ASN/运营商聚合表（含独立安装数、事件数、错误数、最近上报时间）。
-- `GET /admin/telemetry`：内置响应式亮/暗色单页管理看板（零外部 CDN/字体/脚本，使用每请求随机 nonce CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`X-Robots-Tag: noindex, nofollow`）。
+- `GET /admin/telemetry`：内置响应式亮/暗色单页管理看板（零外部 CDN/字体/脚本，使用每请求随机 nonce CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`X-Robots-Tag: noindex, nofollow`）。界面分「概览 / 稳定性 / 用户构成 / 排查明细」四个视图：概览先给健康结论与核心链路状态、再展示可切换单指标的趋势与留存进度；稳定性为功能列表 + 详情主从视图（含同步类型×结果、插件失败率表），可直接跳转筛选后的相关事件；用户构成按维度切换展示占比；排查明细支持原始事件整行展开（中文属性标签、本地时间、原始 JSON 折叠）与 IP 聚合排序/搜索/联动筛选。
 
 ## 部署
 

@@ -88,7 +88,7 @@ final class NowPlayingArtworkStore: ObservableObject {
 
         guard let trackID,
               let artworkURL,
-              let imageURL = artworkURL.resizedImageURL(1536) else {
+              let imageURL = artworkURL.resizedImageURL(ImageCache.preferredHeroArtworkPixels) else {
             return
         }
 

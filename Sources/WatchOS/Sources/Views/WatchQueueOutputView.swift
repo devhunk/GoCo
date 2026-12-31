@@ -156,6 +156,7 @@ struct WatchQueueOutputView: View {
                     Image(systemName: audioRouteMonitor.currentOutputSymbol)
                         .foregroundStyle(WatchTheme.accent)
                         .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                        .symbolEffectsRemoved(reduceMotion)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: audioRouteMonitor.currentOutputSymbol)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
@@ -165,6 +166,7 @@ struct WatchQueueOutputView: View {
                             .font(.caption2)
                             .foregroundStyle(WatchTheme.secondaryText)
                             .lineLimit(1)
+                            .contentTransition(reduceMotion ? .opacity : .opacity)
                     }
                     Spacer()
                     if audioRouteMonitor.isPresentingPicker {
@@ -172,6 +174,8 @@ struct WatchQueueOutputView: View {
                             .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: audioRouteMonitor.isPresentingPicker)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: outputSubtitle)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("音频输出设备，\(outputSubtitle)")
@@ -184,7 +188,6 @@ struct WatchQueueOutputView: View {
                         .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: audioRouteMonitor.isPresentingPicker)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: audioRouteMonitor.pickerFeedback)
 
             if coordinator.route == .remoteIPhone {
@@ -196,6 +199,8 @@ struct WatchQueueOutputView: View {
                         Text("\(Int((coordinator.remoteVolume * 100).rounded()))%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(WatchTheme.secondaryText)
+                            .contentTransition(reduceMotion ? .opacity : .numericText())
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: Int((coordinator.remoteVolume * 100).rounded()))
                     }
                     Slider(
                         value: Binding(
@@ -281,6 +286,7 @@ struct WatchQueueOutputView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.queue.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: coordinator.queue.map(\.id))
     }
 
 }

@@ -12,17 +12,20 @@ struct CustomSourceSections: View {
     var bestPin: CustomSourcePin?
     var currentPin: CustomSourcePin?
     let action: (CustomSourcePin, DownloadCandidateResult.Found) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ForEach(search.sources) { source in
             Section {
                 if let failure = source.failure {
                     Text(failure).font(.callout).foregroundStyle(.secondary)
+                        .transition(.opacity)
                 } else if source.platforms.isEmpty {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("正在加载音源").foregroundStyle(.secondary)
                     }
+                    .transition(.opacity)
                 }
                 ForEach(source.platforms) { platform in
                     ForEach(platform.rows) { row in
@@ -32,9 +35,15 @@ struct CustomSourceSections: View {
             } header: {
                 HStack(spacing: 6) {
                     Text(source.name)
-                    if source.isLoading, source.failure == nil { ProgressView().controlSize(.mini) }
+                    if source.isLoading, source.failure == nil {
+                        ProgressView().controlSize(.mini)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: source.isLoading)
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: source.platforms.isEmpty)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: source.isLoading)
         }
     }
 
@@ -47,7 +56,6 @@ struct CustomSourceSections: View {
                               isLoading: row.result == nil, isAvailable: found != nil,
                               isBest: row.pin == bestPin, isCurrent: row.pin == currentPin)
         }
-        .buttonStyle(.plain)
         .disabled(found == nil)
     }
 
@@ -94,7 +102,7 @@ struct SourceOptionLabel: View {
                             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                     }
                 }
-                .animation(reduceMotion ? nil : AppAnimation.snappy, value: isBest)
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: isBest)
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }

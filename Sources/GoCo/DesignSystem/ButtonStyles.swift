@@ -25,18 +25,19 @@ private struct MacInteractiveCardStyle: ButtonStyle {
     var hoverScale: CGFloat
     var pressScale: CGFloat
     @State private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? pressScale : (isHovering ? hoverScale : 1.0))
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressScale : (isHovering ? hoverScale : 1.0)))
             .shadow(
                 color: showShadow && isHovering ? .black.opacity(0.15) : .clear,
                 radius: isHovering ? 12 : 0,
                 x: 0,
                 y: isHovering ? 4 : 0
             )
-            .animation(AppAnimation.spring, value: configuration.isPressed)
-            .animation(AppAnimation.spring, value: isHovering)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.spring, value: configuration.isPressed)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.spring, value: isHovering)
             .scrollAwareHover { isHovering = $0 }
     }
 }
@@ -288,6 +289,7 @@ struct PressableButtonStyle: PrimitiveButtonStyle {
 /// Filter chips (category pickers).
 struct ChipButtonStyle: ButtonStyle {
     var isSelected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #if os(macOS)
     @State private var isHovering = false
@@ -307,9 +309,10 @@ struct ChipButtonStyle: ButtonStyle {
                 )
             )
             .foregroundStyle(isSelected ? .white : .primary)
-            .scaleEffect(configuration.isPressed ? 0.95 : (isHovering ? 1.03 : 1.0))
-            .animation(AppAnimation.spring, value: configuration.isPressed)
-            .animation(AppAnimation.spring, value: isHovering)
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.95 : (isHovering ? 1.03 : 1.0)))
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.spring, value: configuration.isPressed)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.spring, value: isHovering)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: isSelected)
             .scrollAwareHover { isHovering = $0 }
         #else
         configuration.label
@@ -324,8 +327,9 @@ struct ChipButtonStyle: ButtonStyle {
                 )
             )
             .foregroundStyle(isSelected ? .white : .primary)
-            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-            .animation(AppAnimation.spring, value: configuration.isPressed)
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.95 : 1.0))
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.spring, value: configuration.isPressed)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: isSelected)
         #endif
     }
 }

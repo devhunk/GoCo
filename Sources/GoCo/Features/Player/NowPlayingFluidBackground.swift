@@ -243,6 +243,20 @@ final class ArtworkFlowRenderer: @unchecked Sendable {
         }
     }
 
+    func waitUntilIdle(timeout: DispatchTime = .now() + .milliseconds(500)) {
+        var acquired = 0
+        for _ in 0..<3 {
+            if slots.wait(timeout: timeout) == .success {
+                acquired += 1
+            } else {
+                break
+            }
+        }
+        for _ in 0..<acquired {
+            slots.signal()
+        }
+    }
+
     var isAvailable: Bool { pipeline != nil && queue != nil }
 
     func texture(from image: CGImage) throws -> MTLTexture? {
@@ -451,7 +465,9 @@ final class ArtworkFlowRenderer: @unchecked Sendable {
 
 enum ArtworkFlowPreparation {
     private static let context = CIContext(options: [
-        .cacheIntermediates: false, .workingFormat: CIFormat.RGBAh.rawValue
+        .cacheIntermediates: false,
+        .workingFormat: CIFormat.RGBAh.rawValue,
+        .useSoftwareRenderer: true
     ])
 
     private static func softenedImage(_ image: CGImage) -> CIImage {
@@ -643,6 +659,9 @@ final class FluidBackgroundNativeView: PlatformView {
         NotificationCenter.default.addObserver(self, selector: #selector(rotationDidEnd),
             name: CoverRotation.didEnd, object: nil)
         #endif
+        #if os(iOS)
+        producer.setSuspended(UIApplication.shared.applicationState != .active, drain: false)
+        #endif
         target.view = self
         initialization = Task { [weak self] in
             let renderer = await ArtworkFlowRenderer.prepared()
@@ -662,7 +681,7 @@ final class FluidBackgroundNativeView: PlatformView {
             #endif
             self.surface = surface
             self.layoutSurface()
-            if let pending = self.pendingArtwork {
+            if !self.producer.isSuspended, let pending = self.pendingArtwork {
                 self.pendingArtwork = nil
                 self.prepare(pending.image, id: pending.id, key: pending.key)
             }
@@ -679,10 +698,20 @@ final class FluidBackgroundNativeView: PlatformView {
     }
 
     #if os(iOS)
+    private var inFlightArtwork: (image: CGImage, id: ObjectIdentifier, key: String?)?
+
     @objc private func pauseRendering() {
         link?.invalidate()
         link = nil
         lastTime = nil
+        if preparation != nil {
+            preparation?.cancel()
+            preparation = nil
+            if let inFlightArtwork {
+                pendingArtwork = inFlightArtwork
+                self.inFlightArtwork = nil
+            }
+        }
         producer.setSuspended(true, drain: false)
     }
 
@@ -690,12 +719,26 @@ final class FluidBackgroundNativeView: PlatformView {
         link?.invalidate()
         link = nil
         lastTime = nil
+        if preparation != nil {
+            preparation?.cancel()
+            preparation = nil
+            if let inFlightArtwork {
+                pendingArtwork = inFlightArtwork
+                self.inFlightArtwork = nil
+            }
+        }
         producer.setSuspended(true, drain: true)
+        renderer?.waitUntilIdle()
     }
 
     @objc private func resumeRendering() {
         producer.setSuspended(false, drain: false)
         lastTime = nil
+        if let renderer, let pending = pendingArtwork {
+            pendingArtwork = nil
+            self.renderer = renderer
+            prepare(pending.image, id: pending.id, key: pending.key)
+        }
         updateLink()
         drawFrame()
     }
@@ -725,13 +768,16 @@ final class FluidBackgroundNativeView: PlatformView {
             if (id != artworkID || keyChanged), let image = artwork.cgImageRef {
                 artworkID = id
                 lastArtworkKey = artworkKey
-                if renderer != nil { prepare(image, id: id, key: artworkKey) }
+                if renderer != nil, !producer.isSuspended { prepare(image, id: id, key: artworkKey) }
                 else { pendingArtwork = (image, id, artworkKey) }
             }
         } else if artworkID != nil || lastArtworkKey != nil || current != nil || previous != nil || pendingArtwork != nil {
             preparation?.cancel()
             preparation = nil
             pendingArtwork = nil
+            #if os(iOS)
+            inFlightArtwork = nil
+            #endif
             artworkID = nil
             lastArtworkKey = nil
             current = nil
@@ -753,10 +799,21 @@ final class FluidBackgroundNativeView: PlatformView {
     private func prepare(_ image: CGImage, id: ObjectIdentifier, key: String?) {
         preparation?.cancel()
         guard let renderer else { return }
+        #if os(iOS)
+        if producer.isSuspended {
+            pendingArtwork = (image, id, key)
+            return
+        }
+        inFlightArtwork = (image, id, key)
+        #endif
         preparation = Task { [weak self] in
             let texture = await ArtworkFlowTextureCache.shared.texture(for: image, key: key, renderer: renderer)
             guard !Task.isCancelled, let self, self.artworkID == id, self.lastArtworkKey == key,
                   let texture else { return }
+            #if os(iOS)
+            self.inFlightArtwork = nil
+            #endif
+            self.preparation = nil
             self.previous = self.reducedMotion ? nil : self.current
             self.current = texture
             self.transitionStart = self.previous == nil ? nil : CACurrentMediaTime()

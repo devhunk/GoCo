@@ -40,6 +40,11 @@ public struct AudioSourceID: RawRepresentable, CaseIterable, Hashable, Sendable,
         if self == .qq { return .qq }
         if self == .kugou { return .kugou }
         if self == .qishui { return .qishui }
+        if self == .custom { return nil }
+        if let provider = MusicProvider(rawValue: rawValue),
+           PluginSourceDirectory.shared.descriptor(for: provider) != nil {
+            return provider
+        }
         return nil
     }
 

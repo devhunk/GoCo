@@ -118,7 +118,8 @@ struct NowPlayingQualityControl: View {
                     .animation(reduceMotion ? nil : AppAnimation.standard, value: title)
             }
             .font(.system(size: 10.5, weight: .medium))
-            .animation(reduceMotion ? nil : AppAnimation.standard, value: player.isSwitchingAudioQuality)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: player.isSwitchingAudioQuality)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: badgeQuality)
             .foregroundStyle(.white.opacity(0.70))
             .padding(.horizontal, 7)
             .frame(height: 21)
@@ -129,7 +130,7 @@ struct NowPlayingQualityControl: View {
             .frame(maxWidth: .infinity, minHeight: 24)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .disabled(title.isEmpty || player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")
         .accessibilityValue(title)

@@ -17,7 +17,7 @@ struct PlaybackSourcePicker: View {
     @State private var reloadID = UUID()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum PluginTiers: Sendable {
+    private enum PluginTiers: Equatable, Sendable {
         case loaded([AudioQualityOption])
         case failed(String)
     }
@@ -60,7 +60,6 @@ struct PlaybackSourcePicker: View {
                         SourceOptionLabel(title: String(localized: "切换至最佳音源"), detail: bestDescription,
                                           isLoading: isComparing, isAvailable: best != nil && !isPlaying(best))
                     }
-                    .buttonStyle(.plain)
                     .disabled(best == nil || isComparing || isPlaying(best))
                 } header: {
                     Text("自动选择")
@@ -178,7 +177,6 @@ struct PlaybackSourcePicker: View {
                                           isBest: best == .official(option.quality),
                                           isCurrent: isCurrentOfficial(option.quality))
                     }
-                    .buttonStyle(.plain)
                     .disabled(!option.isPlayable)
                 }
             }
@@ -234,13 +232,13 @@ struct PlaybackSourcePicker: View {
                                           isBest: best == .plugin(id, option.quality),
                                           isCurrent: isPlaying(.plugin(id, option.quality)))
                     }
-                    .buttonStyle(.plain)
                     .disabled(!option.isPlayable)
                 }
             }
         } header: {
             Text("插件音源 · \(id.displayName)")
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: pluginTiers[id])
     }
 
     private func loadPluginTiers() async {

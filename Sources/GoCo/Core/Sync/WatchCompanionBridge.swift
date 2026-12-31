@@ -105,7 +105,29 @@ struct WatchAwaitingReceiptTracker {
 
 #if os(iOS)
 import Combine
+import os
+import UIKit
 import WatchConnectivity
+
+public enum WatchTransferError: LocalizedError, Equatable {
+    case networkUnavailable(String)
+    case sourceUnavailable(String)
+    case downloadHTTPStatus(Int)
+    case localFileMissing
+
+    public var errorDescription: String? {
+        switch self {
+        case .networkUnavailable(let detail):
+            return detail.isEmpty ? "当前无网络连接，请检查网络后重试。" : detail
+        case .sourceUnavailable(let detail):
+            return detail.isEmpty ? "未找到可传输的音源。" : detail
+        case .downloadHTTPStatus(let code):
+            return "下载音频失败（HTTP \(code)）。"
+        case .localFileMissing:
+            return "找不到本地音频文件，请重新导入。"
+        }
+    }
+}
 
 /// Tracks an in-flight or recently completed `WCSessionFileTransfer` of an offline track to Apple Watch.
 ///
@@ -250,6 +272,13 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private var progressObservations: [String: NSKeyValueObservation] = [:]
     /// The playlist sync that prepares and sends platform tracks.
     private var offlinePushTask: Task<Void, Never>?
+    /// Discovers pinned/liked/recent tracks for watch sync separately from
+    /// `offlinePushTask` so discovery cannot cancel an active drain or block it.
+    private var offlineDiscoveryTask: Task<Void, Never>?
+    private var isPreparingOfflineBatch = false
+    private var isSyncingDirtyPlaylists = false
+    private var didCleanStaleArtifactsThisLaunch = false
+    private static let maxConcurrentAudioTransfers = 2
     /// The library push the user asked for; kept apart from the sync task so
     /// reading the library cannot cancel an unrelated one in progress.
     private var localPushTask: Task<Void, Never>?
@@ -303,6 +332,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private var accountSyncCancellables: Set<AnyCancellable> = []
     private var autoAccountSyncTask: Task<Void, Never>?
     private var autoFeedbackPushTask: Task<Void, Never>?
+    private var lastAutoSyncedAccountFingerprint: String?
+    private var cloudAccountPushTask: Task<Void, Never>?
+    private var pendingCloudAccountBundle: WatchAccountCloudPayload?
 
     /// The watch reported movement (a receipt or a new inventory): a space
     /// verdict made against the old state may no longer hold, so the tasks it
@@ -359,28 +391,55 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             .sink { [weak self] _ in self?.pushPluginCatalog() }
             .store(in: &pluginCatalogCancellables)
         MusicAccountManager.shared.$accounts
+            .map { Self.accountSyncFingerprint(accounts: $0, order: AggregateMode.shared.order) }
+            .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in self?.scheduleAutoAccountSync() }
             .store(in: &accountSyncCancellables)
         AggregateMode.shared.$order
+            .map { Self.accountSyncFingerprint(accounts: MusicAccountManager.shared.accounts, order: $0) }
+            .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in self?.scheduleAutoAccountSync() }
             .store(in: &accountSyncCancellables)
+    }
+
+    private static func accountSyncFingerprint(accounts: [MusicAccount], order: [MusicProvider]) -> String {
+        let accountParts = accounts
+            .filter { MusicProvider.legacy.contains($0.provider) && !$0.credentials.isEmpty }
+            .map { account in
+                let creds = account.credentials
+                    .filter { key, _ in !(account.provider == .qq && (key == "refresh_key" || key == "refresh_token")) }
+                    .sorted { $0.key < $1.key }
+                    .map { "\($0.key)=\($0.value)" }
+                    .joined(separator: "&")
+                return "\(account.provider.rawValue)|\(account.userID)|\(account.nickname)|\(creds)"
+            }
+            .sorted()
+            .joined(separator: "\n")
+        let orderPart = order.map(\.rawValue).joined(separator: ",")
+        return orderPart + "\n---\n" + accountParts
     }
 
     private func scheduleAutoAccountSync() {
         autoAccountSyncTask?.cancel()
         autoAccountSyncTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-            guard let self else { return }
+            guard !Task.isCancelled, let self else { return }
             guard WCSession.isSupported() else { return }
             let session = WCSession.default
             guard session.activationState == .activated,
                   session.isPaired,
                   session.isWatchAppInstalled else { return }
             guard !MusicAccountManager.shared.isSwitching else { return }
+            let fingerprint = Self.accountSyncFingerprint(
+                accounts: MusicAccountManager.shared.accounts,
+                order: AggregateMode.shared.order
+            )
+            guard fingerprint != self.lastAutoSyncedAccountFingerprint else { return }
             do {
                 _ = try await self.syncAccountsToWatch(allowEmpty: true)
+                self.lastAutoSyncedAccountFingerprint = fingerprint
             } catch {
                 GoCoRunLog.debug(.sync, "跳过自动同步 reason=\(GoCoRunLog.describe(error))")
             }
@@ -404,13 +463,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             refreshSessionFlags(session)
             replayReceivedApplicationContext(session)
             pushPluginCatalog()
-        }
-        reconcileOutstandingTransfers(session)
-        if !hasLegacyDecodeError {
-            cancelStaleOutstandingTransfers(session)
-            // A request the user made before quitting resumes here rather than
-            // disappearing with the process.
-            drainTransferQueue()
+            reconcileOutstandingTransfers(session)
+            if !hasLegacyDecodeError {
+                cancelStaleOutstandingTransfers(session)
+                cleanStaleTransferArtifactsIfNeeded(session: session)
+                // A request the user made before quitting resumes here rather than
+                // disappearing with the process.
+                drainTransferQueue()
+            }
         }
 
         Task {
@@ -615,10 +675,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 sentTrackVersions[trackID].map { $0 != hash }
             } ?? false
             guard confirmed || superseded else { continue }
+            let transferID = transfer.file.fileURL.lastPathComponent
             transfer.cancel()
             cancelledTrackIDs.insert(trackID)
-            activeFileTransfers[transfer.file.fileURL.lastPathComponent]?.cancel()
-            activeFileTransfers[transfer.file.fileURL.lastPathComponent] = nil
+            progressObservations[transferID]?.invalidate()
+            progressObservations[transferID] = nil
+            activeFileTransfers[transferID]?.cancel()
+            activeFileTransfers[transferID] = nil
+            transfers.removeAll { $0.id == transferID }
             inFlightTasks.removeValue(forKey: trackID)
             if confirmed || (manifest.assetHash != nil && awaitingReceiptTasks.entry(for: trackID)?.assetHash == manifest.assetHash) {
                 awaitingReceiptTasks.remove(trackID: trackID)
@@ -667,11 +731,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
 
         // Mirror to iCloud Keychain + Private CloudKit when auto-sync is enabled
-        // and the signing profile enables cloud sync.
+        // and the signing profile enables cloud sync. Coalesce concurrent pushes.
         if CloudSyncEngine.shared.isEnabled, syncConfig.iCloudAutoSyncEnabled {
-            Task {
-                try? await CloudSyncEngine.shared.pushAccounts(bundle)
-            }
+            enqueueCloudAccountPush(bundle)
         }
 
         guard WCSession.isSupported() else {
@@ -810,9 +872,21 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     // MARK: - Offline Audio Push (iPhone -> Watch via transferFile)
 
+    private func enqueueCloudAccountPush(_ bundle: WatchAccountCloudPayload) {
+        pendingCloudAccountBundle = bundle
+        guard cloudAccountPushTask == nil else { return }
+        cloudAccountPushTask = Task { @MainActor [weak self] in
+            defer { self?.cloudAccountPushTask = nil }
+            while let self, let next = self.pendingCloudAccountBundle {
+                self.pendingCloudAccountBundle = nil
+                try? await CloudSyncEngine.shared.pushAccounts(next)
+            }
+        }
+    }
+
     public func startOfflineSyncPush() {
-        offlinePushTask?.cancel()
-        offlinePushTask = Task { [weak self] in
+        offlineDiscoveryTask?.cancel()
+        offlineDiscoveryTask = Task { [weak self] in
             await self?.runOfflineSyncPush()
         }
     }
@@ -836,6 +910,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             watchFailures[trackID] = nil
             persistTransferTasks()
         }
+        drainTransferQueue()
     }
 
     /// Drops queued work for these tracks without explaining it as a failure.
@@ -856,6 +931,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         transferTasks.remove(trackIDs: trackIDs)
         for trackID in trackIDs { watchFailures[trackID] = nil }
         persistTransferTasks()
+        drainTransferQueue()
     }
 
     /// A playlist was deleted on the iPhone. Only tasks that exist because
@@ -1021,6 +1097,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     func enqueueTransfers(_ requests: [TransferRequest]) async {
         let pinnedPlaylists = GoCoPinnedPlaylistCache.ids
         var seen: Set<Int> = []
+        var didMutateIntent = false
         for request in requests {
             let canonical = request.track.resolvedForCurrentDevice()
             let localRecord: LocalTrackRecord? = canonical.isGoCoLocal
@@ -1051,6 +1128,16 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // A fresh request overrides an earlier cancellation: "传到手表"
             // tapped after a cancel must send again, not be skipped.
             cancelledTrackIDs.remove(task.trackID)
+            let existingQueued = transferTasks.tasks.first { $0.trackID == task.trackID }
+            let alreadyQueuedEquivalent = existingQueued.map {
+                $0.encoding == stamped.encoding
+                    && $0.assetHash == stamped.assetHash
+                    && $0.priority >= stamped.priority
+                    && $0.playlistID == stamped.playlistID
+            } ?? false
+            let alreadyInFlightEquivalent = inFlightTasks[task.trackID].map {
+                $0.encoding == stamped.encoding && $0.assetHash == stamped.assetHash
+            } ?? false
             // Explicit user re-enqueue or a version change clears any prior
             // handover wait so the requested transfer can proceed.
             if stamped.priority >= WatchPendingTransfer.Priority.userRequest
@@ -1061,8 +1148,6 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                 ) {
                 awaitingReceiptTasks.remove(trackID: task.trackID)
             }
-            transferTasks.upsert(stamped)
-            watchFailures[task.trackID] = nil
             // An already-confirmed version does not need another send.
             if let hash = stamped.assetHash, isStoredOnWatch(trackID: task.trackID, assetHash: hash) {
                 transferTasks.remove(trackIDs: [task.trackID])
@@ -1071,21 +1156,28 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                       (persistedStoredState[task.trackID] != nil || watchStoredTrackIDs.contains(task.trackID)) {
                 transferTasks.remove(trackIDs: [task.trackID])
                 GoCoRunLog.info(.transfer, "跳过传输（已保存） trackID=\(task.trackID)")
-            } else {
+            } else if !alreadyQueuedEquivalent && !alreadyInFlightEquivalent {
+                transferTasks.upsert(stamped)
+                watchFailures[task.trackID] = nil
                 GoCoRunLog.info(
                     .transfer,
                     "已加入传输队列 trackID=\(task.trackID) priority=\(task.priority) playlist=\(request.playlistID.map(String.init) ?? "none")"
                 )
             }
             if let hash = stamped.assetHash {
-                notePlaylistIntent(trackID: task.trackID, playlistID: request.playlistID,
-                                   version: hash, audioNeeded: !isStoredOnWatch(trackID: task.trackID, assetHash: hash))
+                if recordPlaylistIntent(trackID: task.trackID, playlistID: request.playlistID,
+                                        version: hash, audioNeeded: !isStoredOnWatch(trackID: task.trackID, assetHash: hash)) {
+                    didMutateIntent = true
+                }
             } else if let key = canonical.platformIdentityKey {
                 let stored = persistedStoredState[task.trackID] != nil || watchStoredTrackIDs.contains(task.trackID)
-                notePlaylistIntent(trackID: task.trackID, playlistID: request.playlistID,
-                                   version: key, audioNeeded: !stored)
+                if recordPlaylistIntent(trackID: task.trackID, playlistID: request.playlistID,
+                                        version: key, audioNeeded: !stored) {
+                    didMutateIntent = true
+                }
             }
         }
+        if didMutateIntent { persistPlaylistIntent() }
         persistTransferTasks()
         drainTransferQueue()
     }
@@ -1105,12 +1197,20 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     private static let playlistIntentKey = "goco.playlistIntent"
 
-    private func notePlaylistIntent(trackID: Int, playlistID: Int?, version: String, audioNeeded: Bool) {
-        guard let playlistID else { return }
+    private func recordPlaylistIntent(trackID: Int, playlistID: Int?, version: String, audioNeeded: Bool) -> Bool {
+        guard let playlistID else { return false }
         var perPlaylist = playlistIntent[trackID] ?? [:]
-        perPlaylist[playlistID] = PlaylistIntent(version: version, audioNeeded: audioNeeded)
+        let next = PlaylistIntent(version: version, audioNeeded: audioNeeded)
+        guard perPlaylist[playlistID] != next else { return false }
+        perPlaylist[playlistID] = next
         playlistIntent[trackID] = perPlaylist
-        persistPlaylistIntent()
+        return true
+    }
+
+    private func notePlaylistIntent(trackID: Int, playlistID: Int?, version: String, audioNeeded: Bool) {
+        if recordPlaylistIntent(trackID: trackID, playlistID: playlistID, version: version, audioNeeded: audioNeeded) {
+            persistPlaylistIntent()
+        }
     }
 
     private func persistPlaylistIntent() {
@@ -1192,7 +1292,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         // Any playlist whose manifest reached the transfer queue is handed
         // over; each drain then completes in the background.
         drainTransferQueue()
-        guard !dirtyPlaylistIDs.isEmpty else { return }
+        guard !isSyncingDirtyPlaylists, !dirtyPlaylistIDs.isEmpty else { return }
+        isSyncingDirtyPlaylists = true
+        defer { isSyncingDirtyPlaylists = false }
         let all = await GoCoPlaylistStore.shared.all()
         for playlist in all where dirtyPlaylistIDs.contains(playlist.id) {
             let version = await manifestForWatch(playlist).version
@@ -1256,9 +1358,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             return
         }
 
-        isPushingOfflineTracks = true
+        guard !isPreparingOfflineBatch else { return }
+        isPreparingOfflineBatch = true
         lastSyncError = nil
-        defer { isPushingOfflineTracks = false }
+        defer { isPreparingOfflineBatch = false }
 
         var batch: [TransferRequest] = []
         var seenTrackIDs: Set<Int> = []
@@ -1319,18 +1422,27 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
         isTransferBatchRunning = true
         isPushingOfflineTracks = true
+        var shouldResumeDrain = true
         defer {
             isPushingOfflineTracks = false
             isTransferBatchRunning = false
             // A batch that started while this one ran has been waiting for
-            // the flag; hand it the next turn.
-            drainTransferQueue()
+            // the flag; hand it the next turn (only if capacity allows and we
+            // did not stop due to offline/background expiration/cap).
+            if shouldResumeDrain {
+                drainTransferQueue()
+            }
         }
 
+        cleanStaleTransferArtifactsIfNeeded(session: session)
         let targetQuality = preferredWatchOfflineQuality()
 
         for entry in batch {
             guard !Task.isCancelled else { return }
+            if activeAudioTransferCount(in: session) >= Self.maxConcurrentAudioTransfers {
+                shouldResumeDrain = false
+                break
+            }
             let canonicalTrack = entry.track.resolvedForCurrentDevice()
             let originatesLocally = canonicalTrack.isGoCoLocal
             let localRecord: LocalTrackRecord? = originatesLocally
@@ -1359,6 +1471,34 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             // crash recovery or re-sends a handed-off file.
             if hasTransferInFlight(for: trackID, assetHash: queuedTask?.assetHash, session: session) {
                 continue
+            }
+            let bgTaskLock = OSAllocatedUnfairLock<UIBackgroundTaskIdentifier>(initialState: .invalid)
+            let bgExpired = OSAllocatedUnfairLock<Bool>(initialState: false)
+            let startedTaskID = UIApplication.shared.beginBackgroundTask(withName: "WatchTransferPrepare") {
+                bgExpired.withLock { $0 = true }
+                let idToEnd = bgTaskLock.withLock { state -> UIBackgroundTaskIdentifier in
+                    let current = state
+                    state = .invalid
+                    return current
+                }
+                if idToEnd != .invalid {
+                    UIApplication.shared.endBackgroundTask(idToEnd)
+                }
+            }
+            bgTaskLock.withLock { $0 = startedTaskID }
+            defer {
+                let idToEnd = bgTaskLock.withLock { state -> UIBackgroundTaskIdentifier in
+                    let current = state
+                    state = .invalid
+                    return current
+                }
+                if idToEnd != .invalid {
+                    UIApplication.shared.endBackgroundTask(idToEnd)
+                }
+            }
+            if bgExpired.withLock({ $0 }) {
+                shouldResumeDrain = false
+                break
             }
             do {
                 let prepared = try await prepareTransfer(for: canonicalTrack, quality: targetQuality)
@@ -1507,6 +1647,17 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
                         failureReason: "send_failed"
                     )
                 }
+                let isDeviceOffline = (nsError.domain == NSURLErrorDomain
+                    && (nsError.code == NSURLErrorDataNotAllowed || nsError.code == NSURLErrorNotConnectedToInternet))
+                    || ConnectivityFailure.matches(error)
+                if isDeviceOffline || bgExpired.withLock({ $0 }) {
+                    shouldResumeDrain = false
+                    break
+                }
+            }
+            if bgExpired.withLock({ $0 }) {
+                shouldResumeDrain = false
+                break
             }
         }
     }
@@ -1612,7 +1763,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
            let record = await LocalTrackLibrary.shared.record(for: track.id) {
             let sourceURL = record.audioURL(in: LocalTrackLibrary.shared.directory)
             guard FileManager.default.fileExists(atPath: sourceURL.path) else {
-                throw PlaybackSourceResolver.LocalFileError()
+                throw WatchTransferError.localFileMissing
             }
             let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("goco-watch-xfer", isDirectory: true)
             try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
@@ -1624,19 +1775,24 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
         PlatformMusicAPI.shared.restore(track)
         let provider = track.provider
-        let officialData: SongURLData?
-        if provider == .netease {
-            officialData = try? await MusicProviderContext.scope(.netease) {
-                try await NeteaseAPI.preferredSongURL(
-                    id: track.id,
-                    quality: quality,
-                    alwaysHighest: false
-                )
+        var officialData: SongURLData?
+        var officialError: Error?
+        do {
+            if provider == .netease {
+                officialData = try await MusicProviderContext.scope(.netease) {
+                    try await NeteaseAPI.preferredSongURL(
+                        id: track.id,
+                        quality: quality,
+                        alwaysHighest: false
+                    )
+                }
+            } else {
+                officialData = try await MusicProviderContext.scope(provider) {
+                    try await PlatformMusicAPI.shared.songURLs(ids: [track.id], level: quality.rawValue).first
+                }
             }
-        } else {
-            officialData = try? await MusicProviderContext.scope(provider) {
-                try await PlatformMusicAPI.shared.songURLs(ids: [track.id], level: quality.rawValue).first
-            }
+        } catch {
+            officialError = error
         }
 
         let officialURL = officialData?.freeTrialInfo == nil
@@ -1646,14 +1802,19 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         let sourceURL: URL
         if let officialURL {
             sourceURL = officialURL
-        } else if let unblocked = await UnblockResolver.resolve(track, quality: quality, purpose: .playback).source?.url {
-            sourceURL = unblocked
         } else {
-            let resolution = await PlaybackSourceResolver.resolve(track, purpose: .playback)
-            guard let fallbackURL = resolution.url else {
-                throw WatchAccountSender.SyncError.unavailable
+            // Run UnblockResolver once; never re-run a second full unblock pass via PlaybackSourceResolver.
+            let unblockResult = await UnblockResolver.resolve(track, quality: quality, purpose: .playback)
+            if let unblocked = unblockResult.source?.url {
+                sourceURL = unblocked
+            } else if let officialError, ConnectivityFailure.matches(officialError) {
+                throw officialError
+            } else {
+                let reason = unblockResult.failures.first?.reason
+                    ?? officialError?.localizedDescription
+                    ?? (officialData?.freeTrialInfo != nil ? String(localized: "仅提供试听片段") : String(localized: "未找到可传输的音源"))
+                throw WatchTransferError.sourceUnavailable(reason)
             }
-            sourceURL = fallbackURL
         }
 
         let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("goco-watch-xfer", isDirectory: true)
@@ -1671,6 +1832,10 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
 
         let (tempURL, response) = try await URLSession.shared.download(from: sourceURL)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw WatchTransferError.downloadHTTPStatus(http.statusCode)
+        }
         let format = inferFormat(from: sourceURL, response: response)
         let dest = stagingRoot.appendingPathComponent("\(track.id)-\(UUID().uuidString).\(format.rawValue)")
         if FileManager.default.fileExists(atPath: dest.path) {
@@ -1691,7 +1856,6 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         let (sourceURL, format, duration) = try await stageSourceFile(for: track, quality: quality)
         let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("goco-watch-xfer", isDirectory: true)
         try? FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
-        WatchTransferPreprocessor.cleanUpStaleArtifacts(in: stagingRoot)
         let artworkSource: URL?
         var stagedArtworkTempURL: URL?
         if track.isGoCoLocal,
@@ -1740,15 +1904,23 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private func downloadArtworkToTemp(from url: URL, directory: URL) async -> URL? {
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.cachePolicy = .returnCacheDataElseLoad
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              !data.isEmpty,
-              (response as? HTTPURLResponse).map({ (200...299).contains($0.statusCode) }) ?? true
-        else { return nil }
+        guard let (downloadedURL, response) = try? await URLSession.shared.download(for: request) else {
+            return nil
+        }
+        let maxArtworkBytes: Int64 = 10 * 1_024 * 1_024
+        let size = (try? downloadedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        guard size > 0, size <= maxArtworkBytes,
+              (response as? HTTPURLResponse).map({ (200...299).contains($0.statusCode) }) ?? true else {
+            try? FileManager.default.removeItem(at: downloadedURL)
+            return nil
+        }
         let temp = directory.appendingPathComponent("cover-\(UUID().uuidString).img")
         do {
-            try data.write(to: temp, options: .atomic)
+            try? FileManager.default.removeItem(at: temp)
+            try FileManager.default.moveItem(at: downloadedURL, to: temp)
             return temp
         } catch {
+            try? FileManager.default.removeItem(at: downloadedURL)
             return nil
         }
     }
@@ -1794,8 +1966,22 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         transfers.removeAll { $0.id == transferID }
         transfers.insert(status, at: 0)
 
+        let throttle = OSAllocatedUnfairLock<(fraction: Double, updatedAt: ContinuousClock.Instant)>(
+            initialState: (transfer.progress.fractionCompleted, .now)
+        )
         let obs = transfer.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
             let fraction = progress.fractionCompleted
+            let shouldDispatch = throttle.withLock { state -> Bool in
+                let now = ContinuousClock.now
+                guard fraction >= 1.0
+                    || abs(fraction - state.fraction) >= 0.02
+                    || state.updatedAt.duration(to: now) >= .milliseconds(250) else {
+                    return false
+                }
+                state = (fraction, now)
+                return true
+            }
+            guard shouldDispatch else { return }
             Task { @MainActor [weak self] in
                 guard let self, let index = self.transfers.firstIndex(where: { $0.id == transferID }) else { return }
                 let previous = self.transfers[index].progress
@@ -1826,11 +2012,13 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             try FileManager.default.createDirectory(
                 at: exported.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard FileManager.default.fileExists(atPath: url.path) else { return }
-            try FileManager.default.copyItem(at: url, to: exported)
+            try? FileManager.default.removeItem(at: exported)
+            try FileManager.default.moveItem(at: url, to: exported)
             let metadata = try sidecar.toTransferMetadata()
             _ = session.transferFile(exported, metadata: metadata)
         } catch {
             try? FileManager.default.removeItem(at: exported)
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
@@ -1862,12 +2050,31 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
     }
 
+    private func activeAudioTransferCount(in session: WCSession) -> Int {
+        session.outstandingFileTransfers.reduce(0) { count, transfer in
+            WatchOfflineTransferManifest.fromTransferMetadata(transfer.file.metadata) != nil ? count + 1 : count
+        }
+    }
+
+    private func cleanStaleTransferArtifactsIfNeeded(session: WCSession) {
+        guard !didCleanStaleArtifactsThisLaunch else { return }
+        didCleanStaleArtifactsThisLaunch = true
+        let stagingRoot = FileManager.default.temporaryDirectory.appendingPathComponent("goco-watch-xfer", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: stagingRoot.path) else { return }
+        let preserving = Set(session.outstandingFileTransfers.map { $0.file.fileURL })
+        WatchTransferPreprocessor.cleanUpStaleArtifacts(in: stagingRoot, preserving: preserving)
+    }
+
     /// Starts the most recent queued push batch. A batch the user asked to
     /// cancel is dropped, not resumed.
     /// Runs the persisted queue in priority order. The watch-facing loop is
     /// serial, so one drain at a time is enough; a drain requested while one
     /// of the same queue is still working is a no-op.
     private func drainTransferQueue() {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        guard activeAudioTransferCount(in: session) < Self.maxConcurrentAudioTransfers else { return }
         let ordered = transferTasks.ordered.filter { task in
             inFlightTasks[task.trackID] == nil
                 && !awaitingReceiptTasks.shouldSkip(
@@ -1927,6 +2134,20 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             guard activeFileTransfers[id] == nil else { continue }
             if let manifest = WatchOfflineTransferManifest.fromTransferMetadata(transfer.file.metadata) {
                 registerFileTransfer(transfer, track: manifest.track, assetHash: manifest.assetHash)
+                if inFlightTasks[manifest.track.id] == nil {
+                    if let queued = transferTasks.tasks.first(where: { $0.trackID == manifest.track.id }) {
+                        inFlightTasks[manifest.track.id] = queued
+                    } else if var recovered = pendingTransfer(for: TransferRequest(
+                        track: manifest.track,
+                        playlistID: manifest.playlistID,
+                        playlistName: manifest.playlistName,
+                        priority: WatchPendingTransfer.Priority.playlist
+                    ), failure: .transferring) {
+                        recovered.assetHash = manifest.assetHash
+                        recovered.byteCount = manifest.byteCount > 0 ? manifest.byteCount : nil
+                        inFlightTasks[manifest.track.id] = recovered
+                    }
+                }
             }
         }
     }
@@ -3128,6 +3349,7 @@ extension WatchCompanionBridge: WCSessionDelegate {
                 self.reconcileOutstandingTransfers(session)
                 if !self.hasLegacyDecodeError {
                     self.cancelStaleOutstandingTransfers(session)
+                    self.cleanStaleTransferArtifactsIfNeeded(session: session)
                     self.drainTransferQueue()
                 }
                 self.pushPluginCatalog()

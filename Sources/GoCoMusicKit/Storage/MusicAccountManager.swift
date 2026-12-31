@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
- public struct MusicAccount: Codable, Identifiable {
+ public struct MusicAccount: Codable, Identifiable, Equatable {
      public let id: String
      public let provider: MusicProvider
      public let userID: String
@@ -163,14 +163,24 @@ extension MusicAccount {
         default: return
         }
         var item = MusicAccount(id: id, provider: account.provider, userID: String(id.dropFirst(account.provider.rawValue.count + 1)), nickname: profile.nickname, credentials: credentials)
-        let existing = accounts.first { $0.id == id }
+        let existingIndex = accounts.firstIndex { $0.id == id }
+        let existing = existingIndex.map { accounts[$0] }
         item.membership = existing?.membership
         item.avatarURL = profile.avatarUrl.flatMap { $0.isEmpty ? nil : $0 } ?? existing?.avatarURL
-        var next = accounts.filter { $0.id != id }; next.append(item)
+        item.pluginID = existing?.pluginID
+        item.pluginIdentity = existing?.pluginIdentity
+        var next = accounts
+        if let existingIndex {
+            next[existingIndex] = item
+        } else {
+            next.append(item)
+        }
+        guard next != accounts else { return }
         try persist(next)
     }
 
     private func persist(_ next: [MusicAccount]) throws {
+        guard next != accounts else { return }
         let data = try JSONEncoder().encode(next)
         guard ProviderCredentialDefaults.shared.set(data, forKey: key) else { throw MusicProviderError.storage(ProviderCredentialDefaults.shared.lastError ?? -1) }
         accounts = next

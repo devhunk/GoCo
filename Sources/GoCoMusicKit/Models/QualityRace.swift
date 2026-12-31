@@ -71,13 +71,15 @@ public enum QualityRace {
                 }
             }
             group.addTask {
-                let nanoseconds = UInt64(max(0, window) * 1_000_000_000)
+                let safeWindow = window.isFinite ? min(max(0, window), 86_400) : 0
+                let nanoseconds = UInt64(safeWindow * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: nanoseconds)
                 return .windowEnded
             }
             if let timeout {
                 group.addTask {
-                    let nanoseconds = UInt64(max(0, timeout) * 1_000_000_000)
+                    let safeTimeout = timeout.isFinite ? min(max(0, timeout), 86_400) : 0
+                    let nanoseconds = UInt64(safeTimeout * 1_000_000_000)
                     try? await Task.sleep(nanoseconds: nanoseconds)
                     return .timedOut
                 }

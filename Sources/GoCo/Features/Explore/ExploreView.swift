@@ -8,6 +8,15 @@ struct ToplistsView: View {
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var model = HomeViewModel.aggregateToplists
 
+    private enum ToplistPhase: Equatable { case loaded, failed, loading, empty }
+
+    private func phase(of provider: MusicProvider) -> ToplistPhase {
+        if let charts = model.toplistsByProvider[provider], !charts.isEmpty { return .loaded }
+        if model.failedToplistProviders.contains(provider) { return .failed }
+        if model.toplistsByProvider[provider] == nil { return .loading }
+        return .empty
+    }
+
     var body: some View {
         let providers = aggregate.browsingProviders
         ScenePreservingScrollView {
@@ -19,13 +28,13 @@ struct ToplistsView: View {
                         }
                         content(of: provider, providers: providers)
                     }
+                    .contentCrossfade(on: phase(of: provider))
                 }
                 PlayerClearanceSpacer()
             }
             .padding(.top, Theme.Layout.contentInset)
         }
         .navigationTitle("排行榜")
-        .contentCrossfade(on: model.toplistsByProvider.count)
         .panelRefresh(key: "aggregate-toplists:\(providers.map(\.rawValue).joined(separator: "|"))") { force in
             await model.loadToplists(of: providers, force: force)
         }
@@ -105,7 +114,8 @@ struct ProviderToplistsView: View {
             .padding(.top, Theme.Layout.contentInset)
         }
         .navigationTitle(provider.name)
-        .loadingCrossfade(model.toplistsByProvider[provider] == nil)
+        .loadingCrossfade(model.toplistsByProvider[provider] == nil && !model.failedToplistProviders.contains(provider))
+        .contentCrossfade(on: model.failedToplistProviders.contains(provider))
         .panelRefresh(key: "aggregate-toplists:\(providers.map(\.rawValue).joined(separator: "|"))") { force in
             await model.loadToplists(of: providers, force: force)
         }

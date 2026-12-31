@@ -44,7 +44,7 @@ struct GoCoCover: View {
 
     static func loadLocal(_ url: URL) async -> UIImage? {
         await Task.detached(priority: .utility) {
-            UIImage(contentsOfFile: url.path)
+            ImageCache.decodeLocalFile(url, maxPixelSize: 384)
         }.value
     }
 }

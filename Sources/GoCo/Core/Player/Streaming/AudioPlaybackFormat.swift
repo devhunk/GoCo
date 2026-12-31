@@ -15,18 +15,12 @@ enum AudioPlaybackFormat {
                   let description = try? await track.load(.formatDescriptions).first else { return nil }
             format = AVAudioFormat(cmAudioFormatDescription: description)
         }
-        if let layout = format.channelLayout {
-            return AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: format.sampleRate,
-                interleaved: true,
-                channelLayout: layout
-            )
-        }
+        guard format.sampleRate > 0, format.channelCount > 0 else { return nil }
+        let channels = min(format.channelCount, 2)
         return AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: format.sampleRate,
-            channels: format.channelCount,
+            channels: channels,
             interleaved: true
         )
     }

@@ -18,6 +18,8 @@ struct WatchTransferTabView: View {
     @State private var importStatus: String?
     @State private var importError: String?
     @State private var showSyncSettings = false
+    @State private var isCleaningWatchCache = false
+    @State private var pushingPlaylistIDs: Set<Int> = []
     private let importer = LocalAudioImporter()
 
     private var storedRows: [WatchStoredTrackSummary] {
@@ -103,6 +105,14 @@ struct WatchTransferTabView: View {
                     .listRowSeparator(.hidden)
             }
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.hasLegacyDecodeError)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: importStatus != nil)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: activeOrQueuedTransfers.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.transferTasks.ordered.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.transferTasks.failures.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: localRecords.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: watchPlaylists.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: storedRows.map(\.id))
         .navigationTitle("传输")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -172,12 +182,25 @@ struct WatchTransferTabView: View {
 
             if let inventory = bridge.watchInventory {
                 let storedCount = max(inventory.storedHashes.count, bridge.watchStoredTrackIDs.count)
-                LabeledContent("已存歌曲", value: "\(storedCount) 首")
-                LabeledContent("手表已用", value: formatBytes(inventory.usedBytes))
+                LabeledContent("已存歌曲") {
+                    Text("\(storedCount) 首")
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : AppAnimation.smooth, value: storedCount)
+                }
+                LabeledContent("手表已用") {
+                    Text(formatBytes(inventory.usedBytes))
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : AppAnimation.smooth, value: inventory.usedBytes)
+                }
                 if let available = inventory.availableBytes {
                     LabeledContent("手表剩余") {
                         Text(formatBytes(available))
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
                             .foregroundStyle(available <= WatchCapacityPrecheck.reserveBytes ? .orange : .secondary)
+                            .animation(reduceMotion ? nil : AppAnimation.smooth, value: available)
                     }
                 }
             } else {
@@ -189,15 +212,30 @@ struct WatchTransferTabView: View {
 
             if bridge.isPaired && bridge.isWatchAppInstalled {
                 Button {
-                    Task { await bridge.requestWatchCleanup() }
+                    guard !isCleaningWatchCache else { return }
+                    isCleaningWatchCache = true
+                    Task {
+                        defer { isCleaningWatchCache = false }
+                        await bridge.requestWatchCleanup()
+                    }
                 } label: {
-                    Label("清理手表可回收缓存", systemImage: "trash.slash")
+                    HStack {
+                        Label("清理手表可回收缓存", systemImage: "trash.slash")
+                        Spacer()
+                        if isCleaningWatchCache {
+                            ProgressView()
+                                .controlSize(.small)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: isCleaningWatchCache)
                 }
+                .disabled(isCleaningWatchCache)
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : AppAnimation.standard, value: bridge.watchInventory != nil)
-        .animation(reduceMotion ? nil : AppAnimation.standard, value: bridge.isPaired && bridge.isWatchAppInstalled)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.watchInventory != nil)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.isPaired && bridge.isWatchAppInstalled)
     }
 
     @ViewBuilder
@@ -221,13 +259,15 @@ struct WatchTransferTabView: View {
                             Text(item.isFinished ? "等待 Apple Watch 确认" : "\(Int(item.progress * 100))%")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(Theme.accent)
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                                .animation(reduceMotion ? nil : AppAnimation.quick, value: Int(item.progress * 100))
                             Button {
                                 bridge.cancelTransfer(id: item.id)
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.pressable)
                             .accessibilityLabel("取消传输“\(item.trackTitle)”")
                         }
                         if !item.isFinished {
@@ -262,7 +302,7 @@ struct WatchTransferTabView: View {
                             Image(systemName: "xmark.circle")
                                 .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                     }
                 }
             }
@@ -301,6 +341,7 @@ struct WatchTransferTabView: View {
                 } label: {
                     Label("全部重试（\(failures.count) 首）", systemImage: "arrow.clockwise")
                         .foregroundStyle(Theme.accent)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                 }
             } header: {
                 Text("失败与重试")
@@ -346,7 +387,7 @@ struct WatchTransferTabView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.rowPress)
 
                         Button {
                             Task {
@@ -371,6 +412,7 @@ struct WatchTransferTabView: View {
         } header: {
             HStack {
                 Text(localRecords.isEmpty ? "本地音乐" : "本地音乐（\(localRecords.count) 首）")
+                    .contentTransition(reduceMotion ? .identity : .numericText())
                 Spacer()
                 if !localRecords.isEmpty {
                     Button("全部传输") {
@@ -391,7 +433,7 @@ struct WatchTransferTabView: View {
     @ViewBuilder
     private var watchPlaylistsSection: some View {
         if !watchPlaylists.isEmpty {
-            Section("Apple Watch 播放列表（\(watchPlaylists.count)）") {
+            Section {
                 ForEach(watchPlaylists) { playlist in
                     let readyCount = bridge.playlistStatuses[playlist.id]?.readyCount
                     HStack(spacing: 12) {
@@ -403,6 +445,8 @@ struct WatchTransferTabView: View {
                                 Text("已同步 \(readyCount)/\(playlist.members.count) 首")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .contentTransition(reduceMotion ? .identity : .numericText())
+                                    .animation(reduceMotion ? nil : AppAnimation.quick, value: readyCount)
                             } else {
                                 Text("\(playlist.members.count) 首歌曲 · 等待 Apple Watch 确认")
                                     .font(.caption)
@@ -411,7 +455,9 @@ struct WatchTransferTabView: View {
                         }
                         Spacer()
                         Button {
+                            guard pushingPlaylistIDs.insert(playlist.id).inserted else { return }
                             Task {
+                                defer { pushingPlaylistIDs.remove(playlist.id) }
                                 await WatchCompanionBridge.shared.pushPlaylistToWatch(playlist, includeAudio: true)
                                 ToastCenter.shared.show(String(localized: "已传输播放列表“\(playlist.name)”"))
                             }
@@ -419,6 +465,7 @@ struct WatchTransferTabView: View {
                             Image(systemName: "arrow.up.circle")
                                 .foregroundStyle(Theme.accent)
                         }
+                        .disabled(pushingPlaylistIDs.contains(playlist.id))
                         .buttonStyle(.borderless)
                         .accessibilityLabel("传输至 Apple Watch：\(playlist.name)")
                     }
@@ -428,16 +475,20 @@ struct WatchTransferTabView: View {
                         }
                     }
                 }
+            } header: {
+                Text("Apple Watch 播放列表（\(watchPlaylists.count)）")
+                    .contentTransition(reduceMotion ? .identity : .numericText())
             }
         }
     }
 
     private var storedTracksSection: some View {
-        Section("手表已存歌曲（\(storedRows.count) 首）") {
+        Section {
             if storedRows.isEmpty {
                 Text("Apple Watch 上尚无已确认同步的歌曲。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .transition(.opacity)
             } else {
                 ForEach(storedRows) { row in
                     HStack {
@@ -459,6 +510,9 @@ struct WatchTransferTabView: View {
                     }
                 }
             }
+        } header: {
+            Text("手表已存歌曲（\(storedRows.count) 首）")
+                .contentTransition(reduceMotion ? .identity : .numericText())
         }
     }
 
@@ -473,7 +527,9 @@ struct WatchTransferTabView: View {
                 .frame(width: 8, height: 8)
             Text(value)
                 .foregroundStyle(.secondary)
+                .contentTransition(reduceMotion ? .identity : .opacity)
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: active)
     }
 
     private func presentImport() {
@@ -542,8 +598,12 @@ struct WatchTransferTabView: View {
     }
 
     private func reloadData() async {
-        localRecords = await LocalTrackLibrary.shared.all()
-        watchPlaylists = await GoCoPlaylistStore.shared.all()
+        let loadedRecords = await LocalTrackLibrary.shared.all()
+        let loadedPlaylists = await GoCoPlaylistStore.shared.all()
+        withAnimation(reduceMotion ? nil : AppAnimation.standard) {
+            localRecords = loadedRecords
+            watchPlaylists = loadedPlaylists
+        }
     }
 
     private func formatBytes(_ bytes: Int64) -> String {

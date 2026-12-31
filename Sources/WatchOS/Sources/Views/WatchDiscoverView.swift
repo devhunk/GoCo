@@ -76,6 +76,7 @@ struct WatchDiscoverView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentRecords.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isLoadingContent)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: pinnedPlaylists.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: accountStore.accounts.isEmpty)
         .task(id: "\(accountSignature)|\(catalog.pinnedPlaylistIDs.count)") {
             await reloadDiscoverContent()
         }
@@ -113,6 +114,7 @@ struct WatchDiscoverView: View {
                         ProgressView(value: progress)
                             .progressViewStyle(.circular)
                             .frame(width: 16, height: 16)
+                            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: progress)
                             .transition(.opacity)
                     } else {
                         let isWaveformAnimating = coordinator.isPlaying
@@ -162,6 +164,7 @@ struct WatchDiscoverView: View {
             .accessibilityHint("打开正在播放，向左轻扫查看更多选项")
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isPlaying)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: track.id)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineManager.activeDownloads[track.id] != nil)
     }
 

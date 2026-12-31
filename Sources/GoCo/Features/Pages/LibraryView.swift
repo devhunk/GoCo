@@ -16,6 +16,7 @@ struct LibraryView: View {
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var recentHistory = LocalPlaybackHistory.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSettings = false
     @State private var selectedAccountProvider: MusicProvider?
     #if os(iOS)
@@ -215,13 +216,16 @@ struct LibraryView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
+                                .contentTransition(reduceMotion ? .identity : .numericText())
+                                .transition(.opacity)
                         }
                         DisclosureChevron()
                     }
                     .padding(.vertical, 12)
                     .contentShape(Rectangle())
+                    .animation(reduceMotion ? nil : AppAnimation.snappy, value: row.count)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.rowPress)
                 .accessibilityIdentifier(row.id)
 
                 if index < rows.count - 1 {
@@ -230,23 +234,31 @@ struct LibraryView: View {
                 }
             }
         }
+        .contentCrossfade(on: rows.map(\.id))
     }
 
     @ViewBuilder
     private var phoneContentSections: some View {
-        if !aggregate.providers.isEmpty {
-            AggregateLibrarySections()
-        } else {
-            #if os(iOS)
-            if localRecords.isEmpty {
-                localEmptyOnboardingCard
-                    .padding(.horizontal, phoneLayout.contentInset)
+        Group {
+            if !aggregate.providers.isEmpty {
+                AggregateLibrarySections()
+                    .transition(.opacity)
             } else {
-                recentlyAddedLocalSection
-                    .padding(.horizontal, phoneLayout.contentInset)
+                #if os(iOS)
+                if localRecords.isEmpty {
+                    localEmptyOnboardingCard
+                        .padding(.horizontal, phoneLayout.contentInset)
+                        .transition(.opacity)
+                } else {
+                    recentlyAddedLocalSection
+                        .padding(.horizontal, phoneLayout.contentInset)
+                        .transition(.opacity)
+                }
+                #endif
             }
-            #endif
         }
+        .contentCrossfade(on: aggregate.providers.isEmpty)
+        .contentCrossfade(on: localRecords.isEmpty)
     }
 
     #if os(iOS)
@@ -308,7 +320,7 @@ struct LibraryView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.headerPress)
 
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(recent) { record in
@@ -331,7 +343,7 @@ struct LibraryView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cardPress)
                 }
             }
         }
@@ -403,7 +415,7 @@ struct LibraryView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.headerPress)
                 .accessibilityIdentifier("library.tablet.localMusic")
                 Spacer()
                 Button(action: presentLocalImport) {
@@ -411,12 +423,13 @@ struct LibraryView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
             }
             if localRecords.isEmpty {
                 Text("支持导入 MP3、M4A 或 FLAC 文件，无需账户即可收听并传输至 Apple Watch。")
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
+                    .transition(.opacity)
             } else {
                 VStack(spacing: 1) {
                     ForEach(localRecords.prefix(5)) { record in
@@ -438,7 +451,7 @@ struct LibraryView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.rowPress)
 
                             Button {
                                 Task {
@@ -470,11 +483,13 @@ struct LibraryView: View {
                             .padding(.vertical, 8)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.rowPress)
                     }
                 }
+                .transition(.opacity)
             }
         }
+        .contentCrossfade(on: localRecords.isEmpty)
     }
 
     private func presentLocalImport() {
@@ -529,6 +544,7 @@ private struct LibraryPhoneStatusBanner: View {
     let onOpenSettings: () -> Void
     let onLogin: () -> Void
     let onManagePlugins: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var current: LibraryAccountEntry? {
         entries.first { $0.provider == selection } ?? entries.first
@@ -538,12 +554,17 @@ private struct LibraryPhoneStatusBanner: View {
         Group {
             if let current {
                 signedInBanner(current)
+                    .transition(.opacity)
             } else if let loginProvider {
                 loginBanner(loginProvider)
+                    .transition(.opacity)
             } else {
                 noPluginsBanner
+                    .transition(.opacity)
             }
         }
+        .contentCrossfade(on: current?.provider)
+        .contentCrossfade(on: loginProvider != nil)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -575,12 +596,14 @@ private struct LibraryPhoneStatusBanner: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+                    .id(current.provider)
+                    .transition(.opacity)
                     Spacer(minLength: 4)
                     DisclosureChevron()
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rowPress)
         }
     }
 
@@ -608,7 +631,7 @@ private struct LibraryPhoneStatusBanner: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cardPress)
     }
 
     private var noPluginsBanner: some View {
@@ -637,7 +660,7 @@ private struct LibraryPhoneStatusBanner: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cardPress)
     }
 
     private var avatarStack: some View {
@@ -675,7 +698,7 @@ private struct LibraryPhoneStatusBanner: View {
                 return
             }
             let nextIndex = (activeIndex + 1) % entries.count
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
                 selection = entries[nextIndex].provider
             }
         }

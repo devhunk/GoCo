@@ -11,8 +11,11 @@ struct WatchAppSettingsView: View {
     @EnvironmentObject private var offlineManager: WatchOfflineManager
 
     @State private var isSyncingIPhone = false
-    @State private var isPlaybackExpanded = false
     @State private var hapticTrigger = 0
+    @State private var presentedManualUpdate: AppReleaseInfo?
+    @State private var showsOnboarding = false
+    @State private var manualCheckMessage: String?
+    @State private var didDeferLaunchUpdate = false
     @ObservedObject private var updateManager = AppUpdateManager.shared
     @ObservedObject private var telemetry = TelemetryManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,7 +42,7 @@ struct WatchAppSettingsView: View {
             syncSection
             storageSection
             privacySection
-            aboutSection
+            supportSection
         }
         .watchLibraryBackground()
         .navigationTitle("设置")
@@ -51,13 +54,37 @@ struct WatchAppSettingsView: View {
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .onAppear {
             companionClient.refreshSessionState()
+            if !didDeferLaunchUpdate {
+                didDeferLaunchUpdate = true
+                updateManager.beginDeferringLaunchPrompt()
+            }
+        }
+        .onDisappear {
+            if didDeferLaunchUpdate {
+                didDeferLaunchUpdate = false
+                updateManager.endDeferringLaunchPrompt()
+            }
+        }
+        .sheet(item: $presentedManualUpdate) { release in
+            WatchUpdateSheetView(
+                release: release,
+                currentVersion: updateManager.currentVersion,
+                onPostpone: { presentedManualUpdate = nil },
+                onSkip: {
+                    updateManager.skipVersion(release.version)
+                    presentedManualUpdate = nil
+                }
+            )
+        }
+        .fullScreenCover(isPresented: $showsOnboarding) {
+            WatchOnboardingView(showsCloseButton: true)
         }
     }
 
-    // MARK: - Management
+    // MARK: - Accounts & Plugins
 
     private var managementSection: some View {
-        Section {
+        Section("账户与插件") {
             NavigationLink(value: WatchLibraryDestination.accounts) {
                 WatchLibraryRow(
                     title: "账户",
@@ -90,96 +117,57 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    // MARK: - Playback & Speaker
+    // MARK: - Playback
 
     private var playbackSection: some View {
         Section {
-            Button {
-                hapticTrigger += 1
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                    isPlaybackExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "speaker.wave.2")
-                        .foregroundStyle(WatchTheme.accent)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("扬声器播放")
-                            .foregroundStyle(WatchTheme.primaryText)
-                            .lineLimit(1)
-
-                        if !isPlaybackExpanded {
-                            Text(coordinator.speakerPlaybackMode.displayName)
-                                .font(.caption2)
-                                .foregroundStyle(WatchTheme.secondaryText)
-                                .lineLimit(1)
-                                .transition(.opacity)
-                        }
+            Picker(
+                "扬声器模式",
+                selection: Binding(
+                    get: { coordinator.speakerPlaybackMode },
+                    set: { mode in
+                        hapticTrigger += 1
+                        coordinator.speakerPlaybackMode = mode
                     }
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(WatchTheme.secondaryText)
-                        .rotationEffect(.degrees(isPlaybackExpanded ? 180 : 0))
-                        .accessibilityHidden(true)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isPlaybackExpanded)
+                )
+            ) {
+                ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("扬声器播放，\(coordinator.speakerPlaybackMode.displayName)")
-            .accessibilityValue(isPlaybackExpanded ? "已展开" : "已折叠")
-            .accessibilityHint(isPlaybackExpanded ? "收起扬声器设置" : "展开扬声器设置")
+            .pickerStyle(.navigationLink)
+            .accessibilityLabel("扬声器模式")
+            .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
 
-            Group {
-                if isPlaybackExpanded {
-                    Picker(
-                        "扬声器模式",
-                        selection: Binding(
-                            get: { coordinator.speakerPlaybackMode },
-                            set: { mode in
-                                hapticTrigger += 1
-                                coordinator.speakerPlaybackMode = mode
-                            }
-                        )
-                    ) {
-                        ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
+            if coordinator.speakerPlaybackMode != .systemOnly {
+                Toggle(
+                    "息屏保持扬声器播放",
+                    isOn: Binding(
+                        get: { coordinator.speakerKeepAliveEnabled },
+                        set: { enabled in
+                            hapticTrigger += 1
+                            coordinator.speakerKeepAliveEnabled = enabled
                         }
-                    }
-                    .pickerStyle(.navigationLink)
-                    .accessibilityLabel("扬声器模式")
-                    .accessibilityValue(coordinator.speakerPlaybackMode.displayName)
-
-                    if coordinator.speakerPlaybackMode != .systemOnly {
-                        Toggle(
-                            "息屏保持扬声器播放",
-                            isOn: Binding(
-                                get: { coordinator.speakerKeepAliveEnabled },
-                                set: { enabled in
-                                    hapticTrigger += 1
-                                    coordinator.speakerKeepAliveEnabled = enabled
-                                }
-                            )
-                        )
-                        .accessibilityHint("开启后在兼容模式下保持息屏播放，单次最长约 1 小时")
-                    }
-                }
+                    )
+                )
+                .accessibilityHint("开启后在兼容模式下保持息屏播放，单次最长约 1 小时")
+                .transition(.opacity)
             }
-            .transition(.opacity)
+        } header: {
+            Text("播放")
         } footer: {
-            Group {
-                if isPlaybackExpanded {
-                    Text("\(coordinator.speakerPlaybackMode.summary)。息屏保持仅在兼容模式下生效，单次最长约 1 小时。")
-                        .font(.caption2)
-                        .foregroundStyle(WatchTheme.secondaryText)
-                        .transition(.opacity)
-                }
-            }
+            Text(playbackFooter)
+                .font(.caption2)
+                .foregroundStyle(WatchTheme.secondaryText)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: coordinator.speakerPlaybackMode)
+    }
+
+    private var playbackFooter: String {
+        if coordinator.speakerPlaybackMode == .systemOnly {
+            return coordinator.speakerPlaybackMode.summary
+        }
+        return "\(coordinator.speakerPlaybackMode.summary) 息屏保持单次最长约 1 小时。"
     }
 
     // MARK: - Sync
@@ -194,15 +182,14 @@ struct WatchAppSettingsView: View {
                         : "iphone.slash"
                 )
                 Spacer()
-                Text(
-                    companionClient.isReachable
-                        ? "已连接" : (companionClient.isActivated ? "待机" : "未激活")
-                )
-                .font(.caption2)
-                .foregroundStyle(
-                    companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
+                Text(companionClient.isReachable ? "已连接" : (companionClient.isActivated ? "待机" : "未激活"))
+                    .font(.caption2)
+                    .foregroundStyle(
+                        companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText
+                    )
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isActivated)
             .accessibilityElement(children: .combine)
 
             Button {
@@ -246,6 +233,7 @@ struct WatchAppSettingsView: View {
                     }
                 }
                 .disabled(accountStore.isSyncing)
+                .transition(.opacity)
             }
 
             if let message = companionClient.lastAccountSyncError ?? accountStore.statusMessage {
@@ -256,14 +244,15 @@ struct WatchAppSettingsView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: accountStore.isSyncing)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: offlineManager.config.iCloudAutoSyncEnabled)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.lastAccountSyncError ?? accountStore.statusMessage)
     }
 
-    // MARK: - Offline Storage
+    // MARK: - Storage
 
     private var storageSection: some View {
-        Section("离线存储") {
-            VStack(alignment: .leading, spacing: 5) {
+        Section("存储") {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("已用空间")
                         .font(.caption)
@@ -271,20 +260,25 @@ struct WatchAppSettingsView: View {
                     Text(WatchFormatters.byteCount(offlineManager.usedBytes))
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(WatchTheme.accent)
+                        .contentTransition(reduceMotion ? .opacity : .numericText())
                 }
 
                 if let quotaFraction {
                     ProgressView(value: quotaFraction)
                         .tint(WatchTheme.accent)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction)
+                        .transition(.opacity)
                 }
 
-                Text(
-                    "共 \(offlineManager.items.count) 首 · 上限 \(offlineManager.config.storageLimit.displayName)"
-                )
-                .font(.caption2)
-                .foregroundStyle(WatchTheme.secondaryText)
+                Text("共 \(offlineManager.items.count) 首 · 上限 \(offlineManager.config.storageLimit.displayName)")
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: offlineManager.usedBytes)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.count)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: quotaFraction == nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
                 "已用 \(WatchFormatters.byteCount(offlineManager.usedBytes))，共 \(offlineManager.items.count) 首，上限 \(offlineManager.config.storageLimit.displayName)"
@@ -325,6 +319,8 @@ struct WatchAppSettingsView: View {
                 )
             )
             .accessibilityHint("停止采集并重置匿名标识")
+        } header: {
+            Text("隐私")
         } footer: {
             Text(TelemetryManager.privacyNoticeSummary)
                 .font(.caption2)
@@ -332,10 +328,10 @@ struct WatchAppSettingsView: View {
         }
     }
 
-    // MARK: - About
+    // MARK: - Support
 
-    private var aboutSection: some View {
-        Section {
+    private var supportSection: some View {
+        Section("支持") {
             NavigationLink(value: WatchLibraryDestination.feedback) {
                 WatchLibraryRow(
                     title: "问题反馈",
@@ -347,17 +343,65 @@ struct WatchAppSettingsView: View {
             .accessibilityLabel("问题反馈")
             .accessibilityHint("提交问题或建议")
 
+            Button {
+                manualCheckMessage = nil
+                Task {
+                    let outcome = await updateManager.checkManually()
+                    switch outcome {
+                    case .updateAvailable(let release):
+                        presentedManualUpdate = release
+                    case .upToDate:
+                        manualCheckMessage = "当前已是最新版本（\(aboutInfo.version)）"
+                    case .failed(let message):
+                        manualCheckMessage = message
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer(minLength: 4)
+                    if updateManager.isChecking {
+                        ProgressView()
+                            .transition(.opacity)
+                    } else if let update = updateManager.availableUpdate {
+                        Text("v\(update.version)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(WatchTheme.accent)
+                            .transition(.opacity)
+                    }
+                }
+            }
+            .disabled(updateManager.isChecking)
+            .accessibilityIdentifier("watch.settings.checkUpdates")
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: updateManager.isChecking)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: updateManager.availableUpdate?.version)
+
+            if let manualCheckMessage {
+                Text(manualCheckMessage)
+                    .font(.caption2)
+                    .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
+            }
+
+            Button {
+                showsOnboarding = true
+            } label: {
+                Label("使用指南", systemImage: "sparkles.rectangle.stack")
+            }
+            .accessibilityIdentifier("watch.settings.about.guide")
+
             NavigationLink(value: WatchLibraryDestination.about) {
                 WatchLibraryRow(
                     title: "关于",
                     systemImage: "info.circle",
-                    detail: updateManager.availableUpdate.map { "更新 \($0.version)" } ?? "v\(aboutInfo.version)"
+                    detail: updateManager.availableUpdate.map { "更新 \($0.version)" } ?? aboutInfo.version
                 )
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("关于 \(aboutInfo.name)，版本 \(aboutInfo.version)")
             .accessibilityHint("查看版本、项目信息与免责声明")
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manualCheckMessage)
     }
 }
 
@@ -479,6 +523,12 @@ struct WatchPluginsManagementView: View {
         }
         .sensoryFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isActivated)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isCompanionAppInstalled)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: companionClient.pluginCatalog.sources.map { "\($0.id):\($0.state)" })
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: companionClient.isRefreshingPluginFeed)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: companionClient.pluginFeedError)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: companionClient.builtInPluginFeed.entries.map(\.id))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: statusMessage)
         .onAppear {
             companionClient.refreshSessionState()
@@ -498,14 +548,17 @@ struct WatchPluginsManagementView: View {
 
             if companionClient.isRefreshingPluginFeed && feed.entries.isEmpty {
                 ProgressView("正在加载插件源…")
+                    .transition(.opacity)
             } else if let error = companionClient.pluginFeedError, feed.entries.isEmpty {
                 Text("无法载入插件源：\(error)")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             } else if feed.entries.isEmpty {
                 Text("插件源无可用插件")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             } else {
                 ForEach(feed.entries) { entry in
                     feedEntryRow(entry)
@@ -516,6 +569,7 @@ struct WatchPluginsManagementView: View {
                 Text("无法刷新：\(error)")
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             }
 
             Button {
@@ -592,6 +646,7 @@ struct WatchPluginsManagementView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: installed != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: needsUpdate)
     }
 
     private var connectionStatusRow: some View {
@@ -630,12 +685,6 @@ struct WatchPluginsManagementView: View {
 // MARK: - About View
 
 struct WatchAboutView: View {
-    @ObservedObject private var updateManager = AppUpdateManager.shared
-    @State private var presentedManualUpdate: AppReleaseInfo?
-    @State private var showsOnboarding = false
-    @State private var manualCheckMessage: String?
-    @State private var didDeferLaunchUpdate = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -655,67 +704,35 @@ struct WatchAboutView: View {
             }
             .listRowBackground(Color.clear)
 
-            Section("应用信息") {
+            Section("版本信息") {
                 infoRow(title: "版本", value: info.version, monospaced: true)
                 infoRow(title: "构建号", value: info.build, monospaced: true)
                 if let commit = info.commit {
                     infoRow(title: "提交", value: commit, monospaced: true)
                 }
                 infoRow(title: "开发者", value: info.developer)
-
-                Button {
-                    manualCheckMessage = nil
-                    Task {
-                        let outcome = await updateManager.checkManually()
-                        switch outcome {
-                        case .updateAvailable(let release):
-                            presentedManualUpdate = release
-                        case .upToDate:
-                            manualCheckMessage = "当前已是最新版本（\(info.version)）"
-                        case .failed(let message):
-                            manualCheckMessage = message
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption)
-                        Spacer(minLength: 4)
-                        if updateManager.isChecking {
-                            ProgressView()
-                                .transition(.opacity)
-                        } else if let update = updateManager.availableUpdate {
-                            Text("v\(update.version)")
-                                .font(.caption2.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(WatchTheme.accent)
-                                .transition(.opacity)
-                        }
-                    }
-                }
-                .disabled(updateManager.isChecking)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: updateManager.isChecking)
-
-                if let manualCheckMessage {
-                    Text(manualCheckMessage)
-                        .font(.caption2)
-                        .foregroundStyle(WatchTheme.secondaryText)
-                        .transition(.opacity)
-                }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manualCheckMessage)
 
             Section {
-                infoRow(title: "开源仓库", value: info.repository)
+                if let url = info.repositoryURL {
+                    Link(destination: url) {
+                        HStack(spacing: 6) {
+                            Label("开源仓库", systemImage: "chevron.left.forwardslash.chevron.right")
+                                .font(.caption)
+                            Spacer(minLength: 4)
+                            Text(info.repository)
+                                .font(.caption2)
+                                .foregroundStyle(WatchTheme.secondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
+                    infoRow(title: "开源仓库", value: info.repository)
+                }
                 infoRow(title: "QQ 交流群", value: info.qqGroup, monospaced: true)
                 infoRow(title: "开源协议", value: "GNU AGPL v3.0")
-
-                Button {
-                    showsOnboarding = true
-                } label: {
-                    Label("使用指南", systemImage: "sparkles.rectangle.stack")
-                        .font(.caption)
-                }
-                .accessibilityIdentifier("watch.settings.about.guide")
 
                 NavigationLink {
                     WatchDisclaimerView(appName: info.name)
@@ -724,7 +741,7 @@ struct WatchAboutView: View {
                         .font(.caption)
                 }
             } header: {
-                Text("项目与社区")
+                Text("项目与支持")
             } footer: {
                 Text("\(info.name) 以 GNU AGPL v3.0 开源。非官方第三方客户端，音乐内容版权归原权利人所有。")
                     .font(.caption2)
@@ -737,32 +754,6 @@ struct WatchAboutView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
             }
-        }
-        .onAppear {
-            if !didDeferLaunchUpdate {
-                didDeferLaunchUpdate = true
-                updateManager.beginDeferringLaunchPrompt()
-            }
-        }
-        .onDisappear {
-            if didDeferLaunchUpdate {
-                didDeferLaunchUpdate = false
-                updateManager.endDeferringLaunchPrompt()
-            }
-        }
-        .sheet(item: $presentedManualUpdate) { release in
-            WatchUpdateSheetView(
-                release: release,
-                currentVersion: updateManager.currentVersion,
-                onPostpone: { presentedManualUpdate = nil },
-                onSkip: {
-                    updateManager.skipVersion(release.version)
-                    presentedManualUpdate = nil
-                }
-            )
-        }
-        .fullScreenCover(isPresented: $showsOnboarding) {
-            WatchOnboardingView(showsCloseButton: true)
         }
     }
 

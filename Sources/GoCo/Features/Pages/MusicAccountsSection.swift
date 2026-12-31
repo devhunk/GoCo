@@ -25,6 +25,7 @@ struct MusicAccountsSection: View {
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject var presentation: MusicAccountsPresentation
     @ObservedObject private var reordering = SettingsReordering.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     /// The settings Form's edit mode: while active, List shows its native reorder grips.
     @Environment(\.editMode) private var editMode
@@ -103,6 +104,7 @@ struct MusicAccountsSection: View {
             do { try manager.rememberCurrent() } catch { presentation.errorMessage = error.localizedDescription }
             await manager.refreshMemberships()
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: AccountCardEntry.all.map(\.id))
     }
 
     private var actionsSection: some View {
@@ -127,7 +129,15 @@ struct MusicAccountsSection: View {
                     Button {
                         Task { await syncAccountsToWatch() }
                     } label: {
-                        actionLabel(isSyncingWatchAccounts ? "正在同步…" : "同步至 Apple Watch", systemImage: "applewatch")
+                        HStack {
+                            actionLabel(isSyncingWatchAccounts ? "正在同步…" : "同步至 Apple Watch", systemImage: "applewatch")
+                            if isSyncingWatchAccounts {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: isSyncingWatchAccounts)
                     }
                     .modifier(AccountActionStyle())
                     .disabled(manager.isSwitching || isSyncingWatchAccounts)
@@ -137,14 +147,21 @@ struct MusicAccountsSection: View {
                         Text(watchAccountSyncStatus)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                            .transition(.opacity)
                     }
                 }
                 #endif
             }
-            if manager.isSwitching { ProgressView("正在更新账户…") }
+            if manager.isSwitching {
+                ProgressView("正在更新账户…")
+                    .transition(.opacity)
+            }
         } footer: {
             Text("轻点以启用或停用平台：已登录的平台将汇总播放列表与主页推荐，未登录的平台将以游客身份汇总主页与浏览内容；搜索始终涵盖全部平台，无需登录。平台顺序决定主页与资料库中播放列表的排列顺序；播放时优先使用排名靠前且包含该歌曲的平台。\(Self.reorderHint)每个平台同时仅启用一个账户，\(Self.menuHint)可移除账户。")
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: watchAccountSyncStatus)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.isSwitching)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: isSyncingWatchAccounts)
     }
 
     #if os(iOS)
@@ -173,7 +190,7 @@ struct MusicAccountsSection: View {
     #endif
 
     private func setReordering(_ on: Bool) {
-        withAnimation {
+        withAnimation(reduceMotion ? nil : AppAnimation.standard) {
             reordering.target = on ? .accounts : nil
             #if os(iOS)
             editMode?.wrappedValue = on ? .active : .inactive
@@ -281,7 +298,7 @@ struct MusicAccountsSection: View {
         guard target != index else { return }
         var order = aggregate.order
         order.swapAt(index, target)
-        withAnimation(.easeInOut(duration: 0.2)) { aggregate.setOrder(order) }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { aggregate.setOrder(order) }
         if !isReordering { Task { await aggregate.adoptBase() } }
     }
 
@@ -299,7 +316,7 @@ struct MusicAccountsSection: View {
         guard target != current else { return }
         let moved = entries.remove(at: current)
         entries.insert(moved, at: target)
-        withAnimation(.easeInOut(duration: 0.15)) { aggregate.setOrder(Self.platformOrder(of: entries)) }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) { aggregate.setOrder(Self.platformOrder(of: entries)) }
     }
 
     /// macOS has no List edit mode: the card shows its own grip and the whole card drags.
@@ -332,6 +349,7 @@ private struct AccountSettingsRow: View {
     let identity: AccountCardIdentity
     let isOn: Bool
     var isReordering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let avatarSize: CGFloat = 38
 
@@ -343,6 +361,7 @@ private struct AccountSettingsRow: View {
                     Text(identity.title)
                         .font(.body.weight(.medium))
                         .foregroundStyle(isOn ? .primary : .secondary)
+                        .animation(reduceMotion ? nil : AppAnimation.standard, value: isOn)
                         .lineLimit(1)
                     if !identity.isGuest {
                         AccountValidityBadge(status: identity.validity)
@@ -363,7 +382,7 @@ private struct AccountSettingsRow: View {
                     .opacity(isReordering ? 0 : 1)
             }
             .frame(width: 24, height: 24)
-            .animation(.easeInOut(duration: 0.2), value: isReordering)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isReordering)
             .accessibilityHidden(true)
         }
         .padding(.vertical, 4)
@@ -408,6 +427,7 @@ private struct AccountSettingsRow: View {
                 .offset(x: 2, y: 2)
         }
         .opacity(isOn ? 1 : 0.65)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: isOn)
     }
 
     private var platformTint: Color {
@@ -459,8 +479,8 @@ struct StatusDot: View {
                 .opacity(opacity(at: context.date))
         }
         .frame(width: 8, height: 8)
-        .animation(.easeInOut(duration: 0.25), value: color)
-        .animation(.easeInOut(duration: 0.25), value: isChecking)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: color)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isChecking)
         .help(help)
         .accessibilityElement()
         .accessibilityLabel(accessibilityLabel)
@@ -539,6 +559,7 @@ struct LoginSheet: View {
     // Shared instance: the macOS Settings scene presents this sheet outside the main window's environment.
     @ObservedObject private var toasts = ToastCenter.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isBusy = false
 
     private var addsAccount: Bool { addingProvider != nil }
@@ -553,13 +574,21 @@ struct LoginSheet: View {
                 .padding(.top, Theme.Spacing.section)
             PlatformLoginPanel(initialProvider: initial, addsAccount: addsAccount, isBusy: $isBusy)
             Button("取消") { dismiss() }
-                .buttonStyle(.plain).font(Theme.Typography.caption).foregroundStyle(.secondary)
+                .buttonStyle(.pressable).font(Theme.Typography.caption).foregroundStyle(.secondary)
                 .padding(.bottom, Theme.Spacing.section).disabled(isBusy)
         }
         .frame(width: 340)
         .interactiveDismissDisabled(isBusy)
         .overlay(alignment: .top) {
-            if let toast = toasts.current { ToastView(toast: toast).padding(.top, Theme.Spacing.small) }
+            ZStack {
+                if let toast = toasts.current {
+                    ToastView(toast: toast)
+                        .padding(.top, Theme.Spacing.small)
+                        .id(toast.id)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: toasts.current?.id)
         }
     }
 }
@@ -572,6 +601,7 @@ struct PlatformLoginPanel: View {
     /// Called once the account is saved; nil dismisses the presenting sheet.
     var onDone: (() -> Void)? = nil
     @State private var selection: MusicProvider?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func resolvedProvider(in loginProviders: [MusicProvider]) -> MusicProvider {
         let candidate = selection ?? initialProvider
@@ -602,8 +632,11 @@ struct PlatformLoginPanel: View {
                 }
                 // A fresh view per platform, so leaving one cancels its QR and polling.
                 .id(provider)
+                .transition(.opacity)
+                .contentCrossfade(on: provider)
             }
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: provider)
     }
 
     private func switcher(in loginProviders: [MusicProvider], selected provider: MusicProvider) -> some View {
@@ -626,11 +659,12 @@ struct PlatformLoginPanel: View {
                         .fill(selected ? Theme.accent.opacity(0.12) : .clear))
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel(item.name)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.snappy, value: provider)
         .padding(.horizontal)
         .disabled(isBusy)
     }

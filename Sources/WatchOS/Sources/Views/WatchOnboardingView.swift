@@ -17,6 +17,7 @@ struct WatchOnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(WatchGuide.versionKey) private var guideVersion = 0
     @State private var page = 0
+    @State private var isMovingForward = true
 
     private let pageCount = 3
 
@@ -68,8 +69,10 @@ struct WatchOnboardingView: View {
                                     .font(.caption2)
                                 Text(companionClient.isReachable ? "iPhone 已连接" : "iPhone 未连接")
                                     .font(.caption2.weight(.medium))
+                                    .contentTransition(.opacity)
                             }
                             .foregroundStyle(companionClient.isReachable ? WatchTheme.connected : WatchTheme.secondaryText)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
                             bullet("puzzlepiece.extension", "先在 iPhone 上安装插件并登录")
                             bullet("arrow.triangle.2.circlepath", "再前往“设置”>“同步”同步账户")
                         }
@@ -82,15 +85,24 @@ struct WatchOnboardingView: View {
                     }
                 }
                 .id(page)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing)))
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .move(edge: isMovingForward ? .trailing : .leading),
+                            removal: .move(edge: isMovingForward ? .leading : .trailing)
+                        ).combined(with: .opacity)
+                )
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 24)
                         .onEnded { value in
                             guard abs(value.translation.width) > 20 else { return }
+                            let forward = value.translation.width < 0
+                            isMovingForward = forward
                             withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) {
-                                if value.translation.width < 0 {
+                                if forward {
                                     if page + 1 < pageCount { page += 1 }
                                 } else if page > 0 {
                                     page -= 1
@@ -103,6 +115,7 @@ struct WatchOnboardingView: View {
 
                 Button {
                     if page + 1 < pageCount {
+                        isMovingForward = true
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { page += 1 }
                     } else {
                         complete()

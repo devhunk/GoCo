@@ -82,6 +82,7 @@
                 updateLyricsCursor(at: livePlaybackTime)
                 samplePlaybackReporting()
                 updateTelemetryPlayTimer(isPlaying: isPlaying)
+                updateClockSampling()
             }
         }
         @Published private(set) var isBuffering = false {
@@ -283,7 +284,9 @@
                 .flatMap(RepeatMode.init) ?? .off
 
             #if os(iOS)
-                activateSession()
+                if UIApplication.shared.applicationState != .background {
+                    try? setSessionCategory(mixing: sessionMixesWithOthers)
+                }
                 // @Published delivers before the setting is stored; apply afterwards.
                 mixSettingObservation = SettingsManager.shared.$mixWithOtherApps
                     .removeDuplicates().dropFirst().sink { [weak self] _ in
@@ -344,13 +347,7 @@
                 }
             #endif
 
-            clockSampling = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(33))
-                    guard !Task.isCancelled else { return }
-                    self?.samplePlaybackClock()
-                }
-            }
+            updateClockSampling()
 
             lyricsSettingsObservation = SettingsManager.shared.$verbatimLyrics
                 .removeDuplicates().dropFirst().sink { [weak self] enabled in
@@ -437,6 +434,7 @@
                     ToastCenter.shared.show("无法切换播放方式，请稍后重试")
                 }
                 guard resumes else { return }
+                activateSession()
                 engine.play()
                 isPlaying = engine.state == .playing || engine.state == .loading
                 NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
@@ -583,7 +581,9 @@
                 wasPlayingBeforeMediaReset = false
                 let track = currentTrack
                 let position = engine.currentPlaybackTime ?? progress
-                activateSession()
+                if resumes {
+                    activateSession()
+                }
                 zzTrace("audio services reset resumes=\(resumes) t=\(position)")
                 if resumes, let track {
                     // The player was invalidated with the reset, so it cannot be
@@ -1159,6 +1159,22 @@
             samplePlaybackClock()
             updateLyricsCursor(at: livePlaybackTime)
             lyricsCursor.seekRevision &+= 1
+        }
+
+        private func updateClockSampling() {
+            if isPlaying {
+                guard clockSampling == nil || clockSampling?.isCancelled == true else { return }
+                clockSampling = Task { @MainActor [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(33))
+                        guard !Task.isCancelled else { return }
+                        self?.samplePlaybackClock()
+                    }
+                }
+            } else {
+                clockSampling?.cancel()
+                clockSampling = nil
+            }
         }
 
         private func samplePlaybackClock() {
@@ -2055,6 +2071,11 @@
                 !asset.url.isFileURL
                 && ["lossless", "hires", "jyeffect", "sky", "jymaster"].contains(
                     servedQuality ?? "")
+            #if os(iOS)
+                if isPlaying {
+                    activateSession()
+                }
+            #endif
             let loaded = await engine.load(
                 asset.url, identifier: track.id, startAt: initialPosition,
                 autoplay: isPlaying, bufferDuration: extendedBuffer ? 16 : 8)

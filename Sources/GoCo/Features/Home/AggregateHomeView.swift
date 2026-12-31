@@ -23,6 +23,7 @@ struct AggregateHomeView: View {
     var body: some View {
         let slots = model.featureSlots
         let featured = Set(slots.compactMap { $0.feature?.playlistID })
+        let sections = AggregateSection.all(in: model.homes, featured: featured)
         ScenePreservingScrollView {
             // The title stays outside the lazy stack: once unloaded it could no
             // longer report that it has scrolled away.
@@ -31,17 +32,20 @@ struct AggregateHomeView: View {
                 LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
                     if mode.browsingProviders.isEmpty {
                         emptyPage
+                            .transition(.opacity)
                     } else {
                         AggregateFeaturedRow(slots: slots, resetKey: providerKey)
                             .pageHeaderTopPadding(8)
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
-                        ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
+                        ForEach(sections) { section in
                             AggregateSectionView(section: section)
                         }
                     }
                     PlayerClearanceSpacer()
                 }
+                .contentCrossfade(on: mode.browsingProviders.isEmpty)
+                .contentCrossfade(on: sections.map(\.id))
             }
             .pageHeaderTopPadding(phoneLayout.contentInset - 8)
             .appTabRootTitleLift(pageTopPadding: phoneLayout.contentInset - 8)
@@ -115,6 +119,7 @@ private struct AggregateFeaturedRow: View {
                     }
                 }
                 .frame(height: FeaturedCard.height)
+                .loadingCrossfade(slots.map(\.id))
             } placeholder: {
                 EmptyView()
             }
@@ -569,6 +574,8 @@ private struct AggregateSongsPage: View {
             }
         }
         .loadingCrossfade(isLoading)
+        .contentCrossfade(on: displayed.isEmpty)
+        .contentCrossfade(on: sort.rawValue)
         .phoneCoverFlow(title: page.title, tracks: tracks, isLoading: isLoading && error == nil, cover: nil, source: .none, context: nil)
         .modifier(DetailArtworkBackground(artworkURL: tracks.first?.album.picUrl))
         .musicLibraryNavigationTitle(page.title, enabled: true)

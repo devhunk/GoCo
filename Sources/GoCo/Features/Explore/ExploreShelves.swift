@@ -51,6 +51,7 @@ private struct ExploreToplists: View {
             }
         }
         .environment(\.denseTrackRows, true)
+        .contentCrossfade(on: model.toplists.isEmpty && !model.loadingModules.contains(.toplists))
         .accessibilityIdentifier("exploreToplists")
         .task(id: providers) { await model.loadToplists(of: providers) }
     }
@@ -65,6 +66,14 @@ private struct ExploreCategoryShelf: View {
     init(category: ExploreCategory) {
         self.category = category
         model = .shared(category.title)
+    }
+
+    private enum ShelfPhase: Equatable { case error, empty, content }
+
+    private var shelfPhase: ShelfPhase {
+        if model.items.isEmpty, model.errorMessage != nil { return .error }
+        if model.items.isEmpty, !model.isLoading, model.isSettled { return .empty }
+        return .content
     }
 
     /// Same cover size as the home shelves and radar cards.
@@ -102,7 +111,7 @@ private struct ExploreCategoryShelf: View {
                 }
             }
         }
-        .contentCrossfade(on: model.items.isEmpty && model.isSettled)
+        .contentCrossfade(on: shelfPhase)
         .accessibilityIdentifier("exploreShelf-\(category.title)")
         .task(id: ExploreCategoryModel.refreshKey(of: category)) { await model.refresh(category) }
     }
@@ -145,19 +154,23 @@ struct ExploreCategoryView: View {
                 .padding(.horizontal, phoneLayout.contentInset)
                 .pageHeaderTopPadding(8)
 
-                if model.isLoading {
-                    ProgressView().controlSize(.small)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, Theme.Spacing.phonePage)
-                } else if let error = model.errorMessage {
-                    ErrorStateView(message: error) { Task { await model.loadMore() } }
-                } else if model.hasMore {
-                    Color.clear.frame(height: 1)
-                        .onAppear { Task { await model.loadMore() } }
-                } else if model.items.isEmpty, model.isSettled {
-                    EmptyStateView(icon: "music.note.list", title: "无播放列表")
-                        .padding(.vertical, Theme.Spacing.section)
+                Group {
+                    if model.isLoading {
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Theme.Spacing.phonePage)
+                    } else if let error = model.errorMessage {
+                        ErrorStateView(message: error) { Task { await model.loadMore() } }
+                    } else if model.hasMore {
+                        Color.clear.frame(height: 1)
+                            .onAppear { Task { await model.loadMore() } }
+                    } else if model.items.isEmpty, model.isSettled {
+                        EmptyStateView(icon: "music.note.list", title: "无播放列表")
+                            .padding(.vertical, Theme.Spacing.section)
+                    }
                 }
+                .contentCrossfade(on: model.isLoading)
+                .contentCrossfade(on: model.errorMessage != nil)
 
                 PlayerClearanceSpacer()
             }

@@ -111,6 +111,9 @@ private struct RecentsList: View {
         .phoneCoverFlow(title: String(localized: "最近播放"), tracks: displayed.map(\.song), isLoading: isLoading && error == nil, cover: nil,
                         source: .none, context: .recents)
         .loadingCrossfade(isLoading && records.isEmpty)
+        .contentCrossfade(on: provider)
+        .contentCrossfade(on: sort.rawValue)
+        .contentCrossfade(on: displayed.isEmpty)
         .musicLibraryArtworkBackground(records.first?.song.album.picUrl)
         .musicLibraryNavigationTitle(String(localized: "最近播放"), enabled: trackLayout.usesPanel)
         #if os(iOS)
@@ -184,6 +187,7 @@ private struct CloudList: View {
     @State private var operationError: String?
     @State private var filter = ""
     @State private var sort: MusicLibrarySort = .original
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var trackLayout = MusicLibraryTrackLayout()
     private let player = PlayerService.shared
 
@@ -288,6 +292,10 @@ private struct CloudList: View {
         .onReceive(Publishers.MergeMany(drives.map { $0.resource.objectWillChange })) { _ in revision &+= 1 }
         .phoneCoverFlow(title: String(localized: "音乐云盘"), tracks: displayed, isLoading: isLoading, cover: nil, source: .cloud, context: .cloud)
         .loadingCrossfade(isLoading && isEmpty)
+        .contentCrossfade(on: provider)
+        .contentCrossfade(on: sort.rawValue)
+        .contentCrossfade(on: displayed.isEmpty)
+        .contentCrossfade(on: drives.isEmpty)
         .musicLibraryArtworkBackground(tracks.first?.album.picUrl)
         .musicLibraryNavigationTitle(String(localized: "音乐云盘"), enabled: trackLayout.usesPanel)
         #if os(iOS)
@@ -304,14 +312,18 @@ private struct CloudList: View {
             Button("好", role: .cancel) { operationError = nil }
         } message: { Text(operationError ?? "") }
         .overlay(alignment: .bottom) {
-            if let uploadingProvider {
-                HStack(spacing: Theme.Spacing.control) {
-                    ProgressView().controlSize(.small)
-                    Text("正在上传至 \(uploadingProvider.name)，请保持 App 打开…").font(Theme.Typography.caption)
+            ZStack {
+                if let uploadingProvider {
+                    HStack(spacing: Theme.Spacing.control) {
+                        ProgressView().controlSize(.small)
+                        Text("正在上传至 \(uploadingProvider.name)，请保持 App 打开…").font(Theme.Typography.caption)
+                    }
+                    .padding().background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 90)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
-                .padding().background(.regularMaterial, in: Capsule())
-                .padding(.bottom, 90)
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: uploadingProvider != nil)
         }
         .panelRefresh(key: "cloud:" + drives.map { "\($0.provider.rawValue):\($0.userID)" }.joined(separator: ",")) {
             await load(force: $0)

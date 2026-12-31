@@ -42,6 +42,7 @@ private struct OpenGuideTabKey: EnvironmentKey {
 /// player out of the mini player and shrinks it back, like the iOS 18 zoom.
 struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
+    var contentKey: AnyHashable = 0
     var onDismiss: () -> Void
     @ViewBuilder var content: () -> CoverContent
 
@@ -63,7 +64,10 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
         let binding = $isPresented
         coordinator.requestDismiss = { binding.wrappedValue = false }
         coordinator.makeContent = { AnyView(content()) }
-        if let hosting = coordinator.hosting { hosting.rootView = AnyView(content()) }
+        if let hosting = coordinator.hosting, coordinator.lastContentKey != contentKey {
+            coordinator.lastContentKey = contentKey
+            hosting.rootView = AnyView(content())
+        }
         coordinator.sync()
     }
 
@@ -76,6 +80,7 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
     final class Coordinator {
         weak var anchor: UIViewController?
         var hosting: UIHostingController<AnyView>?
+        var lastContentKey: AnyHashable?
         var onDismiss: () -> Void = {}
         var wantsPresented: () -> Bool = { false }
         var requestDismiss: () -> Void = {}
@@ -137,6 +142,19 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
                     self?.sync()
                 }
             }
+            // Guard against UIKit silently rejecting presentation (leaving isTransitioning wedged).
+            DispatchQueue.main.async { [weak self, weak hosting, weak top] in
+                guard let self, let hosting,
+                      self.hosting === hosting,
+                      self.isTransitioning,
+                      hosting.presentingViewController == nil,
+                      hosting.view.window == nil else { return }
+                self.hosting = nil
+                self.motion = nil
+                self.lastContentKey = nil
+                self.isTransitioning = false
+                self.scheduleDeferredSync(using: top?.presentedViewController?.transitionCoordinator ?? top?.transitionCoordinator)
+            }
         }
 
         private func scheduleDeferredSync(using coordinator: UIViewControllerTransitionCoordinator?) {
@@ -185,6 +203,7 @@ struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
             motion?.invalidate()
             motion = nil
             hosting = nil
+            lastContentKey = nil
             isTransitioning = false
             onDismiss()
             sync()
@@ -316,6 +335,7 @@ private final class CoverZoomMotion: NSObject, UIGestureRecognizerDelegate {
             finished = true
             self?.animator?.stopAnimation(true)
             self?.animator = nil
+            self?.fadeAnimator?.stopAnimation(true)
             self?.fadeAnimator = nil
             completion()
         }
@@ -679,6 +699,8 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
+    @State private var visitedTabs: Set<IOSTab> = [.home]
+    @State private var warmedFluidRenderer = false
     /// The tab the iOS 16–25 tab stack is moved to. Only the push animates; the pages
     /// themselves change at once, so nothing inside them drifts.
     @State private var pagerTab: IOSTab = .home
@@ -736,7 +758,10 @@ public struct IOSMainWindow: View {
             .environment(\.openGuideTab, selectGuideTab)
             .modifier(PlaybackLifecycle())
             .modifier(ScreenAwake(enabled: settings.keepNowPlayingAwake && player.showNowPlaying))
-            .task {
+            .modifier(TrackRowSheetPresentation())
+            .task(id: scenePhase) {
+                guard scenePhase == .active, !warmedFluidRenderer else { return }
+                warmedFluidRenderer = true
                 // Prepare independently of authentication/download setup and page transitions.
                 _ = await ArtworkFlowRenderer.prepared()
             }
@@ -819,7 +844,7 @@ public struct IOSMainWindow: View {
                     PlaybackHandoffBanner()
                 }
                 .padding(.top, 8)
-                .animation(reduceMotion ? nil : .spring(duration: 0.3), value: toasts.current)
+                .animation(reduceMotion ? AppAnimation.quick : .spring(duration: 0.3), value: player.showNowPlaying ? nil : toasts.current)
                 .animation(reduceMotion ? nil : .spring(duration: 0.35), value: player.hasCurrentTrack)
             }
     }
@@ -869,7 +894,11 @@ public struct IOSMainWindow: View {
     private var coverNowPlayingRoot: some View {
         appContent
             .background(
-                OverFullScreenCover(isPresented: $player.showNowPlaying, onDismiss: finishPlayerDismissal) {
+                OverFullScreenCover(
+                    isPresented: $player.showNowPlaying,
+                    contentKey: "\(settings.appearance.rawValue)-\(resolvedColorScheme == .dark)-\(String(describing: scenePhase))",
+                    onDismiss: finishPlayerDismissal
+                ) {
                     systemNowPlayingPresentation
                         .transaction { transaction in
                             guard CoverRotation.isActive else { return }
@@ -969,8 +998,10 @@ public struct IOSMainWindow: View {
                             intensity: settings.mainWindowAmbientBackgroundIntensity
                         )
                         .ignoresSafeArea()
+                        .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.smooth, value: settings.showMainWindowAmbientBackground)
     }
 
     private func nowPlayingPresentation(
@@ -1070,7 +1101,10 @@ public struct IOSMainWindow: View {
                 }
             }
             // Changes made under Cover Flow's own row push follow at once.
-            .onChange(of: selectedTab) { pagerTab = $0 }
+            .onChange(of: selectedTab) { tab in
+                visitedTabs.insert(tab)
+                pagerTab = tab
+            }
 
             if !isPhoneLandscape {
                 legacyBottomBar
@@ -1096,23 +1130,27 @@ public struct IOSMainWindow: View {
     @ViewBuilder
     private var landscapeBackButton: some View {
         let path = binding(for: selectedTab)
-        if !path.wrappedValue.isEmpty {
-            Button {
-                if isCoverFlowUp, let back = CoverFlowControls.shared.back { return back() }
-                slide(forward: false) { _ = path.wrappedValue.popLast() }
-            } label: {
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .compatGlass(interactive: true, in: Circle())
-                    .contentShape(Circle())
+        ZStack {
+            if !path.wrappedValue.isEmpty {
+                Button {
+                    if isCoverFlowUp, let back = CoverFlowControls.shared.back { return back() }
+                    slide(forward: false) { _ = path.wrappedValue.popLast() }
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .compatGlass(interactive: true, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("返回")
+                .padding(.leading, LandscapeChromeBar.sideInset)
+                .padding(.top, 6)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-            .padding(.leading, LandscapeChromeBar.sideInset)
-            .padding(.top, 6)
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: path.wrappedValue.isEmpty)
     }
 
     private func coverFlowShortcut(path: [Destination]) -> LandscapeShortcut? {
@@ -1256,6 +1294,7 @@ public struct IOSMainWindow: View {
     }
 
     private func selectGuideTab(_ tab: IOSTab) {
+        visitedTabs.insert(tab)
         player.showNowPlaying = false
         popToRoot(tab)
         if selectedTab != tab {
@@ -1267,6 +1306,7 @@ public struct IOSMainWindow: View {
         player.showNowPlaying = false
         switch destination {
         case .plugins, .sidebar(.settings):
+            visitedTabs.insert(.library)
             popToRoot(.library)
             if selectedTab != .library { tabSelection.wrappedValue = .library }
             if destination == .plugins {
@@ -1302,18 +1342,25 @@ public struct IOSMainWindow: View {
     ) -> some View {
         let isShown = pagerTab == tab
         let isVisible = isShown || leavingTabs.contains(tab)
+        let isMounted = visitedTabs.contains(tab) || isVisible
         let side: CGFloat = Self.order(of: tab) < Self.order(of: pagerTab) ? -1 : 1
-        content()
-            // Pages keep their last rows clear of the landscape bar.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isPhoneLandscape { Color.clear.frame(height: LandscapeChromeBar.height) }
+        Group {
+            if isMounted {
+                content()
+            } else {
+                Color.clear
             }
-            .environment(\.isTabPageVisible, isVisible)
-            .offset(x: isShown ? 0 : side * width)
-            // A tab passing behind the two in motion stays out of sight.
-            .opacity(isVisible ? 1 : 0)
-            .allowsHitTesting(selectedTab == tab)
-            .zIndex(isShown ? 1 : 0)
+        }
+        // Pages keep their last rows clear of the landscape bar.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isPhoneLandscape { Color.clear.frame(height: LandscapeChromeBar.height) }
+        }
+        .environment(\.isTabPageVisible, isVisible)
+        .offset(x: isShown ? 0 : side * width)
+        // A tab passing behind the two in motion stays out of sight.
+        .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(selectedTab == tab)
+        .zIndex(isShown ? 1 : 0)
     }
 
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {

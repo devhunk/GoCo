@@ -35,7 +35,10 @@ final class DetailArtworkAssets: @unchecked Sendable {
 
 actor DetailArtworkProvider {
     static let shared = DetailArtworkProvider()
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let context = CIContext(options: [
+        .cacheIntermediates: false,
+        .useSoftwareRenderer: true
+    ])
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     private final class Box: NSObject {
         let assets: DetailArtworkAssets
@@ -66,44 +69,62 @@ actor DetailArtworkProvider {
             }
             let (data, _) = try await URLSession.shared.data(from: requestURL)
             try Task.checkCancellation()
-            guard var image = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
+            guard let assets = autoreleasepool(invoking: { () -> DetailArtworkAssets? in
+                let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+                let thumbOptions: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 160,
+                    kCGImageSourceShouldCacheImmediately: true
+                ]
+                let image: CIImage
+                if let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary),
+                   let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+                    image = CIImage(cgImage: cgThumb)
+                } else if let raw = CIImage(data: data, options: [.applyOrientationProperty: true]) {
+                    let dimension = max(raw.extent.width, raw.extent.height)
+                    if dimension > 160 {
+                        let scale = CIFilter.lanczosScaleTransform()
+                        scale.inputImage = raw
+                        scale.scale = Float(160 / dimension)
+                        scale.aspectRatio = 1
+                        image = scale.outputImage ?? raw
+                    } else {
+                        image = raw
+                    }
+                } else {
+                    return nil
+                }
+                let average = CIFilter.areaAverage()
+                average.inputImage = image
+                average.extent = image.extent
+                var pixel = [UInt8](repeating: 0, count: 4)
+                guard let averageImage = average.outputImage else { return nil }
+                context.render(averageImage, toBitmap: &pixel, rowBytes: 4,
+                               bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                               format: .RGBA8, colorSpace: colorSpace)
+                let red = Double(pixel[0]) / 255
+                let green = Double(pixel[1]) / 255
+                let blue = Double(pixel[2]) / 255
+                let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
+                let sourceWeight = isDark ? 0.38 : 0.30
+                let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
+                let blur = CIFilter.gaussianBlur()
+                blur.inputImage = image.clampedToExtent()
+                blur.radius = 18
+                let blurred = blur.outputImage.flatMap {
+                    context.createCGImage($0.cropped(to: image.extent.integral), from: image.extent.integral,
+                                          format: .RGBA8, colorSpace: colorSpace)
+                }
+                return DetailArtworkAssets(red: red * sourceWeight + neutral,
+                                           green: green * sourceWeight + neutral,
+                                           blue: blue * sourceWeight + neutral,
+                                           isDark: isDark, blurredImage: blurred)
+            }) else {
                 return nil
             }
-            let dimension = max(image.extent.width, image.extent.height)
-            if dimension > 160 {
-                let scale = CIFilter.lanczosScaleTransform()
-                scale.inputImage = image
-                scale.scale = Float(160 / dimension)
-                scale.aspectRatio = 1
-                image = scale.outputImage ?? image
-            }
-            let average = CIFilter.areaAverage()
-            average.inputImage = image
-            average.extent = image.extent
-            var pixel = [UInt8](repeating: 0, count: 4)
-            guard let averageImage = average.outputImage else { return nil }
-            context.render(averageImage, toBitmap: &pixel, rowBytes: 4,
-                           bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                           format: .RGBA8, colorSpace: colorSpace)
-            let red = Double(pixel[0]) / 255
-            let green = Double(pixel[1]) / 255
-            let blue = Double(pixel[2]) / 255
-            let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
-            let sourceWeight = isDark ? 0.38 : 0.30
-            let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
-            let blur = CIFilter.gaussianBlur()
-            blur.inputImage = image.clampedToExtent()
-            blur.radius = 18
-            let blurred = blur.outputImage.flatMap {
-                context.createCGImage($0.cropped(to: image.extent.integral), from: image.extent.integral,
-                                      format: .RGBA8, colorSpace: colorSpace)
-            }
-            let assets = DetailArtworkAssets(red: red * sourceWeight + neutral,
-                                                   green: green * sourceWeight + neutral,
-                                                   blue: blue * sourceWeight + neutral,
-                                                   isDark: isDark, blurredImage: blurred)
             cache.setObject(Box(assets), forKey: url as NSURL,
-                            cost: blurred.map { $0.width * $0.height * 4 } ?? 0)
+                            cost: assets.blurredImage.map { $0.width * $0.height * 4 } ?? 0)
             return assets
         } catch {
             return nil

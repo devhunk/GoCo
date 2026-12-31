@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 import ImageIO
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Two-tier (memory + disk) image cache with in-flight request coalescing.
 actor ImageCache {
@@ -34,6 +37,8 @@ actor ImageCache {
     }
     private var inflight: [String: Request] = [:]
 
+    private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+
     init(directory: URL = GoCoPaths.imageCache, session: URLSession = .shared,
          lifetime: TimeInterval = 30 * 86_400, maximumDiskBytes: Int64 = 256 * 1_024 * 1_024,
          now: @escaping @Sendable () -> Date = { Date() },
@@ -48,11 +53,35 @@ actor ImageCache {
         // Small decoded covers for a large playlist can fit within the byte
         // budget; avoid evicting them after scrolling only a few hundred songs.
         memory.countLimit = 2_000
-        #else
-        memory.countLimit = 300
-        #endif
         memory.totalCostLimit = 64 * 1024 * 1024
+        #else
+        let physicalMemory = ProcessInfo.processInfo.physicalMemory
+        if physicalMemory <= 3_500_000_000 {
+            memory.countLimit = 150
+            memory.totalCostLimit = 24 * 1024 * 1024
+        } else if physicalMemory <= 4_500_000_000 {
+            memory.countLimit = 220
+            memory.totalCostLimit = 36 * 1024 * 1024
+        } else {
+            memory.countLimit = 300
+            memory.totalCostLimit = 64 * 1024 * 1024
+        }
+        let cache = memory
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            cache.removeAllObjects()
+        }
+        #endif
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
     }
 
     private static func loadOfflineArtwork(for url: URL) async -> Data? {
@@ -190,8 +219,23 @@ actor ImageCache {
 
     private func store(_ image: PlatformImage, url: URL, fetchedAt: Date, generation: UInt64) {
         guard self.generation == generation else { return }
+        let cost: Int
+        #if os(macOS)
+        if let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            cost = max(0, pixels.bytesPerRow * pixels.height)
+        } else {
+            cost = Int(image.size.width * image.size.height * 4)
+        }
+        #else
+        if let pixels = image.cgImage {
+            cost = max(0, pixels.bytesPerRow * pixels.height)
+        } else {
+            let scale = max(1, image.scale)
+            cost = Int(image.size.width * scale * image.size.height * scale * 4)
+        }
+        #endif
         memory.setObject(Entry(image, fetchedAt: fetchedAt), forKey: url.absoluteString as NSString,
-                         cost: Int(image.size.width * image.size.height * 4))
+                         cost: cost)
     }
 
     private func touch(_ url: URL) {
@@ -255,34 +299,80 @@ actor ImageCache {
         return max(width, height)
     }
 
+    #if os(iOS)
+    static let maxUnboundedDecodePixels = 1_200
+    #endif
+
+    /// Recommended cover artwork pixel cap for large hero/now-playing displays.
+    nonisolated static var preferredHeroArtworkPixels: Int {
+        #if os(iOS)
+        let isPhone = Thread.isMainThread
+            ? MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .phone }
+            : false
+        if ProcessInfo.processInfo.physicalMemory <= 3_500_000_000 {
+            return 768
+        }
+        return isPhone ? 1_024 : 1_536
+        #else
+        return 1_536
+        #endif
+    }
+
+    /// Decodes a local cover image file off-main-thread with a strict pixel ceiling.
+    nonisolated static func decodeLocalFile(_ url: URL, maxPixelSize: Int) -> PlatformImage? {
+        autoreleasepool {
+            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+                return nil
+            }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                return nil
+            }
+            return platformImage(image)
+        }
+    }
+
     /// A CDN size hint is not a decode limit: offline artwork and older cache
     /// variants can contain the original cover. Decode thumbnails on this
     /// actor before SwiftUI displays them, with a bounded pixel allocation.
     private static func decode(_ data: Data, for url: URL) -> PlatformImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [
-            kCGImageSourceShouldCache: false,
-        ] as CFDictionary) else { return PlatformImage(data: data) }
-        // Unbounded covers are decoded here too. `PlatformImage(data:)` defers
-        // decoding to the first draw, which lands on the main thread while
-        // the page is scrolling.
-        var options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        if let limit = thumbnailLimit(for: url) {
-            options[kCGImageSourceThumbnailMaxPixelSize] = limit
-        } else if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
-                  let height = properties[kCGImagePropertyPixelHeight] as? Int {
-            options[kCGImageSourceThumbnailMaxPixelSize] = max(width, height)
-        } else {
-            return PlatformImage(data: data)
+        autoreleasepool {
+            let explicitLimit = thumbnailLimit(for: url)
+            guard let source = CGImageSourceCreateWithData(data as CFData, [
+                kCGImageSourceShouldCache: false,
+            ] as CFDictionary) else { return PlatformImage(data: data) }
+            // Unbounded covers are decoded here too. `PlatformImage(data:)` defers
+            // decoding to the first draw, which lands on the main thread while
+            // the page is scrolling.
+            var options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            if let limit = explicitLimit {
+                options[kCGImageSourceThumbnailMaxPixelSize] = limit
+            } else if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                      let height = properties[kCGImagePropertyPixelHeight] as? Int {
+                #if os(iOS)
+                options[kCGImageSourceThumbnailMaxPixelSize] = min(max(width, height), maxUnboundedDecodePixels)
+                #else
+                options[kCGImageSourceThumbnailMaxPixelSize] = max(width, height)
+                #endif
+            } else {
+                return PlatformImage(data: data)
+            }
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                return explicitLimit == nil ? PlatformImage(data: data) : nil
+            }
+            return platformImage(image)
         }
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return thumbnailLimit(for: url) == nil ? PlatformImage(data: data) : nil
-        }
-        return platformImage(image)
     }
 
     private static func platformImage(_ image: CGImage) -> PlatformImage {

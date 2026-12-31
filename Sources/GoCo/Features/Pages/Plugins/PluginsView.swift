@@ -60,6 +60,7 @@ final class PluginInstallFlow: ObservableObject {
 struct PluginsView: View {
     @ObservedObject private var manager = PluginManager.shared
     @StateObject private var flow = PluginInstallFlow()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Form {
@@ -69,11 +70,14 @@ struct PluginsView: View {
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
+                .transition(.opacity)
             }
 
             Section("已安装") {
                 if manager.plugins.isEmpty {
-                    Text("尚未安装插件").foregroundStyle(.secondary)
+                    Text("尚未安装插件")
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
                 }
                 ForEach(manager.plugins) { plugin in
                     NavigationLink {
@@ -106,8 +110,13 @@ struct PluginsView: View {
                         }
                     }
                 }
+                .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.crashedPlugins.sorted())
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.plugins.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: CloudSyncEngine.shared.isEnabled)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.updates.count)
         .navigationTitle("插件")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -126,13 +135,16 @@ struct PluginsView: View {
         return Section {
             if manager.isRefreshingIndex && index.entries.isEmpty {
                 ProgressView("正在加载插件源…")
+                    .transition(.opacity)
             } else if let error = manager.indexError, index.entries.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("无法载入插件源").foregroundStyle(.secondary)
                     Text(error).font(.caption).foregroundStyle(.secondary)
                 }
+                .transition(.opacity)
             } else if index.entries.isEmpty {
                 Text("插件源无可用插件").foregroundStyle(.secondary)
+                    .transition(.opacity)
             } else {
                 ForEach(index.entries) { entry in
                     entryRow(entry, index: index)
@@ -161,7 +173,7 @@ struct PluginsView: View {
                         Text("刷新")
                             .opacity(manager.isRefreshingIndex ? 0 : 1)
                     }
-                    .animation(.easeInOut(duration: 0.2), value: manager.isRefreshingIndex)
+                    .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.2), value: manager.isRefreshingIndex)
                 }
                 .textCase(nil)
                 .buttonStyle(.borderless)
@@ -172,9 +184,10 @@ struct PluginsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .animation(.easeInOut(duration: 0.22), value: index.entries.isEmpty)
-        .animation(.easeInOut(duration: 0.22), value: flow.isWorking)
-        .animation(.easeInOut(duration: 0.22), value: manager.indexError != nil)
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.22), value: index.entries.isEmpty)
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.22), value: flow.isWorking)
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.22), value: manager.indexError != nil)
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.22), value: manager.isRefreshingIndex)
     }
 
     private func entryRow(_ entry: PluginIndex.Entry, index: PluginIndex) -> some View {
@@ -198,9 +211,10 @@ struct PluginsView: View {
                 Button(action) { flow.install(entry, from: index) }
                     .buttonStyle(.borderless)
                     .disabled(flow.isWorking || manager.isRefreshingIndex)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: sameVersion)
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.2), value: sameVersion)
     }
 }
 
@@ -208,6 +222,7 @@ private struct PluginCloudSection: View {
     @ObservedObject var flow: PluginInstallFlow
     @ObservedObject private var sync = PluginCloudSync.shared
     @State private var removal: PluginCloudSync.Pending?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Section {
@@ -224,12 +239,17 @@ private struct PluginCloudSection: View {
                     Spacer()
                     if sync.syncing {
                         ProgressView()
+                            .transition(.opacity)
                     } else if let date = sync.lastSync {
-                        Text(date, style: .relative).font(.caption).foregroundStyle(.secondary)
+                        Text(date, style: .relative)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
                     }
                 }
                 if let error = sync.error {
                     Text(error).font(.footnote).foregroundStyle(.orange)
+                        .transition(.opacity)
                 }
                 ForEach(sync.pending) { item in
                     VStack(alignment: .leading, spacing: 6) {
@@ -247,6 +267,7 @@ private struct PluginCloudSection: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(sync.syncing || flow.isWorking)
+                    .transition(.opacity)
                 }
             }
         } header: {
@@ -254,6 +275,10 @@ private struct PluginCloudSection: View {
         } footer: {
             Text("同步插件包与来源开关。新设备需确认后方可运行。账户、密钥与缓存仅保存在本机。")
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sync.enabled)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sync.syncing)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sync.error)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sync.pending.map(\.id))
         .confirmationDialog("要卸载插件并清除本机数据吗？", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
         ), titleVisibility: .visible, presenting: removal) { item in
@@ -319,15 +344,28 @@ struct PluginRow: View {
 struct PluginStatusDot: View {
     let plugin: InstalledPlugin
     @ObservedObject private var manager = PluginManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let (color, hint): (Color, String) = switch manager.status(of: plugin.id) {
+        let status = manager.status(of: plugin.id)
+        let (color, hint): (Color, String) = switch status {
         case .running: (.green, "运行中")
         case .starting: (.yellow, "启动中")
         case .failed: (.red, "加载失败")
         case .stopped: (.gray, "未运行")
         }
-        Circle().fill(color).frame(width: 8, height: 8).accessibilityLabel(hint)
+        let isStarting: Bool = { if case .starting = status { return true } else { return false } }()
+        let isPulsing = isStarting && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isPulsing)) { context in
+            let phase = (sin(context.date.timeIntervalSinceReferenceDate * .pi / 0.75) + 1) / 2
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+                .opacity(isPulsing ? 0.35 + 0.65 * phase : 1)
+        }
+        .frame(width: 8, height: 8)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: color)
+        .accessibilityLabel(hint)
     }
 }
 
@@ -496,9 +534,15 @@ struct PluginDetailView: View {
     @StateObject private var flow = PluginInstallFlow()
     @ObservedObject private var manager = PluginManager.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmsUninstall = false
-    @State private var confirmsClear = false
+    private enum DetailConfirmation: String, Identifiable {
+        case uninstall
+        case clear
+
+        var id: String { rawValue }
+    }
+    @State private var pendingConfirmation: DetailConfirmation?
     @State private var approval: InstalledPlugin?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var plugin: InstalledPlugin? { manager.plugin(pluginID) }
 
@@ -534,7 +578,10 @@ struct PluginDetailView: View {
                         }
                         .disabled(flow.isWorking)
                     }
-                    if flow.isWorking { ProgressView("正在读取插件…") }
+                    if flow.isWorking {
+                        ProgressView("正在读取插件…")
+                            .transition(.opacity)
+                    }
                 }
 
                 sourceSection(plugin)
@@ -548,41 +595,58 @@ struct PluginDetailView: View {
 
                 logSection
                 Section("维护") {
-                    Button("清除插件数据", role: .destructive) { confirmsClear = true }
+                    Button("清除插件数据", role: .destructive) { pendingConfirmation = .clear }
                     if !plugin.isDevelopment {
-                        Button("卸载插件", role: .destructive) { confirmsUninstall = true }
+                        Button("卸载插件", role: .destructive) { pendingConfirmation = .uninstall }
                     }
                 }
             } else {
                 Text("插件已卸载").foregroundStyle(.secondary)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: plugin?.isApproved)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: plugin.map { manager.updates[$0.id] != nil })
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: flow.isWorking)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: (manager.logs[pluginID] ?? []).isEmpty)
         .navigationTitle(plugin?.manifest.name.localized ?? "插件")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .modifier(PluginInstallPresenter(flow: flow))
-        .confirmationDialog("要卸载此插件吗？", isPresented: $confirmsUninstall, titleVisibility: .visible) {
-            Button("卸载", role: .destructive) {
-                manager.uninstall(pluginID)
-                if plugin == nil {
-                    GoCoRunLog.info(.app, "已卸载插件 \(pluginID)")
-                    dismiss()
-                } else {
-                    ToastCenter.shared.show("卸载失败，请查看插件日志")
+        .confirmationDialog(
+            pendingConfirmation == .uninstall ? "要卸载此插件吗？" : "要清除插件数据吗？",
+            isPresented: Binding(
+                get: { pendingConfirmation != nil },
+                set: { if !$0 { pendingConfirmation = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingConfirmation
+        ) { confirmation in
+            switch confirmation {
+            case .uninstall:
+                Button("卸载", role: .destructive) {
+                    manager.uninstall(pluginID)
+                    if plugin == nil {
+                        GoCoRunLog.info(.app, "已卸载插件 \(pluginID)")
+                        dismiss()
+                    } else {
+                        ToastCenter.shared.show("卸载失败，请查看插件日志")
+                    }
+                }
+            case .clear:
+                Button("清除", role: .destructive) {
+                    if !manager.clearData(pluginID) { ToastCenter.shared.show("清除失败，请查看插件日志") }
                 }
             }
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("将移除插件包、插件数据和该插件的登录账户。内置平台的账户将保留。")
-        }
-        .confirmationDialog("要清除插件数据吗？", isPresented: $confirmsClear, titleVisibility: .visible) {
-            Button("清除", role: .destructive) {
-                if !manager.clearData(pluginID) { ToastCenter.shared.show("清除失败，请查看插件日志") }
+        } message: { confirmation in
+            switch confirmation {
+            case .uninstall:
+                Text("将移除插件包、插件数据和该插件的登录账户。内置平台的账户将保留。")
+            case .clear:
+                Text("将移除插件设置、缓存、Cookie、钥匙串凭据和该插件的登录账户。内置平台的账户将保留。")
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("将移除插件设置、缓存、Cookie、钥匙串凭据和该插件的登录账户。内置平台的账户将保留。")
         }
         .sheet(item: $approval) { snapshot in
             PluginApprovalView(manifest: snapshot.manifest, digest: snapshot.digest,

@@ -145,6 +145,7 @@ struct AggregateLibrarySections: View {
             }
             .animation(reduceMotion ? nil : AppAnimation.standard, value: items.isEmpty)
             .animation(reduceMotion ? nil : AppAnimation.standard, value: error != nil)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: mode.loadingProviders.contains(provider))
         }
         .accessibilityElement(children: .contain)
         .alert("新建播放列表", isPresented: Binding(get: { creatingFor == provider },

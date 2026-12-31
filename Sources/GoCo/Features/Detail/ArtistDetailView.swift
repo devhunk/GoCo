@@ -102,6 +102,7 @@ struct ArtistDetailView: View {
         .loadingCrossfade(artist == nil && isLoading)
         .contentCrossfade(on: hotSongs.isEmpty)
         .contentCrossfade(on: albums.isEmpty)
+        .contentCrossfade(on: epsAndSingles.isEmpty)
         .contentCrossfade(on: similar.isEmpty)
         .musicLibraryNavigationTitle(artist?.name ?? String(localized: "艺人"), enabled: true)
         #if os(iOS)
@@ -352,22 +353,26 @@ struct ArtistSectionView: View {
                         }
                     }.padding(.horizontal, Theme.Layout.contentInset)
                 }
-                if isLoading {
-                    if section == .songs {
-                        MusicLibraryLoadingView(rowsPerColumn: songs.isEmpty ? 6 : 2)
-                    } else {
-                        MusicLibraryCardLoadingView(circularCover: section == .similar)
+                Group {
+                    if isLoading {
+                        if section == .songs {
+                            MusicLibraryLoadingView(rowsPerColumn: songs.isEmpty ? 6 : 2)
+                        } else {
+                            MusicLibraryCardLoadingView(circularCover: section == .similar)
+                        }
+                    } else if let error {
+                        ErrorStateView(message: error) { Task { await loadMore() } }
+                    } else if hasMore {
+                        Button("加载更多") { Task { await loadMore() } }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    } else if songs.isEmpty && albums.isEmpty && artists.isEmpty {
+                        Text("无内容").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .transition(.opacity)
                     }
-                } else if let error {
-                    ErrorStateView(message: error) { Task { await loadMore() } }
-                } else if hasMore {
-                    Button("加载更多") { Task { await loadMore() } }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                } else if songs.isEmpty && albums.isEmpty && artists.isEmpty {
-                    Text("无内容").foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .transition(.opacity)
                 }
+                .contentCrossfade(on: isLoading)
+                .contentCrossfade(on: error != nil)
                 PlayerClearanceSpacer()
             }.padding(.top, Theme.Spacing.component)
         }

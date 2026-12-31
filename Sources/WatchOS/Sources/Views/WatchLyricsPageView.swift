@@ -118,7 +118,6 @@ private struct WatchLyricsContent: View, Equatable {
                     Image(systemName: "arrow.down.to.line")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                 }
                 .buttonStyle(.borderless)
                 .buttonBorderShape(.circle)
@@ -142,7 +141,8 @@ private struct WatchLyricsContent: View, Equatable {
         .padding(.horizontal, 6)
         .padding(.top, 2)
         .padding(.bottom, 2)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: manualLineIndex != nil)
+        .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.2), value: manualLineIndex != nil)
+        .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.2), value: track?.id)
     }
 
     // MARK: - Apple Music Live Lyrics Stream
@@ -188,7 +188,7 @@ private struct WatchLyricsContent: View, Equatable {
             }
         }
         .transition(.opacity)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: lyricsStateKey)
+        .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.22), value: lyricsStateKey)
     }
 
     private var lyricsStateKey: String {
@@ -348,7 +348,7 @@ private struct WatchLyricsContent: View, Equatable {
     private func resumeFollowing() {
         lockResetTask?.cancel()
         lockResetTask = nil
-        if reduceMotion {
+        if reduceMotion || isLuminanceReduced {
             manualLineIndex = nil
         } else {
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -416,7 +416,7 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
                         .transition(.opacity)
                     }
                 }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isActive)
+                .animation((reduceMotion || isAOD) ? nil : .easeInOut(duration: 0.22), value: isActive)
 
             if let romaji {
                 Text(romaji)
@@ -424,7 +424,7 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
                     .foregroundStyle(WatchTheme.primaryText.opacity(isActive ? 0.74 : 0.42))
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isActive)
+                    .animation((reduceMotion || isAOD) ? nil : .easeInOut(duration: 0.2), value: isActive)
             }
 
             if let translation {
@@ -433,14 +433,14 @@ private struct WatchKaraokeLyricLineRow: View, Equatable {
                     .foregroundStyle(WatchTheme.primaryText.opacity(isActive ? 0.74 : 0.42))
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isActive)
+                    .animation((reduceMotion || isAOD) ? nil : .easeInOut(duration: 0.2), value: isActive)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isActive)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isPast)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: romaji)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: translation)
+        .animation((reduceMotion || isAOD) ? nil : .easeInOut(duration: 0.24), value: isActive)
+        .animation((reduceMotion || isAOD) ? nil : .easeInOut(duration: 0.24), value: isPast)
+        .animation((reduceMotion || isAOD) ? nil : .easeInOut(duration: 0.2), value: romaji)
+        .animation((reduceMotion || isAOD) ? nil : .easeInOut(duration: 0.2), value: translation)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityValue(isActive ? "当前唱句" : "")

@@ -56,7 +56,6 @@ struct GoCoDeviceMessageView: View {
                                     Spacer(minLength: 0)
                                 }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     if question.allowOther || question.type == .text {
@@ -87,6 +86,7 @@ struct GoCoDeviceMessageView: View {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(.red)
+                        .transition(.opacity)
                 }
                 if !manager.isClosed {
                     Button {
@@ -95,13 +95,18 @@ struct GoCoDeviceMessageView: View {
                         HStack(spacing: 6) {
                             if manager.isSubmitting {
                                 ProgressView()
+                                    .transition(.opacity)
                             }
                             Text(manager.isSubmitting ? "正在发送…" : (message.questions.isEmpty ? "好" : "提交回答"))
                                 .fontWeight(.semibold)
+                                .contentTransition(reduceMotion ? .identity : .opacity)
                         }
                         .frame(maxWidth: .infinity)
+                        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: manager.isSubmitting)
                     }
                     .disabled(!canSubmit)
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: canSubmit)
+                    .transition(.opacity)
                 }
                 Button("稍后再说") {
                     manager.postpone()
@@ -112,11 +117,14 @@ struct GoCoDeviceMessageView: View {
                         confirmsDecline = true
                     }
                     .disabled(manager.isSubmitting)
+                    .transition(.opacity)
                 }
             } footer: {
                 Text("发送后此留言将自动关闭；轻点“稍后再说”会保留至下次启动。")
             }
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.errorMessage)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.isClosed)
         .navigationTitle("开发者留言")
         .interactiveDismissDisabled()
         .alert("要关闭此留言且不回答吗？", isPresented: $confirmsDecline) {

@@ -457,7 +457,7 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.headerPress)
             .popover(isPresented: $showDescription, arrowEdge: .bottom) {
                 ScenePreservingScrollView {
                     Text(description)
@@ -677,6 +677,7 @@ struct DownloadTasksButton: View {
     /// The compact header's bare 44 pt icon instead of the glass circle.
     var compact = false
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -690,8 +691,12 @@ struct DownloadTasksButton: View {
                             .frame(minWidth: 18, minHeight: 18)
                             .background(Theme.accent, in: Capsule())
                             .offset(x: 2, y: -2)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.snappy, value: count > 0)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: count)
         }
         .buttonStyle(.pressable)
         .help(Text("下载任务 (\(count))"))

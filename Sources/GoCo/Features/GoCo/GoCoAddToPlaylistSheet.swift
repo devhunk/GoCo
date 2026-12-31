@@ -73,6 +73,8 @@ struct GoCoAddToPlaylistSheet: View {
                                     Text("\(playlist.members.count) 首")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                        .contentTransition(reduceMotion ? .identity : .numericText())
                                 }
                                 Spacer()
                                 SelectionCheckmarkIcon(isSelected: containsCurrentTrack(playlist), size: 22,
@@ -81,7 +83,6 @@ struct GoCoAddToPlaylistSheet: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                         .animation(reduceMotion ? nil : AppAnimation.snappy, value: containsCurrentTrack(playlist))
                         .disabled(member == nil || isSaving)
                         .accessibilityLabel(containsCurrentTrack(playlist)
@@ -122,6 +123,7 @@ struct GoCoAddToPlaylistSheet: View {
                 }
             }
             .animation(reduceMotion ? nil : AppAnimation.standard, value: isSaving)
+            .animation(reduceMotion ? nil : AppAnimation.standard, value: filtered.map(\.id))
             .loadingCrossfade(isLoading)
             .task {
                 await load()

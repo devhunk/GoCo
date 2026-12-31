@@ -114,6 +114,7 @@ struct LocalMusicView: View {
         .animation(reduceMotion ? nil : AppAnimation.standard, value: importStatus != nil)
         .animation(reduceMotion ? nil : AppAnimation.standard, value: records.isEmpty)
         .animation(reduceMotion ? nil : AppAnimation.standard, value: filteredRecords.isEmpty)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: filteredRecords.map(\.id))
         .navigationTitle("本地音乐")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "搜索歌曲、艺人或专辑")
@@ -221,6 +222,9 @@ struct LocalMusicView: View {
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: filteredRecords.count)
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: totalBytes)
                 .padding(.top, 2)
         }
         .padding(.vertical, Theme.Spacing.tight)
@@ -250,7 +254,7 @@ struct LocalMusicView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.rowPress)
 
             Button {
                 Task {
@@ -295,7 +299,10 @@ struct LocalMusicView: View {
     }
 
     private func reload() async {
-        records = await LocalTrackLibrary.shared.all()
+        let loaded = await LocalTrackLibrary.shared.all()
+        withAnimation(reduceMotion ? nil : AppAnimation.standard) {
+            records = loaded
+        }
     }
 
     private func presentImport() {

@@ -3,37 +3,28 @@ import GoCoMusicKit
 import SwiftUI
 import UIKit
 
-extension FeedbackCategory {
-    var feedbackAccentTint: Color {
-        switch self {
-        case .playback: return Theme.accent
-        case .syncOffline: return .blue
-        case .searchLyrics: return .purple
-        case .accountPlugin: return .orange
-        case .suggestion: return .yellow
-        case .other: return .gray
-        }
-    }
-}
-
 struct GoCoFeedbackView: View {
     @ObservedObject private var model = FeedbackCenterModel.shared
     @ObservedObject private var deviceMessages = FeedbackDeviceMessageManager.shared
     @ObservedObject private var push = FeedbackPushManager.shared
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var didTrackOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var showsNotificationPrompt: Bool {
+        switch push.authorizationStatus {
+        case .notDetermined, .denied:
+            return true
+        case .authorized, .provisional:
+            return !push.isRemotePushActive
+        @unknown default:
+            return true
+        }
+    }
+
     var body: some View {
-        List {
-            Section {
-                introCard
-            }
-
-            notificationSection
-
+        Form {
             Section {
                 NavigationLink {
                     GoCoFeedbackComposeView()
@@ -41,25 +32,34 @@ struct GoCoFeedbackView: View {
                     Label("新建反馈", systemImage: "square.and.pencil")
                         .font(.body.weight(.semibold))
                 }
+                .accessibilityIdentifier("feedback.compose")
             } footer: {
                 Text("提交问题或建议，并在应用内追踪处理进度、回复和关联提交。")
             }
 
+            if showsNotificationPrompt {
+                Section {
+                    notificationPromptRow
+                } footer: {
+                    Text("开启后可在回复或解决时收到提醒。")
+                }
+                .transition(.opacity)
+            }
+
             Section {
                 if model.tickets.isEmpty {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         Image(systemName: "tray")
-                            .font(.title2)
+                            .font(.title3)
                             .foregroundStyle(.secondary)
-                        Text("无反馈记录")
-                            .font(.subheadline.weight(.medium))
-                        Text("提交后将在此显示反馈状态和开发进展。")
-                            .font(.caption)
+                        Text(model.isRefreshing ? "正在刷新…" : "暂无反馈记录")
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                            .contentTransition(reduceMotion ? .identity : .opacity)
+                            .animation(reduceMotion ? nil : AppAnimation.quick, value: model.isRefreshing)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
+                    .padding(.vertical, 12)
                     .transition(.opacity)
                 } else {
                     ForEach(model.tickets) { ticket in
@@ -68,7 +68,6 @@ struct GoCoFeedbackView: View {
                         } label: {
                             FeedbackTicketRow(ticket: ticket)
                         }
-                        .transition(.opacity)
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button(role: .destructive) {
                                 withAnimation(reduceMotion ? nil : AppAnimation.standard) {
@@ -84,38 +83,51 @@ struct GoCoFeedbackView: View {
                 HStack {
                     Text("我的反馈")
                     Spacer()
-                    ZStack {
-                        ProgressView()
-                            .controlSize(.small)
-                            .opacity(model.isRefreshing ? 1 : 0)
-                        if !model.isRefreshing && !model.tickets.isEmpty {
-                            Button {
-                                Task { await model.refreshAll() }
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                            .buttonStyle(.borderless)
-                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                            .accessibilityLabel("刷新反馈")
-                        }
+                    if model.tickets.count > 0 {
+                        Text("\(model.tickets.count) 条")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : AppAnimation.quick, value: model.tickets.count)
+                            .transition(.opacity)
                     }
-                    .animation(reduceMotion ? nil : AppAnimation.quick, value: model.isRefreshing)
                 }
                 .textCase(nil)
+            } footer: {
+                Text("反馈内容保存于开发者私有仓库，请勿填写密码或验证码。")
             }
-
         }
-        .animation(reduceMotion ? nil : AppAnimation.standard, value: model.tickets.isEmpty)
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Theme.LikedMusic.groupedBackground(colorScheme).ignoresSafeArea())
-        .navigationTitle("反馈助理")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .pageFormStyle()
+        .nativeTabBarScrolling()
         .refreshable {
             await model.refreshAll()
         }
+        .navigationTitle("问题反馈")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await model.refreshAll() }
+                } label: {
+                    ZStack {
+                        ProgressView()
+                            .opacity(model.isRefreshing ? 1 : 0)
+                        Image(systemName: "arrow.clockwise")
+                            .opacity(model.isRefreshing ? 0 : 1)
+                    }
+                    .animation(reduceMotion ? nil : AppAnimation.quick, value: model.isRefreshing)
+                }
+                .disabled(model.isRefreshing)
+                .accessibilityLabel("刷新反馈")
+            }
+        }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: model.tickets.isEmpty)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: model.tickets.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: showsNotificationPrompt)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: push.authorizationStatus)
         .onAppear {
             guard !didTrackOpen else { return }
             didTrackOpen = true
@@ -142,56 +154,35 @@ struct GoCoFeedbackView: View {
         }
     }
 
-    private var introCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("反馈与处理进度", systemImage: "bubble.left.and.text.bubble.right.fill")
-                .font(.headline)
-                .foregroundStyle(Theme.accent)
-            Text("每条反馈都会建立独立记录，你可以随时补充信息。开启通知后，开发者回复、标记已解决或关闭反馈时会及时提醒你。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("本机仅保存反馈编号、访问凭据、最新状态及提交内容；正文与评论会保存至开发者的私有仓库。请勿填写密码、密钥或验证码。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, 6)
-        .listRowBackground(Color.clear)
-    }
-
     @ViewBuilder
-    private var notificationSection: some View {
-        Section {
-            switch push.authorizationStatus {
-            case .notDetermined:
-                Button {
-                    Task { await push.requestAuthorizationAndRegister() }
-                } label: {
-                    Label("开启反馈通知", systemImage: "bell.badge")
-                }
-            case .denied:
-                Button {
-                    openNotificationSettings()
-                } label: {
-                    Label("在系统设置中允许通知", systemImage: "gear")
-                }
-            case .authorized, .provisional:
-                if push.isRemotePushActive {
-                    Label("已开启反馈通知", systemImage: "bell.badge.fill")
-                        .foregroundStyle(.green)
-                } else {
-                    Button {
-                        Task { await push.prepareForFeedbackUpdates() }
-                    } label: {
-                        Label("未能开启反馈通知，轻点重试", systemImage: "bell.badge")
-                    }
+    private var notificationPromptRow: some View {
+        switch push.authorizationStatus {
+        case .notDetermined:
+            Button {
+                Task { await push.requestAuthorizationAndRegister() }
+            } label: {
+                Label("开启回复提醒", systemImage: "bell.badge")
+            }
+        case .denied:
+            Button {
+                openNotificationSettings()
+            } label: {
+                HStack {
+                    Label("通知已关闭", systemImage: "bell.slash")
+                    Spacer(minLength: 8)
+                    Text("在系统设置中开启")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
-        } header: {
-            Text("系统通知")
-        } footer: {
-            Text("开发者回复、标记已解决或关闭反馈时，将通过通知提醒你；轻点通知即可查看对应反馈。")
+        case .authorized, .provisional:
+            Button {
+                Task { await push.prepareForFeedbackUpdates() }
+            } label: {
+                Label("回复提醒未开启，轻点重试", systemImage: "bell.badge")
+            }
+        @unknown default:
+            EmptyView()
         }
     }
 
@@ -214,6 +205,7 @@ struct GoCoFeedbackView: View {
 
 private struct FeedbackTicketRow: View {
     let ticket: FeedbackTicket
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -223,8 +215,9 @@ private struct FeedbackTicketRow: View {
                 Image(systemName: ticket.lastKnownStatus.systemImage)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(statusColor)
+                    .modifier(PlayerSymbolTransition(symbol: ticket.lastKnownStatus.systemImage))
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 32, height: 32)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -239,6 +232,7 @@ private struct FeedbackTicketRow: View {
                     Text(ticket.lastKnownStatus.title)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(statusColor)
+                        .contentTransition(reduceMotion ? .identity : .opacity)
                 }
                 Text(ticket.title)
                     .font(.subheadline.weight(.medium))
@@ -252,6 +246,7 @@ private struct FeedbackTicketRow: View {
             }
         }
         .padding(.vertical, 3)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: ticket.lastKnownStatus)
     }
 
     private var statusColor: Color {

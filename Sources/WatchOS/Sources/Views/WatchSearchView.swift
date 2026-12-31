@@ -54,7 +54,10 @@ struct WatchAggregatedSearchView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: isSearching)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: results.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: catalog.searchHistory.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: Array(catalog.searchHistory.prefix(8)))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: hotKeywords.isEmpty)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: hasLoadedHotKeywords)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: catalog.lastWarning)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 WatchNowPlayingToolbarButton()
@@ -138,6 +141,7 @@ struct WatchAggregatedSearchView: View {
                 Text(warning)
                     .font(.caption2)
                     .foregroundStyle(WatchTheme.secondaryText)
+                    .transition(.opacity)
             }
 
             if isSearching {
@@ -153,6 +157,7 @@ struct WatchAggregatedSearchView: View {
                 Button("重试") {
                     searchNonce += 1
                 }
+                .transition(.opacity)
             } else if results.isEmpty {
                 Text("未找到与“\(submittedQuery)”相关的结果")
                     .font(.footnote)

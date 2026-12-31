@@ -50,6 +50,7 @@ public final class CloudSyncEngine: ObservableObject {
 
     public enum CloudSyncError: LocalizedError, Equatable {
         case unavailable
+        case schemaUnavailable(String)
         case encodingFailed
         case storageFailed(OSStatus)
         case cloudKitFailed(String)
@@ -58,6 +59,8 @@ public final class CloudSyncEngine: ObservableObject {
             switch self {
             case .unavailable:
                 return "iCloud 同步当前不可用，请检查 iCloud 登录状态。"
+            case .schemaUnavailable(let recordType):
+                return "iCloud 云端数据结构（\(recordType)）尚未部署至生产环境。"
             case .encodingFailed:
                 return "无法编码云端同步数据。"
             case .storageFailed(let status):
@@ -86,6 +89,18 @@ public final class CloudSyncEngine: ObservableObject {
     private let decoder: JSONDecoder
     private var container: CKContainer?
     private var kvsObserver: NSObjectProtocol?
+    private var accountChangedObserver: NSObjectProtocol?
+    private var activeSyncOperations = 0
+    private var cachedAvailability: (available: Bool, checkedAt: Date)?
+    private var subscriptionVerified = false
+    private var schemaUnavailableRecordTypes: Set<String>
+    private var loggedSchemaUnavailableTypes: Set<String> = []
+    private static let schemaUnavailableDefaultsPrefix = "goco.cloudkit.schemaUnavailable.v1."
+    private static var schemaUnavailableKey: String {
+        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0"
+        return schemaUnavailableDefaultsPrefix + build
+    }
+    private static let availabilityCacheTTL: TimeInterval = 60
 
     /// Fired when an external iCloud KVS or CloudKit push notification updates synced data.
     public var onRemoteChange: (@MainActor () -> Void)?
@@ -110,6 +125,9 @@ public final class CloudSyncEngine: ObservableObject {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         self.decoder = dec
+        self.schemaUnavailableRecordTypes = Set(
+            UserDefaults.standard.stringArray(forKey: Self.schemaUnavailableKey) ?? []
+        )
 
         if let kvs {
             kvs.synchronize()
@@ -123,11 +141,68 @@ public final class CloudSyncEngine: ObservableObject {
                 }
             }
         }
+        if self.cloudKitEnabled {
+            accountChangedObserver = NotificationCenter.default.addObserver(
+                forName: .CKAccountChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.cachedAvailability = nil
+                    self?.subscriptionVerified = false
+                }
+            }
+        }
     }
 
     deinit {
         if let kvsObserver {
             NotificationCenter.default.removeObserver(kvsObserver)
+        }
+        if let accountChangedObserver {
+            NotificationCenter.default.removeObserver(accountChangedObserver)
+        }
+    }
+
+    private func beginSyncOperation() {
+        activeSyncOperations += 1
+        isSyncing = true
+    }
+
+    private func endSyncOperation() {
+        activeSyncOperations = max(0, activeSyncOperations - 1)
+        isSyncing = activeSyncOperations > 0
+    }
+
+    /// Detects permanent CloudKit Production schema rejections (`CKError 12` /
+    /// `CKInternalErrorDomain 2006` or undeployed record type/field messages).
+    public static func isPermanentSchemaRejection(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == CKErrorDomain && nsError.code == CKError.serverRejectedRequest.rawValue {
+            if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError,
+               underlying.domain == "CKInternalErrorDomain" && underlying.code == 2006 {
+                return true
+            }
+            let text = [
+                nsError.localizedDescription,
+                (nsError.userInfo[NSUnderlyingErrorKey] as? NSError)?.localizedDescription ?? "",
+            ].joined(separator: " ")
+            if text.contains("Cannot create new type")
+                || text.contains("Cannot create or modify field")
+                || text.contains("Production schema") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func markSchemaUnavailable(_ type: String, reason: String) {
+        let inserted = schemaUnavailableRecordTypes.insert(type).inserted
+        if inserted {
+            UserDefaults.standard.set(Array(schemaUnavailableRecordTypes).sorted(), forKey: Self.schemaUnavailableKey)
+        }
+        if loggedSchemaUnavailableTypes.insert(type).inserted {
+            GoCoRunLog.warning(.sync, "iCloud 云端记录类型未部署至生产环境，本版本暂停写入 type=\(type) reason=\(reason)")
         }
     }
 
@@ -139,6 +214,11 @@ public final class CloudSyncEngine: ObservableObject {
             isCloudAvailable = false
             return false
         }
+        if let cachedAvailability,
+           Date().timeIntervalSince(cachedAvailability.checkedAt) < Self.availabilityCacheTTL {
+            isCloudAvailable = cachedAvailability.available
+            return cachedAvailability.available
+        }
         guard let container = resolvedContainer() else {
             isCloudAvailable = false
             return false
@@ -147,9 +227,11 @@ public final class CloudSyncEngine: ObservableObject {
             let status = try await container.accountStatus()
             let available = status == .available
             isCloudAvailable = available
+            cachedAvailability = (available, Date())
             GoCoRunLog.debug(.sync, "检查 iCloud 可用性 status=\(status.rawValue) available=\(available)")
-            if available {
+            if available && !subscriptionVerified {
                 await ensurePrivateDatabaseSubscription(container: container)
+                subscriptionVerified = true
             }
             return available
         } catch {
@@ -175,8 +257,8 @@ public final class CloudSyncEngine: ObservableObject {
 
     public func pushAccounts(_ payload: WatchAccountCloudPayload) async throws {
         guard isEnabled else { throw CloudSyncError.unavailable }
-        isSyncing = true
-        defer { isSyncing = false }
+        beginSyncOperation()
+        defer { endSyncOperation() }
 
         guard let data = try? encoder.encode(payload) else {
             throw CloudSyncError.encodingFailed
@@ -194,8 +276,9 @@ public final class CloudSyncEngine: ObservableObject {
             firstError = error
         }
 
-        // 2. Mirror to private CloudKit database when available.
-        if await checkAvailability() {
+        // 2. Mirror to private CloudKit database when available and schema exists.
+        if !schemaUnavailableRecordTypes.contains(RecordType.accountCredential),
+           await checkAvailability() {
             do {
                 try await savePrivateRecord(
                     type: RecordType.accountCredential,
@@ -204,6 +287,11 @@ public final class CloudSyncEngine: ObservableObject {
                     updatedAt: payload.updatedAt
                 )
                 cloudSaved = true
+            } catch CloudSyncError.schemaUnavailable {
+                // Keep iCloud Keychain authoritative without warning spam.
+                if !keychainSaved, firstError == nil {
+                    firstError = CloudSyncError.schemaUnavailable(RecordType.accountCredential)
+                }
             } catch {
                 if firstError == nil { firstError = error }
             }
@@ -236,8 +324,8 @@ public final class CloudSyncEngine: ObservableObject {
 
     public func pullAccounts(sanitizeForWatch: Bool = false) async throws -> WatchAccountCloudPayload? {
         guard isEnabled else { return nil }
-        isSyncing = true
-        defer { isSyncing = false }
+        beginSyncOperation()
+        defer { endSyncOperation() }
 
         var candidates: [WatchAccountCloudPayload] = []
 
@@ -567,6 +655,9 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     private func savePrivateRecord(type: String, name: String, payload: Data, updatedAt: Date) async throws {
+        guard !schemaUnavailableRecordTypes.contains(type) else {
+            throw CloudSyncError.schemaUnavailable(type)
+        }
         guard let container = resolvedContainer() else { throw CloudSyncError.unavailable }
         let db = container.privateCloudDatabase
         let recordID = CKRecord.ID(recordName: name)
@@ -584,12 +675,17 @@ public final class CloudSyncEngine: ObservableObject {
             _ = try await db.save(record)
             GoCoRunLog.debug(.sync, "保存 iCloud 记录成功 type=\(type) name=\(name) bytes=\(payload.count) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
         } catch {
+            if Self.isPermanentSchemaRejection(error) {
+                markSchemaUnavailable(type, reason: GoCoRunLog.describe(error))
+                throw CloudSyncError.schemaUnavailable(type)
+            }
             GoCoRunLog.warning(.sync, "保存 iCloud 记录失败 type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             throw CloudSyncError.cloudKitFailed(error.localizedDescription)
         }
     }
 
     private func fetchPrivateRecordPayload(type: String, name: String) async throws -> Data? {
+        guard !schemaUnavailableRecordTypes.contains(type) else { return nil }
         guard let container = resolvedContainer() else { return nil }
         let db = container.privateCloudDatabase
         let recordID = CKRecord.ID(recordName: name)
@@ -604,6 +700,10 @@ public final class CloudSyncEngine: ObservableObject {
             GoCoRunLog.debug(.sync, "未找到 iCloud 记录 type=\(type) name=\(name) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             return nil
         } catch {
+            if Self.isPermanentSchemaRejection(error) {
+                markSchemaUnavailable(type, reason: GoCoRunLog.describe(error))
+                return nil
+            }
             GoCoRunLog.warning(.sync, "读取 iCloud 记录失败 type=\(type) name=\(name) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")
             throw CloudSyncError.cloudKitFailed(error.localizedDescription)
         }

@@ -6,6 +6,7 @@ struct SyncSettingsSection: View {
     @ObservedObject private var sync = SyncService.shared
     @EnvironmentObject private var fileImporter: FilePicker
     @State private var connectionError: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var errorMessage: String? { connectionError ?? sync.errorMessage }
 
@@ -43,8 +44,8 @@ struct SyncSettingsSection: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: !sync.connected && (sync.enabled || errorMessage != nil))
-        .animation(.easeInOut(duration: 0.25), value: errorMessage)
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.25), value: !sync.connected && (sync.enabled || errorMessage != nil))
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.25), value: errorMessage)
     }
 
     private func pickDirectory() {

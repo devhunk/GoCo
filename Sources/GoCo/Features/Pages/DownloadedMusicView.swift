@@ -17,6 +17,7 @@ struct DownloadedMusicView: View {
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
     @State private var isRemoving = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(collectionID: String? = nil) {
         self.collectionID = collectionID
@@ -39,8 +40,10 @@ struct DownloadedMusicView: View {
                     MusicLibraryHeader(title: collection?.name ?? String(localized: "已下载"),
                                        icon: "arrow.down.circle.fill", tracks: tracks,
                                        filter: $filter, sort: $sort, selectDownloads: {
-                                           selectedIDs = []
-                                           isSelecting = true
+                                           withAnimation(reduceMotion ? nil : AppAnimation.standard) {
+                                               selectedIDs = []
+                                               isSelecting = true
+                                           }
                                        }, downloadTaskCount: pendingCount, openDownloadTasks: {
                                            openDestination(.downloadTasks)
                                        }) {
@@ -50,12 +53,15 @@ struct DownloadedMusicView: View {
 
                 if !downloads.isReady, downloads.errorMessage == nil {
                     MusicLibraryLoadingView()
+                        .transition(.opacity)
                 } else if let error = downloads.errorMessage, displayed.isEmpty {
                     EmptyStateView(icon: "exclamationmark.triangle", title: "无法读取下载", subtitle: LocalizedStringKey(error))
                         .frame(minHeight: 300)
+                        .transition(.opacity)
                 } else if displayed.isEmpty {
                     EmptyStateView(icon: "arrow.down.circle", title: "尚无已下载的歌曲")
                         .frame(minHeight: 300)
+                        .transition(.opacity)
                 }
             }
         } rows: { layout in
@@ -69,6 +75,10 @@ struct DownloadedMusicView: View {
             PlayerClearanceSpacer()
         }
         .loadingCrossfade(!downloads.isReady && downloads.errorMessage == nil)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: isSelecting)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: displayed.isEmpty)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: downloads.errorMessage != nil)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: isRemoving)
         .phoneCoverFlow(title: collection?.name ?? String(localized: "已下载"), tracks: displayed, isLoading: !downloads.isReady && downloads.errorMessage == nil,
                         cover: nil, source: .none, context: nil)
         // NavigationStack keeps its previous page behind this destination.
@@ -89,8 +99,10 @@ struct DownloadedMusicView: View {
             if !trackLayout.usesPanel || isSelecting {
                 ToolbarItem(placement: .primaryAction) {
                     Button(isSelecting ? String(localized: "完成") : String(localized: "选择")) {
-                        selectedIDs = []
-                        isSelecting.toggle()
+                        withAnimation(reduceMotion ? nil : AppAnimation.standard) {
+                            selectedIDs = []
+                            isSelecting.toggle()
+                        }
                     }
                     .disabled(isRemoving || (!isSelecting && displayed.isEmpty))
                     .accessibilityIdentifier("select-downloads")
@@ -99,7 +111,9 @@ struct DownloadedMusicView: View {
         }
         .onChange(of: displayed.map(\.id)) { ids in
             selectedIDs.formIntersection(ids)
-            if ids.isEmpty { isSelecting = false }
+            if ids.isEmpty {
+                withAnimation(reduceMotion ? nil : AppAnimation.standard) { isSelecting = false }
+            }
         }
         .alert("要移除所选的 \(pendingRemoval.count) 首已下载歌曲吗？", isPresented: $confirmRemoval) {
             Button("移除下载", role: .destructive) { removeSelection() }
@@ -113,6 +127,9 @@ struct DownloadedMusicView: View {
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: selectedIDs.count)
             Spacer(minLength: 8)
             let ids = Set(tracks.map(\.id))
             let allSelected = !ids.isEmpty && ids.isSubset(of: selectedIDs)
@@ -177,14 +194,21 @@ struct DownloadedMusicView: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .animation(reduceMotion ? nil : AppAnimation.quick, value: tracks.count)
     }
 
     private func actionRow(tracks: [Track]) -> some View {
         HStack(spacing: Theme.Spacing.small) {
-            if pendingCount > 0 { downloadQueueButton }
+            if pendingCount > 0 {
+                downloadQueueButton
+                    .transition(.opacity)
+            }
             playAllButton(tracks: tracks)
         }
         .fixedSize(horizontal: true, vertical: false)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: pendingCount > 0)
     }
 
     private var downloadQueueButton: some View {
@@ -213,6 +237,7 @@ struct DownloadedMusicView: View {
 struct DownloadTasksView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @State private var confirmCancelAll = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var displayedJobs: [DownloadJob] {
         let jobs = downloads.pendingJobs
@@ -224,7 +249,11 @@ struct DownloadTasksView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text("\(downloads.pendingJobs.count) 个任务")
-                        .font(Theme.Typography.caption).foregroundStyle(.secondary)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: downloads.pendingJobs.count)
                     Spacer()
                     taskButton("全部暂停", icon: "pause.fill", enabled: downloads.pendingJobs.contains { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
                         Task { await downloads.pauseAll() }
@@ -239,16 +268,21 @@ struct DownloadTasksView: View {
                 if downloads.pendingJobs.isEmpty {
                     EmptyStateView(icon: "arrow.down.circle", title: "无下载任务")
                         .frame(minHeight: 300)
+                        .transition(.opacity)
                 } else {
                     LazyVStack(spacing: Theme.Spacing.small) {
                         ForEach(displayedJobs) { job in
                             DownloadTaskRow(job: job, manager: downloads, progress: downloads.progress)
+                                .transition(.opacity)
                         }
                     }
                     .padding(.horizontal, Theme.Layout.trackListInset)
+                    .transition(.opacity)
                 }
                 PlayerClearanceSpacer()
             }
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: downloads.pendingJobs.isEmpty)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: displayedJobs.map(\.id))
         }
         .navigationTitle("下载任务")
         .task { await downloads.start() }
@@ -269,6 +303,7 @@ struct DownloadTasksView: View {
         }
         .buttonStyle(.pressable)
         .disabled(!enabled)
+        .animation(reduceMotion ? nil : AppAnimation.quick, value: enabled)
     }
 }
 
@@ -278,6 +313,7 @@ private struct DownloadTaskRow: View {
     @ObservedObject var progress: DownloadProgress
     @State private var isHovering = false
     @ScaledMetric(relativeTo: .body) private var artworkSize: CGFloat = 42
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var waitsForWiFi: Bool {
         job.status == .waitingNetwork && manager.network.connected && !manager.network.permits(job)
     }
@@ -296,7 +332,7 @@ private struct DownloadTaskRow: View {
                     Spacer(minLength: 8)
                     if [.queued, .resolving, .downloading].contains(job.status) {
                         control("pause.fill", title: "暂停下载") { Task { await manager.pause(job.id) } }
-                            .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
                     }
                     control("xmark", title: "取消下载") { Task { await manager.cancel(job.id) } }
                 }
@@ -306,15 +342,19 @@ private struct DownloadTaskRow: View {
                 if [.downloading, .waitingNetwork, .paused].contains(job.status), expected > 0 {
                     ProgressView(value: min(1.0, Double(received) / Double(max(1, expected))))
                         .tint(Theme.accent).controlSize(.small)
-                        .animation(.easeOut(duration: 0.2), value: received)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: received)
                         .transition(.opacity)
                 }
                 HStack {
                     Text(job.errorMessage ?? (waitsForWiFi ? String(localized: "等待 Wi-Fi") : job.status.label))
+                        .contentTransition(reduceMotion ? .identity : .opacity)
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: waitsForWiFi)
                     Spacer(minLength: 8)
                     if expected > 0 {
                         Text("\(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: expected, countStyle: .file))")
                             .monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: received)
                     }
                 }.font(Theme.Typography.caption).foregroundStyle(.secondary)
             }
@@ -322,8 +362,10 @@ private struct DownloadTaskRow: View {
         .padding(Theme.Spacing.control)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
             .fill(isHovering ? Color.primary.opacity(0.06) : .clear))
-        .onHover { isHovering = $0 }
-        .animation(.easeInOut(duration: 0.2), value: job.status)
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : AppAnimation.quick) { isHovering = hovering }
+        }
+        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.2), value: job.status)
         .accessibilityElement(children: .contain)
     }
 

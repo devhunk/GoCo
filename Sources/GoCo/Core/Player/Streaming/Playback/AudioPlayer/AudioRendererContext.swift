@@ -36,24 +36,52 @@ final class AudioRendererContext {
         self.configuration = configuration
 
         let canonicalStream = outputAudioFormat.basicStreamDescription
+        let sampleRate = canonicalStream.mSampleRate.isFinite && canonicalStream.mSampleRate > 0
+            ? canonicalStream.mSampleRate
+            : 44_100
+        let channels = max(UInt32(1), canonicalStream.mChannelsPerFrame)
+        let bytesPerFrame = max(UInt32(MemoryLayout<Float>.size) * channels, canonicalStream.mBytesPerFrame)
 
-        framesRequiredToStartPlaying = Double(canonicalStream.mSampleRate) * Double(configuration.secondsRequiredToStartPlaying)
-        framesRequiredAfterRebuffering = Double(canonicalStream.mSampleRate) * Double(configuration.secondsRequiredToStartPlayingAfterBufferUnderrun)
-        framesRequiredForDataAfterSeekPlaying = Double(canonicalStream.mSampleRate) * Double(configuration.gracePeriodAfterSeekInSeconds)
+        let rawDuration = max(0.25, configuration.bufferSizeInSeconds.isFinite ? configuration.bufferSizeInSeconds : 8.0)
+        let rawBytes = Int(sampleRate * Double(rawDuration)) * Int(bytesPerFrame)
+        let minBytes = max(Int(sampleRate * 2.0), Int(maxFramesPerSlice * 2)) * Int(bytesPerFrame)
+        #if os(iOS)
+        let maxBufferBytes = ProcessInfo.processInfo.physicalMemory <= 3_500_000_000
+            ? 8 * 1_024 * 1_024
+            : 12 * 1_024 * 1_024
+        #else
+        let maxBufferBytes = 24 * 1_024 * 1_024
+        #endif
+        let cappedBytes = min(max(rawBytes, minBytes), max(minBytes, maxBufferBytes))
+        let alignedFrameCount = max(UInt32(1), UInt32(cappedBytes) / bytesPerFrame)
+        let dataByteSize = Int(alignedFrameCount) * Int(bytesPerFrame)
 
-        let dataByteSize = Int(canonicalStream.mSampleRate * configuration.bufferSizeInSeconds) * Int(canonicalStream.mBytesPerFrame)
         inOutAudioBufferList = allocateBufferList(dataByteSize: dataByteSize)
 
-        inOutAudioBufferList[0].mBuffers.mNumberChannels = canonicalStream.mChannelsPerFrame
+        inOutAudioBufferList[0].mBuffers.mNumberChannels = channels
         audioBuffer = inOutAudioBufferList[0].mBuffers
 
         inputAudioBufferList = allocateBufferList(
-            dataByteSize: Int(inputFrameCapacity) * Int(canonicalStream.mBytesPerFrame))
-        inputAudioBufferList[0].mBuffers.mNumberChannels = canonicalStream.mChannelsPerFrame
+            dataByteSize: Int(inputFrameCapacity) * Int(bytesPerFrame))
+        inputAudioBufferList[0].mBuffers.mNumberChannels = channels
 
-        let bufferTotalFrameCount = UInt32(dataByteSize) / canonicalStream.mBytesPerFrame
+        let bufferTotalFrameCount = alignedFrameCount
+        let maxThresholdFrames = Double(bufferTotalFrameCount) * 0.75
 
-        bufferContext = BufferContext(sizeInBytes: canonicalStream.mBytesPerFrame,
+        framesRequiredToStartPlaying = min(
+            maxThresholdFrames,
+            max(0, sampleRate * Double(configuration.secondsRequiredToStartPlaying))
+        )
+        framesRequiredAfterRebuffering = min(
+            maxThresholdFrames,
+            max(0, sampleRate * Double(configuration.secondsRequiredToStartPlayingAfterBufferUnderrun))
+        )
+        framesRequiredForDataAfterSeekPlaying = min(
+            maxThresholdFrames,
+            max(0, sampleRate * Double(configuration.gracePeriodAfterSeekInSeconds))
+        )
+
+        bufferContext = BufferContext(sizeInBytes: bytesPerFrame,
                                       totalFrameCount: bufferTotalFrameCount)
     }
 

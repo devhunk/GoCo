@@ -1116,6 +1116,13 @@ describe("GoCo telemetry admin auth, analytics APIs, and dashboard", () => {
     assert.match(html, /id="admin-password-input"/);
     assert.match(html, /管理密码/);
     assert.match(html, /authenticated:\s*false/);
+    assert.match(html, /id="health-banner"/);
+    assert.match(html, /id="tab-stability"/);
+    assert.match(html, /id="tab-users"/);
+    assert.match(html, /id="tab-inspect"/);
+    assert.match(html, /id="trend-metric-switch"/);
+    assert.doesNotMatch(html, /\son(?:click|change|submit|input)=/i);
+    assert.doesNotMatch(html, /\beval\s*\(/);
 
     // Authenticated dashboard renders authenticated: true
     const loginRes = await worker.fetch(

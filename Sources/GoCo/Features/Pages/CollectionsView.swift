@@ -53,6 +53,7 @@ struct CollectionsView: View {
     @ObservedObject private var mode = AggregateMode.shared
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
@@ -81,8 +82,15 @@ struct CollectionsView: View {
 
     var body: some View {
         Group {
-            if showsFlow { flow } else { wall }
+            if showsFlow {
+                flow
+                    .transition(.opacity)
+            } else {
+                wall
+                    .transition(.opacity)
+            }
         }
+        .contentCrossfade(on: showsFlow)
         .background(trackLayout.background)
         .musicLibraryNavigationTitle(String(localized: "我的收藏"), enabled: false)
         #if os(iOS)
@@ -113,6 +121,7 @@ struct CollectionsView: View {
                 .padding(.bottom, flowBottomClearance)
         }
         .padding(.top, Theme.Spacing.component)
+        .contentCrossfade(on: page.platform)
     }
 
     private var flowBottomClearance: CGFloat {
@@ -138,6 +147,7 @@ struct CollectionsView: View {
             }
             .loadingCrossfade(isLoading)
             .contentCrossfade(on: page.tab)
+            .contentCrossfade(on: page.platform)
             .onChange(of: isLandscapePhone) { landscape in
                 if !landscape { reveal(scroll) }
             }
@@ -169,10 +179,13 @@ struct CollectionsView: View {
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : AppAnimation.snappy, value: page.tab == .albums ? albums.count : artists.count)
                 if !isPhone, page.tab == .albums, !albums.isEmpty {
                     Button { page.showsFlow.toggle() } label: {
                         Image(systemName: page.showsFlow ? "square.grid.2x2" : "rectangle.stack")
                             .font(.body.weight(.medium))
+                            .symbolTransition(page.showsFlow ? "square.grid.2x2" : "rectangle.stack")
                             .frame(width: 36, height: 36)
                             .contentShape(Rectangle())
                     }
@@ -213,6 +226,7 @@ struct CollectionsView: View {
             .frame(height: 32)
             .background(Capsule().fill(isSelected ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.06)))
             .contentShape(Capsule())
+            .animation(reduceMotion ? nil : AppAnimation.snappy, value: isSelected)
         }
         .buttonStyle(PressableButtonStyle(pressScale: 0.94))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -305,15 +319,19 @@ struct CollectionsView: View {
     }
 
     private var failures: some View {
-        ForEach(collections.failures, id: \.provider) { failure in
-            HStack(spacing: Theme.Spacing.small) {
-                PlatformMark(provider: failure.provider, size: 20).foregroundStyle(.secondary)
-                Text(failure.message).lineLimit(2).foregroundStyle(.secondary)
-                Button("重试") { Task { await collections.load(failure.provider, force: true) } }
+        Group {
+            ForEach(collections.failures, id: \.provider) { failure in
+                HStack(spacing: Theme.Spacing.small) {
+                    PlatformMark(provider: failure.provider, size: 20).foregroundStyle(.secondary)
+                    Text(failure.message).lineLimit(2).foregroundStyle(.secondary)
+                    Button("重试") { Task { await collections.load(failure.provider, force: true) } }
+                }
+                .font(Theme.Typography.secondary)
+                .padding(.horizontal, Theme.Layout.contentInset)
+                .transition(.opacity)
             }
-            .font(Theme.Typography.secondary)
-            .padding(.horizontal, Theme.Layout.contentInset)
         }
+        .contentCrossfade(on: collections.failures.map(\.provider))
     }
 
     private func open(_ id: String) {

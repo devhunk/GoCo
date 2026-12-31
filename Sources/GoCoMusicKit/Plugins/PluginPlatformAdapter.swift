@@ -11,11 +11,14 @@ public final class PluginPlatformAdapter {
     let runtime: PluginRuntime
     private var cloudEntries: [Int: JSONValue] = [:]
     private var commentIDs: [Int: String] = [:]
+    private var authRequiredWhileSignedOutRevision: UUID?
+    private static let maxCachedCommentIDs = 500
     private(set) var revision: UUID? = UUID() {
         didSet {
             guard revision != oldValue else { return }
             cloudEntries.removeAll()
             commentIDs.removeAll()
+            authRequiredWhileSignedOutRevision = nil
             for task in pendingDecryptions.values { task.cancel() }
             pendingDecryptions.removeAll()
         }
@@ -94,12 +97,27 @@ public final class PluginPlatformAdapter {
 
     // MARK: Invocation
 
+    private static let authGatedGuestCalls: Set<String> = [
+        "search@1.searchSongs",
+        "coda.browse@1.getNewAlbums",
+        "coda.browse@1.getTopArtists",
+        "coda.home@1.getHomeFeed",
+        "explore@1.getSectionItems",
+        "recommendations@1.getRecommendedCollections",
+    ]
+
     func call(_ capability: String, _ member: String, _ arguments: [JSONValue] = [],
               timeout: TimeInterval? = nil) async throws -> JSONValue {
         try Task.checkCancellation()
         guard let revision else { throw PluginError.notRunning }
         let isAvailability = capability.isEmpty && member == "getAvailability" && registration.hasAvailability
         guard isAvailability || has(capability, member) else { throw MusicProviderError.unsupported }
+        let key = "\(capability).\(member)"
+        if !hasSession,
+           authRequiredWhileSignedOutRevision == revision,
+           Self.authGatedGuestCalls.contains(key) {
+            throw PluginError(code: "auth-required", message: String(localized: "请先登录 \(name)。"))
+        }
         let ticket = MusicProviderContext.shared.ticket
         let enforcesContextTicket = MusicProviderContext.scoped == nil && MusicProviderContext.shared.current == provider
         do {
@@ -111,6 +129,9 @@ public final class PluginPlatformAdapter {
         } catch let error as PluginError {
             if enforcesContextTicket { try MusicProviderContext.shared.check(ticket) } else { try Task.checkCancellation() }
             guard self.revision == revision else { throw CancellationError() }
+            if error.code == "auth-required", !hasSession {
+                authRequiredWhileSignedOutRevision = revision
+            }
             switch error.code {
             case "unsupported": throw MusicProviderError.unsupported
             case "not-found": throw MusicProviderError.missingTrack
@@ -513,9 +534,16 @@ public final class PluginPlatformAdapter {
 
     func isAudioAvailable() async -> Bool {
         guard let revision, has("playback.audio@1", "getAudioSource") else { return false }
+        if !hasSession && authRequiredWhileSignedOutRevision == revision { return false }
         guard registration.hasAvailability else { return true }
-        let result = try? await call("", "getAvailability", timeout: 5)
-        return revision == self.revision && !Task.isCancelled && (result?["configured"]?.bool ?? result?.bool ?? true)
+        do {
+            let result = try await call("", "getAvailability", timeout: 5)
+            guard revision == self.revision, !Task.isCancelled else { return false }
+            return result["configured"]?.bool ?? result.bool ?? true
+        } catch {
+            guard revision == self.revision, !Task.isCancelled else { return false }
+            return hasSession
+        }
     }
 
     private func unblockSong(_ query: UnblockQuery) async throws -> JSONValue? {
@@ -836,7 +864,10 @@ public final class PluginPlatformAdapter {
             let rawID = row["id"]?.string ?? row["id"]?.int.map(String.init)
             let commentID = row["id"]?.int ?? PlatformMusicAPI.identifier(provider: provider, kind: "comment",
                 value: rawID ?? UUID().uuidString)
-            if let rawID { commentIDs[commentID] = rawID }
+            if let rawID {
+                if commentIDs.count >= Self.maxCachedCommentIDs { commentIDs.removeAll(keepingCapacity: true) }
+                commentIDs[commentID] = rawID
+            }
             var object: [String: Any] = [
                 "commentId": commentID,
                 "content": row["content"]?.string ?? "",

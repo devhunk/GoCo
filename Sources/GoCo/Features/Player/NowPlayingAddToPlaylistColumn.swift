@@ -70,15 +70,16 @@ struct AddToPlaylistContent: View {
                     #endif
                 if !query.isEmpty {
                     Button {
-                        withAnimation(reduceMotion ? nil : AppAnimation.quick) { query = "" }
+                        withAnimation(reduceMotion ? AppAnimation.quick : AppAnimation.quick) { query = "" }
                     } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.pressable)
                         .accessibilityLabel("清除搜索")
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .foregroundStyle(secondaryForeground)
             .padding(Theme.Spacing.control)
-            .animation(reduceMotion ? nil : AppAnimation.quick, value: query.isEmpty)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: query.isEmpty)
             .modifier(PlaylistControlSurface(isPlayerPanel: isPlayerPanel,
                 playerFill: .black.opacity(0.18), shape: Capsule()))
 
@@ -98,12 +99,11 @@ struct AddToPlaylistContent: View {
                     }
                 }
             }
-            .animation(reduceMotion ? nil : AppAnimation.standard, value: playlists.isEmpty)
+            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: playlists.isEmpty)
             #if os(iOS)
             .scrollDismissesKeyboard(.interactively)
             #endif
         }
-        .buttonStyle(.plain)
         .foregroundStyle(foreground)
         .padding(.horizontal, isPlayerPanel && flushPanelEdges ? 0 : Theme.Layout.contentInset)
         .padding(.top, isPlayerPanel && flushPanelEdges ? 0 : Theme.Spacing.component)
@@ -193,6 +193,7 @@ struct AddToPlaylistContent: View {
             configuration.label
                 .foregroundStyle(Theme.accent)
                 .opacity(configuration.isPressed ? 0.65 : 1)
+                .animation(AppAnimation.quick, value: configuration.isPressed)
         }
     }
 
@@ -231,13 +232,14 @@ struct AddToPlaylistContent: View {
                         .font(.system(size: 25, weight: .regular))
                         .foregroundStyle(Theme.accent)
                         .frame(width: 44, height: 44)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .padding(.vertical, Theme.Spacing.control)
             .contentShape(Rectangle())
         }
-        .animation(reduceMotion ? nil : AppAnimation.standard, value: contains)
+        .buttonStyle(.rowPress)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: contains)
         .accessibilityValue(contains ? "已添加" : "未添加")
     }
 

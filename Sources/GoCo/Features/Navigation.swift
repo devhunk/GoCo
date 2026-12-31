@@ -128,6 +128,10 @@ enum Destination: Hashable {
     case plugins
     #if os(iOS)
     case localMusic
+    case watchSync
+    case runLog
+    case feedback
+    case about
     #endif
     case playlist(Int)
     case radarPlaylist(Int)
@@ -190,7 +194,7 @@ struct SidebarDestinationView: View {
         case .account:
             AccountDetailsView()
         case .settings:
-            SettingsView()
+            SettingsView(usesSharedDestinations: true)
                 .navigationTitle("设置")
         case .search:
             SearchView(query: "", focusRequested: searchFocusRequested).id(account.sessionRevision)
@@ -263,6 +267,16 @@ struct DestinationsModifier: ViewModifier {
             OpenSourceLicensesView()
         case .storageSpace:
             StorageSpaceView()
+        #if os(iOS)
+        case .watchSync:
+            WatchSyncSettingsView()
+        case .runLog:
+            RunLogView()
+        case .feedback:
+            GoCoFeedbackView()
+        case .about:
+            AboutDetailView(licensesRoute: Destination.openSourceLicenses)
+        #endif
         case .plugins:
             PluginsView()
         case .localMusic:

@@ -56,19 +56,21 @@ struct PlaybackHandoffList: View {
                                         }
                                     }
                             }
-                            .buttonStyle(.plain)
-                            .animation(reduceMotion ? nil : AppAnimation.quick, value: sync.resumingDeviceID)
+                            .buttonStyle(.pressable)
+                            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: sync.resumingDeviceID)
                             .disabled(sync.resumingDeviceID == record.id)
                         }
                         .padding(.horizontal, Theme.Spacing.control)
                         .padding(.vertical, Theme.Spacing.small)
                         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .transition(.opacity)
                     }
                 }
             }
             .transition(.opacity)
         }
         }
-        .animation(reduceMotion ? nil : AppAnimation.standard, value: !availableSessions.isEmpty)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: !availableSessions.isEmpty)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: availableSessions.map(\.id))
     }
 }

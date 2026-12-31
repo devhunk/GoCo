@@ -576,6 +576,7 @@ public enum TelemetryErrorClassifier {
         if let cloudError = unwrapped as? CloudSyncEngine.CloudSyncError {
             switch cloudError {
             case .unavailable: return "unavailable"
+            case .schemaUnavailable: return "unavailable"
             case .encodingFailed: return "other"
             case .storageFailed: return "auth"
             case .cloudKitFailed(let message):

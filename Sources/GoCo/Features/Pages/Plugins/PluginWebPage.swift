@@ -38,6 +38,12 @@ final class PluginWebPage: NSObject, PluginPage, Identifiable, WKNavigationDeleg
         }
     }
 
+    deinit {
+        navigationTimeout?.cancel()
+        navigation?.resume(throwing: PluginError.pageClosed)
+        navigation = nil
+    }
+
     // MARK: PluginPage
 
     /// Loads the address again, keeping the cookies. The root document may be
@@ -46,14 +52,21 @@ final class PluginWebPage: NSObject, PluginPage, Identifiable, WKNavigationDeleg
         guard !isClosed else { throw PluginError.pageClosed }
         finishNavigation(.failure(CancellationError()))
         isLost = false
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            navigation = continuation
-            navigationTimeout = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(Self.loadTimeout)) } catch { return }
-                self?.webView.stopLoading()
-                self?.finishNavigation(.failure(PluginError.timedOut))
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                navigation = continuation
+                navigationTimeout = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(Self.loadTimeout)) } catch { return }
+                    self?.webView.stopLoading()
+                    self?.finishNavigation(.failure(PluginError.timedOut))
+                }
+                webView.load(URLRequest(url: request.url))
             }
-            webView.load(URLRequest(url: request.url))
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.webView.stopLoading()
+                self?.finishNavigation(.failure(CancellationError()))
+            }
         }
     }
 

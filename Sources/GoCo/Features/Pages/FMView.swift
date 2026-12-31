@@ -17,10 +17,13 @@ struct FMView: View {
             backdrop
             if account.hasAuthCookie {
                 content
+                    .transition(.opacity)
             } else {
                 loginPrompt
+                    .transition(.opacity)
             }
         }
+        .contentCrossfade(on: account.hasAuthCookie)
         .navigationTitle("漫游")
         .compatHiddenToolbarBackground()
     }
@@ -72,6 +75,8 @@ struct FMView: View {
                             .frame(width: coverDimension, height: coverDimension)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .shadow(color: .black.opacity(0.35), radius: 28, y: 14)
+                            .id(track?.id)
+                            .transition(reduceMotion ? .identity : .opacity)
                     } else {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(.quaternary.opacity(0.4))
@@ -86,8 +91,10 @@ struct FMView: View {
                                     )
                                     .foregroundStyle(.tertiary)
                             )
+                            .transition(reduceMotion ? .identity : .opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : AppAnimation.smooth, value: track?.id)
                 .scaleEffect(reduceMotion || (player.isPlaying && player.isFMMode) ? 1 : 0.94)
                 .animation(reduceMotion ? nil : AppAnimation.bouncy, value: player.isPlaying && player.isFMMode)
 
@@ -105,24 +112,32 @@ struct FMView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                .id(track?.id)
+                .transition(.opacity)
+                .contentCrossfade(on: track?.id)
                 .frame(maxWidth: 420)
 
-                if player.isFMMode {
-                    controls
-                } else {
-                    Button {
-                        player.startFM()
-                    } label: {
-                        Label("开始漫游", systemImage: "wave.3.right")
-                            .font(Theme.Typography.body.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, Theme.Spacing.page)
-                            .padding(.vertical, Theme.Spacing.control)
-                            .background(Theme.accentGradient, in: Capsule())
-                            .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 3)
+                Group {
+                    if player.isFMMode {
+                        controls
+                            .transition(.opacity)
+                    } else {
+                        Button {
+                            player.startFM()
+                        } label: {
+                            Label("开始漫游", systemImage: "wave.3.right")
+                                .font(Theme.Typography.body.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, Theme.Spacing.page)
+                                .padding(.vertical, Theme.Spacing.control)
+                                .background(Theme.accentGradient, in: Capsule())
+                                .shadow(color: Theme.accent.opacity(0.35), radius: 10, y: 3)
+                        }
+                        .buttonStyle(.pressable)
+                        .transition(.opacity)
                     }
-                    .buttonStyle(.pressable)
                 }
+                .contentCrossfade(on: player.isFMMode)
 
                 Spacer()
                 Spacer()
@@ -156,13 +171,16 @@ struct FMView: View {
                         .shadow(color: Theme.accent.opacity(0.4), radius: 12, y: 4)
                     if player.showsPlaybackLoading {
                         ProgressView().tint(.white)
+                            .transition(.opacity)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 24, weight: .bold))
                             .foregroundStyle(.white)
                             .modifier(PlayerSymbolTransition(symbol: player.isPlaying ? "pause.fill" : "play.fill"))
+                            .transition(.opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : AppAnimation.quick, value: player.showsPlaybackLoading)
             }
             .buttonStyle(.pressable)
 
@@ -182,8 +200,10 @@ struct FMView: View {
                 LikeButton(trackID: track.id, size: 16)
                     .frame(width: 48, height: 48)
                     .background(.primary.opacity(0.06), in: Circle())
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: track != nil)
     }
 
     private var loginPrompt: some View {

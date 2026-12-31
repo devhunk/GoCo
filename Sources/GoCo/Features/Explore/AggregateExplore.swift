@@ -240,7 +240,11 @@ final class ExploreCategoryModel: ObservableObject {
             rounds = [(rounds.first ?? [:]).filter { keys.contains($0.key) }]
             mix()
             await run(keys, round: 0)
-            gate.finish(ticket, success: failed.isEmpty)
+            let hasTransientFailure = keys.contains { key in
+                guard let err = states[key]?.error else { return false }
+                return !err.contains("请先登录") && !err.contains("需要登录") && !err.contains("auth-required")
+            }
+            gate.finish(ticket, success: !hasTransientFailure)
         }.value
     }
 

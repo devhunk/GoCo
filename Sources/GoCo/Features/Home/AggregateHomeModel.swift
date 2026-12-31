@@ -122,13 +122,30 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
         var success = false
         defer { catalogGate.finish(ticket, success: success) }
         let provider = provider
-        async let newAlbums = provider.supports(.newAlbums) ? try? await NeteaseAPI.newAlbums(limit: 30) : []
-        async let topArtists = provider.supports(.topArtists) ? try? await NeteaseAPI.topArtists(limit: 60) : []
-        let (freshAlbums, freshArtists) = await (newAlbums, topArtists)
+        var albumAuthSettled = false
+        var artistAuthSettled = false
+        let freshAlbums: [AlbumSummary]?
+        if provider.supports(.newAlbums) {
+            do { freshAlbums = try await NeteaseAPI.newAlbums(limit: 30) }
+            catch let error as PluginError where error.code == "auth-required" { freshAlbums = []; albumAuthSettled = true }
+            catch NeteaseAPIError.needLogin { freshAlbums = []; albumAuthSettled = true }
+            catch { freshAlbums = nil }
+        } else {
+            freshAlbums = []
+        }
+        let freshArtists: [ArtistSummary]?
+        if provider.supports(.topArtists) {
+            do { freshArtists = try await NeteaseAPI.topArtists(limit: 60) }
+            catch let error as PluginError where error.code == "auth-required" { freshArtists = []; artistAuthSettled = true }
+            catch NeteaseAPIError.needLogin { freshArtists = []; artistAuthSettled = true }
+            catch { freshArtists = nil }
+        } else {
+            freshArtists = []
+        }
         guard catalogGate.accepts(ticket) else { return }
         // A failed half keeps its previous content and is asked again next time.
-        if let freshAlbums { albums = freshAlbums }
-        if let freshArtists { artists = freshArtists }
+        if let freshAlbums, !albumAuthSettled { albums = freshAlbums }
+        if let freshArtists, !artistAuthSettled { artists = freshArtists }
         success = freshAlbums != nil && freshArtists != nil
     }
 

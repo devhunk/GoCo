@@ -30,6 +30,7 @@ struct RunLogView: View {
     @State private var verboseLogging = GoCoRunLog.isVerboseEnabled
     @State private var exportDocument: RunLogExportDocument?
     @State private var confirmsClear = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let shownLimit = 1500
 
@@ -79,6 +80,7 @@ struct RunLogView: View {
                     } label: {
                         Label("拷贝筛选结果（\(matching.count) 条）", systemImage: "line.3.horizontal.decrease.circle")
                     }
+                    .transition(.opacity)
                 }
                 Button {
                     Task { await export() }
@@ -166,24 +168,40 @@ struct RunLogView: View {
                     }
                 }
                 }
-                .animation(.easeInOut(duration: 0.2), value: model.isLoading && model.entries.isEmpty)
-                .animation(.easeInOut(duration: 0.2), value: matching.isEmpty)
+                .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.2), value: model.isLoading && model.entries.isEmpty)
+                .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.2), value: matching.isEmpty)
             } header: {
                 HStack {
                     Text(matching.count > Self.shownLimit
                          ? "最近 \(Self.shownLimit) 条（共 \(matching.count) 条）· \(sizeSummary)"
                          : "共 \(matching.count) 条 · \(sizeSummary)")
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .animation(reduceMotion ? nil : AppAnimation.quick, value: matching.count)
                     Spacer()
                     Button {
                         Task { await model.reload() }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        ZStack {
+                            Image(systemName: "arrow.clockwise")
+                                .opacity(model.isLoading ? 0 : 1)
+                            if model.isLoading {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .frame(width: 22, height: 22)
+                        .animation(reduceMotion ? AppAnimation.quick : .easeInOut(duration: 0.2), value: model.isLoading)
                     }
                     .buttonStyle(.borderless)
+                    .disabled(model.isLoading)
                     .accessibilityLabel("刷新")
                 }
             }
         }
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: hasActiveFilter && !matching.isEmpty)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: matching.isEmpty)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: model.isLoading && model.entries.isEmpty)
         .pageFormRows()
         .pageFormStyle()
         .searchable(text: $searchText, prompt: "搜索关键词")
