@@ -416,13 +416,21 @@ struct GoCoPlaylistAndManifestTests {
         let lateCover = FileManager.default.temporaryDirectory.appendingPathComponent("late-\(UUID().uuidString).jpg")
         try Data(repeating: 0x11, count: 200).write(to: lateCover)
         defer { try? FileManager.default.removeItem(at: lateCover) }
-        try await store.saveArtwork(from: lateCover, trackID: 1, fileName: "1-cover.jpg", expectedAssetHash: "aac256-a")
+        let committed = try await store.saveArtwork(from: lateCover, trackID: 1, fileName: "1-cover.jpg", expectedAssetHash: "aac256-a")
         let lateItem = try await store.item(trackID: 1)
         let lateURL = await store.artworkFileURL(for: try #require(lateItem))
+        var published = try #require(committed)
+        #expect(published == lateItem)
+        #expect(published.fileName == item?.fileName)
+        #expect(published.artworkFileName != item?.artworkFileName)
+        #expect(store.storedArtworkURL(for: published) == lateURL)
+        published.artworkFileName = "../audio/1.m4a"
+        #expect(store.storedArtworkURL(for: published) == nil)
         #expect(try Data(contentsOf: try #require(lateURL)) == Data(repeating: 0x11, count: 200))
 
         // A cover for another version is ignored and leaves the current one.
-        try await store.saveArtwork(from: lateCover, trackID: 1, fileName: "1-cover.jpg", expectedAssetHash: "aac256-OTHER")
+        let staged = try await store.saveArtwork(from: lateCover, trackID: 1, fileName: "1-cover.jpg", expectedAssetHash: "aac256-OTHER")
+        #expect(staged == nil)
         let unchanged = await store.artworkFileURL(for: try #require(try await store.item(trackID: 1)))
         #expect(try Data(contentsOf: try #require(unchanged)) == Data(repeating: 0x11, count: 200))
 

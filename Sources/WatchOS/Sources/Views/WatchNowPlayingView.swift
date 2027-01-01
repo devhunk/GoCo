@@ -141,7 +141,6 @@ private struct WatchNowPlayingControlsPage: View {
                             Spacer(minLength: 0)
                             NavigationLink(value: WatchArtworkZoomDestination()) {
                                 WatchArtworkView(
-                                    urlString: track.album.picUrl,
                                     cgImage: coordinator.artworkImage,
                                     size: artworkSize,
                                     cornerRadiusRatio: 0.12
@@ -181,11 +180,9 @@ private struct WatchNowPlayingControlsPage: View {
                 .overlay(alignment: .topTrailing) { volumeControl }
                 .background {
                     WatchArtworkBackdrop(
-                        urlString: track.album.picUrl,
                         cgImage: coordinator.artworkImage,
                         bleed: 40
                     )
-                    .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3), value: track.album.picUrl)
                     .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3), value: coordinator.artworkImage != nil)
                 }
                 // The backdrop must reach the very bottom of the screen, so the
@@ -948,7 +945,6 @@ private struct WatchArtworkZoomView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let side = min(geometry.size.width, geometry.size.height)
             ZStack {
                 if isLuminanceReduced {
                     Color.black
@@ -963,34 +959,14 @@ private struct WatchArtworkZoomView: View {
                     }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
-                } else if let cgImage = coordinator.artworkImage {
-                    Image(decorative: cgImage, scale: 1.0)
-                        .resizable()
-                        .scaledToFill()
+                } else {
+                    WatchArtworkView(cgImage: coordinator.artworkImage, size: max(geometry.size.width, geometry.size.height), cornerRadiusRatio: 0)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
                         .modifier(WatchArtworkZoomDestinationModifier(
                             namespace: namespace,
                             isEnabled: !reduceMotion
                         ))
-                } else {
-                    AsyncImage(
-                        url: artworkURL,
-                        transaction: Transaction(animation: (reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.22))
-                    ) { phase in
-                        if let image = phase.image {
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .transition(.opacity)
-                        }
-                    }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .modifier(WatchArtworkZoomDestinationModifier(
-                        namespace: namespace,
-                        isEnabled: !reduceMotion
-                    ))
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -1006,13 +982,6 @@ private struct WatchArtworkZoomView: View {
         .accessibilityLabel("专辑封面大图")
         .accessibilityHint("关闭")
         .accessibilityAddTraits(.isButton)
-    }
-
-    private var artworkURL: URL? {
-        guard let urlString = coordinator.currentTrack?.album.picUrl, !urlString.isEmpty else {
-            return nil
-        }
-        return URL(string: urlString)
     }
 }
 

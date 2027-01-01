@@ -8,7 +8,8 @@ struct WatchLyricsPageView: View {
     var body: some View {
         WatchLyricsContent(
             coordinator: coordinator,
-            track: coordinator.currentTrack
+            track: coordinator.currentTrack,
+            artworkImage: coordinator.artworkImage
         )
         .equatable()
     }
@@ -17,6 +18,7 @@ struct WatchLyricsPageView: View {
 private struct WatchLyricsContent: View, Equatable {
     let coordinator: WatchPlaybackCoordinator
     let track: Track?
+    let artworkImage: CGImage?
 
     @EnvironmentObject private var lyrics: WatchLyricsController
     @EnvironmentObject private var router: WatchNavigationRouter
@@ -38,6 +40,7 @@ private struct WatchLyricsContent: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.coordinator === rhs.coordinator
             && lhs.track == rhs.track
+            && lhs.artworkImage === rhs.artworkImage
     }
 
     private var isLyricsPageVisible: Bool {
@@ -65,8 +68,7 @@ private struct WatchLyricsContent: View, Equatable {
         }
         .background {
             WatchArtworkBackdrop(
-                urlString: track?.album.picUrl,
-                cgImage: coordinator.artworkImage,
+                cgImage: artworkImage,
                 bleed: 40
             )
         }

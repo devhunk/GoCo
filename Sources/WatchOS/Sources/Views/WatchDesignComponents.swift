@@ -44,76 +44,67 @@ enum WatchFormatters {
 // MARK: - Artwork View
 
 struct WatchArtworkView: View {
-    let urlString: String?
-    let cgImage: CGImage?
-    private let width: CGFloat
-    private let height: CGFloat
+    private let request: WatchArtworkRequest?
+    private let cgImage: CGImage?
+    private let size: CGFloat
     private let cornerRadiusRatio: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var loaded: (request: WatchArtworkRequest, image: CGImage)?
 
-    init(
-        urlString: String?,
-        cgImage: CGImage? = nil,
-        size: CGFloat,
-        cornerRadiusRatio: CGFloat = WatchTheme.artworkCornerRatio
-    ) {
-        self.init(urlString: urlString, cgImage: cgImage, width: size, height: size, cornerRadiusRatio: cornerRadiusRatio)
-    }
-
-    init(
-        urlString: String?,
-        cgImage: CGImage? = nil,
-        width: CGFloat,
-        height: CGFloat,
-        cornerRadiusRatio: CGFloat = WatchTheme.artworkCornerRatio
-    ) {
-        self.urlString = urlString
-        self.cgImage = cgImage
-        self.width = width
-        self.height = height
+    init(urlString: String?, size: CGFloat, cornerRadiusRatio: CGFloat = WatchTheme.artworkCornerRatio) {
+        request = WatchArtworkRequest(urlString: urlString, maxPixelSize: size <= 40 ? 96 : 160)
+        cgImage = nil
+        self.size = size
         self.cornerRadiusRatio = cornerRadiusRatio
     }
 
-    private var url: URL? {
-        guard let urlString, !urlString.isEmpty else { return nil }
-        return URL(string: urlString)
+    init(track: Track, storedFile: URL?, size: CGFloat) {
+        request = WatchArtworkRequest(track: track, storedFile: storedFile, maxPixelSize: 96)
+        cgImage = nil
+        self.size = size
+        cornerRadiusRatio = WatchTheme.artworkCornerRatio
     }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Playback, its backdrop and zoom share the coordinator's decoded image.
+    init(cgImage: CGImage?, size: CGFloat, cornerRadiusRatio: CGFloat = WatchTheme.artworkCornerRatio) {
+        request = nil
+        self.cgImage = cgImage
+        self.size = size
+        self.cornerRadiusRatio = cornerRadiusRatio
+    }
+
+    private var image: CGImage? {
+        cgImage ?? (loaded?.request == request ? loaded?.image : nil)
+    }
 
     var body: some View {
         Group {
-            if let cgImage {
-                Image(decorative: cgImage, scale: 1.0)
+            if let image {
+                Image(decorative: image, scale: 1.0)
                     .resizable()
                     .scaledToFill()
+                    .transition(.opacity)
             } else {
-                AsyncImage(
-                    url: url,
-                    transaction: Transaction(animation: reduceMotion ? nil : .easeInOut(duration: 0.22))
-                ) { phase in
-                    if let image = phase.image {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .transition(.opacity)
-                    } else {
-                        placeholder
-                    }
-                }
+                placeholder
             }
         }
-        .frame(width: width, height: height)
-        .clipShape(.rect(cornerRadius: min(width, height) * cornerRadiusRatio, style: .continuous))
+        .frame(width: size, height: size)
+        .clipShape(.rect(cornerRadius: size * cornerRadiusRatio, style: .continuous))
         .accessibilityHidden(true)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: urlString)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: cgImage != nil)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: image != nil)
+        .task(id: request) {
+            guard let request, loaded?.request != request else { return }
+            loaded = nil
+            guard let image = await request.image(), !Task.isCancelled else { return }
+            loaded = (request, image)
+        }
     }
 
     private var placeholder: some View {
         ZStack {
             WatchTheme.listRowSurface
             Image(systemName: "music.note")
-                .font(.system(size: min(width, height) * 0.36, weight: .semibold))
+                .font(.system(size: size * 0.36, weight: .semibold))
                 .foregroundStyle(WatchTheme.secondaryText)
         }
     }
@@ -126,7 +117,6 @@ struct WatchArtworkView: View {
 /// scrim only where the text and controls sit. Always-on display falls back
 /// to plain black so the dimmed screen never renders a large blur.
 struct WatchArtworkBackdrop: View {
-    let urlString: String?
     let cgImage: CGImage?
     /// How far the wash extends past its container on every side. A page that
     /// sits inside the watch's safe area needs this to reach the screen edges.
@@ -164,7 +154,6 @@ struct WatchArtworkBackdrop: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3), value: urlString)
         .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3), value: cgImage != nil)
     }
 
@@ -175,18 +164,6 @@ struct WatchArtworkBackdrop: View {
                 .resizable()
                 .scaledToFill()
                 .transition(.opacity)
-        } else if let urlString, let url = URL(string: urlString) {
-            AsyncImage(
-                url: url,
-                transaction: Transaction(animation: (reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.3))
-            ) { phase in
-                if let image = phase.image {
-                    image
-                        .resizable()
-                        .scaledToFill()
-                        .transition(.opacity)
-                }
-            }
         }
     }
 }
@@ -295,6 +272,7 @@ struct WatchHomeListRow: View {
 // MARK: - Track Row
 
 struct WatchTrackRowView: View {
+    @EnvironmentObject private var offlineManager: WatchOfflineManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let track: Track
@@ -335,7 +313,11 @@ struct WatchTrackRowView: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            WatchArtworkView(urlString: track.album.picUrl, size: 38)
+            WatchArtworkView(
+                track: track,
+                storedFile: offlineManager.storedArtworkURL(trackID: track.id),
+                size: 38
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.name)

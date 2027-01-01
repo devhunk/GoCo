@@ -1,6 +1,5 @@
 import GoCoMusicKit
 import SwiftUI
-import UIKit
 
 struct WatchDiscoverView: View {
     @EnvironmentObject private var coordinator: WatchPlaybackCoordinator
@@ -21,7 +20,6 @@ struct WatchDiscoverView: View {
     @State private var quickActionError: String?
     @State private var hapticTrigger = 0
     @State private var showTrackActions = false
-    @State private var checkpointArtworkImage: CGImage?
 
     /// The three pages of the app's front screen, owned by the root view:
     /// Home, Library and Settings.
@@ -91,7 +89,6 @@ struct WatchDiscoverView: View {
             } label: {
                 HStack(spacing: 9) {
                     WatchArtworkView(
-                        urlString: track.album.picUrl,
                         cgImage: coordinator.artworkImage,
                         size: 40
                     )
@@ -177,8 +174,8 @@ struct WatchDiscoverView: View {
             } label: {
                 HStack(spacing: 9) {
                     WatchArtworkView(
-                        urlString: checkpoint.currentTrack.album.picUrl,
-                        cgImage: checkpointArtworkImage,
+                        track: checkpoint.currentTrack,
+                        storedFile: offlineManager.storedArtworkURL(trackID: checkpoint.currentTrack.id),
                         size: 40
                     )
                     VStack(alignment: .leading, spacing: 2) {
@@ -190,13 +187,6 @@ struct WatchDiscoverView: View {
                             .foregroundStyle(WatchTheme.secondaryText)
                             .lineLimit(1)
                     }
-                }
-            }
-            .task(id: checkpoint.currentTrack.id) {
-                if let url = await offlineManager.artworkFileURL(trackID: checkpoint.currentTrack.id) {
-                    checkpointArtworkImage = UIImage(contentsOfFile: url.path)?.cgImage
-                } else {
-                    checkpointArtworkImage = nil
                 }
             }
             .accessibilityElement(children: .ignore)

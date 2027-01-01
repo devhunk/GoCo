@@ -28,7 +28,7 @@ public struct WatchOfflineItem: Codable, Equatable, Identifiable, Sendable {
     public var hasLyrics: Bool
     /// File name under `artwork/`: the 300×300 JPEG prepared on the iPhone.
     /// `nil` for older receipts and for tracks sent without artwork.
-    public let artworkFileName: String?
+    public var artworkFileName: String?
 
     public init(
         track: Track,
@@ -242,10 +242,16 @@ public actor WatchOfflineStore {
         audioDirectory.appendingPathComponent(item.fileName)
     }
 
+    /// Builds the local path from published metadata without touching the file system.
+    public nonisolated func storedArtworkURL(for item: WatchOfflineItem) -> URL? {
+        guard let name = item.artworkFileName, !name.isEmpty, name != ".", name != "..",
+              !name.contains("/"), !name.contains("\0") else { return nil }
+        return artworkDirectory.appendingPathComponent(name, isDirectory: false)
+    }
+
     /// The 300×300 JPEG the iPhone prepared for this track, if it sent one.
     public func artworkFileURL(for item: WatchOfflineItem) -> URL? {
-        guard let name = item.artworkFileName else { return nil }
-        let url = artworkDirectory.appendingPathComponent(name)
+        guard let url = storedArtworkURL(for: item) else { return nil }
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
@@ -434,37 +440,24 @@ public actor WatchOfflineStore {
     /// Files a received 300×300 JPEG beside a track. If the audio record is
     /// not yet present or still holds a different version, the cover is staged
     /// under `staging/` and attached when the matching `importAudio` commits.
-    public func saveArtwork(from sourceURL: URL, trackID: Int, fileName: String, expectedAssetHash: String?) async throws {
+    /// Returns the updated record only when the JPEG was committed to an existing track.
+    @discardableResult
+    public func saveArtwork(from sourceURL: URL, trackID: Int, fileName: String, expectedAssetHash: String?) async throws -> WatchOfflineItem? {
         let db = try preparedDatabase()
         guard let item = try db.item(trackID: trackID) else {
             try stagePendingArtwork(from: sourceURL, trackID: trackID, expectedAssetHash: expectedAssetHash)
-            return
+            return nil
         }
         if let expectedAssetHash, let stored = item.assetHash, stored != expectedAssetHash {
             // Keep staged for a newer version import without replacing the current cover.
             try stagePendingArtwork(from: sourceURL, trackID: trackID, expectedAssetHash: expectedAssetHash)
-            return
+            return nil
         }
         guard let written = try storeArtworkFile(from: sourceURL, trackID: trackID, preferredName: fileName) else {
-            return
+            return nil
         }
-        let updated = WatchOfflineItem(
-            track: item.track,
-            provider: item.provider,
-            sourceName: item.sourceName,
-            quality: item.quality,
-            format: item.format,
-            byteCount: item.byteCount,
-            duration: item.duration,
-            assetHash: item.assetHash,
-            playlistIDs: item.playlistIDs,
-            isPinned: item.isPinned,
-            lastPlayedAt: item.lastPlayedAt,
-            addedAt: item.addedAt,
-            hasLyrics: item.hasLyrics,
-            fileName: item.fileName,
-            artworkFileName: written.lastPathComponent
-        )
+        var updated = item
+        updated.artworkFileName = written.lastPathComponent
         do {
             try db.save(updated)
         } catch {
@@ -475,6 +468,7 @@ public actor WatchOfflineStore {
         if let old = item.artworkFileName, old != written.lastPathComponent {
             try? FileManager.default.removeItem(at: artworkDirectory.appendingPathComponent(old))
         }
+        return updated
     }
 
     private func stagePendingArtwork(from sourceURL: URL, trackID: Int, expectedAssetHash: String?) throws {
@@ -825,7 +819,7 @@ public actor WatchOfflineStore {
     private var audioDirectory: URL { directory.appendingPathComponent("audio", isDirectory: true) }
     private var stagingDirectory: URL { directory.appendingPathComponent("staging", isDirectory: true) }
     private var lyricsDirectory: URL { directory.appendingPathComponent("lyrics", isDirectory: true) }
-    private var artworkDirectory: URL { directory.appendingPathComponent("artwork", isDirectory: true) }
+    private nonisolated var artworkDirectory: URL { directory.appendingPathComponent("artwork", isDirectory: true) }
 
     private func lyricsURL(trackID: Int) -> URL {
         lyricsDirectory.appendingPathComponent("\(trackID).json")

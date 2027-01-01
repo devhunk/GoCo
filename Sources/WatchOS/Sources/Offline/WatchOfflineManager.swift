@@ -60,6 +60,8 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     private var hasLoadedState = false
     private var deletedPlaylists: [Int: Date] = [:]
     private var refreshRevision = 0
+    private var itemIndices: [Int: Int] = [:]
+    private var artworkDuringRefresh: [String: String]?
     private var backgroundSession: URLSession!
     nonisolated private let downloadImportTracker = WatchPendingWorkTracker()
     #if os(watchOS)
@@ -95,7 +97,16 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     // MARK: - Queries
 
     public func isOffline(trackID: Int) -> Bool {
-        items.contains { $0.id == trackID }
+        itemIndices[trackID] != nil
+    }
+
+    public func offlineItem(trackID: Int) -> WatchOfflineItem? {
+        itemIndices[trackID].map { items[$0] }
+    }
+
+    public func storedArtworkURL(trackID: Int) -> URL? {
+        guard let item = offlineItem(trackID: trackID) else { return nil }
+        return store.storedArtworkURL(for: item)
     }
 
     // MARK: - Ordered Playlists
@@ -178,14 +189,23 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     public func refreshState() async {
         refreshRevision += 1
         let revision = refreshRevision
+        artworkDuringRefresh = [:]
+        defer { if revision == refreshRevision { artworkDuringRefresh = nil } }
         do {
-            let loadedItems = try await store.playableItems()
+            var loadedItems = try await store.playableItems()
             let loadedPlaylists = try await store.playlists()
             let loadedStatuses = try await store.playlistStatuses()
             guard revision == refreshRevision else { return }
+            // A sidecar may have committed after playableItems took its snapshot.
+            if let covers = artworkDuringRefresh, !covers.isEmpty {
+                for index in loadedItems.indices {
+                    if let name = covers[loadedItems[index].fileName] { loadedItems[index].artworkFileName = name }
+                }
+            }
             hasLoadedState = true
             if items != loadedItems {
                 items = loadedItems
+                itemIndices = Dictionary(uniqueKeysWithValues: loadedItems.indices.map { (loadedItems[$0].id, $0) })
                 usedBytes = loadedItems.reduce(0) { $0 + $1.byteCount }
             }
             if playlists != loadedPlaylists { playlists = loadedPlaylists }
@@ -281,16 +301,19 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
 
     // MARK: - Path 2: Companion iPhone Transfer Import
 
-    /// Files a cover received on its own transfer. A missing or version-
-    /// mismatched audio record makes this a no-op: the JPEG alone is not
-    /// readiness, and it is re-sent with the audio if that version is sent again.
+    /// Publish only the cover of an already playable audio version. A staged
+    /// cover will appear with the audio when its import completes.
     public func storeArtworkSidecar(_ sidecar: WatchOfflineArtworkSidecar, at fileURL: URL) async {
-        try? await store.saveArtwork(
+        guard let updated = try? await store.saveArtwork(
             from: fileURL,
             trackID: sidecar.trackID,
             fileName: sidecar.fileName,
             expectedAssetHash: sidecar.trackAssetHash
-        )
+        ) else { return }
+        artworkDuringRefresh?[updated.fileName] = updated.artworkFileName
+        guard let index = itemIndices[updated.id], items[index].fileName == updated.fileName,
+              items[index].artworkFileName != updated.artworkFileName else { return }
+        items[index].artworkFileName = updated.artworkFileName
     }
 
     /// The stored 300×300 cover for a track, if one arrived with its audio.

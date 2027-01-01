@@ -1879,9 +1879,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         if track.isGoCoLocal,
            let record = await LocalTrackLibrary.shared.record(for: track.id) {
             artworkSource = record.artworkURL(in: LocalTrackLibrary.shared.directory)
-        } else if let remoteURLString = track.album.picUrl,
-                  let remoteURL = URL(string: remoteURLString),
-                  !remoteURL.isFileURL {
+        } else if let remoteURL = WatchArtworkRequest(track: track, maxPixelSize: 300).remoteURL {
             stagedArtworkTempURL = await downloadArtworkToTemp(from: remoteURL, directory: stagingRoot)
             artworkSource = stagedArtworkTempURL
         } else {

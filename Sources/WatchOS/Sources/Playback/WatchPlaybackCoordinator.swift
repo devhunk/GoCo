@@ -60,26 +60,9 @@ extension WatchArtworkColor {
     /// RGB components in `0...1` matching `WatchNowPlayingSnapshot.artworkRGB`.
     var rgbArray: [Double] { [red, green, blue] }
 
-    /// Downsamples cover image data to at most `maxPixelSize` (default `160px`)
-    /// for WidgetKit memory safety, encodes a compact JPEG, and extracts the
-    /// dominant artwork RGB color.
-    static func processArtworkData(
-        _ data: Data,
-        maxPixelSize: Int = 160,
-        jpegQuality: CGFloat = 0.78
-    ) -> (color: WatchArtworkColor?, image: CGImage?, jpegData: Data?) {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-              ] as CFDictionary) else {
-            return (nil, nil, nil)
-        }
-
-        let color = WatchArtworkColor(image: thumbnail)
-        let jpeg = encodeJPEG(thumbnail, quality: jpegQuality)
-        return (color, thumbnail, jpeg)
+    /// The shared request has already downsampled the artwork for WidgetKit.
+    static func process(_ image: CGImage) async -> (color: WatchArtworkColor?, jpegData: Data?) {
+        (WatchArtworkColor(image: image), encodeJPEG(image, quality: 0.78))
     }
 
     private static func encodeJPEG(_ image: CGImage, quality: CGFloat) -> Data? {
@@ -179,8 +162,7 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     @Published private(set) var artworkImage: CGImage?
     @Published private(set) var artworkThumbnailData: Data?
 
-    /// Covers received beside offline audio, resolved once per track.
-    private var storedArtworkURLs: [Int: URL] = [:]
+    private var currentArtworkFile: URL?
 
     @Published private(set) var isHandingOff = false
     @Published private(set) var handoffMessage: String?
@@ -365,6 +347,9 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
     func handleAppBecameActive() {
         localPlayer.refreshNetworkPath()
         localPlayer.handleAppBecameActive()
+        if let currentTrack, artworkImage == nil, artworkTask == nil {
+            loadArtwork(for: currentTrack)
+        }
     }
 
     func reconcileAudioSessionAfterRoutePicker() {
@@ -1077,9 +1062,14 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                if let track = self.currentTrack, self.route == .local {
-                    self.isCurrentTrackOffline = WatchOfflineManager.shared.isOffline(track)
-                    self.syncWidgetStateIfNeeded()
+                if let track = self.currentTrack {
+                    if self.currentArtworkFile != WatchOfflineManager.shared.storedArtworkURL(trackID: track.id) {
+                        self.loadArtwork(for: track)
+                    }
+                    if self.route == .local {
+                        self.isCurrentTrackOffline = WatchOfflineManager.shared.isOffline(track)
+                        self.syncWidgetStateIfNeeded()
+                    }
                 }
                 self.refreshQuickPlaySnapshot()
             }
@@ -1249,104 +1239,38 @@ final class WatchPlaybackCoordinator: ObservableObject, WatchSystemRemoteCommand
         }
     }
 
-    private func resolveStoredArtwork(for track: Track) async {
-        let url = await WatchOfflineManager.shared.artworkFileURL(trackID: track.id)
-        if let url {
-            storedArtworkURLs[track.id] = url
-        } else {
-            storedArtworkURLs.removeValue(forKey: track.id)
-        }
-        guard url != nil, currentTrack?.id == track.id else { return }
-        loadArtwork(for: currentTrack)
-    }
-
-    private func loadStoredArtwork(at url: URL, for track: Track) {
-        let targetTrackID = track.id
-        artworkTask = Task { [weak self] in
-            let processed = await Task.detached(priority: .utility) {
-                () -> (color: WatchArtworkColor?, image: CGImage?, jpegData: Data?)? in
-                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-                return WatchArtworkColor.processArtworkData(data, maxPixelSize: 160, jpegQuality: 0.78)
-            }.value
-            guard let self, let processed, !Task.isCancelled, self.currentTrack?.id == targetTrackID else { return }
-
-            self.loadedArtworkTrackID = targetTrackID
-            self.artworkColor = processed.color
-            self.artworkRGB = processed.color?.rgbArray
-            self.artworkImage = processed.image
-            self.artworkThumbnailData = processed.jpegData
-
-            if self.route == .local {
-                self.localPlayer.setArtworkImage(processed.image)
-            }
-            if let jpeg = processed.jpegData {
-                GoCoAppGroup.writeArtworkThumbnail(jpeg, to: self.appGroupDirectoryOverride)
-            }
-            self.syncWidgetStateIfNeeded()
-        }
-    }
-
     private func loadArtwork(for track: Track?) {
         artworkTask?.cancel()
-        guard let track else {
+        artworkTask = nil
+        currentArtworkFile = track.flatMap { WatchOfflineManager.shared.storedArtworkURL(trackID: $0.id) }
+        if track == nil || track?.id != loadedArtworkTrackID {
             loadedArtworkTrackID = nil
             artworkColor = nil
             artworkRGB = nil
             artworkImage = nil
             artworkThumbnailData = nil
             localPlayer.setArtworkImage(nil)
-            return
         }
-        if loadedArtworkTrackID == track.id, artworkImage != nil {
-            return
-        }
-
-        loadedArtworkTrackID = nil
-        artworkColor = nil
-        artworkRGB = nil
-        artworkImage = nil
-        artworkThumbnailData = nil
-        localPlayer.setArtworkImage(nil)
-
-        // Offline audio carries its own 300×300 cover; it is the only source
-        // that works without a connection, so it is tried first.
-        if let localArtwork = storedArtworkURLs[track.id],
-           FileManager.default.fileExists(atPath: localArtwork.path) {
-            loadStoredArtwork(at: localArtwork, for: track)
-            return
-        }
-        // The cover may still be unloading from the sidecar transfer.
-        Task { await self.resolveStoredArtwork(for: track) }
-        guard let rawPic = track.album.picUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !rawPic.isEmpty,
-              let url = rawPic.resizedImageURL(256) ?? URL(string: rawPic) else {
-            return
-        }
-        // A local track's artwork lives on the iPhone; its file URL is not
-        // readable here, so show the placeholder instead of a failed request.
-        guard url.scheme?.lowercased() != "file" else { return }
-
-        let targetTrackID = track.id
+        guard let track else { return }
+        let request = WatchArtworkRequest(track: track, storedFile: currentArtworkFile, maxPixelSize: 160)
         artworkTask = Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url) else { return }
-            let processed = await Task.detached(priority: .utility) {
-                WatchArtworkColor.processArtworkData(data, maxPixelSize: 160, jpegQuality: 0.78)
-            }.value
-            guard let self, !Task.isCancelled, self.currentTrack?.id == targetTrackID else { return }
+            defer { if !Task.isCancelled { self?.artworkTask = nil } }
+            guard let image = await request.image(), !Task.isCancelled else { return }
+            let processed = await WatchArtworkColor.process(image)
+            guard let self, !Task.isCancelled, self.currentTrack?.id == track.id else { return }
 
-            self.loadedArtworkTrackID = targetTrackID
+            self.loadedArtworkTrackID = track.id
             self.artworkColor = processed.color
             self.artworkRGB = processed.color?.rgbArray
-            self.artworkImage = processed.image
+            self.artworkImage = image
             self.artworkThumbnailData = processed.jpegData
-
             if self.route == .local {
-                self.localPlayer.setArtworkImage(processed.image)
+                self.localPlayer.setArtworkImage(image)
             }
             if let jpeg = processed.jpegData {
                 GoCoAppGroup.writeArtworkThumbnail(jpeg, to: self.appGroupDirectoryOverride)
             }
-            self.syncWidgetStateIfNeeded()
+            self.syncWidgetStateIfNeeded(force: true)
         }
     }
 
