@@ -113,7 +113,7 @@ struct GlassTabBar: View {
                     Button {
                         guard !isDragging, !suppressNextReselect else { return }
                         if selection == item.tab { onReselect(item.tab) }
-                        else { withAnimation(settle) { selection = item.tab } }
+                        else { select(item.tab, animation: settle) }
                     } label: {
                         itemLabel(item)
                     }
@@ -180,6 +180,12 @@ struct GlassTabBar: View {
         min(max(Int(x / cellW), 0), count - 1)
     }
 
+    private func select(_ tab: IOSTab, animation: Animation?) {
+        guard tab != selection else { return }
+        withAnimation(animation) { selection = tab }
+        AppHaptics.selection()
+    }
+
     private func dragGesture(cellW: CGFloat, count: Int) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .updating($isTouching) { _, state, _ in state = true }
@@ -194,15 +200,14 @@ struct GlassTabBar: View {
                 }
                 dragX = value.location.x
                 let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
-                if tab != selection {
-                    withAnimation(reduceMotion ? nil : AppAnimation.quick) { selection = tab }
-                }
+                select(tab, animation: reduceMotion ? nil : AppAnimation.quick)
             }
             .onEnded { value in
                 guard isDragging, !items.isEmpty else { return }
                 let tab = items[index(for: value.location.x, cellW: cellW, count: count)].tab
                 suppressNextReselect = true
-                withAnimation(settle) { selection = tab; dragX = nil; isDragging = false }
+                select(tab, animation: settle)
+                withAnimation(settle) { dragX = nil; isDragging = false }
                 DispatchQueue.main.async { suppressNextReselect = false }
             }
     }
@@ -265,17 +270,17 @@ struct IOSMiniPlayerBar: View {
             if !presentation.isInline {
                 PlayerTransportButton(icon: "backward.fill", label: "上一首", size: controlIconSize,
                                       width: controlSize, tint: PlayerControlAppearance.barTint, height: controlSize, disabled: player.isFMMode,
-                                      action: player.previous)
+                                      action: player.previousTapped)
                     .transition(presentation.drawsBackground ? .identity : .opacity)
             }
 
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: controlIconSize, width: controlSize, tint: PlayerControlAppearance.barTint,
-                                  height: controlSize, action: player.togglePlayPause)
+                                  height: controlSize, action: player.playPauseTapped)
 
             if !presentation.isInline {
                 PlayerTransportButton(icon: "forward.fill", label: "下一首", size: controlIconSize,
-                                      width: controlSize, tint: PlayerControlAppearance.barTint, height: controlSize, action: player.next)
+                                      width: controlSize, tint: PlayerControlAppearance.barTint, height: controlSize, action: player.nextTapped)
                     .transition(presentation.drawsBackground ? .identity : .opacity)
             }
         }
@@ -455,7 +460,10 @@ struct LandscapeChromeBar: View {
         HStack(spacing: 8) {
             ForEach(items, id: \.self) { item in
                 let isCurrent = item == current
-                Button { onSelect(item) } label: {
+                Button {
+                    if !isCurrent { AppHaptics.selection() }
+                    onSelect(item)
+                } label: {
                     NavigationIcon(name: item.icon)
                         .frame(width: 19, height: 19)
                         .font(.system(size: 19, weight: .semibold))

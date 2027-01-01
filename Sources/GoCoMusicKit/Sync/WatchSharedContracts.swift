@@ -619,8 +619,15 @@ public struct WatchOfflineSyncConfig: Codable, Equatable, Sendable {
     public var playbackMode: WatchPlaybackMode
     public var pinList: WatchPinList
     public var autoTransferOnCharger: Bool
+    /// Legacy field. A storage or quality change must not re-publish a privacy edit.
     public var telemetryEnabled: Bool?
     public var updatedAt: Date
+
+    public var withoutTelemetry: Self {
+        var copy = self
+        copy.telemetryEnabled = nil
+        return copy
+    }
 
     public init(
         iCloudAutoSyncEnabled: Bool = false,

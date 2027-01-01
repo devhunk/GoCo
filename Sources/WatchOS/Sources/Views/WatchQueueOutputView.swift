@@ -11,7 +11,6 @@ struct WatchQueueOutputView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var actionHapticTrigger = 0
-    @State private var boundaryHapticTrigger = 0
 
     private var repeatModeLabel: String {
         switch coordinator.repeatMode {
@@ -32,8 +31,7 @@ struct WatchQueueOutputView: View {
             queueSection
         }
         .watchLibraryBackground()
-        .sensoryFeedback(.selection, trigger: actionHapticTrigger)
-        .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
+        .watchFeedback(.selection, trigger: actionHapticTrigger)
     }
 
     // MARK: - Shuffle and Repeat
@@ -90,7 +88,6 @@ struct WatchQueueOutputView: View {
                     icon: "applewatch",
                     selected: coordinator.route == .local
                 ) {
-                    actionHapticTrigger += 1
                     coordinator.switchRoute(to: .local)
                 }
 
@@ -99,7 +96,6 @@ struct WatchQueueOutputView: View {
                     icon: "iphone",
                     selected: coordinator.route == .remoteIPhone
                 ) {
-                    actionHapticTrigger += 1
                     coordinator.switchRoute(to: .remoteIPhone)
                 }
             }
@@ -145,7 +141,6 @@ struct WatchQueueOutputView: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.isHandingOff)
 
             Button {
-                actionHapticTrigger += 1
                 Task {
                     await audioRouteMonitor.presentSystemRoutePicker {
                         coordinator.reconcileAudioSessionAfterRoutePicker()
@@ -233,7 +228,10 @@ struct WatchQueueOutputView: View {
         selected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        Button {
+            if !selected { actionHapticTrigger += 1 }
+            action()
+        } label: {
             Label(title, systemImage: icon)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
@@ -275,11 +273,6 @@ struct WatchQueueOutputView: View {
                             isOffline: offlineManager.isOffline(track),
                             downloadProgress: offlineManager.activeDownloads[track.id]
                         )
-                    }
-                    .onAppear {
-                        if index == 0 || index == coordinator.queue.count - 1 {
-                            boundaryHapticTrigger += 1
-                        }
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: coordinator.currentIndex)
                 }

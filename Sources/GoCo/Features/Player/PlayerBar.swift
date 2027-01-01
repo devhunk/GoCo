@@ -37,6 +37,20 @@ struct PlayerFavoriteButton: View {
         PlayerFavoriteButtonBody(trackID: trackID, size: size, side: side, tint: tint)
             .id(trackID)
     }
+
+    /// Both the heart and the row menu wait for the optimistic edit to settle.
+    static func toggleFavorite(trackID: Int, account: AccountStore, onAdded: () -> Void = {}) async {
+        let session = account.sessionRevision
+        let wasLiked = account.isLiked(trackID)
+        await account.toggleLike(trackID: trackID)
+        guard session == account.sessionRevision, wasLiked != account.isLiked(trackID) else { return }
+        if wasLiked {
+            AppHaptics.selection()
+        } else {
+            AppHaptics.lightImpact()
+            onAdded()
+        }
+    }
 }
 
 private struct PlayerFavoriteButtonBody: View {
@@ -52,12 +66,10 @@ private struct PlayerFavoriteButtonBody: View {
         let liked = trackID.map { account.isLiked($0) } ?? false
         Button {
             guard let trackID, !isUpdating else { return }
-            let session = account.sessionRevision
             isUpdating = true
             Task { @MainActor in
                 defer { isUpdating = false }
-                await account.toggleLike(trackID: trackID)
-                if !liked, account.sessionRevision == session, account.isLiked(trackID) {
+                await PlayerFavoriteButton.toggleFavorite(trackID: trackID, account: account) {
                     feedbackTrigger += 1
                 }
             }
@@ -108,6 +120,34 @@ struct PlayerVolumeIcon: View {
     }
 }
 
+/// Local buttons and artwork swipes share one feedback path. Remote commands
+/// and automatic track changes call the playback service directly.
+extension PlayerService {
+    func playPauseTapped() {
+        if hasCurrentTrack || showsPlaybackLoading { AppHaptics.lightImpact() }
+        togglePlayPause()
+    }
+
+    func previousTapped() {
+        if previous() { AppHaptics.lightImpact() }
+    }
+
+    func nextTapped() {
+        if next() { AppHaptics.lightImpact() }
+    }
+
+    func fmTrashTapped() {
+        if isFMMode && hasCurrentTrack { AppHaptics.lightImpact() }
+        fmTrash()
+    }
+
+    func repeatTapped() {
+        guard !isFMMode else { return }
+        cycleRepeatMode()
+        AppHaptics.selection()
+    }
+}
+
 /// One transport row for iPhone, in either orientation.
 struct PlayerTransportControls: View {
     @EnvironmentObject private var player: PlayerService
@@ -126,20 +166,25 @@ struct PlayerTransportControls: View {
                 size: 17 * glyphScale, width: width / 5, height: height,
                 active: !player.isFMMode && player.shuffleEnabled
             ) {
-                if player.isFMMode { player.fmTrash() } else { player.toggleShuffle() }
+                if player.isFMMode {
+                    player.fmTrashTapped()
+                } else {
+                    player.toggleShuffle()
+                    AppHaptics.selection()
+                }
             }
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 28 * glyphScale,
-                                  width: width / 5, height: height, disabled: player.isFMMode, action: player.previous)
+                                  width: width / 5, height: height, disabled: player.isFMMode, action: player.previousTapped)
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 40 * glyphScale, width: width / 5, height: height,
-                                  action: player.togglePlayPause)
+                                  action: player.playPauseTapped)
                 .accessibilityIdentifier("playPauseButton")
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 28 * glyphScale,
-                                  width: width / 5, height: height, action: player.next)
+                                  width: width / 5, height: height, action: player.nextTapped)
             PlayerTransportButton(icon: player.repeatMode == .one ? "repeat.1" : "repeat",
                                   label: "循环模式", size: 17 * glyphScale, width: width / 5, height: height,
                                   active: player.repeatMode != .off, disabled: player.isFMMode,
-                                  action: player.cycleRepeatMode)
+                                  action: player.repeatTapped)
         }
     }
 }

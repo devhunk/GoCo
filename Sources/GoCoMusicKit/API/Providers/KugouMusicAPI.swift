@@ -1618,19 +1618,31 @@ import CommonCrypto
     }
 
      public static func playbackURL(in response: [String: Any]) -> String {
+        #if os(watchOS)
+        return playbackURL(in: response, forWatch: true)
+        #else
+        return playbackURL(in: response, forWatch: false)
+        #endif
+    }
+
+    static func playbackURL(in response: [String: Any], forWatch: Bool) -> String {
         let file = response["data"] as? [String: Any] ?? response
+        var fallback: String?
         for key in ["play_url", "url", "src", "play_backup_url", "backup_url"] {
             let values = (file[key] as? [String]) ?? [string(file[key])]
             for value in values {
                 guard let url = URL(string: value),
                       ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { continue }
-                #if os(watchOS)
-                guard url.scheme?.lowercased() == "https" else { continue }
-                #endif
-                return value
+                if !forWatch || url.scheme?.lowercased() == "https" { return value }
+                // Keep looking for HTTPS, including in the backup fields. Only
+                // retain the original HTTP URL for the exact watchOS ATS exception.
+                if fallback == nil, url.host?.lowercased() == "fs.youthandroid2.kugou.com",
+                   url.user == nil, url.password == nil, (url.port ?? 80) == 80 {
+                    fallback = value
+                }
             }
         }
-        return ""
+        return fallback ?? ""
     }
 
     private func verifiedPlaybackQuality(url: String, reported: ProviderAudioQuality?, bitrate: Double? = nil,
@@ -1783,7 +1795,7 @@ import CommonCrypto
         params["ppage_id"] = concept ? "356753938,823673182,967485191" : "463467626,350369493,788954147"
         params["cdnBackup"] = "1"
         #if os(watchOS)
-        // The watch player accepts HTTPS media. KuGou's tracker otherwise returns HTTP by default.
+        // Request HTTPS up front even when a legacy HTTP fallback is available.
         params["ssl"] = "1"
         #endif
         params["module"] = ""

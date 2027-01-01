@@ -684,7 +684,9 @@ struct FirstLaunchOnboarding: ViewModifier {
                     mode: .firstLaunch,
                     steps: steps,
                     onAcceptDisclaimer: {
+                        TelemetryManager.shared.acceptCurrentDisclaimer()
                         acceptedDisclaimer = Disclaimer.version
+                        WatchCompanionBridge.shared.syncTelemetryPreference()
                     },
                     onDeclineDisclaimer: declineHandler,
                     onFinish: completeGuide,

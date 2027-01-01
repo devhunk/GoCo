@@ -70,7 +70,7 @@ struct WatchDiscoverView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: coordinator.currentTrack != nil)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: coordinator.restorableCheckpoint?.currentTrack.id)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentRecords.isEmpty)

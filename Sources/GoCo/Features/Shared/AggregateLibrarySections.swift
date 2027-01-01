@@ -164,9 +164,10 @@ struct AggregateLibrarySections: View {
         guard !name.isEmpty else { return }
         Task {
             do {
-                try await MusicProviderContext.scope(provider) {
+                let createdID = try await MusicProviderContext.scope(provider) {
                     try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
                 }
+                if createdID != nil { AppHaptics.notification(.success) }
                 ToastCenter.shared.show(String(localized: "已创建播放列表"))
                 // The current platform's lists live on the account; the others on the aggregate.
                 if provider == account.provider {

@@ -134,7 +134,9 @@ struct AppleMusicLyricsColumn: View {
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
                                 )
-                                player.seek(to: line.time - player.lyricsTimeOffset)
+                                let target = line.time - player.lyricsTimeOffset
+                                if target.isFinite { AppHaptics.selection() }
+                                player.seek(to: target)
                                 isUserScrolling = false
                                 follow(index, proxy: proxy, height: viewport.size.height, animated: true, isManualSeek: true)
                             }

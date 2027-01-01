@@ -1,11 +1,11 @@
 #if os(iOS)
     import SwiftUI
 
-    /// Full disclaimer text. Bump `version` whenever the terms change in substance:
+    /// Full disclaimer text. Bump `TelemetryConsent.currentVersion` whenever the terms change in substance:
     /// every user is asked to accept again on next launch.
     enum Disclaimer {
-        static let version = 4
-        static let acceptedVersionKey = "disclaimer.acceptedVersion"
+        static let version = TelemetryConsent.currentVersion
+        static let acceptedVersionKey = TelemetryConsent.acceptedVersionKey
 
         struct Clause: Identifiable {
             let id: Int

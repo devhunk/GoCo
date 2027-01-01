@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     var usesSharedDestinations: Bool = false
     @EnvironmentObject private var settings: SettingsManager
+    @AppStorage(HapticFeedbackPreference.key) private var hapticsEnabled = true
     @EnvironmentObject private var account: AccountStore
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @Environment(\.openDestination) private var openDestination
@@ -87,6 +88,10 @@ struct SettingsView: View {
                         ForEach(AppAppearance.allCases) { appearance in
                             Text(appearance.displayName).tag(appearance)
                         }
+                    }
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        Toggle("触感反馈", isOn: $hapticsEnabled)
+                            .accessibilityIdentifier("settings.haptics")
                     }
                     Toggle(isOn: $settings.keepNowPlayingAwake) {
                         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {

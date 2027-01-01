@@ -19,7 +19,6 @@ struct WatchAggregatedSearchView: View {
     @State private var hasLoadedHotKeywords = false
     @State private var errorMessage: String?
     @State private var hapticTrigger = 0
-    @State private var boundaryHapticTrigger = 0
 
     var body: some View {
         List {
@@ -84,8 +83,7 @@ struct WatchAggregatedSearchView: View {
             guard !Task.isCancelled, trimmed != submittedQuery else { return }
             submittedQuery = trimmed
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
-        .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .task {
             if provider == nil { hotKeywords = await catalog.fetchHotKeywords(limit: 8) }
             hasLoadedHotKeywords = true
@@ -184,11 +182,6 @@ struct WatchAggregatedSearchView: View {
                         onDownload: { Task { await downloader.downloadTrack(track) } },
                         onRemove: { Task { await offlineManager.removeTrack(trackID: track.id) } }
                     )
-                    .onAppear {
-                        if index == 0 || index == results.count - 1 {
-                            boundaryHapticTrigger += 1
-                        }
-                    }
                 }
             }
         }

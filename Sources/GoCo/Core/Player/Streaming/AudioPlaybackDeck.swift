@@ -334,9 +334,11 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
             }
         case .ready:
             break
-        case .error, .stopped, .disposed:
-            // A player that stopped or failed mid-seek never reports
-            // `.playing`; report now instead of waiting the timeout out.
+        case .error:
+            // raiseUnexpected sends the state before the concrete player error.
+            // Keep the load/seek timeout armed until that callback arrives.
+            break
+        case .stopped, .disposed:
             if isSeeking { resolveSeekWithoutPlaying(.seekInterrupted) }
         }
     }

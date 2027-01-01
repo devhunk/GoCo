@@ -55,4 +55,34 @@ struct KugouPlaybackQualityTests {
         #expect(track.remotePlaybackURL("file:///tmp/audio.mp3") == nil)
     }
 
+    @Test func watchPrefersHTTPSAndPreservesSignedKugouHTTPFallback() {
+        let signed = "http://fs.youthandroid2.kugou.com/audio.mp3?part=a%2Bb&v=1"
+        let secure = "https://audio.example/backup.mp3"
+        let response = ["data": ["play_url": signed, "backup_url": secure]]
+        #expect(KugouMusicAPI.playbackURL(in: response, forWatch: true) == secure)
+        #expect(KugouMusicAPI.playbackURL(in: response, forWatch: false) == signed)
+        #expect(KugouMusicAPI.playbackURL(in: ["url": ["http://other.example/audio", signed]], forWatch: true) == signed)
+        for host in ["kugou.com", "a.fs.youthandroid2.kugou.com", "fs.youthandroid2.kugou.com.example"] {
+            #expect(KugouMusicAPI.playbackURL(in: ["url": "http://\(host)/audio.mp3"], forWatch: true).isEmpty)
+        }
+    }
+
+    #if os(macOS)
+    @Test(arguments: ["iOS", "WatchOS"])
+    func allowsKugouHTTPStreamingOnlyOnTheExactCDNHost(platform: String) throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/\(platform)/Config/Info.plist")
+        let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+        let info = try #require(plist as? [String: Any])
+        let ats = try #require(info["NSAppTransportSecurity"] as? [String: Any])
+        let domains = try #require(ats["NSExceptionDomains"] as? [String: [String: Any]])
+        let cdn = try #require(domains["fs.youthandroid2.kugou.com"])
+        #expect(cdn["NSExceptionAllowsInsecureHTTPLoads"] as? Bool == true)
+        #expect(cdn["NSIncludesSubdomains"] as? Bool != true)
+        #expect(domains["kugou.com"] == nil)
+        #expect(ats["NSAllowsArbitraryLoads"] as? Bool != true)
+    }
+    #endif
+
 }

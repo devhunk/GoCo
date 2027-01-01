@@ -1358,8 +1358,8 @@ struct NowPlayingView: View {
             cardWidth: size,
             canGoPrevious: canGoPrevious,
             onOpen: opensAlbum ? { if let id = album?.id { openTrackDestination(.album(id)) } } : nil,
-            onPrevious: { player.previous() },
-            onNext: { player.next() }
+            onPrevious: player.previousTapped,
+            onNext: player.nextTapped
         ) {
             artworkSurface(size: size, cornerRadius: cornerRadius)
         }
@@ -1933,7 +1933,7 @@ struct NowPlayingTrackMoreMenu: View {
     @ViewBuilder
     private var playbackControls: some View {
         if player.isFMMode {
-            Button { player.fmTrash() } label: {
+            Button(action: player.fmTrashTapped) {
                 Label("不喜欢，换一首", systemImage: "trash")
             }
         } else {
@@ -1946,7 +1946,7 @@ struct NowPlayingTrackMoreMenu: View {
                 Label("随机播放", systemImage: "shuffle")
             }
             #endif
-            Button { player.cycleRepeatMode() } label: {
+            Button(action: player.repeatTapped) {
                 Label(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "关闭循环" : "列表循环"),
                       systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
             }
@@ -2079,6 +2079,23 @@ private struct ScrubberTick: Equatable {
     var running: Bool
 }
 
+/// A finger can jitter over the same end repeatedly. Rearm after moving
+/// back into the rail, or when the next gesture begins.
+struct ScrubberBoundaryFeedback {
+    private var lastEdge: Double?
+
+    init(start: Double) {
+        lastEdge = start == 0 || start == 1 ? start : nil
+    }
+
+    mutating func reachedEdge(at fraction: Double) -> Bool {
+        if (0.02...0.98).contains(fraction) { lastEdge = nil }
+        guard fraction == 0 || fraction == 1, fraction != lastEdge else { return false }
+        lastEdge = fraction
+        return true
+    }
+}
+
 struct NowPlayingScrubber: View {
     var showsRemainingTime = false
     var rowHeight: CGFloat = 44
@@ -2096,6 +2113,7 @@ struct NowPlayingScrubber: View {
     @State private var dragProgress: Double = 0
     @State private var dragDuration: TimeInterval = 0
     @State private var dragTrackID: Int?
+    @State private var boundaryFeedback = ScrubberBoundaryFeedback(start: 0)
     @State private var cancelledDuringGesture = false
     @State private var tick: UInt = 0
 
@@ -2167,6 +2185,7 @@ struct NowPlayingScrubber: View {
                     guard player.duration.isFinite, player.duration > 0 else { return }
                     dragDuration = player.duration
                     dragTrackID = player.currentTrack?.id
+                    boundaryFeedback = ScrubberBoundaryFeedback(start: fraction)
                     isDragging = true
                     player.isScrubbing = true
                 }
@@ -2175,9 +2194,11 @@ struct NowPlayingScrubber: View {
                     cancelScrubbing()
                     return
                 }
+                if boundaryFeedback.reachedEdge(at: value) { AppHaptics.lightImpact() }
                 dragProgress = value * dragDuration
             }, onEnded: { value in
                 if isDragging, dragTrackID == player.currentTrack?.id {
+                    if boundaryFeedback.reachedEdge(at: value) { AppHaptics.lightImpact() }
                     player.seek(to: value * dragDuration)
                 }
                 cancelScrubbing()

@@ -349,7 +349,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     private override init() {
         if let data = UserDefaults.standard.data(forKey: Self.configDefaultsKey),
            let decoded = try? JSONDecoder().decode(WatchOfflineSyncConfig.self, from: data) {
-            self.syncConfig = decoded
+            self.syncConfig = decoded.withoutTelemetry
         } else {
             self.syncConfig = WatchOfflineSyncConfig()
         }
@@ -480,6 +480,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         isPaired = session.isPaired
         isWatchAppInstalled = session.isWatchAppInstalled
         isReachable = session.isReachable
+        syncTelemetryPreference()
     }
 
     // MARK: - Persisted Tasks & Watch State
@@ -839,6 +840,39 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     // MARK: - Sync Config & Pin List
 
+    /// Keep consent on the paired-device channel, independent of the iCloud
+    /// media configuration. Activation replays a change made while disconnected.
+    public func syncTelemetryPreference() {
+        guard WCSession.isSupported(), !GoCoPaths.isOfflineUITest else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        let preference = TelemetryManager.shared.watchPreference
+        let key = WatchTelemetryPreference.contextKey
+        guard preference.acceptedVersion >= TelemetryConsent.currentVersion,
+              let data = try? JSONEncoder().encode(preference) else { return }
+        var context = session.applicationContext
+        if let prior = context[key] as? Data,
+           (try? JSONDecoder().decode(WatchTelemetryPreference.self, from: prior)) == preference { return }
+        var update = [key: data]
+        if !preference.enabled,
+           let legacy = try? WatchWireEnvelope.offlineSyncConfig(preference.legacyConfig(syncConfig)).encoded() {
+            update[Self.configContextKey] = legacy
+        } else if let old = context[Self.configContextKey] as? Data,
+                  case .offlineSyncConfig(let config) = try? WatchWireEnvelope.decode(old),
+                  config.telemetryEnabled != nil {
+            context[Self.configContextKey] = try? WatchWireEnvelope.offlineSyncConfig(config.withoutTelemetry).encoded()
+        }
+        context.merge(update) { _, new in new }
+        do {
+            try session.updateApplicationContext(context)
+        } catch {
+            session.transferUserInfo(update)
+        }
+        if session.isReachable {
+            session.sendMessage([key: data], replyHandler: nil, errorHandler: nil)
+        }
+    }
+
     public func updateSyncConfig(_ mutate: (inout WatchOfflineSyncConfig) -> Void) {
         var next = syncConfig
         mutate(&next)
@@ -848,13 +882,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     }
 
     private func saveLocalConfig(_ config: WatchOfflineSyncConfig) {
-        syncConfig = config
-        if let data = try? JSONEncoder().encode(config) {
+        syncConfig = config.withoutTelemetry
+        if let data = try? JSONEncoder().encode(syncConfig) {
             UserDefaults.standard.set(data, forKey: Self.configDefaultsKey)
         }
     }
 
     public func pushSyncConfig(_ config: WatchOfflineSyncConfig) async {
+        let config = config.withoutTelemetry
         if CloudSyncEngine.shared.isEnabled, config.iCloudAutoSyncEnabled {
             try? await CloudSyncEngine.shared.pushOfflineSyncConfig(config)
             try? await CloudSyncEngine.shared.pushPinList(config.pinList)
@@ -862,7 +897,8 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-        guard let data = try? WatchWireEnvelope.offlineSyncConfig(config).encoded() else { return }
+        let outgoing = TelemetryManager.shared.watchPreference.legacyConfig(config)
+        guard let data = try? WatchWireEnvelope.offlineSyncConfig(outgoing).encoded() else { return }
         try? updateContext(envelopeData: data, forKey: Self.configContextKey, on: session)
         if session.isReachable {
             session.sendMessageData(data, replyHandler: nil, errorHandler: nil)

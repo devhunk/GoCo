@@ -328,7 +328,7 @@ struct WatchArtistDetailView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .task(id: "\(artistID)|\(refreshNonce)") {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 isLoading = true
@@ -479,7 +479,7 @@ struct WatchAlbumDetailView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .task(id: "\(albumID)|\(refreshNonce)") {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 isLoading = true

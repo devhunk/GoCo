@@ -41,13 +41,16 @@ final class StreamFailureTests: XCTestCase {
         let deck = AudioPlaybackDeck()
         deck.volume = 0
         defer { deck.clear() }
-        var failure: Error?
-        deck.onFailure = { failure = $0 }
+        var failures: [Error] = []
+        deck.onFailure = { failures.append($0) }
         let started = Date()
-        let loaded = await deck.load(url)
+        let loaded = await deck.load(url, autoplay: true)
         XCTAssertFalse(loaded)
         XCTAssertLessThan(Date().timeIntervalSince(started), 15)
-        return try XCTUnwrap(failure)
+        // The service replaces the player on the first callback. A later
+        // detailed error cannot correct a premature seekInterrupted.
+        XCTAssertEqual(failures.count, 1)
+        return try XCTUnwrap(failures.first)
     }
 }
 

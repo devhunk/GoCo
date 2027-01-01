@@ -781,18 +781,22 @@
             persistState()
         }
 
-        func next() {
+        /// Whether a skip was accepted, including an asynchronous queue refill.
+        @discardableResult
+        func next() -> Bool {
             advanceToNext(userInitiated: true)
         }
 
-        func previous() {
+        @discardableResult
+        func previous() -> Bool {
             guard
                 let idx = PlaybackAdvancePlan.previousIndex(
                     queueCount: activeQueue.count, currentIndex: currentIndex,
                     isFM: isFMMode, repeatMode: repeatMode)
-            else { return }
+            else { return false }
             currentIndex = idx
             startPlaying(activeQueue[idx])
+            return true
         }
 
         /// Recomputes the current lyric line, publishing only on a change.
@@ -1359,9 +1363,11 @@
             Task { await fmAdvance() }
         }
 
-        func fmNext() {
-            guard isFMMode else { return }
+        @discardableResult
+        func fmNext() -> Bool {
+            guard isFMMode, fmLoadID == nil else { return false }
             Task { await fmAdvance() }
+            return true
         }
 
         func fmTrash() {
@@ -1403,7 +1409,8 @@
 
         // MARK: - Advancing
 
-        private func advanceToNext(userInitiated: Bool) {
+        @discardableResult
+        private func advanceToNext(userInitiated: Bool) -> Bool {
             if pendingQishuiScene != nil { cancelQishuiFeedLoad() }
             let step = PlaybackAdvancePlan.next(
                 queueCount: activeQueue.count, currentIndex: currentIndex,
@@ -1416,7 +1423,7 @@
                 pendingAutoAdvance = !userInitiated
                 advanceOffline()
             case .personalFM:
-                Task { await fmAdvance() }
+                return fmNext()
             case .playNext:
                 let track = playNextList.removeFirst()
                 pendingAutoAdvance = !userInitiated
@@ -1434,9 +1441,11 @@
                     isPlaying = false
                     NowPlayingManager.shared.updateElapsed(progress, rate: 0)
                 }
+                return false
             case .waitForQishui, .idle:
-                break
+                return false
             }
+            return true
         }
 
         private func loadMoreQishui(_ state: QishuiFeedState, userInitiated: Bool) {
@@ -1772,7 +1781,7 @@
             }
             GoCoRunLog.debug(
                 .playback,
-                "载入在线音频流 trackID=\(track.id) provider=\(track.provider.rawValue) source=remote-stream served=\(servedQuality ?? "-") trial=\(isTrial) host=\(url.host ?? "-")"
+                "载入在线音频流 trackID=\(track.id) provider=\(track.provider.rawValue) source=remote-stream served=\(servedQuality ?? "-") trial=\(isTrial) scheme=\(url.scheme ?? "-") host=\(url.host ?? "-")"
             )
             _ = await loadResolvedURL(
                 track, url: url, durationMS: data?.time, generation: generation, resumeAt: resumeAt)
@@ -2046,7 +2055,7 @@
                     else { return }
                     GoCoRunLog.error(
                         .playback,
-                        "音频引擎失败 trackID=\(track.id) source=\(sourceID?.rawValue ?? "official") replacing=\(self.isReplacingQualityStream) progress=\(Int(self.progress)) reason=\(GoCoRunLog.describe(error))"
+                        "音频引擎失败 trackID=\(track.id) source=\(sourceID?.rawValue ?? "official") replacing=\(self.isReplacingQualityStream) progress=\(Int(self.progress)) reason=\(GoCoRunLog.describe(ConnectivityFailure.unwrapped(error)))"
                     )
                     if let sourceID {
                         self.handleUnblockItemFailure(
@@ -2235,7 +2244,7 @@
             }
             AudioSpectrum.shared.beginPreparing()
             let resumeAt = progress > 1 ? progress : 0
-            zzTrace("itemFailure resumeAt=\(resumeAt) error=\(String(describing: error))")
+            zzTrace("itemFailure resumeAt=\(resumeAt) error=\(error.map(GoCoRunLog.describe) ?? "-")")
             itemRetryTask?.cancel()
             itemRetryTask = Task { [weak self] in
                 guard let self, !Task.isCancelled, self.isPlaying,

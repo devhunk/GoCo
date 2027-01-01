@@ -172,7 +172,7 @@ struct WatchGoCoPlaylistDetailView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
     }
 
     @ViewBuilder

@@ -71,7 +71,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         self.store = store
         if let data = UserDefaults.standard.data(forKey: Self.configDefaultsKey),
            let decoded = try? JSONDecoder().decode(WatchOfflineSyncConfig.self, from: data) {
-            self.config = decoded
+            self.config = decoded.withoutTelemetry
         } else {
             self.config = WatchOfflineSyncConfig()
         }
@@ -656,12 +656,14 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     }
 
     public func applySyncConfig(_ incoming: WatchOfflineSyncConfig) async {
-        guard incoming.updatedAt >= config.updatedAt else { return }
-        config = incoming
-        persistConfig()
-        if let telemetryEnabled = incoming.telemetryEnabled {
-            TelemetryManager.shared.applySyncedEnabled(telemetryEnabled)
+        // An older phone may still send an undated opt-out. Never treat
+        // the media settings timestamp as the time the toggle was changed.
+        if incoming.telemetryEnabled == false {
+            TelemetryManager.shared.applySyncedEnabled(false)
         }
+        guard incoming.updatedAt >= config.updatedAt else { return }
+        config = incoming.withoutTelemetry
+        persistConfig()
         await enforceStorageQuota()
     }
 

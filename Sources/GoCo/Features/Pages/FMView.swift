@@ -149,9 +149,7 @@ struct FMView: View {
 
     private var controls: some View {
         HStack(spacing: Theme.Spacing.group) {
-            Button {
-                player.fmTrash()
-            } label: {
+            Button(action: player.fmTrashTapped) {
                 Image(systemName: "trash")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -162,7 +160,7 @@ struct FMView: View {
             .help("不喜欢，换一首")
 
             Button {
-                player.togglePlayPause()
+                player.playPauseTapped()
             } label: {
                 ZStack {
                     Circle()
@@ -185,7 +183,7 @@ struct FMView: View {
             .buttonStyle(.pressable)
 
             Button {
-                player.fmNext()
+                if player.fmNext() { AppHaptics.lightImpact() }
             } label: {
                 Image(systemName: "forward.fill")
                     .font(.system(size: 17, weight: .medium))

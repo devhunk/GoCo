@@ -109,7 +109,12 @@ struct CoverFlowPlayButton: View {
     var body: some View {
         let pauses = isCurrent && isPlaying
         Button {
-            if isCurrent { PlayerService.shared.togglePlayPause() } else { onPlay() }
+            if isCurrent {
+                PlayerService.shared.playPauseTapped()
+            } else {
+                if playback.loading != target { AppHaptics.lightImpact() }
+                onPlay()
+            }
         } label: {
             ZStack {
                 Circle().fill(.black.opacity(0.45))

@@ -332,6 +332,7 @@ struct WatchBilibiliVideoView: View {
     @State private var isFullScreen = false
     @State private var playbackSpeed: Double = 1
     @State private var jumpInput = ""
+    @State private var seekHapticTrigger = 0
     @State private var zoom: CGFloat = 1
     @State private var zoomOffset: CGSize = .zero
     @State private var dragStart: CGSize = .zero
@@ -576,23 +577,32 @@ struct WatchBilibiliVideoView: View {
 
                 TextField("跳转至…（秒）", text: $jumpInput) {
                     if let seconds = Double(jumpInput) {
-                        model.seek(to: seconds)
+                        performSeek { model.seek(to: seconds) }
                     }
                     jumpInput = ""
                 }
 
                 Button {
-                    model.skip(by: -10)
+                    performSeek { model.skip(by: -10) }
                 } label: {
                     Label("快退 10 秒", systemImage: "gobackward.10")
                 }
 
                 Button {
-                    model.skip(by: 10)
+                    performSeek { model.skip(by: 10) }
                 } label: {
                     Label("快进 10 秒", systemImage: "goforward.10")
                 }
             }
+        }
+        .watchFeedback(.selection, trigger: seekHapticTrigger)
+    }
+
+    private func performSeek(_ seek: () -> Void) {
+        let previousTime = model.currentTime
+        seek()
+        if isSceneActive, model.currentTime != previousTime {
+            seekHapticTrigger += 1
         }
     }
 

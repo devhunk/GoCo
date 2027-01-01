@@ -5,6 +5,7 @@ import Foundation
 public final class TelemetryManager: ObservableObject {
     public static let shared = TelemetryManager()
     public static let enabledDefaultsKey = "goco.telemetry.enabled"
+    private static let preferenceDateKey = "goco.telemetry.preferenceDate"
     public static let debugUploadEnabledDefaultsKey = "goco.telemetry.debugUploadEnabled"
     public static let debugUploadEnvironmentKey = "GOCO_TELEMETRY_DEBUG_UPLOAD"
     public static let autoFlushThreshold = 20
@@ -25,6 +26,7 @@ public final class TelemetryManager: ObservableObject {
     private static let minimumSessionDurationMs = 1_000
 
     @Published public private(set) var isEnabled: Bool
+    @Published public private(set) var hasAcceptedDisclaimer: Bool
     #if DEBUG
     @Published public private(set) var isDebugUploadEnabled: Bool
     #endif
@@ -74,6 +76,7 @@ public final class TelemetryManager: ObservableObject {
         self.isDebugOrSimulatorProvider = isDebugOrSimulatorProvider
         self.environmentVariablesProvider = environmentVariablesProvider
         self.nowProvider = nowProvider
+        self.hasAcceptedDisclaimer = TelemetryConsent.isCurrent(in: userDefaults)
 
         if userDefaults.object(forKey: Self.enabledDefaultsKey) == nil {
             self.isEnabled = true
@@ -83,18 +86,17 @@ public final class TelemetryManager: ObservableObject {
         #if DEBUG
         self.isDebugUploadEnabled = userDefaults.bool(forKey: Self.debugUploadEnabledDefaultsKey)
         #endif
+        // A previous release may have queued events before the disclaimer.
+        // Serialize cleanup with new events, including an immediate acceptance.
+        if !hasAcceptedDisclaimer || !isEnabled { discardPendingTelemetry() }
     }
 
     public var isUploadPermitted: Bool {
-        guard !isOfflineUITestProvider(), isEnabled else { return false }
-        if isDebugOrSimulatorProvider() {
-            return isDebugUploadOverrideActive
-        }
-        return true
+        isRecordingPermitted
     }
 
     private var isRecordingPermitted: Bool {
-        guard !isOfflineUITestProvider(), isEnabled else { return false }
+        guard isEnabled, TelemetryConsent.isCurrent(in: userDefaults), !isOfflineUITestProvider() else { return false }
         if isDebugOrSimulatorProvider() {
             return isDebugUploadOverrideActive
         }
@@ -112,12 +114,51 @@ public final class TelemetryManager: ObservableObject {
         #endif
     }
 
+    public func acceptCurrentDisclaimer() {
+        guard !TelemetryConsent.isCurrent(in: userDefaults) else { return }
+        userDefaults.set(TelemetryConsent.currentVersion, forKey: TelemetryConsent.acceptedVersionKey)
+        hasAcceptedDisclaimer = true
+    }
+
+    private var preferenceDate: Date? {
+        userDefaults.object(forKey: Self.preferenceDateKey) as? Date
+    }
+
+    public var watchPreference: WatchTelemetryPreference {
+        WatchTelemetryPreference(
+            acceptedVersion: userDefaults.integer(forKey: TelemetryConsent.acceptedVersionKey),
+            enabled: isEnabled, changedAt: preferenceDate
+        )
+    }
+
     public func setEnabled(_ enabled: Bool) {
+        guard isEnabled != enabled else { return }
+        userDefaults.set(nowProvider(), forKey: Self.preferenceDateKey)
         updateEnabled(enabled, notifySync: true)
     }
 
-    public func applySyncedEnabled(_ enabled: Bool) {
+    /// Old configurations do not identify a privacy edit. Keep an opt-out,
+    /// but never use an unversioned value to restore collection.
+    public func applySyncedEnabled(_ enabled: Bool, changedAt: Date? = nil) {
+        if let changedAt {
+            if let local = preferenceDate {
+                guard changedAt > local || (changedAt == local && !enabled && isEnabled) else { return }
+            } else if enabled && !isEnabled {
+                // An upgraded watch can have an explicit opt-out without a date.
+                return
+            }
+            userDefaults.set(changedAt, forKey: Self.preferenceDateKey)
+        } else {
+            guard !enabled, preferenceDate == nil else { return }
+        }
+        guard isEnabled != enabled else { return }
         updateEnabled(enabled, notifySync: false)
+    }
+
+    public func applyPhonePreference(_ preference: WatchTelemetryPreference) {
+        guard preference.acceptedVersion >= TelemetryConsent.currentVersion else { return }
+        applySyncedEnabled(preference.enabled, changedAt: preference.changedAt)
+        acceptCurrentDisclaimer()
     }
 
     #if DEBUG
@@ -136,7 +177,7 @@ public final class TelemetryManager: ObservableObject {
         officialPluginCount: Int,
         customPluginCount: Int
     ) {
-        guard !didEmitColdLaunch else { return }
+        guard isRecordingPermitted, !didEmitColdLaunch else { return }
         didEmitColdLaunch = true
         ensureActiveSession()
 
@@ -207,6 +248,7 @@ public final class TelemetryManager: ObservableObject {
         _ name: TelemetryEventName,
         properties: [String: TelemetryValue] = [:]
     ) {
+        guard TelemetryConsent.isCurrent(in: .standard) else { return }
         Task { @MainActor in
             TelemetryManager.shared.track(name, properties: properties)
         }
@@ -252,7 +294,7 @@ public final class TelemetryManager: ObservableObject {
 
             while epoch == currentEpoch && isUploadPermitted {
                 let batch = await queueStore.peek(limit: TelemetryService.maxBatchSize)
-                guard !batch.isEmpty else { break }
+                guard !batch.isEmpty, epoch == currentEpoch, isUploadPermitted else { break }
 
                 let installID: String
                 do {
@@ -311,27 +353,28 @@ public final class TelemetryManager: ObservableObject {
         isEnabled = enabled
         userDefaults.set(enabled, forKey: Self.enabledDefaultsKey)
 
-        if !enabled {
-            epoch += 1
-            needsAnotherFlush = false
-            activeSessionID = nil
-            sessionStartedAt = nil
-            sessionTracksStarted = 0
-            sessionPlaybackErrors = 0
-            retryAttempt = 0
-            nextAllowedUploadAt = nil
-            let queueStore = self.queueStore
-            let identityStore = self.identityStore
-            let previous = queueTail
-            queueTail = Task {
-                await previous?.value
-                await queueStore.clear()
-                try? await identityStore.reset()
-            }
-        }
+        if !enabled { discardPendingTelemetry() }
 
         if changed && notifySync {
             onEnabledChange?(enabled)
+        }
+    }
+
+    private func discardPendingTelemetry() {
+        epoch += 1
+        activeFlushTask?.cancel()
+        needsAnotherFlush = false
+        activeSessionID = nil
+        sessionStartedAt = nil
+        sessionTracksStarted = 0
+        sessionPlaybackErrors = 0
+        retryAttempt = 0
+        nextAllowedUploadAt = nil
+        let previous = queueTail
+        queueTail = Task { [queueStore, identityStore] in
+            await previous?.value
+            await queueStore.clear()
+            try? await identityStore.reset()
         }
     }
 

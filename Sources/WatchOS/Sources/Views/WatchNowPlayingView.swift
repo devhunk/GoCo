@@ -74,7 +74,6 @@ struct WatchNowPlayingView: View {
                 }
             }
         }
-        .sensoryFeedback(.selection, trigger: showMoreSheet) { _, isShowing in isShowing }
     }
 
     private var routeSymbol: String {
@@ -98,8 +97,8 @@ private struct WatchNowPlayingControlsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var skipHapticTrigger = 0
-    @State private var playPauseHapticTrigger = 0
-    @State private var actionHapticTrigger = 0
+    @State private var selectionHapticTrigger = 0
+    @State private var sheetHapticTrigger = 0
     @State private var isLoadingQuickStart = false
     @Binding var showMoreSheet: Bool
     let artworkZoomNamespace: Namespace.ID
@@ -200,11 +199,11 @@ private struct WatchNowPlayingControlsPage: View {
         // whatever appearance the watch is set to.
         .environment(\.colorScheme, .dark)
         .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.25), value: coordinator.currentTrack?.id)
-        .sensoryFeedback(.impact(weight: .medium), trigger: skipHapticTrigger)
-        .sensoryFeedback(.selection, trigger: playPauseHapticTrigger)
-        .sensoryFeedback(.success, trigger: actionHapticTrigger)
+        .watchFeedback(.impact(weight: .medium), trigger: skipHapticTrigger)
+        .watchFeedback(.selection, trigger: selectionHapticTrigger)
         .sheet(isPresented: $showMoreSheet, onDismiss: handleMoreSheetDismiss) {
             moreOptionsSheet(track: coordinator.currentTrack)
+                .watchFeedback(.selection, trigger: sheetHapticTrigger)
         }
         .sheet(isPresented: $showTrackActions, onDismiss: presentPendingBilibiliVideoIfNeeded) {
             trackActionsSheet(track: coordinator.currentTrack)
@@ -244,7 +243,6 @@ private struct WatchNowPlayingControlsPage: View {
 
     private func trackDetails(_ track: Track) -> some View {
         Button {
-            actionHapticTrigger += 1
             showTrackActions = true
         } label: {
             VStack(spacing: 2) {
@@ -310,7 +308,7 @@ private struct WatchNowPlayingControlsPage: View {
             Spacer(minLength: 0)
 
             Button {
-                playPauseHapticTrigger += 1
+                selectionHapticTrigger += 1
                 coordinator.togglePlayback()
             } label: {
                 ZStack {
@@ -473,7 +471,7 @@ private struct WatchNowPlayingControlsPage: View {
             Section {
                 // 随机播放
                 Button {
-                    playPauseHapticTrigger += 1
+                    sheetHapticTrigger += 1
                     coordinator.toggleShuffle()
                 } label: {
                     HStack {
@@ -495,7 +493,7 @@ private struct WatchNowPlayingControlsPage: View {
                 // 喜爱
                 if let track, !track.isGoCoLocal {
                     Button {
-                        actionHapticTrigger += 1
+                        selectionHapticTrigger += 1
                         coordinator.toggleFavorite()
                         showMoreSheet = false
                     } label: {
@@ -606,7 +604,7 @@ private struct WatchNowPlayingControlsPage: View {
                 }
 
                 Button {
-                    playPauseHapticTrigger += 1
+                    sheetHapticTrigger += 1
                     coordinator.cycleRepeatMode()
                 } label: {
                     HStack {
@@ -643,6 +641,9 @@ private struct WatchNowPlayingControlsPage: View {
             Section {
                 if coordinator.route == .local {
                     Button {
+                        if !coordinator.isHandingOff, coordinator.currentTrack != nil {
+                            selectionHapticTrigger += 1
+                        }
                         showMoreSheet = false
                         Task { await coordinator.handoffToIPhone() }
                     } label: {
@@ -651,6 +652,7 @@ private struct WatchNowPlayingControlsPage: View {
                     .transition(.opacity)
                 } else {
                     Button {
+                        if !coordinator.isHandingOff { selectionHapticTrigger += 1 }
                         showMoreSheet = false
                         Task { await coordinator.handoffToWatch() }
                     } label: {
@@ -664,6 +666,7 @@ private struct WatchNowPlayingControlsPage: View {
                 Section("iPhone 正在播放") {
                     Text(iPhoneBanner.title).lineLimit(1)
                     Button("控制 iPhone", systemImage: "iphone") {
+                        selectionHapticTrigger += 1
                         showMoreSheet = false
                         coordinator.switchRoute(to: .remoteIPhone)
                     }
@@ -745,7 +748,7 @@ private struct WatchNowPlayingControlsPage: View {
                     }
 
                     Button {
-                        actionHapticTrigger += 1
+                        selectionHapticTrigger += 1
                         coordinator.playNext(track)
                         showTrackActions = false
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
@@ -836,9 +839,11 @@ private struct WatchNowPlayingControlsPage: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                     Button("控制", systemImage: "iphone") {
+                        selectionHapticTrigger += 1
                         coordinator.switchRoute(to: .remoteIPhone)
                     }
                     Button("接续", systemImage: "applewatch.and.arrow.forward") {
+                        if !coordinator.isHandingOff { selectionHapticTrigger += 1 }
                         Task { await coordinator.handoffToWatch() }
                     }
                 } else {
@@ -855,7 +860,7 @@ private struct WatchNowPlayingControlsPage: View {
                         if offlineManager.items.isEmpty {
                             startQuickPlayback { await coordinator.playDailyRecommendations() }
                         } else {
-                            playPauseHapticTrigger += 1
+                            selectionHapticTrigger += 1
                             coordinator.playOfflineLibrary()
                         }
                     }
@@ -888,7 +893,7 @@ private struct WatchNowPlayingControlsPage: View {
     }
 
     private func startQuickPlayback(_ action: @escaping () async -> Void) {
-        playPauseHapticTrigger += 1
+        selectionHapticTrigger += 1
         isLoadingQuickStart = true
         Task {
             defer { isLoadingQuickStart = false }

@@ -1451,6 +1451,11 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
     private func handleFailure(for item: AVPlayerItem, error: Error?) {
         guard item === selectedItem, let index = currentIndex else { return }
         if wantsPlayback, !didRetry {
+            let url = (item.asset as? AVURLAsset)?.url
+            GoCoRunLog.warning(
+                .watch,
+                "播放失败，准备重试 trackID=\(currentTrack?.id ?? -1) scheme=\(url?.scheme ?? "-") host=\(url?.host ?? "-") reason=\(error.map(GoCoRunLog.describe) ?? "unknown")"
+            )
             loadTrack(at: index, position: elapsed, retry: true, autoplay: true)
         } else {
             showFailure(error)

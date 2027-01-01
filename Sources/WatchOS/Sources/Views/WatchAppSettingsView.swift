@@ -11,6 +11,7 @@ struct WatchAppSettingsView: View {
     @EnvironmentObject private var offlineManager: WatchOfflineManager
 
     @State private var isSyncingIPhone = false
+    @AppStorage(HapticFeedbackPreference.key) private var hapticsEnabled = true
     @State private var hapticTrigger = 0
     @State private var presentedManualUpdate: AppReleaseInfo?
     @State private var showsOnboarding = false
@@ -51,7 +52,7 @@ struct WatchAppSettingsView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .onAppear {
             companionClient.refreshSessionState()
             if !didDeferLaunchUpdate {
@@ -121,14 +122,14 @@ struct WatchAppSettingsView: View {
 
     private var playbackSection: some View {
         Section {
+            Toggle("触感反馈", isOn: $hapticsEnabled)
+                .accessibilityIdentifier("settings.haptics")
+
             Picker(
                 "扬声器模式",
                 selection: Binding(
                     get: { coordinator.speakerPlaybackMode },
-                    set: { mode in
-                        hapticTrigger += 1
-                        coordinator.speakerPlaybackMode = mode
-                    }
+                    set: { coordinator.speakerPlaybackMode = $0 }
                 )
             ) {
                 ForEach(WatchSpeakerPlaybackMode.allCases) { mode in
@@ -144,17 +145,14 @@ struct WatchAppSettingsView: View {
                     "息屏保持扬声器播放",
                     isOn: Binding(
                         get: { coordinator.speakerKeepAliveEnabled },
-                        set: { enabled in
-                            hapticTrigger += 1
-                            coordinator.speakerKeepAliveEnabled = enabled
-                        }
+                        set: { coordinator.speakerKeepAliveEnabled = $0 }
                     )
                 )
                 .accessibilityHint("开启后在兼容模式下保持息屏播放，单次最长约 1 小时")
                 .transition(.opacity)
             }
         } header: {
-            Text("播放")
+            Text("播放与触感")
         } footer: {
             Text(playbackFooter)
                 .font(.caption2)
@@ -289,7 +287,6 @@ struct WatchAppSettingsView: View {
                 selection: Binding(
                     get: { offlineManager.config.storageLimit },
                     set: { newLimit in
-                        hapticTrigger += 1
                         Task { await offlineManager.updateStorageLimit(newLimit) }
                     }
                 )
@@ -312,16 +309,16 @@ struct WatchAppSettingsView: View {
                 "匿名使用统计",
                 isOn: Binding(
                     get: { telemetry.isEnabled },
-                    set: { enabled in
-                        hapticTrigger += 1
-                        telemetry.setEnabled(enabled)
-                    }
+                    set: { telemetry.setEnabled($0) }
                 )
             )
             .accessibilityHint("停止采集并重置匿名标识")
         } header: {
             Text("隐私")
         } footer: {
+            if !telemetry.hasAcceptedDisclaimer {
+                Text("统计已暂停。请在配对的 iPhone 上打开 GoCo 并同意当前声明。")
+            }
             Text(TelemetryManager.privacyNoticeSummary)
                 .font(.caption2)
                 .foregroundStyle(WatchTheme.secondaryText)
@@ -477,7 +474,6 @@ struct WatchPluginsManagementView: View {
                             selection: Binding(
                                 get: { source.state },
                                 set: { state in
-                                    hapticTrigger += 1
                                     statusMessage = nil
                                     Task {
                                         let saved = await companionClient.requestPluginState(
@@ -521,7 +517,7 @@ struct WatchPluginsManagementView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isReachable)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isActivated)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: companionClient.isCompanionAppInstalled)
@@ -820,7 +816,7 @@ private struct WatchDisclaimerView: View {
             ("软件性质", "\(appName) 是开源的非官方第三方音乐客户端，与各音乐平台无隶属、合作或授权关系。"),
             ("内容与版权", "音频、歌词与封面均来自当前音乐平台，版权归原权利人所有。"),
             ("账户与插件风险", "通过非官方接口或插件访问服务可能触发平台限制，相关风险由使用者自行承担。"),
-            ("数据与隐私", "本应用不设服务器，登录凭证仅保存在本机钥匙串中。主动提交反馈时，仅上传你填写的内容及勾选的脱敏诊断日志。"),
+            ("数据与隐私", "在 iPhone 上同意当前声明后，手表才会按设置发送使用统计。统计包含随机安装标识、版本、设备信息、功能结果和完整来源 IP 地址，可在手表设置的“隐私”中关闭。提交反馈时，反馈服务会接收你填写的内容、勾选的诊断日志、设备与系统信息及随机安装标识。"),
             ("用途与许可", "仅供个人学习与交流使用，以 GNU AGPL v3.0 协议开源。"),
             ("无担保声明", "软件按“现状”提供，开发者不对使用造成的任何直接或间接损失承担责任。"),
         ]

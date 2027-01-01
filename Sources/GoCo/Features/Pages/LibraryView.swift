@@ -505,6 +505,7 @@ struct LibraryView: View {
                     importedCount += 1
                 }
                 localRecords = await LocalTrackLibrary.shared.all()
+                AppHaptics.importCompleted(imported: importedCount, total: urls.count)
                 if importedCount > 0 {
                     NotificationCenter.default.post(name: .gocoLocalLibraryDidChange, object: nil)
                     ToastCenter.shared.show(String(localized: "已导入 \(importedCount) 首本地音乐"))

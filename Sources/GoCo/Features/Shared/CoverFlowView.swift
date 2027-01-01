@@ -332,8 +332,6 @@ private final class CoverFlowMotion {
     private var onStep: ((CGFloat) -> Void)?
     #if os(iOS)
     private var displayLink: CADisplayLink?
-    /// Made on first use; SwiftUI builds and drops many of these.
-    private lazy var feedback = UISelectionFeedbackGenerator()
     private var lastTick: CFTimeInterval = 0
 
     private final class DisplayLinkProxy: NSObject {
@@ -437,16 +435,16 @@ private final class CoverFlowMotion {
         let now = CACurrentMediaTime()
         guard now - lastTick > 0.035 else { return }
         lastTick = now
-        DispatchQueue.main.async { [self] in
-            feedback.selectionChanged()
-            feedback.prepare()
+        DispatchQueue.main.async {
+            AppHaptics.selection()
+            AppHaptics.prepareSelection()
         }
         #endif
     }
 
     func prepareFeedback() {
         #if os(iOS)
-        feedback.prepare()
+        AppHaptics.prepareSelection()
         #endif
     }
 }

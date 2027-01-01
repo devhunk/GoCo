@@ -74,7 +74,7 @@ private struct WatchLyricsContent: View, Equatable {
         // The backdrop is artwork, dimmed: the page always reads as dark,
         // whatever appearance the watch is set to.
         .environment(\.colorScheme, .dark)
-        .sensoryFeedback(.selection, trigger: seekHapticTrigger)
+        .watchFeedback(.selection, trigger: seekHapticTrigger)
         .sheet(isPresented: $showOptionsSheet) {
             lyricsOptionsSheet
         }

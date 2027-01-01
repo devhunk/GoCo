@@ -107,9 +107,7 @@ struct RunLogView: View {
                         get: { telemetry.isEnabled },
                         set: { newValue in
                             telemetry.setEnabled(newValue)
-                            WatchCompanionBridge.shared.updateSyncConfig {
-                                $0.telemetryEnabled = newValue
-                            }
+                            WatchCompanionBridge.shared.syncTelemetryPreference()
                         }
                     )
                 )

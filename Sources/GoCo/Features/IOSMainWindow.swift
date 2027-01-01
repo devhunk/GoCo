@@ -715,6 +715,8 @@ public struct IOSMainWindow: View {
 
     @State private var showLogin = false
     @State private var isOnboardingPresented = false
+    @AppStorage(Disclaimer.acceptedVersionKey) private var acceptedDisclaimer = 0
+    @State private var didBootstrap = false
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var transferPath: [Destination] = []
@@ -771,6 +773,13 @@ public struct IOSMainWindow: View {
                 await PluginManager.shared.bootstrap()
                 await DownloadManager.shared.start()
                 await account.bootstrap()
+                didBootstrap = true
+                await WatchCompanionBridge.shared.syncDirtyPlaylists()
+                await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
+                await FeedbackDeviceMessageManager.shared.checkMessages()
+            }
+            .onChange(of: didBootstrap && acceptedDisclaimer >= Disclaimer.version) { ready in
+                guard ready, TelemetryManager.shared.isUploadPermitted else { return }
                 let installedPlugins = PluginManager.shared.plugins
                 let officialPluginCount = installedPlugins.filter {
                     TelemetryPluginOriginHelper.origin(for: $0.origin) == "official"
@@ -785,9 +794,6 @@ public struct IOSMainWindow: View {
                     officialPluginCount: officialPluginCount,
                     customPluginCount: max(0, installedPlugins.count - officialPluginCount)
                 )
-                await WatchCompanionBridge.shared.syncDirtyPlaylists()
-                await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
-                await FeedbackDeviceMessageManager.shared.checkMessages()
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .active {

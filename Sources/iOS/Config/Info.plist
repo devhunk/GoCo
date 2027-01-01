@@ -102,6 +102,14 @@
                 <key>NSIncludesSubdomains</key>
                 <false/>
             </dict>
+            <!-- The streaming engine reads KuGou's signed HTTP URLs with URLSession. -->
+            <key>fs.youthandroid2.kugou.com</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key>
+                <true/>
+                <key>NSIncludesSubdomains</key>
+                <false/>
+            </dict>
             <key>m.comment.service.kugou.com</key>
             <dict>
                 <key>NSExceptionAllowsInsecureHTTPLoads</key>

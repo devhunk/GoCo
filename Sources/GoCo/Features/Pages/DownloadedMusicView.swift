@@ -134,7 +134,10 @@ struct DownloadedMusicView: View {
             let ids = Set(tracks.map(\.id))
             let allSelected = !ids.isEmpty && ids.isSubset(of: selectedIDs)
             Button(allSelected ? String(localized: "取消全选") : String(localized: "全选")) {
-                selectedIDs = allSelected ? [] : ids
+                let updated = allSelected ? Set<Int>() : ids
+                guard updated != selectedIDs else { return }
+                selectedIDs = updated
+                AppHaptics.selection()
             }
             .keyboardShortcut("a", modifiers: .command)
             .accessibilityIdentifier("select-all-downloads")

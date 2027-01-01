@@ -433,6 +433,12 @@ struct WatchPrimaryActionGestureModifier: ViewModifier {
 }
 
 extension View {
+    func watchFeedback(_ feedback: SensoryFeedback, trigger: Int) -> some View {
+        sensoryFeedback(feedback, trigger: trigger) { _, _ in
+            HapticFeedbackPreference.isEnabled()
+        }
+    }
+
     func watchLibraryBackground() -> some View {
         listStyle(.automatic)
     }

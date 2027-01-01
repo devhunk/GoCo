@@ -288,6 +288,13 @@ struct AddToPlaylistContent: View {
                     id = created
                 }
                 try await NeteaseAPI.playlistTracks(op: "add", playlistID: id, trackIDs: [track.id])
+                #if os(iOS)
+                if playlist == nil {
+                    AppHaptics.notification(.success)
+                } else {
+                    AppHaptics.selection()
+                }
+                #endif
                 ToastCenter.shared.show("已添加到“\(name)”")
                 onClose()
                 await account.refreshLibrary()

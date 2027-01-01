@@ -495,6 +495,7 @@ struct TelemetryStorageAndServiceTests {
     @Test @MainActor func managerHandlesGatingOptOutSessionsBatchingAndBackoff() async throws {
         let dir = try makeTempDirectory("manager")
         let (defaults, suiteName) = makeIsolatedDefaults()
+        defaults.set(TelemetryConsent.currentVersion, forKey: TelemetryConsent.acceptedVersionKey)
         defer {
             try? FileManager.default.removeItem(at: dir)
             defaults.removePersistentDomain(forName: suiteName)
@@ -662,5 +663,191 @@ struct TelemetryStorageAndServiceTests {
         manager.applySyncedEnabled(false)
         await manager.waitForPendingWork()
         #expect(syncCallbackValues == [false])
+    }
+}
+
+@MainActor
+@Suite("GoCo telemetry consent")
+final class TelemetryConsentTests {
+    private let dir: URL
+    private let defaults: UserDefaults
+    private let suiteName: String
+    private let identityStore: TelemetryIdentityStore
+    private let clock = TestClock(Date(timeIntervalSince1970: 1_700_000_000))
+    private let transport = StubTelemetryTransport { request, _ in
+        (Data(), makeHTTPResponse(url: request.url!, statusCode: 202))
+    }
+
+    init() throws {
+        dir = try makeTempDirectory("consent")
+        (defaults, suiteName) = makeIsolatedDefaults()
+        identityStore = TelemetryIdentityStore(directory: dir)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: dir)
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    private func makeManager(debugOverride: Bool = false) -> TelemetryManager {
+        let clock = self.clock
+        return TelemetryManager(
+            service: TelemetryService(
+                endpointURL: URL(string: "https://telemetry.example.test/v1/telemetry/events")!,
+                signingSecret: "secret", transport: transport, now: { clock.now() }
+            ),
+            identityStore: identityStore,
+            queueStore: TelemetryQueueStore(directory: dir),
+            userDefaults: defaults,
+            environmentProvider: makeSampleEnvironment,
+            isOfflineUITestProvider: { false },
+            isDebugOrSimulatorProvider: { debugOverride },
+            environmentVariablesProvider: { debugOverride ? [TelemetryManager.debugUploadEnvironmentKey: "1"] : [:] },
+            nowProvider: { clock.now() }
+        )
+    }
+
+    private func recordLaunch(_ manager: TelemetryManager) {
+        manager.recordLaunch(
+            iCloudSyncEnabled: false, connectedPlatforms: [],
+            installedPluginCount: 0, officialPluginCount: 0, customPluginCount: 0
+        )
+    }
+
+    private func seedLegacyQueue() async throws {
+        let event = TelemetryEvent(name: .searchExecuted, occurredAt: clock.now())
+        await TelemetryQueueStore(directory: dir).append(event)
+        try #require(await TelemetryQueueStore(directory: dir).count() == 1)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func missingOrExpiredConsentBlocksTelemetry(expired: Bool, debugOverride: Bool) async throws {
+        if expired {
+            defaults.set(TelemetryConsent.currentVersion - 1, forKey: TelemetryConsent.acceptedVersionKey)
+        }
+        try await seedLegacyQueue()
+        let manager = makeManager(debugOverride: debugOverride)
+        #expect(!manager.isUploadPermitted)
+        #expect(await manager.pendingEventCount() == 0)
+        #expect(await TelemetryQueueStore(directory: dir).count() == 0)
+
+        manager.recordForeground()
+        recordLaunch(manager)
+        manager.track(.playbackStart)
+        clock.advance(by: 12)
+        manager.recordBackground()
+        await manager.flushNow()
+        #expect(await manager.pendingEventCount() == 0)
+        #expect(transport.recordedRequests.isEmpty)
+        #expect(await identityStore.existingInstallID() == nil)
+    }
+
+    @Test func acceptingImmediatelyUploadsOnlyOnePostConsentLaunch() async throws {
+        defaults.set(TelemetryConsent.currentVersion - 1, forKey: TelemetryConsent.acceptedVersionKey)
+        try await seedLegacyQueue()
+        let manager = makeManager()
+        manager.recordForeground()
+        recordLaunch(manager)
+        manager.track(.playbackStart)
+        clock.advance(by: 12)
+        manager.acceptCurrentDisclaimer()
+        #expect(defaults.integer(forKey: TelemetryConsent.acceptedVersionKey) == TelemetryConsent.currentVersion)
+        #expect(manager.isUploadPermitted)
+        manager.recordBackground()
+        recordLaunch(manager)
+        recordLaunch(manager)
+        await manager.flushNow()
+
+        let events = try transport.recordedRequests.flatMap {
+            try JSONDecoder().decode(TelemetryBatchPayload.self, from: $0.body).events
+        }
+        #expect(events.map(\.name) == [.appLaunch])
+        #expect(events.first?.occurredAt == TelemetryEvent.formatTimestamp(clock.now()))
+        #expect(await manager.pendingEventCount() == 0)
+    }
+
+    @Test func watchOptOutSurvivesRestartAndReplay() async throws {
+        let manager = makeManager()
+        let earlier = WatchTelemetryPreference(acceptedVersion: TelemetryConsent.currentVersion,
+                                               enabled: true, changedAt: clock.now())
+        let encoded = try JSONEncoder().encode(earlier)
+        manager.applyPhonePreference(earlier)
+        #expect(manager.isUploadPermitted)
+        clock.advance(by: 5)
+        manager.setEnabled(false)
+        let local = manager.watchPreference
+        await manager.waitForPendingWork()
+
+        let restored = makeManager()
+        restored.applyPhonePreference(try JSONDecoder().decode(WatchTelemetryPreference.self, from: encoded))
+        restored.applySyncedEnabled(true)
+        restored.applySyncedEnabled(true, changedAt: local.changedAt)
+        #expect(restored.watchPreference == local)
+        #expect(!restored.isUploadPermitted)
+        clock.advance(by: 5)
+        restored.applyPhonePreference(.init(acceptedVersion: TelemetryConsent.currentVersion,
+                                             enabled: true, changedAt: clock.now()))
+        #expect(restored.isUploadPermitted)
+        restored.applySyncedEnabled(false, changedAt: clock.now())
+        #expect(!restored.isEnabled)
+        await restored.waitForPendingWork()
+    }
+
+    @Test func watchNeedsCurrentConsentAndKeepsLegacyOptOut() async {
+        defaults.set(false, forKey: TelemetryManager.enabledDefaultsKey)
+        let manager = makeManager()
+        manager.applyPhonePreference(.init(acceptedVersion: TelemetryConsent.currentVersion - 1,
+                                            enabled: true, changedAt: clock.now()))
+        #expect(!manager.hasAcceptedDisclaimer)
+        manager.applyPhonePreference(.init(acceptedVersion: TelemetryConsent.currentVersion,
+                                            enabled: true, changedAt: clock.now()))
+        #expect(manager.hasAcceptedDisclaimer)
+        #expect(!manager.isEnabled)
+        #expect(!manager.isUploadPermitted)
+        await manager.waitForPendingWork()
+    }
+
+    @Test func mediaSettingsCannotRepublishAnOptIn() async throws {
+        let manager = makeManager()
+        manager.acceptCurrentDisclaimer()
+        manager.setEnabled(false)
+        let disabled = manager.watchPreference
+        clock.advance(by: 1)
+        manager.setEnabled(true)
+        let enabled = manager.watchPreference
+        var media = WatchOfflineSyncConfig(telemetryEnabled: true, updatedAt: clock.now())
+        clock.advance(by: 60)
+        media.storageLimit = .fourGB
+        media.updatedAt = clock.now()
+        let clean = media.withoutTelemetry
+        #expect(clean.telemetryEnabled == nil)
+        #expect(clean.storageLimit == .fourGB)
+        #expect(enabled.legacyConfig(media).telemetryEnabled == nil)
+        #expect(manager.watchPreference == enabled)
+        let data = try WatchWireEnvelope.offlineSyncConfig(disabled.legacyConfig(media)).encoded()
+        guard case .offlineSyncConfig(let decoded) = try WatchWireEnvelope.decode(data) else {
+            Issue.record("Expected legacy media settings")
+            return
+        }
+        #expect(decoded.telemetryEnabled == false)
+        #expect(decoded.withoutTelemetry == clean)
+        await manager.waitForPendingWork()
+    }
+
+    @Test func acceptingUpdatedDisclaimerPreservesOptOut() async {
+        defaults.set(TelemetryConsent.currentVersion - 1, forKey: TelemetryConsent.acceptedVersionKey)
+        defaults.set(false, forKey: TelemetryManager.enabledDefaultsKey)
+        let manager = makeManager()
+        manager.acceptCurrentDisclaimer()
+        #expect(defaults.integer(forKey: TelemetryConsent.acceptedVersionKey) == TelemetryConsent.currentVersion)
+        #expect(defaults.object(forKey: TelemetryManager.enabledDefaultsKey) as? Bool == false)
+        #expect(!manager.isEnabled)
+        #expect(!manager.isUploadPermitted)
+        recordLaunch(manager)
+        manager.track(.playbackStart)
+        await manager.flushNow()
+        #expect(await manager.pendingEventCount() == 0)
+        #expect(transport.recordedRequests.isEmpty)
+        #expect(await identityStore.existingInstallID() == nil)
     }
 }

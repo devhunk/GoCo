@@ -1131,7 +1131,12 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     }
 
     @discardableResult
-    private func processPayloads(_ payloads: [Data]) -> Bool {
+    private func processPayloads(_ payloads: [Data], preferenceData: Data?) -> Bool {
+        // Apply consent first. Handling an account or catalog can itself emit events.
+        if let preferenceData,
+           let preference = try? JSONDecoder().decode(WatchTelemetryPreference.self, from: preferenceData) {
+            TelemetryManager.shared.applyPhonePreference(preference)
+        }
         var appliedAccounts = false
         for data in payloads {
             if handleIncomingData(data).appliedAccounts {
@@ -1144,7 +1149,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     @discardableResult
     private func processContextIfPresent(_ context: [String: Any]) -> Bool {
         let payloads = Self.allEnvelopeKeys.compactMap { context[$0] as? Data }
-        return processPayloads(payloads)
+        return processPayloads(payloads, preferenceData: context[WatchTelemetryPreference.contextKey] as? Data)
     }
 
     /// Synchronously moves a received `WCSessionFile` out of WatchConnectivity's ephemeral
@@ -1239,9 +1244,17 @@ extension WatchCompanionClient: WCSessionDelegate {
         }
     }
 
+    nonisolated public func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        guard let data = message[WatchTelemetryPreference.contextKey] as? Data else { return }
+        enqueueInboundWork { [weak self] in
+            _ = self?.processPayloads([], preferenceData: data)
+        }
+    }
+
     nonisolated public func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        let preference = applicationContext[WatchTelemetryPreference.contextKey] as? Data
         let payloads = Self.allEnvelopeKeys.compactMap { applicationContext[$0] as? Data }
-        guard !payloads.isEmpty else { return }
+        guard preference != nil || !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
         GoCoRunLog.debug(.watch, "收到上下文更新 payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
@@ -1253,15 +1266,16 @@ extension WatchCompanionClient: WCSessionDelegate {
                 self?.completePendingBackgroundTasksIfIdle()
             }
             guard let self else { return }
-            _ = self.processPayloads(payloads)
+            _ = self.processPayloads(payloads, preferenceData: preference)
             self.hasContentPending = hasContentPending
             self.completePendingBackgroundTasksIfIdle()
         }
     }
 
     nonisolated public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        let preference = userInfo[WatchTelemetryPreference.contextKey] as? Data
         let payloads = Self.allEnvelopeKeys.compactMap { userInfo[$0] as? Data }
-        guard !payloads.isEmpty else { return }
+        guard preference != nil || !payloads.isEmpty else { return }
         let bytes = payloads.reduce(0) { $0 + $1.count }
         GoCoRunLog.debug(.watch, "收到后台传输消息 payloads=\(payloads.count) bytes=\(bytes)")
         let hasContentPending = session.hasContentPending
@@ -1273,7 +1287,7 @@ extension WatchCompanionClient: WCSessionDelegate {
                 self?.completePendingBackgroundTasksIfIdle()
             }
             guard let self else { return }
-            _ = self.processPayloads(payloads)
+            _ = self.processPayloads(payloads, preferenceData: preference)
             self.hasContentPending = hasContentPending
             self.completePendingBackgroundTasksIfIdle()
         }

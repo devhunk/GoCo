@@ -168,7 +168,7 @@ struct WatchLibraryView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentlyAddedItems.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: recentlyAddedItems.prefix(8).map(\.id))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: catalog.lastWarning)
@@ -364,7 +364,7 @@ struct WatchRadioView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: errorMessage)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: busyKind)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: accountStore.accounts.isEmpty)
@@ -656,7 +656,6 @@ struct WatchPlaylistDetailView: View {
     @State private var errorMessage: String?
     @State private var refreshNonce = 0
     @State private var hapticTrigger = 0
-    @State private var boundaryHapticTrigger = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var offlineCountInPlaylist: Int {
@@ -812,11 +811,6 @@ struct WatchPlaylistDetailView: View {
                             onDownload: { Task { await downloader.downloadTrack(track, playlistID: playlist.id) } },
                             onRemove: { Task { await offlineManager.removeTrack(trackID: track.id) } }
                         )
-                        .onAppear {
-                            if index == 0 || index == tracks.count - 1 {
-                                boundaryHapticTrigger += 1
-                            }
-                        }
                     }
                 }
             }
@@ -832,8 +826,7 @@ struct WatchPlaylistDetailView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
-        .sensoryFeedback(.impact(weight: .light), trigger: boundaryHapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .task(id: refreshNonce) {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 isLoading = true

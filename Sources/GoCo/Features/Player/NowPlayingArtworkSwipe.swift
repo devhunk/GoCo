@@ -78,7 +78,6 @@ struct NowPlayingArtworkSwipe<Content: View>: View {
             return
         }
         let action = direction < 0 ? onNext : onPrevious
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         settleTask?.cancel()
         settleTask = nil
         isSettling = true

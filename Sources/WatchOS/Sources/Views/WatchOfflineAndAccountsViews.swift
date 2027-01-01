@@ -84,7 +84,7 @@ struct WatchOfflineManagementView: View {
                 WatchNowPlayingToolbarButton()
             }
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.activeDownloads.isEmpty)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.activeDownloads.keys.sorted())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: offlineManager.items.isEmpty)
@@ -155,7 +155,6 @@ struct WatchOfflineManagementView: View {
                 selection: Binding(
                     get: { offlineManager.config.storageLimit },
                     set: { newLimit in
-                        hapticTrigger += 1
                         Task { await offlineManager.updateStorageLimit(newLimit) }
                     }
                 )
@@ -472,7 +471,7 @@ struct WatchAccountsSyncView: View {
         .onAppear {
             companionClient.refreshSessionState()
         }
-        .sensoryFeedback(.selection, trigger: hapticTrigger)
+        .watchFeedback(.selection, trigger: hapticTrigger)
         .confirmationDialog("要移除 Apple Watch 上的全部账户吗？", isPresented: $showRemoveConfirm, titleVisibility: .visible) {
             Button("移除", role: .destructive) {
                 hapticTrigger += 1

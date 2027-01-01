@@ -580,6 +580,7 @@ struct TrackRow: View {
         #endif
         Button("下一首播放") {
             player.addToPlayNext(track)
+            AppHaptics.selection()
         }
         if versions.count > 1 {
             Menu("播放平台") {
@@ -595,7 +596,7 @@ struct TrackRow: View {
         let liked = account.isLiked(track.id)
         if account.provider(for: track).supportsFavoriteChanges {
         Button(liked ? String(localized: "从“喜爱歌曲”中移除") : String(localized: "添加到“喜爱歌曲”")) {
-            Task { await account.toggleLike(trackID: track.id) }
+            Task { await PlayerFavoriteButton.toggleFavorite(trackID: track.id, account: account) }
         }
         }
         if account.provider(for: track).supports(.playlistTrackAddition) {
@@ -615,6 +616,7 @@ struct TrackRow: View {
                 Task {
                     do {
                         try await NeteaseAPI.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
+                        AppHaptics.selection()
                         onRemoved?()
                         ToastCenter.shared.show(String(localized: "已从播放列表中移除"))
                     } catch {
@@ -1083,6 +1085,7 @@ struct TrackListView: View {
                         if selected { selection.wrappedValue.remove(track.id) }
                         else { selection.wrappedValue.insert(track.id) }
                     }
+                    AppHaptics.selection()
                 } label: {
                     HStack(spacing: 0) {
                         SelectionCheckmarkIcon(isSelected: selected, size: 20, unselectedColor: Color.secondary)

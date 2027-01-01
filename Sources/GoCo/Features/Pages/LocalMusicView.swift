@@ -343,6 +343,7 @@ struct LocalMusicView: View {
             }
         }
         await reload()
+        AppHaptics.importCompleted(imported: importedCount, total: urls.count)
         if importedCount > 0 {
             ToastCenter.shared.show(String(localized: "已导入 \(importedCount) 首本地音乐"))
         }

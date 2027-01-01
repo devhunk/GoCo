@@ -195,6 +195,7 @@ struct GoCoAddToPlaylistSheet: View {
             withAnimation(reduceMotion ? nil : AppAnimation.standard) {
                 playlists.insert(created, at: 0)
             }
+            AppHaptics.notification(.success)
             newName = ""
             isSaving = false
             NotificationCenter.default.post(name: .gocoPlaylistsDidChange, object: nil)
@@ -253,6 +254,7 @@ struct GoCoAddToPlaylistSheet: View {
                 }
             }
             if didChange {
+                AppHaptics.selection()
                 let bridge = WatchCompanionBridge.shared
                 if removing {
                     for trackID in removedTrackIDs {

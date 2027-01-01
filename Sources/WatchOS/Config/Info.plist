@@ -21,6 +21,14 @@
         <true/>
         <key>NSExceptionDomains</key>
         <dict>
+            <!-- KuGou can return signed HTTP media URLs for playback and background downloads. -->
+            <key>fs.youthandroid2.kugou.com</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key>
+                <true/>
+                <key>NSIncludesSubdomains</key>
+                <false/>
+            </dict>
             <key>103.236.75.83</key>
             <dict>
                 <key>NSExceptionAllowsInsecureHTTPLoads</key>

@@ -516,7 +516,7 @@ struct WatchTransferQueueAndSweepTests {
     // MARK: - System Handover and Watch Receipts
 
     @Test("Stale and unversioned receipts leave a known version in flight or awaiting confirmation",
-          arguments: [WatchOfflineReceipt.Status.stored, .failed], ["old", nil])
+          arguments: [WatchOfflineReceipt.Status.stored, .failed], ["old", nil] as [String?])
     func unrelatedReceipts(status: WatchOfflineReceipt.Status, hash: String?) {
         let task = makeTask(id: 41)
         var snapshot = WatchTransferTaskSnapshot(tasks: [task])
@@ -563,6 +563,9 @@ struct WatchTransferQueueAndSweepTests {
                                                 inFlight: &inFlight, awaiting: &awaiting)
         #expect(!duplicate)
         #expect(inFlight == [42: replacement])
+        #expect(snapshot.tasks == [replacement])
+        #expect(snapshot.failures.isEmpty)
+        #expect(awaiting.trackIDs.isEmpty)
     }
 
     @Test("A receipt for the last sent version releases only its own flight while a newer version queues",

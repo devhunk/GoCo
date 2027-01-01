@@ -54,6 +54,7 @@ struct GoCoWatchApp: App {
     @StateObject private var offlineManager = WatchOfflineManager.shared
     @StateObject private var accountStore = WatchAccountStore.shared
     @StateObject private var companionClient = WatchCompanionClient.shared
+    @ObservedObject private var telemetry = TelemetryManager.shared
     @StateObject private var router = WatchNavigationRouter()
 
     var body: some Scene {
@@ -75,6 +76,9 @@ struct GoCoWatchApp: App {
                     await FeedbackCenterModel.shared.refreshTicketsOnLaunch()
                     await FeedbackDeviceMessageManager.shared.checkMessages()
                     WatchCompanionClient.shared.requestFeedbackSync()
+                }
+                .onChange(of: telemetry.hasAcceptedDisclaimer) { _, accepted in
+                    if accepted { recordTelemetryLaunch() }
                 }
                 .onChange(of: companionClient.isReachable) { _, isReachable in
                     if isReachable {
@@ -100,11 +104,12 @@ struct GoCoWatchApp: App {
     }
 
     private func recordTelemetryLaunch() {
+        guard telemetry.isUploadPermitted else { return }
         let pluginIDs = Set(companionClient.pluginCatalog.sources.map(\.pluginID).filter { !$0.isEmpty })
         let officialIDs = Set(companionClient.builtInPluginFeed.entries.map(\.id))
         let officialCount = pluginIDs.intersection(officialIDs).count
         let customCount = pluginIDs.count - officialCount
-        TelemetryManager.shared.recordLaunch(
+        telemetry.recordLaunch(
             watchPaired: nil,
             watchAppInstalled: nil,
             iCloudSyncEnabled: CloudSyncEngine.shared.isEnabled && offlineManager.config.iCloudAutoSyncEnabled,
