@@ -209,6 +209,61 @@ struct OfflineStoreTests {
         #expect(try await store.record(id: id)?.retainedBy == ["manual"])
     }
 
+    @Test(arguments: [false, true])
+    func recoversAudioMovedByAnInterruptedLegacyUpgradeBeforeSweepingOrphans(corrupt: Bool) async throws {
+        let legacy = try OfflineAudioFixture(), device = try OfflineAudioFixture(scope: "device")
+        let store = legacy.store()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        try await store.importFixture(legacy.data, descriptor: legacy.descriptor)
+        let lease = try #require(try await store.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh"))
+        try await store.release(lease)
+        let target = device.descriptor.identity
+        let audio = store.directory.appendingPathComponent(target.scopeDirectory).appendingPathComponent("audio")
+        try FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
+        let moved = audio.appendingPathComponent(target.id + ".mp3")
+        try FileManager.default.moveItem(at: lease.url, to: moved)
+        if corrupt {
+            try Data([0, 1, 2]).write(to: moved)
+            let other = try OfflineAudioFixture(.flac, scope: "device")
+            try await store.importFixture(other.data, descriptor: other.descriptor)
+        }
+
+        let reopened = OfflineStore(directory: store.directory, minimumFreeBytes: 0)
+        let mapping = try await reopened.adoptScope("device")
+        #expect(mapping[legacy.descriptor.identity.id] == target.id)
+        let available = try await reopened.availableRecords(accountScope: "device")
+        #expect(available.map { $0.descriptor.identity.format } == [corrupt ? .flac : .mp3])
+        if corrupt {
+            #expect(try await reopened.record(id: target.id)?.state == .missing)
+        } else {
+            #expect(try Data(contentsOf: moved) == legacy.data)
+        }
+        #expect(try await reopened.adoptScope("device").isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func migrationMergesOwnersAndRepairsAnAbsentDestination(missingFile: Bool) async throws {
+        let legacy = try OfflineAudioFixture(), device = try OfflineAudioFixture(scope: "device")
+        let store = legacy.store()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        for fixture in [legacy, device] {
+            let id = fixture.descriptor.identity
+            try await store.importFixture(fixture.data, descriptor: fixture.descriptor)
+            try await store.retain(id: id.id, owner: id.accountScope)
+        }
+        let lease = try #require(try await store.acquire(accountScope: "device", trackID: 1, preferredQuality: "exhigh"))
+        await #expect(throws: OfflineAudioError.busy) { try await store.adoptScope("device") }
+        #expect(try await store.record(id: legacy.descriptor.identity.id) != nil)
+        try await store.release(lease)
+        if missingFile { try FileManager.default.removeItem(at: lease.url) }
+        _ = try await store.adoptScope("device")
+        let record = try #require(try await store.availableRecords(accountScope: "device").first)
+        #expect(record.retainedBy == ["test-account", "device"])
+        #expect(record.lastPlayed != nil)
+        #expect(try Data(contentsOf: lease.url) == legacy.data)
+        #expect(try await store.record(id: legacy.descriptor.identity.id) == nil)
+    }
+
     @Test func cleansOrphansAndRecoversCommitAfterRename() async throws {
         let fixture = try OfflineAudioFixture(), store = fixture.store()
         let id = fixture.descriptor.identity.id

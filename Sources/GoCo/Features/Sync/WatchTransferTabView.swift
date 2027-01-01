@@ -17,6 +17,7 @@ struct WatchTransferTabView: View {
     @State private var isImporting = false
     @State private var importStatus: String?
     @State private var importError: String?
+    @State private var showPlaylistDeleteError = false
     @State private var showSyncSettings = false
     @State private var isCleaningWatchCache = false
     @State private var pushingPlaylistIDs: Set<Int> = []
@@ -151,6 +152,11 @@ struct WatchTransferTabView: View {
             Button("好", role: .cancel) { importError = nil }
         } message: {
             Text(importError ?? "")
+        }
+        .alert("无法删除播放列表", isPresented: $showPlaylistDeleteError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请稍后重试。")
         }
         .filePickerHost(fileImporter)
         .task {
@@ -591,9 +597,12 @@ struct WatchTransferTabView: View {
     }
 
     private func deleteWatchPlaylist(_ playlist: GoCoPlaylist) async {
+        guard await GoCoPlaylistStore.shared.delete(id: playlist.id) else {
+            showPlaylistDeleteError = true
+            return
+        }
         WatchCompanionBridge.shared.cancelQueuedTransfers(playlistID: playlist.id)
         WatchCompanionBridge.shared.sendPlaylistDeletion(playlistID: playlist.id)
-        await GoCoPlaylistStore.shared.delete(id: playlist.id)
         await reloadData()
     }
 

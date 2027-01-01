@@ -101,6 +101,81 @@ struct GoCoPlaylistAndManifestTests {
         #expect(await rereadAgain.all().count == 1)
     }
 
+    @Test("One unreadable playlist preserves its neighbors, pins, original snapshot and reserved ID")
+    func recoverPartialIndex() async throws {
+        let (store, root) = makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = await store.create(name: "第一份", members: [makeMember(1), makeMember(2)])
+        let second = await store.create(name: "第二份")
+        let damaged = await store.create(name: "损坏")
+        await store.setPinned(true, id: first.id)
+        await store.setPinned(true, id: damaged.id)
+        let index = root.appendingPathComponent("playlists.json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [String: Any])
+        var rows = try #require(json["playlists"] as? [[String: Any]])
+        rows[0]["version"] = "invalid"
+        json["playlists"] = [rows[1], rows[0], rows[2]]
+        json["nextSequence"] = 1
+        let original = try JSONSerialization.data(withJSONObject: json)
+        try original.write(to: index)
+
+        let recovered = GoCoPlaylistStore(directory: root)
+        #expect(await recovered.all() == [second, first])
+        #expect(await recovered.pinnedPlaylistIDs() == Set([first.id]))
+        let created = try #require(await recovered.createIfPossible(name: "新增"))
+        #expect(created.id == -4)
+        let reloaded = GoCoPlaylistStore(directory: root)
+        #expect(await reloaded.all() == [created, second, first])
+        #expect(await reloaded.isPinned(id: first.id))
+        let backups = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("playlists-unreadable-") }
+        #expect(backups.count == 1)
+        let backup = try #require(backups.first)
+        #expect(try Data(contentsOf: backup) == original)
+    }
+
+    @Test("A legacy index without pins remains readable without recovery")
+    func legacyIndexWithoutPins() async throws {
+        let (store, root) = makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = await store.create(name: "旧歌单")
+        let index = root.appendingPathComponent("playlists.json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [String: Any])
+        json.removeValue(forKey: "pinnedPlaylistIDs")
+        let original = try JSONSerialization.data(withJSONObject: json)
+        try original.write(to: index)
+        let reloaded = GoCoPlaylistStore(directory: root)
+        #expect(await reloaded.all() == [first])
+        #expect(await reloaded.pinnedPlaylistIDs().isEmpty)
+        #expect(try Data(contentsOf: index) == original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["playlists.json"])
+    }
+
+    @Test("A temporary read or write failure cannot replace an existing index or advance the sequence")
+    func retryAfterIndexFailure() async throws {
+        let (store, root) = makeStore()
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let first = await store.create(name: "已保存")
+        let index = root.appendingPathComponent("playlists.json")
+        let saved = root.appendingPathComponent("saved.json")
+        try files.moveItem(at: index, to: saved)
+        try files.createDirectory(at: index, withIntermediateDirectories: false)
+        let reopened = GoCoPlaylistStore(directory: root)
+        #expect(await reopened.createIfPossible(name: "读取失败") == nil)
+        #expect(await store.createIfPossible(name: "写入失败") == nil)
+        #expect(await store.delete(id: first.id) == false)
+        #expect(await store.all() == [first])
+        try files.removeItem(at: index)
+        try files.moveItem(at: saved, to: index)
+        #expect(await reopened.all() == [first])
+        let next = try #require(await reopened.createIfPossible(name: "重试"))
+        #expect(next.id == -2)
+        #expect(await GoCoPlaylistStore(directory: root).all() == [next, first])
+        #expect(await reopened.delete(id: first.id))
+        #expect(await GoCoPlaylistStore(directory: root).all() == [next])
+    }
+
     @Test("Manifest carries order, clip display text for the wire, and cap large playlists")
     func manifestFromPlaylist() throws {
         let members = (1...600).map { makeMember($0, title: String(repeating: "长标题", count: 30)) }

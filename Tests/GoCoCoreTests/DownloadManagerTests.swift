@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SQLite3
 import Testing
 @testable import GoCoCore
 @testable import GoCoMusicKit
@@ -168,7 +169,8 @@ struct DownloadManagerTests {
         #expect(h.transport.started.isEmpty)
     }
 
-    @Test func restoringAdoptsDownloadsSavedUnderAnAccount() async throws {
+    @Test(arguments: [false, true])
+    func restoringAdoptsDownloadsSavedUnderAnAccount(indexAlreadyCommitted: Bool) async throws {
         let h = try DownloadHarness(online: false)
         defer { h.close() }
         let old = try await DownloadHarness.resolve(track: h.track, quality: "exhigh", scope: "netease:42")
@@ -181,6 +183,10 @@ struct DownloadManagerTests {
         job.status = .complete
         job.metadataPending = false
         try await h.persistence.save(DownloadCatalog(jobs: [job]))
+        if indexAlreadyCommitted {
+            // Simulate termination between the SQLite commit and catalog save.
+            _ = try await h.store.adoptScope(DownloadManager.scope)
+        }
         await h.manager.start()
         #expect(h.manager.isDownloaded(trackID: 1))
         let lease = try #require(try await h.store.acquire(accountScope: DownloadManager.scope, trackID: 1,
@@ -192,6 +198,53 @@ struct DownloadManagerTests {
         let saved = try await h.persistence.load().jobs.first
         #expect(saved?.descriptor?.identity.accountScope == DownloadManager.scope)
         #expect(saved?.assetID == saved?.descriptor?.identity.id)
+        #expect(h.transport.started.isEmpty)
+    }
+
+    @Test func failedScopeMigrationKeepsOriginalAudioAndCatalogThroughRestart() async throws {
+        let h = try DownloadHarness(online: false)
+        defer { h.close() }
+        let original = try OfflineAudioFixture(scope: "netease:42")
+        let id = original.descriptor.identity
+        try await h.store.importFixture(original.data, descriptor: original.descriptor)
+        try await h.metadata.save(track: h.track, scope: id.accountScope)
+        var job = DownloadJob(track: h.track, quality: id.quality, owner: "single:1", allowsMetered: false)
+        job.descriptor = original.descriptor
+        job.assetID = id.id
+        job.status = .complete
+        job.metadataPending = false
+        try await h.persistence.save(DownloadCatalog(jobs: [job]))
+
+        var db: OpaquePointer?
+        let index = h.store.directory.appendingPathComponent("index.sqlite")
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open(index.path, &db) == SQLITE_OK)
+        let fail = """
+        CREATE TRIGGER interrupt_adoption BEFORE DELETE ON assets
+        WHEN OLD.scope = 'netease:42' BEGIN SELECT RAISE(ABORT, 'write failed'); END
+        """
+        try #require(sqlite3_exec(db, fail, nil, nil, nil) == SQLITE_OK)
+        await h.manager.start()
+        #expect(!h.manager.isReady)
+        #expect(h.manager.errorMessage != nil)
+        let saved = try await h.persistence.load().jobs.first
+        #expect(saved?.assetID == id.id)
+        #expect(saved?.descriptor == original.descriptor)
+        #expect(saved?.status == .complete)
+        #expect(await h.metadata.track(id: 1, scope: id.accountScope) != nil)
+
+        let reopened = OfflineStore(directory: h.store.directory, minimumFreeBytes: 0)
+        let lease = try #require(try await reopened.acquire(accountScope: id.accountScope, trackID: 1,
+                                                             preferredQuality: id.quality))
+        #expect(try Data(contentsOf: lease.url) == original.data)
+        try await reopened.release(lease)
+        #expect(try await reopened.availableRecords(accountScope: DownloadManager.scope).isEmpty)
+        try #require(sqlite3_exec(db, "DROP TRIGGER interrupt_adoption", nil, nil, nil) == SQLITE_OK)
+        await h.manager.start()
+        #expect(h.manager.isReady && h.manager.isDownloaded(trackID: 1))
+        #expect(try await h.persistence.load().jobs.first?.assetID == h.fixture.descriptor.identity.id)
+        #expect(try await h.store.record(id: id.id) == nil)
+        #expect(!FileManager.default.fileExists(atPath: lease.url.path))
         #expect(h.transport.started.isEmpty)
     }
 

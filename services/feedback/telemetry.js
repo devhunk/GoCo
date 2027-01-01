@@ -1,4 +1,17 @@
 import { renderTelemetryDashboardResponse } from "./telemetry-dashboard.js";
+import {
+  computeEvents,
+  computeFeatures,
+  computeGeo,
+  computeInstallDetail,
+  computeInstallsList,
+  computeIps,
+  computeOverview,
+  computeReleases,
+  parseFilterParams,
+  parseIntParam,
+  queryFirstRow,
+} from "./telemetry-analytics.js";
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_LOGIN_BODY_BYTES = 4 * 1024;
@@ -24,8 +37,6 @@ const ISO8601_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]
 
 const VALID_PLATFORMS = new Set(["ios", "watchos"]);
 const VALID_CHANNELS = new Set(["appstore", "testflight", "debug", "unknown"]);
-const VALID_FILTER_CHANNELS = new Set(["prod", "all", "appstore", "testflight", "unknown", "debug"]);
-const VALID_FILTER_PLATFORMS = new Set(["all", "ios", "watchos"]);
 
 export const FORBIDDEN_PROPERTY_KEYS = Object.freeze([
   "title",
@@ -790,68 +801,6 @@ async function authenticateAdmin(request, env, nowSeconds) {
   return { ok: false, status: 401, error: "需要管理认证" };
 }
 
-function shiftUtcDay(dayStr, deltaDays) {
-  const [y, m, d] = dayStr.split("-").map((part) => Number.parseInt(part, 10));
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  return dt.toISOString().slice(0, 10);
-}
-
-function parseIntParam(raw, fallback, min, max) {
-  if (raw === null || raw === undefined || raw === "") return fallback;
-  if (!/^\d+$/.test(String(raw).trim())) return fallback;
-  const val = Number.parseInt(String(raw).trim(), 10);
-  if (!Number.isSafeInteger(val)) return fallback;
-  return Math.min(max, Math.max(min, val));
-}
-
-function parseFilterParams(url, nowMs) {
-  const days = parseIntParam(url.searchParams.get("days"), 30, 1, 365);
-  const rawPlatform = (url.searchParams.get("platform") || "all").trim();
-  const platform = VALID_FILTER_PLATFORMS.has(rawPlatform) ? rawPlatform : "all";
-  const rawChannel = (url.searchParams.get("channel") || "prod").trim();
-  const channel = VALID_FILTER_CHANNELS.has(rawChannel) ? rawChannel : "prod";
-  const endDay = new Date(nowMs).toISOString().slice(0, 10);
-  const startDay = shiftUtcDay(endDay, -(days - 1));
-  return { days, platform, channel, startDay, endDay };
-}
-
-function buildWhereClause(conditions, bindings, { platformCol, channelCol, platform, channel }) {
-  if (platform !== "all") {
-    conditions.push(`${platformCol} = ?`);
-    bindings.push(platform);
-  }
-  if (channel === "prod") {
-    conditions.push(`${channelCol} != ?`);
-    bindings.push("debug");
-  } else if (channel !== "all") {
-    conditions.push(`${channelCol} = ?`);
-    bindings.push(channel);
-  }
-}
-
-async function queryAllRows(db, sql, bindings = []) {
-  const stmt = bindings.length > 0 ? db.prepare(sql).bind(...bindings) : db.prepare(sql);
-  const res = await stmt.all();
-  return Array.isArray(res?.results) ? res.results : [];
-}
-
-async function queryFirstRow(db, sql, bindings = []) {
-  const stmt = bindings.length > 0 ? db.prepare(sql).bind(...bindings) : db.prepare(sql);
-  return (await stmt.first()) || null;
-}
-
-function roundRate(num, denom) {
-  if (!denom || denom <= 0) return 0;
-  return Math.round((num / denom) * 10000) / 10000;
-}
-
-function normalizeBucketRows(rows) {
-  return rows.map((row) => ({
-    key: row.key === null || row.key === undefined ? "" : String(row.key),
-    count: Number(row.count || 0),
-  }));
-}
-
 async function handleTelemetryIngest(request, env, startedAt) {
   if (request.method !== "POST") {
     return jsonResponse({ ok: false, error: "不支持的请求方法" }, 405, { allow: "POST" });
@@ -1280,610 +1229,100 @@ function handleAdminLogout(request, url) {
   return jsonResponse({ ok: true }, 200, { "set-cookie": cookie });
 }
 
-async function computeCohortRetention(db, filters, offsetDays) {
-  const cutoffDay = shiftUtcDay(filters.endDay, -offsetDays);
-  const instConds = ["i.first_seen_day <= ?"];
-  const instBindings = [cutoffDay];
-  buildWhereClause(instConds, instBindings, {
-    platformCol: "i.platform",
-    channelCol: "i.last_distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-
-  const retJoinConds = [
-    "d.install_id = i.install_id",
-    `d.day = date(i.first_seen_day, '+${offsetDays} day')`,
-  ];
-  if (filters.channel === "prod") {
-    retJoinConds.push("d.distribution_channel != ?");
-    instBindings.unshift("debug");
-  } else if (filters.channel !== "all") {
-    retJoinConds.push("d.distribution_channel = ?");
-    instBindings.unshift(filters.channel);
+async function guardAdminGet(request, env) {
+  if (request.method !== "GET") {
+    return { response: jsonResponse({ ok: false, error: "不支持的请求方法" }, 405, { allow: "GET" }) };
   }
-
-  const row = await queryFirstRow(
-    db,
-    `SELECT
-      COUNT(DISTINCT i.install_id) AS eligible,
-      COUNT(DISTINCT d.install_id) AS retained
-    FROM telemetry_installs i
-    LEFT JOIN telemetry_daily_active d ON ${retJoinConds.join(" AND ")}
-    WHERE ${instConds.join(" AND ")}`,
-    instBindings,
-  );
-
-  const eligible = Number(row?.eligible || 0);
-  const retained = Number(row?.retained || 0);
-  return { eligible, retained, rate: roundRate(retained, eligible) };
+  const nowMs = Date.now();
+  const auth = await authenticateAdmin(request, env, Math.floor(nowMs / 1000));
+  if (!auth.ok) {
+    return { response: jsonResponse({ ok: false, error: auth.error }, auth.status) };
+  }
+  if (!env?.TELEMETRY_DB) {
+    return { response: jsonResponse({ ok: false, error: "遥测数据库尚未配置" }, 503) };
+  }
+  return { db: env.TELEMETRY_DB, nowMs };
 }
 
 async function handleAdminOverview(request, env, url) {
-  if (request.method !== "GET") {
-    return jsonResponse({ ok: false, error: "不支持的请求方法" }, 405, { allow: "GET" });
-  }
-  const nowMs = Date.now();
-  const auth = await authenticateAdmin(request, env, Math.floor(nowMs / 1000));
-  if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
-  if (!env?.TELEMETRY_DB) {
-    return jsonResponse({ ok: false, error: "遥测数据库尚未配置" }, 503);
-  }
-
-  const db = env.TELEMETRY_DB;
-  const filters = parseFilterParams(url, nowMs);
-  const wauStart = shiftUtcDay(filters.endDay, -6);
-  const mauStart = shiftUtcDay(filters.endDay, -29);
-
-  const activeDayConds = ["day = ?"];
-  const activeDayBindings = [filters.endDay];
-  buildWhereClause(activeDayConds, activeDayBindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-
-  const wauConds = ["day >= ? AND day <= ?"];
-  const wauBindings = [wauStart, filters.endDay];
-  buildWhereClause(wauConds, wauBindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-
-  const mauConds = ["day >= ? AND day <= ?"];
-  const mauBindings = [mauStart, filters.endDay];
-  buildWhereClause(mauConds, mauBindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-
-  const instConds = ["1 = 1"];
-  const instBindings = [];
-  buildWhereClause(instConds, instBindings, {
-    platformCol: "platform",
-    channelCol: "last_distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-  const instWhere = instConds.join(" AND ");
-
-  const newInstConds = ["first_seen_day >= ? AND first_seen_day <= ?"];
-  const newInstBindings = [filters.startDay, filters.endDay];
-  buildWhereClause(newInstConds, newInstBindings, {
-    platformCol: "platform",
-    channelCol: "last_distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-
-  const evConds = ["received_day >= ? AND received_day <= ?"];
-  const evBindings = [filters.startDay, filters.endDay];
-  buildWhereClause(evConds, evBindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-  const evWhere = evConds.join(" AND ");
-
-  const daRangeConds = ["day >= ? AND day <= ?"];
-  const daRangeBindings = [filters.startDay, filters.endDay];
-  buildWhereClause(daRangeConds, daRangeBindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-
-  const [
-    dauRow,
-    wauRow,
-    mauRow,
-    totalInstRow,
-    totalEvRow,
-    newInstRows,
-    daTrendRows,
-    d1,
-    d7,
-    d30,
-    distPlatform,
-    distVersion,
-    distOs,
-    distModel,
-    distChannel,
-    distCountry,
-    distRegion,
-    distAsOrg,
-  ] = await Promise.all([
-    queryFirstRow(db, `SELECT COUNT(DISTINCT install_id) AS cnt FROM telemetry_daily_active WHERE ${activeDayConds.join(" AND ")}`, activeDayBindings),
-    queryFirstRow(db, `SELECT COUNT(DISTINCT install_id) AS cnt FROM telemetry_daily_active WHERE ${wauConds.join(" AND ")}`, wauBindings),
-    queryFirstRow(db, `SELECT COUNT(DISTINCT install_id) AS cnt FROM telemetry_daily_active WHERE ${mauConds.join(" AND ")}`, mauBindings),
-    queryFirstRow(db, `SELECT COUNT(*) AS cnt FROM telemetry_installs WHERE ${instWhere}`, instBindings),
-    queryFirstRow(db, `SELECT COUNT(*) AS cnt FROM telemetry_events WHERE ${evWhere}`, evBindings),
-    queryAllRows(db, `SELECT first_seen_day AS day, COUNT(*) AS cnt FROM telemetry_installs WHERE ${newInstConds.join(" AND ")} GROUP BY first_seen_day`, newInstBindings),
-    queryAllRows(db, `SELECT day, COUNT(DISTINCT install_id) AS active_users, SUM(events_count) AS events, SUM(sessions_count) AS sessions FROM telemetry_daily_active WHERE ${daRangeConds.join(" AND ")} GROUP BY day ORDER BY day ASC`, daRangeBindings),
-    computeCohortRetention(db, filters, 1),
-    computeCohortRetention(db, filters, 7),
-    computeCohortRetention(db, filters, 30),
-    queryAllRows(db, `SELECT platform AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY platform ORDER BY count DESC LIMIT 20`, instBindings),
-    queryAllRows(db, `SELECT last_app_version AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY last_app_version ORDER BY count DESC LIMIT 20`, instBindings),
-    queryAllRows(db, `SELECT last_os_version AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY last_os_version ORDER BY count DESC LIMIT 20`, instBindings),
-    queryAllRows(db, `SELECT last_device_model AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY last_device_model ORDER BY count DESC LIMIT 20`, instBindings),
-    queryAllRows(db, `SELECT last_distribution_channel AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY last_distribution_channel ORDER BY count DESC LIMIT 20`, instBindings),
-    queryAllRows(db, `SELECT last_country AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY last_country ORDER BY count DESC LIMIT 20`, instBindings),
-    queryAllRows(db, `SELECT last_region AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY last_region ORDER BY count DESC LIMIT 20`, instBindings),
-    queryAllRows(db, `SELECT last_as_org AS key, COUNT(*) AS count FROM telemetry_installs WHERE ${instWhere} GROUP BY last_as_org ORDER BY count DESC LIMIT 20`, instBindings),
-  ]);
-
-  const daByDay = new Map(daTrendRows.map((r) => [r.day, r]));
-  const newByDay = new Map(newInstRows.map((r) => [r.day, Number(r.cnt || 0)]));
-  let newInstallsInRange = 0;
-  const dailyTrend = [];
-  for (let i = 0; i < filters.days; i += 1) {
-    const day = shiftUtcDay(filters.startDay, i);
-    const da = daByDay.get(day);
-    const newCnt = newByDay.get(day) || 0;
-    newInstallsInRange += newCnt;
-    dailyTrend.push({
-      day,
-      active_users: Number(da?.active_users || 0),
-      new_installs: newCnt,
-      events: Number(da?.events || 0),
-      sessions: Number(da?.sessions || 0),
-    });
-  }
-
-  const activeToday = Number(dauRow?.cnt || 0);
-  return jsonResponse({
-    ok: true,
-    filters: {
-      days: filters.days,
-      platform: filters.platform,
-      channel: filters.channel,
-      start_day: filters.startDay,
-      end_day: filters.endDay,
-    },
-    kpis: {
-      dau: activeToday,
-      active_today: activeToday,
-      wau: Number(wauRow?.cnt || 0),
-      mau: Number(mauRow?.cnt || 0),
-      total_installs: Number(totalInstRow?.cnt || 0),
-      total_events: Number(totalEvRow?.cnt || 0),
-      new_installs_in_range: newInstallsInRange,
-    },
-    daily_trend: dailyTrend,
-    retention: { d1, d7, d30 },
-    distributions: {
-      platform: normalizeBucketRows(distPlatform),
-      version: normalizeBucketRows(distVersion),
-      os_version: normalizeBucketRows(distOs),
-      device_model: normalizeBucketRows(distModel),
-      channel: normalizeBucketRows(distChannel),
-      country: normalizeBucketRows(distCountry),
-      region: normalizeBucketRows(distRegion),
-      as_org: normalizeBucketRows(distAsOrg),
-    },
-  });
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const filters = parseFilterParams(url, guard.nowMs);
+  return jsonResponse(await computeOverview(guard.db, filters));
 }
 
 async function handleAdminFeatures(request, env, url) {
-  if (request.method !== "GET") {
-    return jsonResponse({ ok: false, error: "不支持的请求方法" }, 405, { allow: "GET" });
-  }
-  const nowMs = Date.now();
-  const auth = await authenticateAdmin(request, env, Math.floor(nowMs / 1000));
-  if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
-  if (!env?.TELEMETRY_DB) {
-    return jsonResponse({ ok: false, error: "遥测数据库尚未配置" }, 503);
-  }
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const filters = parseFilterParams(url, guard.nowMs);
+  return jsonResponse(await computeFeatures(guard.db, filters));
+}
 
-  const db = env.TELEMETRY_DB;
-  const filters = parseFilterParams(url, nowMs);
-  const baseConds = ["received_day >= ? AND received_day <= ?"];
-  const baseBindings = [filters.startDay, filters.endDay];
-  buildWhereClause(baseConds, baseBindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-  const baseWhere = baseConds.join(" AND ");
+async function handleAdminReleases(request, env, url) {
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const filters = parseFilterParams(url, guard.nowMs);
+  return jsonResponse(await computeReleases(guard.db, filters));
+}
 
-  const [
-    playbackCounts,
-    pbByPlatform,
-    pbByMode,
-    pbByQuality,
-    pbErrors,
-    wtByChannel,
-    wtByOutcome,
-    wtByFailure,
-    syncByType,
-    syncByOutcome,
-    syncByError,
-    syncByTypeOutcome,
-    pluginByAction,
-    pluginByOutcome,
-    topPlugins,
-    searchByStatus,
-    searchByLatency,
-    lyricsByOutcome,
-    lyricsBySource,
-    lyricsByLatency,
-    updateByAction,
-    updateByChannel,
-    updateByOutcome,
-    feedbackByAction,
-    feedbackByCategory,
-  ] = await Promise.all([
-    queryFirstRow(
-      db,
-      `SELECT
-        SUM(CASE WHEN event_name = 'playback_start' THEN 1 ELSE 0 END) AS starts,
-        SUM(CASE WHEN event_name = 'playback_complete' THEN 1 ELSE 0 END) AS completes,
-        SUM(CASE WHEN event_name = 'playback_error' THEN 1 ELSE 0 END) AS errors
-      FROM telemetry_events WHERE ${baseWhere}`,
-      baseBindings,
-    ),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.source_platform'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'playback_start' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.delivery_mode'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'playback_start' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.served_quality'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'playback_start' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.error_category'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'playback_error' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.channel'), '') AS key, COUNT(*) AS total, SUM(CASE WHEN json_extract(props_json, '$.outcome') = 'stored' THEN 1 ELSE 0 END) AS stored, SUM(CASE WHEN json_extract(props_json, '$.outcome') = 'failed' THEN 1 ELSE 0 END) AS failed FROM telemetry_events WHERE ${baseWhere} AND event_name = 'watch_transfer_result' GROUP BY key ORDER BY total DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.outcome'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'watch_transfer_result' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.failure_reason'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'watch_transfer_result' AND json_extract(props_json, '$.outcome') = 'failed' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.sync_type'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'sync_result' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.outcome'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'sync_result' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.error_category'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'sync_result' AND json_extract(props_json, '$.outcome') = 'failed' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.sync_type'), '') AS sync_type, COALESCE(json_extract(props_json, '$.outcome'), '') AS outcome, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'sync_result' GROUP BY sync_type, outcome ORDER BY count DESC LIMIT 40`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.action'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'plugin_action' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.outcome'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'plugin_action' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.plugin_id'), '') AS plugin_id, COALESCE(json_extract(props_json, '$.plugin_version'), '') AS plugin_version, COALESCE(json_extract(props_json, '$.plugin_origin'), '') AS plugin_origin, COUNT(*) AS count, SUM(CASE WHEN json_extract(props_json, '$.outcome') = 'success' THEN 1 ELSE 0 END) AS success_count, SUM(CASE WHEN json_extract(props_json, '$.outcome') = 'failed' THEN 1 ELSE 0 END) AS failed_count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'plugin_action' GROUP BY plugin_id, plugin_version, plugin_origin ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.result_status'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'search_executed' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.latency_bucket'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'search_executed' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.outcome'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'lyrics_loaded' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.resolved_source'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'lyrics_loaded' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.latency_bucket'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'lyrics_loaded' GROUP BY key ORDER BY count DESC LIMIT 20`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.action'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'update_prompt' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.update_channel'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'update_prompt' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.outcome'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'update_prompt' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.action'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'feedback_funnel' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-    queryAllRows(db, `SELECT COALESCE(json_extract(props_json, '$.category'), '') AS key, COUNT(*) AS count FROM telemetry_events WHERE ${baseWhere} AND event_name = 'feedback_funnel' GROUP BY key ORDER BY count DESC LIMIT 10`, baseBindings),
-  ]);
-
-  const starts = Number(playbackCounts?.starts || 0);
-  const completes = Number(playbackCounts?.completes || 0);
-  const errors = Number(playbackCounts?.errors || 0);
-
-  const wtNormalizedChannels = wtByChannel.map((r) => ({
-    key: String(r.key || ""),
-    total: Number(r.total || 0),
-    stored: Number(r.stored || 0),
-    failed: Number(r.failed || 0),
-  }));
-  const wtTotal = wtNormalizedChannels.reduce((acc, r) => acc + r.total, 0);
-  const wtStored = wtNormalizedChannels.reduce((acc, r) => acc + r.stored, 0);
-  const wtFailed = wtNormalizedChannels.reduce((acc, r) => acc + r.failed, 0);
-
-  const sumCount = (rows) => rows.reduce((acc, r) => acc + Number(r.count || 0), 0);
-
-  return jsonResponse({
-    ok: true,
-    filters: {
-      days: filters.days,
-      platform: filters.platform,
-      channel: filters.channel,
-      start_day: filters.startDay,
-      end_day: filters.endDay,
-    },
-    playback: {
-      starts,
-      completes,
-      errors,
-      error_rate: roundRate(errors, starts),
-      completion_rate: roundRate(completes, starts),
-      by_source_platform: normalizeBucketRows(pbByPlatform),
-      by_delivery_mode: normalizeBucketRows(pbByMode),
-      by_served_quality: normalizeBucketRows(pbByQuality),
-      top_error_categories: normalizeBucketRows(pbErrors),
-    },
-    watch_transfer: {
-      total: wtTotal,
-      stored: wtStored,
-      failed: wtFailed,
-      success_rate: roundRate(wtStored, wtTotal),
-      by_channel: wtNormalizedChannels,
-      by_outcome: normalizeBucketRows(wtByOutcome),
-      by_failure_reason: normalizeBucketRows(wtByFailure),
-    },
-    sync: {
-      total: sumCount(syncByType),
-      by_sync_type: normalizeBucketRows(syncByType),
-      by_outcome: normalizeBucketRows(syncByOutcome),
-      by_error_category: normalizeBucketRows(syncByError),
-      by_type_outcome: syncByTypeOutcome.map((r) => ({
-        sync_type: String(r.sync_type || ""),
-        outcome: String(r.outcome || ""),
-        count: Number(r.count || 0),
-      })),
-    },
-    plugins: {
-      total: sumCount(pluginByAction),
-      by_action: normalizeBucketRows(pluginByAction),
-      by_outcome: normalizeBucketRows(pluginByOutcome),
-      top_plugins: topPlugins.map((r) => ({
-        plugin_id: String(r.plugin_id || ""),
-        plugin_version: String(r.plugin_version || ""),
-        plugin_origin: String(r.plugin_origin || ""),
-        count: Number(r.count || 0),
-        success_count: Number(r.success_count || 0),
-        failed_count: Number(r.failed_count || 0),
-      })),
-    },
-    search: {
-      total: sumCount(searchByStatus),
-      by_result_status: normalizeBucketRows(searchByStatus),
-      by_latency_bucket: normalizeBucketRows(searchByLatency),
-    },
-    lyrics: {
-      total: sumCount(lyricsByOutcome),
-      by_outcome: normalizeBucketRows(lyricsByOutcome),
-      by_resolved_source: normalizeBucketRows(lyricsBySource),
-      by_latency_bucket: normalizeBucketRows(lyricsByLatency),
-    },
-    update_prompt: {
-      total: sumCount(updateByAction),
-      by_action: normalizeBucketRows(updateByAction),
-      by_channel: normalizeBucketRows(updateByChannel),
-      by_outcome: normalizeBucketRows(updateByOutcome),
-    },
-    feedback_funnel: {
-      total: sumCount(feedbackByAction),
-      by_action: normalizeBucketRows(feedbackByAction),
-      by_category: normalizeBucketRows(feedbackByCategory),
-    },
-  });
+async function handleAdminGeo(request, env, url) {
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const filters = parseFilterParams(url, guard.nowMs);
+  const mode = (url.searchParams.get("mode") || "installs").trim();
+  const province = (url.searchParams.get("province") || "").trim();
+  return jsonResponse(await computeGeo(guard.db, filters, { mode, province }));
 }
 
 async function handleAdminEvents(request, env, url) {
-  if (request.method !== "GET") {
-    return jsonResponse({ ok: false, error: "不支持的请求方法" }, 405, { allow: "GET" });
-  }
-  const nowMs = Date.now();
-  const auth = await authenticateAdmin(request, env, Math.floor(nowMs / 1000));
-  if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
-  if (!env?.TELEMETRY_DB) {
-    return jsonResponse({ ok: false, error: "遥测数据库尚未配置" }, 503);
-  }
-
-  const db = env.TELEMETRY_DB;
-  const filters = parseFilterParams(url, nowMs);
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const filters = parseFilterParams(url, guard.nowMs);
   const limit = parseIntParam(url.searchParams.get("limit"), 50, 1, 200);
   const offset = parseIntParam(url.searchParams.get("offset"), 0, 0, 1000000);
   const eventName = (url.searchParams.get("event_name") || "").trim();
   const ip = (url.searchParams.get("ip") || "").trim();
   const installId = (url.searchParams.get("install_id") || "").trim().toLowerCase();
-
-  const conds = ["received_day >= ? AND received_day <= ?"];
-  const bindings = [filters.startDay, filters.endDay];
-  buildWhereClause(conds, bindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-
-  if (eventName) {
-    conds.push("event_name = ?");
-    bindings.push(eventName);
-  }
-  if (ip) {
-    conds.push("ip = ?");
-    bindings.push(ip);
-  }
-  if (installId) {
-    conds.push("install_id = ?");
-    bindings.push(installId);
-  }
-  const where = conds.join(" AND ");
-
-  const [countRow, rows] = await Promise.all([
-    queryFirstRow(db, `SELECT COUNT(*) AS cnt FROM telemetry_events WHERE ${where}`, bindings),
-    queryAllRows(
-      db,
-      `SELECT
-        event_id, install_id, session_id, event_name, occurred_at, received_at, received_day,
-        platform, app_version, app_build, distribution_channel, os_version, device_model,
-        locale, timezone, ip, country, region, city, asn, as_org, props_json
-      FROM telemetry_events
-      WHERE ${where}
-      ORDER BY received_at DESC, event_id ASC
-      LIMIT ? OFFSET ?`,
-      [...bindings, limit, offset],
-    ),
-  ]);
-
-  const events = rows.map((row) => {
-    let properties = {};
-    try {
-      const parsed = JSON.parse(row.props_json || "{}");
-      if (isPlainObject(parsed)) properties = parsed;
-    } catch {
-      properties = {};
-    }
-    return {
-      event_id: row.event_id,
-      install_id: row.install_id,
-      session_id: row.session_id,
-      event_name: row.event_name,
-      occurred_at: row.occurred_at,
-      received_at: row.received_at,
-      received_day: row.received_day,
-      platform: row.platform,
-      app_version: row.app_version,
-      app_build: row.app_build,
-      distribution_channel: row.distribution_channel,
-      os_version: row.os_version,
-      device_model: row.device_model,
-      locale: row.locale,
-      timezone: row.timezone,
-      ip: row.ip,
-      country: row.country,
-      region: row.region,
-      city: row.city,
-      asn: row.asn,
-      as_org: row.as_org,
-      properties,
-    };
-  });
-
-  return jsonResponse({
-    ok: true,
-    filters: {
-      days: filters.days,
-      platform: filters.platform,
-      channel: filters.channel,
-      event_name: eventName || null,
-      ip: ip || null,
-      install_id: installId || null,
-    },
-    total: Number(countRow?.cnt || 0),
-    limit,
-    offset,
-    events,
-  });
+  return jsonResponse(
+    await computeEvents(guard.db, filters, { eventName, ip, installId, limit, offset }),
+  );
 }
 
 async function handleAdminIps(request, env, url) {
-  if (request.method !== "GET") {
-    return jsonResponse({ ok: false, error: "不支持的请求方法" }, 405, { allow: "GET" });
-  }
-  const nowMs = Date.now();
-  const auth = await authenticateAdmin(request, env, Math.floor(nowMs / 1000));
-  if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
-  if (!env?.TELEMETRY_DB) {
-    return jsonResponse({ ok: false, error: "遥测数据库尚未配置" }, 503);
-  }
-
-  const db = env.TELEMETRY_DB;
-  const filters = parseFilterParams(url, nowMs);
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const filters = parseFilterParams(url, guard.nowMs);
   const limit = parseIntParam(url.searchParams.get("limit"), 100, 1, 200);
   const offset = parseIntParam(url.searchParams.get("offset"), 0, 0, 1000000);
+  return jsonResponse(await computeIps(guard.db, filters, { limit, offset }));
+}
 
-  const conds = ["received_day >= ? AND received_day <= ?"];
-  const bindings = [filters.startDay, filters.endDay];
-  buildWhereClause(conds, bindings, {
-    platformCol: "platform",
-    channelCol: "distribution_channel",
-    platform: filters.platform,
-    channel: filters.channel,
-  });
-  const where = conds.join(" AND ");
+async function handleAdminInstalls(request, env, url) {
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const filters = parseFilterParams(url, guard.nowMs);
+  const limit = parseIntParam(url.searchParams.get("limit"), 50, 1, 200);
+  const offset = parseIntParam(url.searchParams.get("offset"), 0, 0, 1000000);
+  const q = url.searchParams.get("q") || "";
+  const sort = (url.searchParams.get("sort") || "last_seen_at").trim();
+  return jsonResponse(
+    await computeInstallsList(guard.db, filters, { q, sort, limit, offset }),
+  );
+}
 
-  const [countRow, rows] = await Promise.all([
-    queryFirstRow(db, `SELECT COUNT(DISTINCT ip) AS cnt FROM telemetry_events WHERE ${where}`, bindings),
-    queryAllRows(
-      db,
-      `WITH filtered AS (
-        SELECT ip, install_id, event_name, props_json, received_at, event_id, country, region, city, asn, as_org
-        FROM telemetry_events
-        WHERE ${where}
-      ),
-      agg AS (
-        SELECT
-          ip,
-          COUNT(DISTINCT install_id) AS unique_installs,
-          COUNT(*) AS event_count,
-          SUM(CASE
-            WHEN event_name = 'playback_error'
-              OR json_extract(props_json, '$.outcome') IN ('failed', 'error')
-              OR json_extract(props_json, '$.result_status') = 'error'
-            THEN 1 ELSE 0 END
-          ) AS error_count,
-          MAX(received_at) AS last_seen_at
-        FROM filtered
-        GROUP BY ip
-      ),
-      latest AS (
-        SELECT ip, country, region, city, asn, as_org
-        FROM (
-          SELECT
-            ip, country, region, city, asn, as_org,
-            ROW_NUMBER() OVER (PARTITION BY ip ORDER BY received_at DESC, event_id ASC) AS rn
-          FROM filtered
-        )
-        WHERE rn = 1
-      )
-      SELECT
-        agg.ip,
-        latest.country,
-        latest.region,
-        latest.city,
-        latest.asn,
-        latest.as_org,
-        agg.unique_installs,
-        agg.event_count,
-        agg.error_count,
-        agg.last_seen_at
-      FROM agg
-      JOIN latest ON latest.ip = agg.ip
-      ORDER BY agg.event_count DESC, agg.last_seen_at DESC
-      LIMIT ? OFFSET ?`,
-      [...bindings, limit, offset],
-    ),
-  ]);
-
-  return jsonResponse({
-    ok: true,
-    filters: {
-      days: filters.days,
-      platform: filters.platform,
-      channel: filters.channel,
-      start_day: filters.startDay,
-      end_day: filters.endDay,
-    },
-    total: Number(countRow?.cnt || 0),
-    limit,
-    offset,
-    ips: rows.map((row) => ({
-      ip: row.ip,
-      country: row.country || "",
-      region: row.region || "",
-      city: row.city || "",
-      asn: row.asn === null || row.asn === undefined ? null : Number(row.asn),
-      as_org: row.as_org || "",
-      unique_installs: Number(row.unique_installs || 0),
-      event_count: Number(row.event_count || 0),
-      error_count: Number(row.error_count || 0),
-      last_seen_at: row.last_seen_at,
-    })),
-  });
+async function handleAdminInstallDetail(request, env, url) {
+  const guard = await guardAdminGet(request, env);
+  if (guard.response) return guard.response;
+  const installId = (url.searchParams.get("install_id") || "").trim().toLowerCase();
+  if (!installId) {
+    return jsonResponse({ ok: false, error: "缺少 install_id 参数" }, 400);
+  }
+  const limit = parseIntParam(url.searchParams.get("limit"), 100, 1, 200);
+  const detail = await computeInstallDetail(guard.db, { installId, limit });
+  if (!detail) {
+    return jsonResponse({ ok: false, error: "未找到该安装记录" }, 404);
+  }
+  return jsonResponse(detail);
 }
 
 async function handleDashboardPage(request, env) {
@@ -1913,10 +1352,18 @@ export async function handleTelemetryRequest(request, env = {}) {
       return handleAdminOverview(request, env, url);
     case "/v1/admin/telemetry/features":
       return handleAdminFeatures(request, env, url);
+    case "/v1/admin/telemetry/releases":
+      return handleAdminReleases(request, env, url);
+    case "/v1/admin/telemetry/geo":
+      return handleAdminGeo(request, env, url);
     case "/v1/admin/telemetry/events":
       return handleAdminEvents(request, env, url);
     case "/v1/admin/telemetry/ips":
       return handleAdminIps(request, env, url);
+    case "/v1/admin/telemetry/installs":
+      return handleAdminInstalls(request, env, url);
+    case "/v1/admin/telemetry/install":
+      return handleAdminInstallDetail(request, env, url);
     case "/admin/telemetry":
       return handleDashboardPage(request, env);
     default:

@@ -205,7 +205,7 @@ public enum WatchTransferPreprocessor {
 
         try input.loop(chunkFrames: chunkFrames) { buffer in
             try autoreleasepool {
-                try Self.convert(buffer, converter: converter, into: writer, output: outputBuffer)
+                _ = try Self.convert(buffer, converter: converter, into: writer, output: outputBuffer)
             }
         }
         // Drain any remaining samples the converter is holding at end-of-stream.

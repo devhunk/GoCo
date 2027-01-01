@@ -19,6 +19,7 @@ struct GoCoAddToPlaylistSheet: View {
     @State private var newName = ""
     @State private var isLoading = true
     @State private var isSaving = false
+    @State private var showsSaveError = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var filtered: [GoCoPlaylist] {
@@ -106,6 +107,11 @@ struct GoCoAddToPlaylistSheet: View {
                 }
             }
             .navigationTitle("添加到 GoCo 播放列表")
+            .alert("无法保存播放列表", isPresented: $showsSaveError) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("请稍后重试。")
+            }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -172,10 +178,14 @@ struct GoCoAddToPlaylistSheet: View {
         guard let member, !trimmedNewName.isEmpty, !isSaving else { return }
         isSaving = true
         Task {
-            let created = await GoCoPlaylistStore.shared.create(
+            guard let created = await GoCoPlaylistStore.shared.createIfPossible(
                 name: trimmedNewName,
                 members: [member]
-            )
+            ) else {
+                isSaving = false
+                showsSaveError = true
+                return
+            }
             let bridge = WatchCompanionBridge.shared
             if bridge.isPaired && bridge.isWatchAppInstalled {
                 await bridge.pushPlaylistToWatch(created, includeAudio: false)
@@ -232,12 +242,17 @@ struct GoCoAddToPlaylistSheet: View {
                     didChange = false
                 }
             }
-            if let updated, let index = playlists.firstIndex(where: { $0.id == updated.id }) {
+            guard let updated else {
+                isSaving = false
+                showsSaveError = true
+                return
+            }
+            if let index = playlists.firstIndex(where: { $0.id == updated.id }) {
                 withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
                     playlists[index] = updated
                 }
             }
-            if let updated, didChange {
+            if didChange {
                 let bridge = WatchCompanionBridge.shared
                 if removing {
                     for trackID in removedTrackIDs {

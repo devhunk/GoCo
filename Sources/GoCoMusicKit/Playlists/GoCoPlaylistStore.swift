@@ -177,6 +177,8 @@ public actor GoCoPlaylistStore {
         /// Playlists the user pinned for transfer priority. Order is not
         /// significant; the bridge ranks every pinned playlist above the rest.
         var pinnedPlaylistIDs: Set<Int> = []
+        // Recovery metadata is deliberately excluded from the persisted keys.
+        var needsBackup = false
 
         private enum CodingKeys: String, CodingKey {
             case nextSequence, playlists, pinnedPlaylistIDs
@@ -188,12 +190,53 @@ public actor GoCoPlaylistStore {
             self.pinnedPlaylistIDs = pinnedPlaylistIDs
         }
 
-        /// Older indexes carry no pins: an untouched file must still load.
+        private struct PlaylistID: Decodable { let id: Int }
+
+        /// Read each row independently and reserve readable IDs even if other
+        /// fields are damaged, so new playlists cannot replace them on the watch.
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            nextSequence = (try? c.decode(Int.self, forKey: .nextSequence)) ?? 1
-            playlists = (try? c.decode([GoCoPlaylist].self, forKey: .playlists)) ?? []
-            pinnedPlaylistIDs = (try? c.decode(Set<Int>.self, forKey: .pinnedPlaylistIDs)) ?? []
+            let savedSequence = try? c.decode(Int.self, forKey: .nextSequence)
+            nextSequence = savedSequence ?? 1
+            playlists = []
+            var rows = try c.nestedUnkeyedContainer(forKey: .playlists)
+            var ids: Set<Int> = []
+            var firstUnused = 1
+            while !rows.isAtEnd {
+                let row = try rows.superDecoder()
+                let playlist = try? GoCoPlaylist(from: row)
+                if let id = playlist?.id ?? (try? PlaylistID(from: row))?.id,
+                   id < 0, id > -Int(Int32.max) {
+                    firstUnused = max(firstUnused, 1 - id)
+                }
+                guard let playlist, ids.insert(playlist.id).inserted else {
+                    needsBackup = true
+                    continue
+                }
+                playlists.append(playlist)
+            }
+            if savedSequence == nil || nextSequence < firstUnused || nextSequence > Int(Int32.max) {
+                needsBackup = true
+                nextSequence = firstUnused
+            }
+            // Older indexes carry no pins.
+            if c.contains(.pinnedPlaylistIDs) {
+                if let pins = try? c.decode(Set<Int>.self, forKey: .pinnedPlaylistIDs) {
+                    pinnedPlaylistIDs = pins.intersection(ids)
+                } else {
+                    needsBackup = true
+                }
+            }
+        }
+
+        mutating func allocateID() -> Int {
+            let limit = Int(Int32.max)
+            while playlists.contains(where: { $0.id == -nextSequence }) {
+                nextSequence = nextSequence == limit ? 1 : nextSequence + 1
+            }
+            let id = -nextSequence
+            nextSequence = nextSequence == limit ? 1 : nextSequence + 1
+            return id
         }
     }
 
@@ -224,22 +267,30 @@ public actor GoCoPlaylistStore {
 
     public func create(name: String, members: [GoCoPlaylistMember] = [],
                        followedSource: GoCoFollowedPlaylist? = nil) -> GoCoPlaylist {
+        createAndSave(name: name, members: members, followedSource: followedSource).playlist
+    }
+
+    /// Only a committed playlist may be published to the watch.
+    public func createIfPossible(name: String, members: [GoCoPlaylistMember] = [],
+                                 followedSource: GoCoFollowedPlaylist? = nil) -> GoCoPlaylist? {
+        let result = createAndSave(name: name, members: members, followedSource: followedSource)
+        return result.saved ? result.playlist : nil
+    }
+
+    private func createAndSave(name: String, members: [GoCoPlaylistMember],
+                               followedSource: GoCoFollowedPlaylist?) -> (playlist: GoCoPlaylist, saved: Bool) {
         loadIfNeeded()
         var state = state ?? State(nextSequence: 1, playlists: [])
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = -state.nextSequence
-        state.nextSequence += 1
         let playlist = GoCoPlaylist(
-            id: id,
+            id: state.allocateID(),
             name: trimmed.isEmpty ? String(localized: "未命名播放列表") : trimmed,
             version: 1,
             members: Self.deduplicated(members),
             followedSource: followedSource
         )
         state.playlists.insert(playlist, at: 0)
-        self.state = state
-        persist()
-        return playlist
+        return (playlist, persist(state))
     }
 
     public func refreshFollowed(id: Int, title: String, members: [GoCoPlaylistMember]) -> GoCoPlaylist? {
@@ -316,13 +367,13 @@ public actor GoCoPlaylistStore {
         return setMembers(id: id, members)
     }
 
-    public func delete(id: Int) {
+    @discardableResult
+    public func delete(id: Int) -> Bool {
         loadIfNeeded()
-        guard var state else { return }
+        guard var state, state.playlists.contains(where: { $0.id == id }) else { return false }
         state.playlists.removeAll { $0.id == id }
         state.pinnedPlaylistIDs.remove(id)
-        self.state = state
-        persist()
+        return persist(state)
     }
 
     /// Pins or unpins a playlist for transfer priority. Pinning does not
@@ -336,9 +387,7 @@ public actor GoCoPlaylistStore {
             ? state.pinnedPlaylistIDs.insert(id).inserted
             : state.pinnedPlaylistIDs.remove(id) != nil
         guard changed else { return false }
-        self.state = state
-        persist()
-        return true
+        return persist(state)
     }
 
     public func isPinned(id: Int) -> Bool {
@@ -391,10 +440,7 @@ public actor GoCoPlaylistStore {
             }
         }
 
-        if !modifiedIDs.isEmpty {
-            self.state = state
-            persist()
-        }
+        if !modifiedIDs.isEmpty, !persist(state) { return [] }
         return modifiedIDs
     }
 
@@ -427,46 +473,57 @@ public actor GoCoPlaylistStore {
         playlist.version += 1
         playlist.updatedAt = Date()
         state.playlists[index] = playlist
-        self.state = state
-        persist()
-        return playlist
+        return persist(state) ? playlist : nil
     }
 
     // MARK: - Persistence
 
     private func loadIfNeeded() {
         guard state == nil else { return }
-        guard let data = try? Data(contentsOf: indexURL) else {
+        let data: Data
+        do {
+            data = try Data(contentsOf: indexURL)
+        } catch CocoaError.fileReadNoSuchFile {
             state = State(nextSequence: 1, playlists: [])
             return
-        }
-        if let decoded = try? JSONDecoder().decode(State.self, from: data) {
-            state = decoded
+        } catch {
+            // A locked or temporarily unavailable index must be retried.
+            GoCoRunLog.error(.storage, "无法读取播放列表，已暂停写入")
             return
         }
-        // A corrupt index must never take the user's playlists down with it;
-        // keep the unreadable copy for diagnosis and start from an empty state.
-        let stamp = Int(Date().timeIntervalSince1970)
-        try? FileManager.default.moveItem(
-            at: indexURL,
-            to: directory.appendingPathComponent("playlists-unreadable-\(stamp).json")
-        )
-        state = State(nextSequence: 1, playlists: [])
+        let decoded = try? JSONDecoder().decode(State.self, from: data)
+        var recovered = decoded ?? State(nextSequence: 1, playlists: [])
+        if decoded == nil || recovered.needsBackup {
+            // Keep the original in place until the repaired snapshot is committed.
+            let backup = directory.appendingPathComponent("playlists-unreadable-\(UUID().uuidString).json")
+            do {
+                try data.write(to: backup, options: .withoutOverwriting)
+                recovered.needsBackup = false
+            } catch {
+                GoCoRunLog.error(.storage, "无法备份受损的播放列表，已暂停写入")
+                return
+            }
+        }
+        state = recovered
+        if decoded == nil || decoded?.needsBackup == true { persist(recovered) }
     }
 
-    private func persist() {
-        guard let state else { return }
+    @discardableResult
+    private func persist(_ candidate: State) -> Bool {
+        guard state != nil else { return false }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try LocalAudioImporter.excludeFromBackup(directory)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            let data = try encoder.encode(state)
+            let data = try encoder.encode(candidate)
             // Atomic write keeps a crash from leaving a half-written index.
             try data.write(to: indexURL, options: .atomic)
+            state = candidate
+            return true
         } catch {
-            // Persistence failures are surfaced through the store's next read;
-            // there is no user action to recover here.
+            GoCoRunLog.error(.storage, "无法保存播放列表，已保留原索引")
+            return false
         }
     }
 }

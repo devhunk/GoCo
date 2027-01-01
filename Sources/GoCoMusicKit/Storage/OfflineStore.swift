@@ -4,6 +4,7 @@ import Foundation
 /// file arrives whole from a finished transfer, is verified in a staging
 /// directory and only then becomes playable.
  public actor OfflineStore {
+    public static let deviceScope = "device"
      public static let shared = OfflineStore(directory: GoCoPaths.applicationSupport.appendingPathComponent("Offline", isDirectory: true))
 
      public nonisolated let directory: URL
@@ -302,45 +303,63 @@ import Foundation
         let db = try preparedDatabase()
         var moved: [String: String] = [:]
         for record in try db.allRecords() where record.descriptor.identity.accountScope != target {
-            guard record.state != .deleting, record.state != .partial,
-                  !leases.values.contains(record.id), !importing.contains(record.id), !validating.contains(record.id) else { continue }
-            let old = record.descriptor.identity
-            let identity = OfflineAudioIdentity(accountScope: target, trackID: old.trackID, source: old.source,
-                                                quality: old.quality, format: old.format, contentMD5: old.contentMD5)
-            var adopted = OfflineAudioRecord(descriptor: .init(identity: identity, byteCount: record.descriptor.byteCount,
-                                                               duration: record.descriptor.duration))
-            adopted.state = record.state
-            adopted.retainedBy = record.retainedBy
-            adopted.lastPlayed = record.lastPlayed
-            adopted.verifiedModificationDate = record.verifiedModificationDate
-            if var existing = try db.record(id: adopted.id) {
-                // The same song downloaded under two accounts: keep one file.
-                existing.retainedBy.formUnion(record.retainedBy)
-                existing.lastPlayed = [existing.lastPlayed, record.lastPlayed].compactMap { $0 }.max()
-                if existing.state != .complete, record.state == .complete, existing.descriptor == adopted.descriptor {
-                    try removeFiles(existing)
-                    try moveFiles(from: record, to: adopted)
-                    existing.state = .complete
-                    existing.verifiedModificationDate = adopted.verifiedModificationDate
-                } else {
-                    try removeFiles(record)
-                }
-                try db.transaction { try db.save(existing); try db.remove(id: record.id) }
+            let descriptor = record.descriptor.adoptingScope(target)
+            let id = descriptor.identity.id
+            let existing = try db.record(id: id)
+            guard record.state == .complete || record.state == .missing,
+                  existing == nil || existing?.state == .complete || existing?.state == .missing,
+                  ![record.id, id].contains(where: {
+                      leases.values.contains($0) || importing.contains($0) || validating.contains($0)
+                  }) else { throw OfflineAudioError.busy }
+
+            var adopted = OfflineAudioRecord(descriptor: descriptor, state: record.state,
+                                             verifiedModificationDate: record.verifiedModificationDate)
+            // An existing record can point at a missing or truncated copy.
+            if let existing, try hasMigrationAudio(existing) {
+                adopted = existing
+            } else if try hasMigrationAudio(record) {
+                try linkOrCopyAudio(from: audioURL(record), to: audioURL(adopted))
             } else {
-                try moveFiles(from: record, to: adopted)
-                try db.transaction { try db.save(adopted); try db.remove(id: record.id) }
+                adopted.state = .missing
+                adopted.verifiedModificationDate = nil
             }
-            moved[record.id] = adopted.id
+            adopted.retainedBy = record.retainedBy.union(existing?.retainedBy ?? [])
+            adopted.lastPlayed = [record.lastPlayed, existing?.lastPlayed].compactMap { $0 }.max()
+            // Keep the source path until the new row is durable. On either
+            // side of a crash, orphan cleanup can only remove the extra copy.
+            try db.transaction { try db.save(adopted); try db.remove(id: record.id) }
+            moved[record.id] = id
+            try? removeFiles(record)
         }
         return moved
     }
 
-    private func moveFiles(from source: OfflineAudioRecord, to destination: OfflineAudioRecord) throws {
-        for (from, to) in [(audioURL(source), audioURL(destination)), (stagingURL(source), stagingURL(destination))]
-        where FileManager.default.fileExists(atPath: from.path) {
-            try makeDirectory(to.deletingLastPathComponent())
-            if FileManager.default.fileExists(atPath: to.path) { try FileManager.default.removeItem(at: to) }
-            try FileManager.default.moveItem(at: from, to: to)
+    private func hasMigrationAudio(_ record: OfflineAudioRecord) throws -> Bool {
+        guard record.state == .complete else { return false }
+        let url = audioURL(record)
+        do {
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            guard values.fileSize.map(Int64.init) == record.descriptor.byteCount else { return false }
+            if record.verifiedModificationDate == nil || values.contentModificationDate != record.verifiedModificationDate {
+                try OfflineAudioValidator.validate(url: url, descriptor: record.descriptor)
+            }
+            return true
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        } catch OfflineAudioError.invalidAudio, OfflineAudioError.incomplete, OfflineAudioError.checksumMismatch {
+            return false
+        }
+    }
+
+    private func linkOrCopyAudio(from source: URL, to destination: URL) throws {
+        let files = FileManager.default
+        try makeDirectory(destination.deletingLastPathComponent())
+        if files.fileExists(atPath: destination.path) { try files.removeItem(at: destination) }
+        do {
+            try files.linkItem(at: source, to: destination)
+        } catch {
+            try files.copyItem(at: source, to: destination)
+            try protect(destination)
         }
     }
 
@@ -391,7 +410,21 @@ import Foundation
                     record.state = .missing
                     try db.save(record)
                 }
-            case .complete, .missing:
+            case .complete:
+                // Older versions moved the file before updating SQLite. Restore
+                // that path before sweeping the unindexed device copy.
+                if record.descriptor.identity.accountScope != Self.deviceScope,
+                   !FileManager.default.fileExists(atPath: audioURL(record).path) {
+                    let device = OfflineAudioRecord(descriptor: record.descriptor.adoptingScope(Self.deviceScope),
+                                                    state: .complete)
+                    // A damaged candidate must not block the rest of the library.
+                    // A previous merge may also have left a missing target row.
+                    let existing = try db.record(id: device.id)
+                    if existing == nil || existing?.state == .missing, try hasMigrationAudio(device) {
+                        try linkOrCopyAudio(from: audioURL(device), to: audioURL(record))
+                    }
+                }
+            case .missing:
                 break
             }
         }

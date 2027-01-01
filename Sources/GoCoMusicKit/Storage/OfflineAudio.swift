@@ -83,6 +83,15 @@ import UniformTypeIdentifiers
         self.duration = duration
     }
 
+    /// The catalog and the SQLite index must derive the same ID even if the
+    /// app exits between saving the two.
+    public func adoptingScope(_ scope: String) -> Self {
+        let next = OfflineAudioIdentity(accountScope: scope, trackID: identity.trackID,
+                                        source: identity.source, quality: identity.quality,
+                                        format: identity.format, contentMD5: identity.contentMD5)
+        return Self(identity: next, byteCount: byteCount, duration: duration)
+    }
+
      public func validate() throws {
         let validTrack = (identity.source == "netease" && identity.trackID > 0)
             || (identity.source == "kugou" && identity.trackID < 0 && identity.accountScope.hasPrefix("kugou:"))

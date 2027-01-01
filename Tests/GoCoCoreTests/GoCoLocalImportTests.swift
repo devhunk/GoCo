@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SQLite3
 import Testing
 @testable import GoCoCore
 @testable import GoCoMusicKit
@@ -114,6 +115,71 @@ struct GoCoLocalImportTests {
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: audio.path)
         #expect(leftovers.count == 1)
         #expect(try await store.currentAssetVersion(trackID: track.id) == "hash-c")
+    }
+
+    @Test("重传写库失败后原音频、封面和歌词仍可用，释放租约不删除原件", arguments: [false, true])
+    func watchReimportSurvivesDatabaseFailure(leased: Bool) async throws {
+        let root = temporaryDirectory("goco-watch-write-failure")
+        let files = FileManager.default
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let store = WatchOfflineStore(directory: root, minimumFreeBytes: 0)
+        let track = Track.local(id: -12, title: "Reimport", artist: "A", duration: 3)
+        let cover = root.appendingPathComponent("inbox.jpg")
+        func saveVersion(_ version: String) async throws -> WatchOfflineItem {
+            try Data(version.utf8).write(to: cover)
+            let lyrics = LyricResponse(
+                lrc: .init(lyric: version), tlyric: nil, romalrc: nil, yrc: nil, ytlrc: nil, yromalrc: nil,
+                lyricUser: nil, transUser: nil, nolyric: false, uncollected: false, pureMusic: false
+            )
+            return try await store.importAudio(
+                from: fixtureURL(.mp3), track: track, sourceName: LocalTrackSource.sourceName,
+                quality: AudioQuality.standard.rawValue, format: .mp3, duration: 3,
+                assetHash: version, lyrics: lyrics, artworkFileURL: cover, storageLimit: .unlimited)
+        }
+        let original = try await saveVersion("old")
+        let audio = await store.audioFileURL(for: original)
+        let artwork = try #require(await store.artworkFileURL(for: original))
+        var lease: OfflinePlaybackLease?
+        if leased {
+            lease = try await store.acquirePlaybackLease(trackID: track.id)
+            try #require(lease != nil)
+        }
+
+        func execute(_ sql: String) throws {
+            var db: OpaquePointer?
+            defer { sqlite3_close(db) }
+            let path = root.appendingPathComponent("watch-offline.sqlite").path
+            try #require(sqlite3_open(path, &db) == SQLITE_OK)
+            try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        }
+        try execute("""
+            CREATE TRIGGER reject_write BEFORE UPDATE ON watch_assets
+            BEGIN SELECT RAISE(ABORT, 'forced write failure'); END
+            """)
+        await #expect(throws: OfflineAudioError.database("forced write failure")) {
+            _ = try await saveVersion("new")
+        }
+        await #expect(throws: OfflineAudioError.database("forced write failure")) {
+            try await store.saveArtwork(from: cover, trackID: track.id, fileName: "cover.jpg", expectedAssetHash: "old")
+        }
+        try execute("DROP TRIGGER reject_write")
+        if let lease {
+            #expect(lease.url == audio)
+            try await store.releasePlaybackLease(lease)
+        }
+        #expect(try files.contentsOfDirectory(atPath: audio.deletingLastPathComponent().path) == [audio.lastPathComponent])
+        #expect(try files.contentsOfDirectory(atPath: artwork.deletingLastPathComponent().path) == [artwork.lastPathComponent])
+        #expect(try files.contentsOfDirectory(atPath: root.appendingPathComponent("staging").path).isEmpty)
+        let reopened = WatchOfflineStore(directory: root, minimumFreeBytes: 0)
+        #expect(try await reopened.collectOrphans().isEmpty)
+        #expect(try await reopened.currentAssetVersion(trackID: track.id) == "old")
+        #expect(await reopened.lyrics(for: track.id)?.lrc?.lyric == "old")
+        #expect(try Data(contentsOf: artwork) == Data("old".utf8))
+        let playback = try #require(try await reopened.acquirePlaybackLease(trackID: track.id))
+        #expect(playback.url == audio)
+        #expect(try Data(contentsOf: playback.url) == Data(contentsOf: fixtureURL(.mp3)))
+        try await reopened.releasePlaybackLease(playback)
     }
 
     @Test("播放中删除后旧文件随租约清理，记录不再留下残片")

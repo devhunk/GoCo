@@ -58,7 +58,7 @@ final class DownloadManager: ObservableObject {
     /// Downloads come only from the user's custom sources, so they belong to
     /// the device, not to a music account. This is the partition the offline
     /// store and its display data keep them in.
-    nonisolated static let scope = "device"
+    nonisolated static let scope = OfflineStore.deviceScope
 
     static let shared: DownloadManager = {
         let root = OfflineStore.shared.directory.appendingPathComponent("downloads", isDirectory: true)
@@ -210,7 +210,7 @@ final class DownloadManager: ObservableObject {
     private func restore() async {
         do {
             catalog = try await persistence.load()
-            await adoptAccountDownloads()
+            try await adoptAccountDownloads()
             let discarded = catalog.jobs.filter { $0.owners.isEmpty && $0.status == .cancelled }
             catalog.jobs.removeAll { $0.owners.isEmpty && $0.status == .cancelled }
             for job in discarded { try? await persistence.saveResumeData(nil, jobID: job.id) }
@@ -269,25 +269,23 @@ final class DownloadManager: ObservableObject {
 
     /// Earlier builds kept downloads per music account. Moves their files,
     /// display data and job records to the device's partition, once.
-    private func adoptAccountDownloads() async {
-        try? await metadata.adoptScopes(into: scope)
-        guard (try? await store.metadataTrackIDs().keys.contains { $0 != scope }) == true
-                || catalog.jobs.contains(where: { $0.descriptor.map { $0.identity.accountScope != scope } ?? false }) else { return }
-        let moved = (try? await store.adoptScope(scope)) ?? [:]
+    private func adoptAccountDownloads() async throws {
+        // Never reconcile or prune against a partially migrated index. A retry
+        // may have only the metadata or the old catalog left to migrate.
+        let moved = try await store.adoptScope(scope)
+        try await metadata.adoptScopes(into: scope)
+        guard !moved.isEmpty || catalog.jobs.contains(where: { $0.descriptor.map { $0.identity.accountScope != scope } ?? false }) else { return }
         for i in catalog.jobs.indices {
             guard let old = catalog.jobs[i].descriptor, old.identity.accountScope != scope else { continue }
-            let id = old.identity
-            catalog.jobs[i].descriptor = OfflineAudioDescriptor(
-                identity: .init(accountScope: scope, trackID: id.trackID, source: id.source, quality: id.quality,
-                                format: id.format, contentMD5: id.contentMD5),
-                byteCount: old.byteCount, duration: old.duration)
+            let adopted = old.adoptingScope(scope)
+            catalog.jobs[i].descriptor = adopted
             if let assetID = catalog.jobs[i].assetID {
-                catalog.jobs[i].assetID = moved[assetID] ?? catalog.jobs[i].descriptor?.identity.id
+                catalog.jobs[i].assetID = moved[assetID] ?? adopted.identity.id
             }
         }
         var seen = Set<String>()
         catalog.collections.removeAll { !seen.insert($0.id).inserted }
-        try? await persist()
+        try await persist()
     }
 
     func enqueue(track: Track, quality: String, allowsMetered: Bool, pin: CustomSourcePin? = nil) async {

@@ -1147,5 +1147,220 @@ describe("GoCo telemetry admin auth, analytics APIs, and dashboard", () => {
       escapeHtml(`<script>alert("x" & 'y')</script>`),
       "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;",
     );
+
+    // New modular dashboard checks: sidebar, theme switcher, releases, china heatmap, inspector drawer
+    assert.match(html, /id="tab-releases"/);
+    assert.match(html, /id="filter-version"/);
+    assert.match(html, /id="theme-switch"/);
+    assert.match(html, /id="china-map-stage"/);
+    assert.match(html, /id="inspector-drawer"/);
+    assert.match(html, /id="subview-installs"/);
+    assert.match(html, /window\.__GOCO_CHINA_MAP__/);
+
+    // Verify embedded inline script compiles cleanly with zero syntax errors
+    const scriptMatch = /<script nonce="[0-9a-f]{32}">([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(scriptMatch, "inline script must exist");
+    assert.doesNotThrow(() => new Function(scriptMatch[1]));
+    assert.match(scriptMatch[1], /"code":"HK"/);
+    assert.match(scriptMatch[1], /"code":"MO"/);
+    assert.match(scriptMatch[1], /"code":"TW"/);
+    assert.match(scriptMatch[1], /"code":"BJ"/);
+    assert.match(scriptMatch[1], /"code":"GD"/);
+  });
+
+  it("supports version filtering, overview deltas/ecosystem/geo_summary, releases, geo heatmap, and installs drilldown", async () => {
+    const today = utcDay(0);
+    const d1Ago = utcDay(-1);
+    const d3Ago = utcDay(-3);
+    const d7Ago = utcDay(-7);
+    const prevDay = utcDay(-8); // Inside previous 7-day window [today-13 .. today-7]
+    const now = new Date().toISOString();
+
+    const insertInst = db.sqlite.prepare(
+      `INSERT INTO telemetry_installs (
+        install_id, platform, first_seen_at, last_seen_at, first_seen_day,
+        last_app_version, last_app_build, last_distribution_channel,
+        last_os_version, last_device_model, last_locale, last_timezone,
+        last_ip, last_country, last_region, last_city, last_asn, last_as_org,
+        watch_paired, watch_app_installed, connected_platforms_json, installed_plugin_count,
+        event_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertDA = db.sqlite.prepare(
+      `INSERT INTO telemetry_daily_active (
+        day, install_id, platform, app_version, distribution_channel, country, ip,
+        sessions_count, events_count, first_seen_at, last_seen_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    const idA = makeInstallId("a");
+    const idB = makeInstallId("b");
+    const idHK = makeInstallId("c");
+    const idTW = makeInstallId("e");
+    const idUS = makeInstallId("f");
+    const idMO = makeInstallId("9");
+
+    // Seed installs across versions, China provinces (incl. English/Chinese/SAR/TW) and overseas
+    insertInst.run(idA, "ios", `${d7Ago}T01:00:00Z`, `${today}T01:00:00Z`, d7Ago, "2.0.0", "200", "appstore", "iOS 18.2", "iPhone16,2", "zh_CN", "Asia/Shanghai", "203.0.113.10", "CN", "Guangdong Province", "Shenzhen", 4134, "China Telecom", 1, 1, JSON.stringify(["netease", "qq"]), 2, 0);
+    insertInst.run(idB, "ios", `${prevDay}T01:00:00Z`, `${d1Ago}T01:00:00Z`, prevDay, "1.9.0", "190", "appstore", "iOS 17.6", "iPhone15,2", "zh_CN", "Asia/Shanghai", "203.0.113.11", "CN", "北京市", "Beijing", 4808, "China Unicom", 0, 0, JSON.stringify(["qq"]), 0, 0);
+    insertInst.run(idHK, "ios", `${d3Ago}T01:00:00Z`, `${today}T01:00:00Z`, d3Ago, "2.0.0", "200", "testflight", "iOS 18.1", "iPhone16,1", "zh_HK", "Asia/Hong_Kong", "203.0.113.12", "HK", "", "Hong Kong", 4515, "HKT", 1, 0, JSON.stringify(["qishui"]), 4, 0);
+    insertInst.run(idTW, "ios", `${d3Ago}T01:00:00Z`, `${d3Ago}T01:00:00Z`, d3Ago, "2.0.0", "200", "appstore", "iOS 18.0", "iPhone14,2", "zh_TW", "Asia/Taipei", "203.0.113.13", "TW", "Taipei", "Taipei", 3462, "Chunghwa Telecom", null, null, null, null, 0);
+    insertInst.run(idMO, "ios", `${d3Ago}T01:00:00Z`, `${d3Ago}T01:00:00Z`, d3Ago, "1.9.0", "190", "appstore", "iOS 18.0", "iPhone14,3", "zh_MO", "Asia/Macau", "203.0.113.14", "MO", "", "Macau", 4609, "CTM", null, null, null, 1, 0);
+    insertInst.run(idUS, "ios", `${d3Ago}T01:00:00Z`, `${d3Ago}T01:00:00Z`, d3Ago, "2.0.0", "200", "appstore", "iOS 18.2", "iPhone16,1", "en_US", "America/Los_Angeles", "198.51.100.5", "US", "CA", "San Francisco", 13335, "Cloudflare", 0, 0, null, 0, 0);
+
+    // Seed previous-period daily active for delta checks (7d window ends today; prev is today-13..today-7)
+    insertDA.run(prevDay, idB, "ios", "1.9.0", "appstore", "CN", "203.0.113.11", 1, 3, `${prevDay}T01:00:00Z`, `${prevDay}T01:00:00Z`);
+    insertDA.run(d7Ago, idA, "ios", "2.0.0", "appstore", "CN", "203.0.113.10", 1, 1, `${d7Ago}T01:00:00Z`, `${d7Ago}T01:00:00Z`);
+    insertDA.run(d1Ago, idB, "ios", "1.9.0", "appstore", "CN", "203.0.113.11", 1, 2, `${d1Ago}T01:00:00Z`, `${d1Ago}T01:00:00Z`);
+
+    // Ingest events for v2.0.0 (idA) and v1.9.0 (idB)
+    await worker.fetch(
+      await makeSignedPost(
+        makeBatchPayload({
+          installId: idA,
+          platform: "ios",
+          channel: "appstore",
+          appVersion: "2.0.0",
+          events: [
+            { event_id: makeEventId(101), session_id: makeEventId(201), name: "app_launch", occurred_at: now, properties: { cold_start: true, icloud_sync_enabled: true, watch_paired: true, watch_app_installed: true, connected_platforms: ["netease", "qq"], installed_plugin_count: 2 } },
+            { event_id: makeEventId(102), session_id: makeEventId(201), name: "playback_start", occurred_at: now, properties: { source_platform: "netease", delivery_mode: "stream_official", audio_output: "bluetooth_external" } },
+            { event_id: makeEventId(103), session_id: makeEventId(201), name: "playback_error", occurred_at: now, properties: { source_platform: "netease", error_category: "network" } },
+            { event_id: makeEventId(104), session_id: makeEventId(202), name: "watch_transfer_result", occurred_at: now, properties: { outcome: "stored", channel: "watch_connectivity" } },
+          ],
+        }),
+        { ip: "203.0.113.10", cf: { country: "CN", region: "Guangdong Province", city: "Shenzhen", asn: 4134, asOrganization: "China Telecom" } },
+      ),
+      env,
+    );
+
+    await worker.fetch(
+      await makeSignedPost(
+        makeBatchPayload({
+          installId: idB,
+          platform: "ios",
+          channel: "appstore",
+          appVersion: "1.9.0",
+          events: [
+            { event_id: makeEventId(111), session_id: makeEventId(211), name: "app_launch", occurred_at: now, properties: { cold_start: true, icloud_sync_enabled: false, watch_paired: false, watch_app_installed: false, connected_platforms: ["qq"], installed_plugin_count: 0 } },
+            { event_id: makeEventId(112), session_id: makeEventId(211), name: "playback_start", occurred_at: now, properties: { source_platform: "qq", delivery_mode: "stream_official", audio_output: "speaker_longform" } },
+          ],
+        }),
+        { ip: "203.0.113.11", cf: { country: "CN", region: "北京市", city: "Beijing", asn: 4808, asOrganization: "China Unicom" } },
+      ),
+      env,
+    );
+
+    const authHeaders = { "X-GoCo-Admin-Token": "admin-secret" };
+
+    // 1. Overview enrichments (available_versions, deltas, ecosystem, geo_summary)
+    const ov = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/overview?days=7&channel=prod", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(ov.ok, true);
+    assert.equal(ov.available_versions.length, 2);
+    assert.equal(ov.available_versions[0].version, "2.0.0");
+    assert.equal(ov.kpis.error_events_in_range, 1);
+    assert.equal(ov.deltas.events.previous, 4); // prevDay (3) + d7Ago (1) in [today-13 .. today-7]
+    assert.equal(ov.ecosystem.watch_paired.paired, 2);
+    assert.equal(ov.ecosystem.watch_paired.unpaired, 2);
+    assert.equal(ov.ecosystem.watch_app_installed.installed, 1);
+    assert.equal(ov.ecosystem.icloud_sync_enabled.enabled, 1);
+    assert.equal(ov.ecosystem.icloud_sync_enabled.disabled, 1);
+    assert.equal(ov.ecosystem.connected_platforms.find((p) => p.key === "qq").count, 2);
+    assert.equal(ov.ecosystem.audio_output.length, 2);
+    assert.equal(ov.geo_summary.china_total, 5);
+    assert.equal(ov.geo_summary.overseas_total, 1);
+    assert.ok(ov.daily_trend.some((d) => d.error_events === 1 && d.playback_starts === 2 && d.playback_errors === 1));
+
+    // 2. Global version filtering
+    const ovV2 = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/overview?days=7&version=2.0.0", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(ovV2.filters.version, "2.0.0");
+    assert.equal(ovV2.kpis.total_installs, 4);
+    assert.equal(ovV2.kpis.total_events, 4);
+    assert.equal(ovV2.available_versions.length, 2); // version list stays complete
+
+    const evV19 = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/events?days=7&version=1.9.0", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(evV19.total, 2);
+    assert.ok(evV19.events.every((e) => e.app_version === "1.9.0"));
+
+    // 3. Releases endpoint
+    const relRes = await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/releases?days=14&channel=prod", { headers: authHeaders }), env);
+    assert.equal(relRes.status, 200);
+    const rel = await relRes.json();
+    assert.equal(rel.versions.length, 2);
+    const v2 = rel.versions.find((v) => v.version === "2.0.0");
+    assert.equal(v2.playback_starts, 1);
+    assert.equal(v2.playback_errors, 1);
+    assert.equal(v2.playback_error_rate, 1);
+    assert.equal(v2.watch_transfer_stored, 1);
+    assert.equal(rel.daily_adoption.days.length, 14);
+    assert.ok(rel.cohorts.length >= 2);
+    const cohortD7 = rel.cohorts.find((c) => c.cohort_date === d7Ago);
+    assert.ok(cohortD7 && cohortD7.d7 !== null);
+
+    // 4. Geo endpoint (installs mode + active mode + province drilldown)
+    const geoInst = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/geo?days=7&mode=installs", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(geoInst.provinces.length, 34);
+    assert.equal(geoInst.totals.china_total, 5);
+    assert.equal(geoInst.totals.overseas_total, 1);
+    assert.equal(geoInst.provinces.find((p) => p.code === "GD").count, 1);
+    assert.equal(geoInst.provinces.find((p) => p.code === "BJ").count, 1);
+    assert.equal(geoInst.provinces.find((p) => p.code === "HK").count, 1);
+    assert.equal(geoInst.provinces.find((p) => p.code === "TW").count, 1);
+    assert.equal(geoInst.provinces.find((p) => p.code === "MO").count, 1);
+    assert.equal(geoInst.overseas_countries[0].code, "US");
+    assert.equal(geoInst.overseas_countries[0].name, "美国");
+
+    const geoGD = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/geo?days=7&mode=installs&province=GD", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(geoGD.province, "GD");
+    assert.equal(geoGD.totals.selected_total, 1);
+    assert.equal(geoGD.cities[0].city, "Shenzhen");
+    assert.equal(geoGD.as_orgs[0].key, "China Telecom");
+
+    const geoActive = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/geo?days=7&mode=active", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(geoActive.mode, "active");
+    assert.equal(geoActive.totals.china_total, 2); // idA + idB emitted events
+
+    // 5. Installs list (with LIKE escaping) & install detail
+    const instList = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/installs?q=Shenzhen&sort=event_count", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(instList.total, 1);
+    assert.equal(instList.installs[0].install_id, idA);
+    assert.equal(instList.installs[0].province_code, "GD");
+
+    const instWildcard = await (
+      await worker.fetch(new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/installs?q=%25", { headers: authHeaders }), env)
+    ).json();
+    assert.equal(instWildcard.total, 0);
+
+    const detailRes = await (
+      await worker.fetch(new Request(`https://feedback.goco.iodevo.com/v1/admin/telemetry/install?install_id=${idA}`, { headers: authHeaders }), env)
+    ).json();
+    assert.equal(detailRes.ok, true);
+    assert.equal(detailRes.install.install_id, idA);
+    assert.equal(detailRes.events.length, 4);
+
+    const missingRes = await worker.fetch(
+      new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/install?install_id=nonexistent", { headers: authHeaders }),
+      env,
+    );
+    assert.equal(missingRes.status, 404);
+
+    const badMethodRes = await worker.fetch(
+      new Request("https://feedback.goco.iodevo.com/v1/admin/telemetry/geo", { method: "POST", headers: authHeaders }),
+      env,
+    );
+    assert.equal(badMethodRes.status, 405);
   });
 });

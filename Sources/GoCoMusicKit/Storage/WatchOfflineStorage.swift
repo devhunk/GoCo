@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 
@@ -342,83 +343,45 @@ public actor WatchOfflineStore {
                 throw OfflineAudioError.database("歌曲标识冲突，已保留 Apple Watch 上的原文件。")
             }
         }
-        let leased = activeLeases.values.contains(track.id)
-        // Every version gets its own name so a re-sent file can be stored while
-        // a player still reads the previous one through its lease; the previous
-        // name is remembered in the record and cleaned up below or on release.
-        let fileName = "\(track.id)-\(UUID().uuidString).\(format.rawValue)"
-        let destination = audioDirectory.appendingPathComponent(fileName)
-        try FileManager.default.moveItem(at: staging, to: destination)
-        try protect(destination)
-
-        // The iPhone sends a 300×300 JPEG beside the audio; store it under
-        // `artwork/` so the watch player can show a cover even offline.
-        var artworkName = previous?.artworkFileName
-        if let artworkFileURL {
-            // Missing accessory content never blocks a valid audio import.
-            if let written = try storeArtworkFile(from: artworkFileURL, trackID: track.id, preferredName: nil) {
-                if let old = previous?.artworkFileName, old != written.lastPathComponent {
-                    try? FileManager.default.removeItem(at: artworkDirectory.appendingPathComponent(old))
-                }
-                artworkName = written.lastPathComponent
-            }
-        }
-
-        var playlistIDs = (try db.item(trackID: track.id))?.playlistIDs ?? []
-        if let playlistID {
-            playlistIDs.insert(playlistID)
-        }
-        // A manifest may have arrived before this audio: seed the tag from the
-        // playlists that already list the track, so the legacy per-item
-        // grouping stays consistent with the ordered membership.
-        for playlist in try db.allPlaylists() where playlist.members.contains(where: { $0.trackID == track.id }) {
-            playlistIDs.insert(playlist.playlistID)
-        }
-        let existingPinned = (try db.item(trackID: track.id))?.isPinned ?? false
-        let existingLastPlayed = (try db.item(trackID: track.id))?.lastPlayedAt
-        var hasLyrics = (try db.item(trackID: track.id))?.hasLyrics ?? false
-        if let lyrics {
-            try writeLyrics(lyrics, trackID: track.id)
-            hasLyrics = true
-        }
-
         if pendingDeletion.contains(track.id) {
-            // The user deleted this track while it was playing, and a re-sent
-            // copy has arrived. Their deletion wins: drop the new bytes and
-            // leave the record for the lease's release to finish off.
-            try? FileManager.default.removeItem(at: destination)
             clearPendingArtwork(trackID: track.id)
             throw OfflineAudioError.retained
         }
-        if let pending = pendingArtwork.removeValue(forKey: track.id) {
-            defer { try? FileManager.default.removeItem(at: pending.fileURL) }
-            let matchesHash = pending.expectedAssetHash == nil || pending.expectedAssetHash == assetHash
-            if artworkFileURL == nil, matchesHash,
-               let written = try storeArtworkFile(from: pending.fileURL, trackID: track.id, preferredName: nil) {
-                if let old = previous?.artworkFileName, old != written.lastPathComponent {
-                    try? FileManager.default.removeItem(at: artworkDirectory.appendingPathComponent(old))
-                }
-                artworkName = written.lastPathComponent
-            }
+        var playlistIDs = previous?.playlistIDs ?? []
+        if let playlistID { playlistIDs.insert(playlistID) }
+        // An ordered manifest may have arrived before its audio.
+        for playlist in try db.allPlaylists() where playlist.members.contains(where: { $0.trackID == track.id }) {
+            playlistIDs.insert(playlist.playlistID)
         }
-        if leased, let previous {
-            // The player still reads the old file; keep its name on the
-            // release list. Every intermediate version of a repeated re-send
-            // joins the same list, so nothing is left behind.
-            previousFiles[track.id, default: []].insert(previous.fileName)
-            if let old = previous.assetHash { replacedAssetHashes[track.id] = old }
-        } else {
-            replacedAssetHashes.removeValue(forKey: track.id)
-            // Nothing is reading the old version: it goes now.
-            previousFiles.removeValue(forKey: track.id)
-            if let previous {
-                let oldURL = audioDirectory.appendingPathComponent(previous.fileName)
-                if oldURL != destination, FileManager.default.fileExists(atPath: oldURL.path) {
-                    try? FileManager.default.removeItem(at: oldURL)
-                }
+
+        // Keep the old files and lease bookkeeping intact until SQLite commits.
+        let fileName = "\(track.id)-\(UUID().uuidString).\(format.rawValue)"
+        let destination = audioDirectory.appendingPathComponent(fileName)
+        try FileManager.default.moveItem(at: staging, to: destination)
+        var committed = false
+        var newArtwork: URL?
+        var stagedLyrics: URL?
+        defer {
+            if !committed {
+                try? FileManager.default.removeItem(at: destination)
+                if let newArtwork { try? FileManager.default.removeItem(at: newArtwork) }
             }
+            if let stagedLyrics { try? FileManager.default.removeItem(at: stagedLyrics) }
         }
-        let item = WatchOfflineItem(
+        try protect(destination)
+        if let artworkFileURL {
+            newArtwork = try storeArtworkFile(from: artworkFileURL, trackID: track.id, preferredName: nil)
+        } else if let pending = pendingArtwork[track.id],
+                  pending.expectedAssetHash == nil || pending.expectedAssetHash == assetHash {
+            newArtwork = try storeArtworkFile(from: pending.fileURL, trackID: track.id, preferredName: nil)
+        }
+        if let lyrics {
+            let url = stagingDirectory.appendingPathComponent("\(fileName).json")
+            stagedLyrics = url
+            try JSONEncoder().encode(lyrics).write(to: url)
+            try protect(url)
+        }
+        var item = WatchOfflineItem(
             track: track,
             provider: resolvedProvider,
             sourceName: resolvedSource,
@@ -428,14 +391,34 @@ public actor WatchOfflineStore {
             duration: resolvedDuration,
             assetHash: assetHash,
             playlistIDs: playlistIDs,
-            isPinned: isPinned || existingPinned,
-            lastPlayedAt: existingLastPlayed,
+            isPinned: isPinned || previous?.isPinned == true,
+            lastPlayedAt: previous?.lastPlayedAt,
             addedAt: now,
-            hasLyrics: hasLyrics,
+            hasLyrics: lyrics != nil || previous?.hasLyrics == true,
             fileName: fileName,
-            artworkFileName: artworkName
+            artworkFileName: newArtwork?.lastPathComponent ?? previous?.artworkFileName
         )
         try db.save(item)
+        committed = true
+        clearPendingArtwork(trackID: track.id)
+        if let previous {
+            if activeLeases.values.contains(track.id) {
+                previousFiles[track.id, default: []].insert(previous.fileName)
+                if let old = previous.assetHash { replacedAssetHashes[track.id] = old }
+            } else {
+                try? FileManager.default.removeItem(at: audioFileURL(for: previous))
+            }
+            if newArtwork != nil, let old = previous.artworkFileName {
+                try? FileManager.default.removeItem(at: artworkDirectory.appendingPathComponent(old))
+            }
+        }
+        // The watch reads lyrics directly from this stable, per-track path.
+        // A same-volume rename publishes the protected file atomically.
+        if let stagedLyrics, rename(stagedLyrics.path, lyricsURL(trackID: track.id).path) != 0,
+           previous?.hasLyrics != true {
+            item.hasLyrics = false
+            try db.save(item)
+        }
         try enforceQuota(limit: storageLimit, protectedTrackIDs: protectedTrackIDs)
         return item
     }
@@ -457,12 +440,6 @@ public actor WatchOfflineStore {
         guard let written = try storeArtworkFile(from: sourceURL, trackID: trackID, preferredName: fileName) else {
             return
         }
-        clearPendingArtwork(trackID: trackID)
-        // Remove the artwork this cover replaces.
-        if let old = item.artworkFileName, old != written.lastPathComponent {
-            let oldURL = artworkDirectory.appendingPathComponent(old)
-            try? FileManager.default.removeItem(at: oldURL)
-        }
         let updated = WatchOfflineItem(
             track: item.track,
             provider: item.provider,
@@ -480,7 +457,16 @@ public actor WatchOfflineStore {
             fileName: item.fileName,
             artworkFileName: written.lastPathComponent
         )
-        try db.save(updated)
+        do {
+            try db.save(updated)
+        } catch {
+            try? FileManager.default.removeItem(at: written)
+            throw error
+        }
+        clearPendingArtwork(trackID: trackID)
+        if let old = item.artworkFileName, old != written.lastPathComponent {
+            try? FileManager.default.removeItem(at: artworkDirectory.appendingPathComponent(old))
+        }
     }
 
     private func stagePendingArtwork(from sourceURL: URL, trackID: Int, expectedAssetHash: String?) throws {
@@ -512,6 +498,7 @@ public actor WatchOfflineStore {
             try protect(target)
             return target
         } catch {
+            try? FileManager.default.removeItem(at: target)
             return nil
         }
     }

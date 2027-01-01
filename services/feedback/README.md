@@ -260,11 +260,15 @@ Worker 根据 Issue 正文中的设备 ID 查找该设备的 `ios`、`watchos` �
   - 登录接口签发签名 Cookie `goco_telemetry_session`（`HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`，HTTPS 下附带 `Secure`）；当绑定 `RATE_LIMIT_KV` 时，同一 IP 连续失败 10 次将锁定 15 分钟（`429` + `Retry-After: 900`），登录成功后自动清零。
   - `POST /v1/admin/telemetry/login`：提交 `{ "password": "..." }`（兼容 `{ "token": "..." }`）登录并下发签名会话 Cookie。
   - `POST /v1/admin/telemetry/logout`：清除会话 Cookie。
-  - `GET /v1/admin/telemetry/overview`：DAU/WAU/MAU、累计安装、事件量、日趋势、D1/D7/D30 队列留存与环境/地理/运营商分布（参数：`days=1..365` 默认 `30`、`platform=all|ios|watchos`、`channel=prod|all|appstore|testflight|unknown|debug` 默认 `prod` 并排除 `debug`）。
+  - `GET /v1/admin/telemetry/overview`：DAU/WAU/MAU、累计安装、事件量、上一周期环比（`deltas`）、日趋势（含 `error_events`、`playback_starts`、`playback_errors`）、D1/D7/D30 队列留存、生态画像（手表配对/安装、iCloud 同步、已连音乐平台、插件数分桶、音频输出路由）、中国地域速览（`geo_summary`）、可选版本列表（`available_versions`）与环境分布（参数：`days=1..365` 默认 `30`、`platform=all|ios|watchos`、`channel=prod|all|appstore|testflight|unknown|debug` 默认 `prod` 并排除 `debug`、`version` 默认 `all`）。
+  - `GET /v1/admin/telemetry/releases`：各版本累计安装、区间活跃、播放报错率、传表成功率、同步失败数、每日版本渗透趋势与留存队列热力表数据（`days<=30` 按日，`>30` 按周）。
+  - `GET /v1/admin/telemetry/geo`：中国 34 省级行政区（含港澳台）用户分布、省内城市与运营商下钻、以及海外国家/地区排行（参数：`mode=installs|active`、`province`）。
   - `GET /v1/admin/telemetry/features`：播放、手表传输、同步、插件、搜索、歌词、更新提示与反馈漏斗聚合指标。
-  - `GET /v1/admin/telemetry/events`：原始事件分页查询（支持 `days`、`event_name`、`platform`、`channel`、`ip`、`install_id`、`limit<=200`、`offset`）。
+  - `GET /v1/admin/telemetry/events`：原始事件分页查询（支持 `days`、`version`、`event_name`、`platform`、`channel`、`ip`、`install_id`、`limit<=200`、`offset`）。
+  - `GET /v1/admin/telemetry/installs`：安装设备档案列表（支持 `q` 搜索、`sort=last_seen_at|event_count|first_seen_at`、`version`、分页）。
+  - `GET /v1/admin/telemetry/install`：单台设备档案、近期活跃日与最新事件时间线（参数：`install_id`、`limit<=200`）。
   - `GET /v1/admin/telemetry/ips`：IP 与地理/ASN/运营商聚合表（含独立安装数、事件数、错误数、最近上报时间）。
-- `GET /admin/telemetry`：内置响应式亮/暗色单页管理看板（零外部 CDN/字体/脚本，使用每请求随机 nonce CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`X-Robots-Tag: noindex, nofollow`）。界面分「概览 / 稳定性 / 用户构成 / 排查明细」四个视图：概览先给健康结论与核心链路状态、再展示可切换单指标的趋势与留存进度；稳定性为功能列表 + 详情主从视图（含同步类型×结果、插件失败率表），可直接跳转筛选后的相关事件；用户构成按维度切换展示占比；排查明细支持原始事件整行展开（中文属性标签、本地时间、原始 JSON 折叠）与 IP 聚合排序/搜索/联动筛选。
+- `GET /admin/telemetry`：模块化零构建单页管理看板（源码位于 `services/feedback/dashboard/`，零外部 CDN/字体/脚本，每请求随机 nonce CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`X-Robots-Tag: noindex, nofollow`）。采用 Apple / macOS 卡片风与左侧紧凑侧边栏，支持浅色 / 深色 / 跟随系统切换与 URL 状态同步，包含「实时概览」「版本与留存」「功能稳定性」「用户与生态（内置标准中国 34 省 + 南海诸岛离线 SVG 热力图与下钻）」「排查中心（原始事件 / 设备档案 / IP 聚合）」五个视图及右侧滑出检查器抽屉。
 
 ## 部署
 
