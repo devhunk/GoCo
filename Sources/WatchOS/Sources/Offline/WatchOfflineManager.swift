@@ -318,7 +318,6 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     public func importTransferredFile(at fileURL: URL, manifest: WatchOfflineTransferManifest) async throws {
         GoCoRunLog.debug(.watch, "开始导入离线音频 trackID=\(manifest.track.id) format=\(manifest.format.rawValue) quality=\(manifest.quality) bytes=\(manifest.byteCount) hasHash=\(manifest.assetHash?.isEmpty == false)")
         try await validateOfflineStorage()
-        receivedTrackIDs.insert(manifest.track.id)
         _ = try await store.importAudio(
             from: fileURL,
             track: manifest.track,
@@ -335,6 +334,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             storageLimit: config.storageLimit,
             protectedTrackIDs: resumeProtectionTrackIDs()
         )
+        receivedTrackIDs.insert(manifest.track.id)
         GoCoRunLog.info(
             .watch,
             "已保存离线音频 trackID=\(manifest.track.id) bytes=\(manifest.byteCount)"
@@ -413,6 +413,9 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
     /// What the watch currently holds and how much room is left, for the
     /// iPhone's capacity pre-check and "已在手表" display.
     public func inventorySummary() async -> WatchOfflineInventorySummary? {
+        // A prior read may resume after a newer import or deletion. Stamp
+        // before the actor hop so it cannot supersede that newer state.
+        let updatedAt = Date()
         guard let items = try? await store.playableItems() else { return nil }
         // Every playable item is listed, even one stored without a hash: the
         // iPhone reads absence as "not on the watch", so it must not omit a
@@ -432,31 +435,15 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
                 stableKey: item.track.watchIdentityKey ?? item.track.platformIdentityKey
             )
         }
-        // Keep the summary safely under the 60 KB WatchConnectivity wire limit.
-        var candidate = WatchOfflineInventorySummary(
+        // Keep the full snapshot for file delivery. Only the wire transport
+        // can drop optional display rows to fit an inline envelope.
+        return WatchOfflineInventorySummary(
             storedHashes: hashes,
             usedBytes: used,
             availableBytes: available,
+            updatedAt: updatedAt,
             storedTracks: summaries
         )
-        if let encoded = try? WatchWireEnvelope.offlineInventory(candidate).encoded(),
-           encoded.count > 48_000 {
-            var trimmed = summaries
-            while !trimmed.isEmpty {
-                trimmed = Array(trimmed.prefix(trimmed.count / 2))
-                candidate = WatchOfflineInventorySummary(
-                    storedHashes: hashes,
-                    usedBytes: used,
-                    availableBytes: available,
-                    storedTracks: trimmed.isEmpty ? nil : trimmed
-                )
-                if let check = try? WatchWireEnvelope.offlineInventory(candidate).encoded(),
-                   check.count <= 48_000 {
-                    break
-                }
-            }
-        }
-        return candidate
     }
 
     // MARK: - Path 3: Qishui Decrypted Offline Save (APFS CoW before discardWatchPreparation)

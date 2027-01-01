@@ -347,6 +347,14 @@ public actor WatchOfflineStore {
             clearPendingArtwork(trackID: track.id)
             throw OfflineAudioError.retained
         }
+        // Validation can suspend. Plan from the current inventory now, before
+        // publishing any files, and only evict once the new record commits.
+        let pinned = isPinned || previous?.isPinned == true
+        let evictions = try plannedQuotaEvictions(
+            maxBytes: storageLimit.maxBytes,
+            protectedTrackIDs: protectedTrackIDs,
+            importing: (track.id, byteCount, pinned)
+        )
         var playlistIDs = previous?.playlistIDs ?? []
         if let playlistID { playlistIDs.insert(playlistID) }
         // An ordered manifest may have arrived before its audio.
@@ -391,7 +399,7 @@ public actor WatchOfflineStore {
             duration: resolvedDuration,
             assetHash: assetHash,
             playlistIDs: playlistIDs,
-            isPinned: isPinned || previous?.isPinned == true,
+            isPinned: pinned,
             lastPlayedAt: previous?.lastPlayedAt,
             addedAt: now,
             hasLyrics: lyrics != nil || previous?.hasLyrics == true,
@@ -419,7 +427,7 @@ public actor WatchOfflineStore {
             item.hasLyrics = false
             try db.save(item)
         }
-        try enforceQuota(limit: storageLimit, protectedTrackIDs: protectedTrackIDs)
+        for id in evictions { try deleteFilesAndRecord(trackID: id) }
         return item
     }
 
@@ -769,18 +777,28 @@ public actor WatchOfflineStore {
         maxBytes: Int64,
         protectedTrackIDs: Set<Int> = []
     ) throws -> [Int] {
-        guard maxBytes >= 0 else { return [] }
-        let db = try preparedDatabase()
-        let items = try db.allItems().filter { !pendingDeletion.contains($0.id) }
-        var total = items.reduce(Int64(0)) { $0 + $1.byteCount }
+        let evictions = try plannedQuotaEvictions(maxBytes: maxBytes, protectedTrackIDs: protectedTrackIDs)
+        for id in evictions { try deleteFilesAndRecord(trackID: id) }
+        return evictions
+    }
+
+    private func plannedQuotaEvictions(
+        maxBytes: Int64?,
+        protectedTrackIDs: Set<Int>,
+        importing incoming: (id: Int, byteCount: Int64, isPinned: Bool)? = nil
+    ) throws -> [Int] {
+        guard let maxBytes, maxBytes >= 0 else { return [] }
+        // Count a replacement only once. Its old record must never be an
+        // eviction target, since deleting by ID would remove the new version.
+        let items = try preparedDatabase().allItems().filter {
+            $0.id != incoming?.id && !pendingDeletion.contains($0.id)
+        }
+        var total = items.reduce(incoming?.byteCount ?? 0) { $0 + $1.byteCount }
         guard total > maxBytes else { return [] }
 
+        let protectedIDs = protectedTrackIDs.union(activeLeases.values)
         let evictable = items
-            .filter {
-                !$0.isPinned
-                    && !protectedTrackIDs.contains($0.id)
-                    && !activeLeases.values.contains($0.id)
-            }
+            .filter { !$0.isPinned && !protectedIDs.contains($0.id) }
             .sorted { lhs, rhs in
                 let lhsDate = lhs.lastPlayedAt ?? lhs.addedAt
                 let rhsDate = rhs.lastPlayedAt ?? rhs.addedAt
@@ -791,9 +809,13 @@ public actor WatchOfflineStore {
         var evicted: [Int] = []
         for candidate in evictable {
             guard total > maxBytes else { break }
-            try deleteFilesAndRecord(trackID: candidate.id)
             total -= candidate.byteCount
             evicted.append(candidate.id)
+        }
+        // Protected tracks may exceed the cache limit. An ordinary import
+        // must fit or fail without displacing anything already on the watch.
+        if total > maxBytes, let incoming, !incoming.isPinned, !protectedIDs.contains(incoming.id) {
+            throw OfflineAudioError.insufficientSpace
         }
         return evicted
     }

@@ -182,6 +182,54 @@ struct GoCoLocalImportTests {
         try await reopened.releasePlaybackLease(playback)
     }
 
+    @Test("手表配额不足时保留旧版本和其他缓存，能腾出空间时只淘汰最旧的未固定歌曲", arguments: [false, true])
+    func watchImportPlansQuotaBeforePublishing(replacing: Bool) async throws {
+        let root = temporaryDirectory("goco-watch-quota")
+        let files = FileManager.default
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: root) }
+        let store = WatchOfflineStore(directory: root, minimumFreeBytes: 0, validateAudio: { _, _ in })
+        let limit = WatchStorageLimit.oneGB
+
+        func save(_ id: Int, bytes: Int64, pinned: Bool = false, at time: TimeInterval) async throws -> WatchOfflineItem {
+            // Move a sparse file so the real 1 GB limit costs only a few disk blocks.
+            let inbox = root.appendingPathComponent("inbox.mp3")
+            try Data().write(to: inbox)
+            let handle = try FileHandle(forWritingTo: inbox)
+            try handle.truncate(atOffset: UInt64(bytes))
+            try handle.close()
+            return try await store.importAudio(
+                from: inbox, track: .local(id: id, title: "Track", artist: "A", duration: 3),
+                sourceName: LocalTrackSource.sourceName, quality: AudioQuality.standard.rawValue,
+                format: .mp3, duration: 3, assetHash: "version-\(time)", isPinned: pinned,
+                copySource: false, storageLimit: limit, now: Date(timeIntervalSince1970: time))
+        }
+
+        let pinned = try await save(-1, bytes: limit.rawValue - 8, pinned: true, at: 1)
+        let oldest = try await save(-2, bytes: 4, at: 2)
+        let recent = try await save(-3, bytes: 4, at: 3)
+        let incomingID = replacing ? recent.id : -4
+        let audio = root.appendingPathComponent("audio")
+        let originalFiles = Set([pinned.fileName, oldest.fileName, recent.fileName])
+
+        await #expect(throws: OfflineAudioError.insufficientSpace) {
+            _ = try await save(incomingID, bytes: 9, at: 4)
+        }
+        #expect(try Set(files.contentsOfDirectory(atPath: audio.path)) == originalFiles)
+        #expect(try files.contentsOfDirectory(atPath: root.appendingPathComponent("staging").path).isEmpty)
+        #expect(try await store.currentAssetVersion(trackID: incomingID) == (replacing ? recent.assetHash : nil))
+        #expect(try await store.currentAssetVersion(trackID: oldest.id) == oldest.assetHash)
+
+        let saved = try await save(incomingID, bytes: replacing ? 8 : 4, at: 5)
+        #expect(try await store.totalUsedBytes() == limit.rawValue)
+        #expect(try await store.item(trackID: oldest.id) == nil)
+        #expect(try await store.currentAssetVersion(trackID: saved.id) == saved.assetHash)
+        #expect(try await store.currentAssetVersion(trackID: pinned.id) == pinned.assetHash)
+        var expectedFiles = Set([pinned.fileName, saved.fileName])
+        if !replacing { expectedFiles.insert(recent.fileName) }
+        #expect(try Set(files.contentsOfDirectory(atPath: audio.path)) == expectedFiles)
+    }
+
     @Test("播放中删除后旧文件随租约清理，记录不再留下残片")
     func deletionDuringPlaybackFinishesOnRelease() async throws {
         let root = temporaryDirectory("goco-watch-delete")

@@ -767,6 +767,17 @@ public struct WatchOfflineTransferManifest: Codable, Equatable, Sendable {
     public static func fromTransferMetadata(_ metadata: [String: Any]?) -> WatchOfflineTransferManifest? {
         try? decodeTransferMetadata(metadata)
     }
+
+    /// An older receiver may not understand a field such as format, but can
+    /// still identify the exact transfer for an unreadable-file receipt.
+    public static func failureReceipt(from metadata: [String: Any]?, reason: String) -> WatchOfflineReceipt? {
+        guard let data = metadata?[metadataKey] as? Data,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = (object["track"] as? [String: Any])?["id"] as? Int else { return nil }
+        return WatchOfflineReceipt(trackID: id, sourceName: object["sourceName"] as? String ?? "unknown",
+                                   assetHash: object["assetHash"] as? String, status: .failed,
+                                   failureReason: reason, failureKind: .unreadable)
+    }
 }
 
 // MARK: - Watch Storage Receipt

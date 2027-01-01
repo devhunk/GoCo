@@ -24,39 +24,63 @@ struct WatchTransferTabView: View {
     private let importer = LocalAudioImporter()
 
     private var storedRows: [WatchStoredTrackSummary] {
-        if let summaries = bridge.watchInventory?.storedTracks, !summaries.isEmpty {
-            return summaries.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        // Display summaries can be truncated or older than the latest receipts.
+        // Each confirmed ID gets exactly one row, from the first matching source.
+        var remaining = bridge.watchStoredTrackIDs
+        guard !remaining.isEmpty else { return [] }
+        var rows: [WatchStoredTrackSummary] = []
+        rows.reserveCapacity(remaining.count)
+        for summary in bridge.watchInventory?.storedTracks ?? [] where remaining.remove(summary.trackID) != nil {
+            rows.append(summary)
         }
-        let ids = bridge.watchInventory?.storedTrackIDs ?? bridge.watchStoredTrackIDs
-        let localByID = Dictionary(uniqueKeysWithValues: localRecords.map { ($0.id, $0) })
-        var playlistMembers: [Int: GoCoPlaylistMember] = [:]
-        for playlist in watchPlaylists {
-            for member in playlist.members where playlistMembers[member.trackID] == nil {
-                playlistMembers[member.trackID] = member
-            }
-        }
-        return ids.compactMap { trackID -> WatchStoredTrackSummary? in
-            if let record = localByID[trackID] {
-                return WatchStoredTrackSummary(
-                    trackID: trackID,
+        if !remaining.isEmpty {
+            for record in localRecords where remaining.remove(record.id) != nil {
+                rows.append(WatchStoredTrackSummary(
+                    trackID: record.id,
                     title: record.track.name,
                     artist: record.track.artistNames,
                     sourceName: String(localized: "本地"),
                     byteCount: record.byteCount
-                )
+                ))
             }
-            if let member = playlistMembers[trackID] {
-                return WatchStoredTrackSummary(
-                    trackID: trackID,
+        }
+        for playlist in watchPlaylists {
+            guard !remaining.isEmpty else { break }
+            for member in playlist.members where remaining.remove(member.trackID) != nil {
+                rows.append(WatchStoredTrackSummary(
+                    trackID: member.trackID,
                     title: member.title,
                     artist: member.artistNames,
                     sourceName: member.provider?.name ?? String(localized: "本地"),
                     byteCount: 0
-                )
+                ))
             }
-            return nil
         }
-        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        if !remaining.isEmpty {
+            for transfer in bridge.transfers where remaining.remove(transfer.trackID) != nil {
+                rows.append(WatchStoredTrackSummary(
+                    trackID: transfer.trackID,
+                    title: transfer.trackTitle,
+                    artist: transfer.artist,
+                    sourceName: "Apple Watch",
+                    byteCount: 0
+                ))
+            }
+        }
+        for trackID in remaining {
+            rows.append(WatchStoredTrackSummary(
+                trackID: trackID,
+                title: String(localized: "未知歌曲"),
+                artist: "",
+                sourceName: "Apple Watch · ID \(trackID)",
+                byteCount: 0
+            ))
+        }
+        rows.sort {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.trackID < $1.trackID : order == .orderedAscending
+        }
+        return rows
     }
 
     private var activeOrQueuedTransfers: [WatchOfflineTransferStatus] {
@@ -64,6 +88,7 @@ struct WatchTransferTabView: View {
     }
 
     var body: some View {
+        let rows = storedRows
         List {
             if bridge.hasLegacyDecodeError {
                 Section {
@@ -97,7 +122,7 @@ struct WatchTransferTabView: View {
             failuresSection
             localMusicSection
             watchPlaylistsSection
-            storedTracksSection
+            storedTracksSection(rows)
 
             Section {
                 PlayerClearanceSpacer()
@@ -113,7 +138,7 @@ struct WatchTransferTabView: View {
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.transferTasks.failures.map(\.id))
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: localRecords.map(\.id))
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: watchPlaylists.map(\.id))
-        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: storedRows.map(\.id))
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: rows.map(\.id))
         .navigationTitle("传输")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -186,14 +211,16 @@ struct WatchTransferTabView: View {
             statusRow("手表应用", value: bridge.isWatchAppInstalled ? "已安装" : "未安装", active: bridge.isWatchAppInstalled)
             statusRow("即时连接", value: bridge.isReachable ? "已连接" : "后台队列", active: bridge.isReachable)
 
-            if let inventory = bridge.watchInventory {
-                let storedCount = max(inventory.storedHashes.count, bridge.watchStoredTrackIDs.count)
+            let storedCount = bridge.watchStoredTrackIDs.count
+            if bridge.watchInventory != nil || storedCount > 0 {
                 LabeledContent("已存歌曲") {
                     Text("\(storedCount) 首")
                         .monospacedDigit()
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .animation(reduceMotion ? nil : AppAnimation.smooth, value: storedCount)
                 }
+            }
+            if let inventory = bridge.watchInventory {
                 LabeledContent("手表已用") {
                     Text(formatBytes(inventory.usedBytes))
                         .monospacedDigit()
@@ -488,7 +515,7 @@ struct WatchTransferTabView: View {
         }
     }
 
-    private var storedTracksSection: some View {
+    private func storedTracksSection(_ storedRows: [WatchStoredTrackSummary]) -> some View {
         Section {
             if storedRows.isEmpty {
                 Text("Apple Watch 上尚无已确认同步的歌曲。")

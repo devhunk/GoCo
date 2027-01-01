@@ -513,6 +513,166 @@ struct WatchTransferQueueAndSweepTests {
         #expect(withoutFirst == 20_000 + 40_000)
     }
 
+    // MARK: - System Handover and Watch Receipts
+
+    @Test("Stale and unversioned receipts leave a known version in flight or awaiting confirmation",
+          arguments: [WatchOfflineReceipt.Status.stored, .failed], ["old", nil])
+    func unrelatedReceipts(status: WatchOfflineReceipt.Status, hash: String?) {
+        let task = makeTask(id: 41)
+        var snapshot = WatchTransferTaskSnapshot(tasks: [task])
+        var inFlight = [41: task]
+        var awaiting = WatchAwaitingReceiptTracker()
+        let receipt = WatchOfflineReceipt(trackID: 41, sourceName: "local", assetHash: hash, status: status)
+
+        let early = snapshot.settle(receipt, lastSent: task.assetHash, inFlight: &inFlight, awaiting: &awaiting)
+        #expect(!early)
+        #expect(inFlight == [41: task])
+        #expect(snapshot.tasks == [task])
+
+        let handedOff = snapshot.finishHandover(trackID: 41, hash: task.assetHash, errorMessage: nil,
+                                                inFlight: &inFlight, awaiting: &awaiting)
+        #expect(handedOff)
+        let late = snapshot.settle(receipt, lastSent: task.assetHash, inFlight: &inFlight, awaiting: &awaiting)
+        #expect(!late)
+        #expect(awaiting.entry(for: 41)?.task == task)
+        #expect(snapshot.tasks == [task])
+        #expect(snapshot.failures.isEmpty)
+    }
+
+    @Test("Finishing A releases its slot without handing off or failing the queued replacement B",
+          arguments: [false, true])
+    func supersededHandover(failed: Bool) {
+        var old = makeTask(id: 42)
+        old.assetHash = "old"
+        let replacement = makeTask(id: 42, queuedAt: 10)
+        var snapshot = WatchTransferTaskSnapshot(tasks: [replacement])
+        var inFlight = [42: old]
+        var awaiting = WatchAwaitingReceiptTracker()
+        let error = failed ? "Disconnected" : nil
+
+        let accepted = snapshot.finishHandover(trackID: 42, hash: old.assetHash, errorMessage: error,
+                                               inFlight: &inFlight, awaiting: &awaiting)
+        #expect(!accepted)
+        #expect(inFlight.isEmpty)
+        #expect(snapshot.tasks == [replacement])
+        #expect(snapshot.failures.isEmpty)
+        #expect(awaiting.trackIDs.isEmpty)
+
+        inFlight[42] = replacement
+        let duplicate = snapshot.finishHandover(trackID: 42, hash: old.assetHash, errorMessage: error,
+                                                inFlight: &inFlight, awaiting: &awaiting)
+        #expect(!duplicate)
+        #expect(inFlight == [42: replacement])
+    }
+
+    @Test("A receipt for the last sent version releases only its own flight while a newer version queues",
+          arguments: [WatchOfflineReceipt.Status.stored, .failed])
+    func supersededFlightReceipt(status: WatchOfflineReceipt.Status) {
+        var old = makeTask(id: 43)
+        old.assetHash = "old"
+        let replacement = makeTask(id: 43, queuedAt: 10)
+        var snapshot = WatchTransferTaskSnapshot(tasks: [replacement])
+        var inFlight = [43: old]
+        var awaiting = WatchAwaitingReceiptTracker()
+        let receipt = WatchOfflineReceipt(trackID: 43, sourceName: "local", assetHash: old.assetHash, status: status)
+
+        let accepted = snapshot.settle(receipt, lastSent: old.assetHash, inFlight: &inFlight, awaiting: &awaiting)
+        #expect(!accepted)
+        #expect(inFlight.isEmpty)
+        #expect(snapshot.tasks == [replacement])
+        #expect(snapshot.failures.isEmpty)
+    }
+
+    @Test("A system callback after a receipt cannot reopen the request or overwrite a watch failure",
+          arguments: [WatchOfflineReceipt.Status.stored, .failed], [false, true])
+    func receiptBeforeHandover(status: WatchOfflineReceipt.Status, sendFailed: Bool) {
+        let task = makeTask(id: 44)
+        var snapshot = WatchTransferTaskSnapshot(tasks: [task])
+        var inFlight = [44: task]
+        var awaiting = WatchAwaitingReceiptTracker()
+        let receipt = WatchOfflineReceipt(trackID: 44, sourceName: "local", assetHash: task.assetHash, status: status)
+
+        let accepted = snapshot.settle(receipt, lastSent: task.assetHash, inFlight: &inFlight, awaiting: &awaiting)
+        #expect(accepted)
+        #expect(inFlight.isEmpty)
+        #expect(snapshot.tasks.isEmpty)
+        if status == .failed {
+            #expect(snapshot.failures.first?.failureReason == .watchFailed)
+        } else {
+            #expect(snapshot.failures.isEmpty)
+        }
+
+        let settled = snapshot
+        let late = snapshot.finishHandover(trackID: 44, hash: task.assetHash,
+                                           errorMessage: sendFailed ? "Disconnected" : nil,
+                                           inFlight: &inFlight, awaiting: &awaiting)
+        #expect(!late)
+        #expect(snapshot == settled)
+        #expect(awaiting.trackIDs.isEmpty)
+    }
+
+    @Test("A successful handover keeps the request until the matching watch receipt settles it",
+          arguments: [WatchOfflineReceipt.Status.stored, .failed])
+    func matchingReceiptAfterHandover(status: WatchOfflineReceipt.Status) {
+        let task = makeTask(id: 45, bytes: 500, playlistID: -2)
+        var snapshot = WatchTransferTaskSnapshot(tasks: [task])
+        var inFlight = [45: task]
+        var awaiting = WatchAwaitingReceiptTracker()
+        let handedOff = snapshot.finishHandover(trackID: 45, hash: task.assetHash, errorMessage: nil,
+                                                inFlight: &inFlight, awaiting: &awaiting)
+        #expect(handedOff)
+        #expect(inFlight.isEmpty)
+        #expect(snapshot.tasks == [task])
+        #expect(awaiting.entry(for: 45)?.task == task)
+
+        let receipt = WatchOfflineReceipt(
+            trackID: 45, sourceName: "local", assetHash: task.assetHash, status: status, byteCount: 800,
+            failureReason: status == .failed ? "空间不足" : nil,
+            failureKind: status == .failed ? .insufficientSpace : nil
+        )
+        let accepted = snapshot.settle(receipt, lastSent: task.assetHash, inFlight: &inFlight, awaiting: &awaiting)
+        #expect(accepted)
+        #expect(snapshot.tasks.isEmpty)
+        #expect(awaiting.trackIDs.isEmpty)
+        if status == .failed {
+            var failed = task
+            failed.failureReason = .insufficientSpace
+            failed.failureDetail = "空间不足"
+            failed.byteCount = 800
+            #expect(snapshot.failures == [failed])
+        } else {
+            #expect(snapshot.failures.isEmpty)
+        }
+    }
+
+    @Test("After relaunch the persisted task can accept a system completion without an in-memory flight",
+          arguments: [false, true])
+    func handoverAfterRelaunch(sendFailed: Bool) throws {
+        let task = makeTask(id: 46, priority: WatchPendingTransfer.Priority.userRequest, playlistID: -2)
+        let data = try JSONEncoder().encode(WatchTransferTaskSnapshot(tasks: [task]))
+        var snapshot = try JSONDecoder().decode(WatchTransferTaskSnapshot.self, from: data)
+        var inFlight: [Int: WatchPendingTransfer] = [:]
+        var awaiting = WatchAwaitingReceiptTracker()
+
+        let accepted = snapshot.finishHandover(trackID: 46, hash: task.assetHash,
+                                               errorMessage: sendFailed ? "Disconnected" : nil,
+                                               inFlight: &inFlight, awaiting: &awaiting)
+        #expect(accepted)
+        #expect(inFlight.isEmpty)
+        if sendFailed {
+            var failed = task
+            failed.failureReason = .sendFailed
+            failed.failureDetail = "Disconnected"
+            #expect(snapshot.failures == [failed])
+            #expect(snapshot.tasks.isEmpty)
+            #expect(awaiting.trackIDs.isEmpty)
+        } else {
+            #expect(snapshot.tasks == [task])
+            #expect(snapshot.failures.isEmpty)
+            #expect(awaiting.entry(for: 46)?.task == task)
+        }
+    }
+
     // MARK: - Post-Handover Awaiting Receipt Tracking
 
     @Test("Handover awaiting receipt blocks re-send for same version until receipt, retry, or upgrade")
@@ -541,11 +701,10 @@ struct WatchTransferQueueAndSweepTests {
         // A newer sentTrackVersions value also prevents skipping an unversioned task.
         #expect(!tracker.shouldSkip(trackID: task.trackID, assetHash: nil, sentVersion: "aac128-hash-101"))
 
-        // Receipt matching: stale receipt for another hash must not clear it;
-        // matching (or unversioned) receipt clears it so retry/re-send works.
+        // Only the exact hash can clear a versioned handover.
         #expect(!tracker.matchesReceipt(trackID: task.trackID, assetHash: "aac128-hash-101"))
         #expect(tracker.matchesReceipt(trackID: task.trackID, assetHash: sameHash))
-        #expect(tracker.matchesReceipt(trackID: task.trackID, assetHash: nil))
+        #expect(!tracker.matchesReceipt(trackID: task.trackID, assetHash: nil))
 
         // After clearing (e.g. on .failed receipt or explicit manual retry), drain proceeds.
         tracker.remove(trackID: task.trackID)
@@ -603,6 +762,7 @@ struct WatchTransferQueueAndSweepTests {
             handedOffAt: handedOffAt
         )
         #expect(tracker.shouldSkip(trackID: 202, assetHash: nil, sentVersion: nil))
+        #expect(tracker.matchesReceipt(trackID: 202, assetHash: nil))
         #expect(!tracker.shouldSkip(trackID: 202, assetHash: "aac256-hash-202", sentVersion: nil))
         #expect(!tracker.isConfirmedByInventory(
             trackID: 202,

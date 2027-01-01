@@ -122,6 +122,12 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
 
     private var pendingOutgoing: [PendingOutgoingMessage] = []
     private var pendingContextSnapshots: [String: Data] = [:]
+    private var latestInventoryDate: Date?
+    private var pendingInventory: WatchOfflineInventorySummary?
+    private var preparingInventory = false
+    private var inventoryFileInFlight: (name: String, canRetry: Bool)?
+    private static let inventoryDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("goco-watch-inventory", isDirectory: true)
 
     /// Initializes the shared companion client early enough to register cached
     /// iPhone-hosted plugin descriptors before `WatchAccountStore` normalizes
@@ -272,8 +278,10 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             pendingOutgoing.removeAll()
             for item in queued { sendReliably(item.data, contextKey: item.contextKey) }
             if !wasActivated {
-                Task { await reportOfflineSnapshot() }
+                removeAbandonedInventoryFiles(on: session)
+                enqueueInboundWork { [self] in await reportOfflineSnapshot() }
             }
+            flushInventory()
         }
         hasContentPending = session.hasContentPending
         if error != nil || !isActivated {
@@ -791,12 +799,76 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
     /// Send the watch's own view of stored files back to the iPhone so it can
     /// show "已在手表" without asking again, and drop entries deleted here.
     public func sendOfflineInventory(_ summary: WatchOfflineInventorySummary) {
-        guard let data = try? WatchWireEnvelope.offlineInventory(summary).encoded() else { return }
-        GoCoRunLog.info(
-            .inventory,
-            "已上报手表曲库 count=\(summary.storedHashes.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
-        )
-        sendSnapshot(data, contextKey: Self.envelopeUserInfoKey)
+        guard WCSession.isSupported() else { return }
+        if let latestInventoryDate, summary.updatedAt <= latestInventoryDate { return }
+        latestInventoryDate = summary.updatedAt
+        pendingInventory = summary
+        flushInventory()
+    }
+
+    /// A burst of imports can produce one large snapshot per song. Let an
+    /// existing transfer finish, then send only the newest pending snapshot.
+    private func flushInventory() {
+        guard !preparingInventory, let summary = pendingInventory else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated else {
+            activate()
+            return
+        }
+        guard inventoryFileInFlight == nil,
+              !session.outstandingFileTransfers.contains(where: {
+                  WatchInventoryTransport.isInventoryFile($0.file.metadata)
+              }) else { return }
+
+        pendingInventory = nil
+        preparingInventory = true
+        // Keep the background task alive through encoding and WCSession handoff.
+        enqueueInboundWork { [self] in
+            defer {
+                preparingInventory = false
+                flushInventory()
+            }
+            do {
+                let payload = try await Task.detached(priority: .utility) {
+                    try WatchInventoryTransport.prepare(summary)
+                }.value
+                guard pendingInventory == nil else { return }
+                guard session.activationState == .activated else {
+                    pendingInventory = summary
+                    return
+                }
+                switch payload {
+                case .envelope(let data):
+                    sendSnapshot(data, contextKey: Self.envelopeUserInfoKey)
+                case .file(let data):
+                    let directory = Self.inventoryDirectory
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let url = directory.appendingPathComponent("\(UUID().uuidString).json")
+                    try data.write(to: url, options: .atomic)
+                    inventoryFileInFlight = (url.lastPathComponent, true)
+                    _ = session.transferFile(url, metadata: WatchInventoryTransport.fileMetadata)
+                }
+                GoCoRunLog.info(
+                    .inventory,
+                    "已上报手表曲库 count=\(summary.storedHashes.count) availableBytes=\(summary.availableBytes.map(String.init) ?? "unknown")"
+                )
+            } catch {
+                GoCoRunLog.error(.inventory, "手表曲库上报失败 reason=\(GoCoRunLog.describe(error))")
+            }
+        }
+    }
+
+    /// A transfer survives a watch app restart. Keep its source file intact
+    /// and reclaim abandoned staging files from interrupted sends.
+    private func removeAbandonedInventoryFiles(on session: WCSession) {
+        let activeNames = Set(session.outstandingFileTransfers.compactMap { transfer in
+            WatchInventoryTransport.isInventoryFile(transfer.file.metadata) ? transfer.file.fileURL.lastPathComponent : nil
+        })
+        let files = try? FileManager.default.contentsOfDirectory(at: Self.inventoryDirectory, includingPropertiesForKeys: nil)
+        for url in files ?? [] where !activeNames.contains(url.lastPathComponent)
+            && url.lastPathComponent != inventoryFileInFlight?.name {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     /// Send the watch's readiness for one or more playlists so the iPhone's
@@ -953,16 +1025,6 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
             sendOfflineInventory(inventory)
         }
         offlineManager.reportPlaylistStatuses()
-    }
-
-    /// The iPhone can still read the manifest's raw JSON bytes even when a
-    /// newer field keeps this build from decoding it; that is enough to name
-    /// the track on the failure receipt.
-    private nonisolated static func trackID(fromRawMetadata metadata: [String: Any]?) -> Int? {
-        guard let data = metadata?[WatchOfflineTransferManifest.metadataKey] as? Data,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let id = (object["track"] as? [String: Any])?["id"] as? Int else { return nil }
-        return id
     }
 
     /// A failed import must still answer the iPhone: a receipt carrying the
@@ -1217,6 +1279,27 @@ extension WatchCompanionClient: WCSessionDelegate {
         }
     }
 
+    nonisolated public func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        guard WatchInventoryTransport.isInventoryFile(fileTransfer.file.metadata) else { return }
+        let name = fileTransfer.file.fileURL.lastPathComponent
+        enqueueInboundWork { [self] in
+            let url = Self.inventoryDirectory.appendingPathComponent(name)
+            let current = inventoryFileInFlight?.name == name
+            if let error {
+                GoCoRunLog.warning(.inventory, "曲库快照传输失败 reason=\(GoCoRunLog.describe(error))")
+                if current, inventoryFileInFlight?.canRetry == true, pendingInventory == nil,
+                   session.activationState == .activated, FileManager.default.fileExists(atPath: url.path) {
+                    inventoryFileInFlight = (name, false)
+                    _ = session.transferFile(url, metadata: WatchInventoryTransport.fileMetadata)
+                    return
+                }
+            }
+            try? FileManager.default.removeItem(at: url)
+            if current { inventoryFileInFlight = nil }
+            flushInventory()
+        }
+    }
+
     nonisolated public func session(_ session: WCSession, didReceive file: WCSessionFile) {
         // A large playlist manifest travels as a file (it cannot fit one
         // wire payload). The body names its own playlist and version; the
@@ -1263,16 +1346,12 @@ extension WatchCompanionClient: WCSessionDelegate {
         do {
             manifest = try WatchOfflineTransferManifest.decodeTransferMetadata(file.metadata)
         } catch {
-            let trackID = Self.trackID(fromRawMetadata: file.metadata)
+            let receipt = WatchOfflineTransferManifest.failureReceipt(
+                from: file.metadata, reason: String(localized: "Apple Watch 无法读取传输的文件"))
+            let trackID = receipt?.trackID
             GoCoRunLog.error(.watch, "无法读取传输清单 trackID=\(trackID.map(String.init) ?? "unknown") reason=\(GoCoRunLog.describe(error))")
             enqueueInboundWork { [weak self] in
-                if let trackID {
-                    self?.sendFailureReceipt(
-                        trackID: trackID,
-                        sourceName: "unknown",
-                        reason: String(localized: "Apple Watch 无法读取传输的文件"),
-                        kind: .unreadable)
-                }
+                if let receipt { self?.sendOfflineReceipt(receipt) }
                 Self.trackConnectivityTransferResult(
                     manifest: nil,
                     outcome: "failed",
