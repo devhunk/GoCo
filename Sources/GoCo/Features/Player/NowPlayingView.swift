@@ -1636,7 +1636,13 @@ private struct NowPlayingTrackInfoRow: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
             }
-            if let track = player.currentTrack {
+            if player.playbackStoppedByFailure {
+                Text("暂时无法播放")
+                    .font(subtitleFont)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("playbackFailureStatus")
+            } else if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
                     track: track,
                     font: subtitleFont,

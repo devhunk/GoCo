@@ -313,7 +313,7 @@ struct IOSMiniPlayerBar: View {
 
                 // The compact inline accessory has room for the title only.
                 if !presentation.isInline {
-                    Text(player.currentTrack?.artistNames ?? "GoCo")
+                    Text(trackSubtitle ?? "GoCo")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -338,12 +338,16 @@ struct IOSMiniPlayerBar: View {
     private let controlSize: CGFloat = 44
     private let controlIconSize: CGFloat = 20
 
+    private var trackSubtitle: String? {
+        player.playbackStoppedByFailure ? String(localized: "暂时无法播放") : player.currentTrack?.artistNames
+    }
+
     private var nowPlayingAccessibilityLabel: String {
         let title = player.currentTrack?.name ?? String(localized: "正在播放")
-        guard let artist = player.currentTrack?.artistNames, !artist.isEmpty else {
+        guard let subtitle = trackSubtitle, !subtitle.isEmpty else {
             return title
         }
-        return "\(title)，\(artist)"
+        return "\(title)，\(subtitle)"
     }
 
     private var expandGesture: some Gesture {

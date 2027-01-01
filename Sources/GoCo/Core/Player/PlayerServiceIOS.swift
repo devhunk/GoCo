@@ -31,6 +31,8 @@
         @Published private(set) var currentIndex = -1
         @Published private(set) var currentTrack: Track? {
             didSet {
+                // A retry can start a new attempt with the same track ID.
+                if playbackStoppedByFailure { playbackStoppedByFailure = false }
                 guard currentTrack?.id != oldValue?.id else { return }
                 lyricsTimingSteps =
                     currentTrack.map {
@@ -92,6 +94,7 @@
             }
         }
         @Published private(set) var hasLoadedPlaybackItem = false
+        @Published private(set) var playbackStoppedByFailure = false
         @Published private(set) var duration: TimeInterval = 0
         typealias AudioQualityBadgeState = PlaybackState.AudioQualityBadge
         /// Keep the last resolved badge while the next stream is being resolved.
@@ -207,7 +210,7 @@
             (trackID: Int, generation: Int, requestID: UUID, task: Task<Void, Never>)?
         private var consecutiveFailures = 0
         private var attemptedUnblockSources: Set<AudioSourceID> = []
-        /// Why the current track's sources failed so far, for the final message.
+        /// Keep per-source failures for diagnostics without interrupting playback.
         private var playbackFailure: PlaybackFailure?
         /// The unblock loop owns failures of the stream it is opening.
         private var openingUnblockGeneration: Int?
@@ -1899,7 +1902,6 @@
                 ?? (failure.official ?? failure.sources.last?.reason).map(
                     TelemetryFallbackError.init(message:))
             emitTelemetryPlaybackError(for: track, error: terminalError, isTerminal: true)
-            ToastCenter.shared.show(failure.message(for: track))
             guard isPlaying else {
                 clearEngine()
                 releaseCurrentPlaybackResources()
@@ -1907,10 +1909,13 @@
             }
             if consecutiveFailures < 5 {
                 advancingAfterFailure = true
-                advanceToNext(userInitiated: false)
+                if advanceToNext(userInitiated: false) { return }
+                advancingAfterFailure = false
             } else {
                 isPlaying = false
             }
+            // Only a stopped queue needs feedback. Automatic skips stay silent.
+            if !isPlaying { playbackStoppedByFailure = true }
         }
 
         private func loadResolvedURL(
