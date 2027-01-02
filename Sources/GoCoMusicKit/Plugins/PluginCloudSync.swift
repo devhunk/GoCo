@@ -182,6 +182,7 @@ public final class PluginCloudSync: ObservableObject {
     private let manager: PluginManager
     private let transport: any PluginCloudTransport
     private let defaults: UserDefaults
+    private let sponsorGate: @MainActor () -> Bool
     private let enabledKey = "plugins.cloud.enabled"
     private let accountKey = "plugins.cloud.account"
     private let deletionKey = "plugins.cloud.deletions"
@@ -191,10 +192,16 @@ public final class PluginCloudSync: ObservableObject {
     private var applying = false
     private var keepIDs: Set<String> = []
 
-    init(manager: PluginManager, transport: any PluginCloudTransport, defaults: UserDefaults) {
+    init(
+        manager: PluginManager,
+        transport: any PluginCloudTransport,
+        defaults: UserDefaults,
+        sponsorGate: (@MainActor () -> Bool)? = nil
+    ) {
         self.manager = manager
         self.transport = transport
         self.defaults = defaults
+        self.sponsorGate = sponsorGate ?? { SponsorEntitlementManager.shared.canUseICloudSync }
         enabled = defaults.bool(forKey: enabledKey)
     }
 
@@ -202,6 +209,7 @@ public final class PluginCloudSync: ObservableObject {
         guard CloudSyncEngine.shared.isEnabled else { return }
         CloudSyncEngine.shared.onRemoteChange = { [weak self] in self?.request() }
         observeChanges()
+        guard sponsorGate() else { return }
         request()
     }
 
@@ -218,6 +226,10 @@ public final class PluginCloudSync: ObservableObject {
     }
 
     public func setEnabled(_ value: Bool) {
+        if value && !sponsorGate() {
+            SponsorEntitlementManager.shared.requestGateUI(.iCloudSync)
+            return
+        }
         guard enabled != value else { return }
         enabled = value
         defaults.set(value, forKey: enabledKey)
@@ -240,7 +252,7 @@ public final class PluginCloudSync: ObservableObject {
     }
 
     public func request() {
-        guard enabled else { return }
+        guard enabled, sponsorGate() else { return }
         guard task == nil else { again = true; return }
         let ticket = generation
         task = Task {
@@ -264,7 +276,7 @@ public final class PluginCloudSync: ObservableObject {
     }
 
     public func finishRemoteChange() async {
-        guard enabled else { return }
+        guard enabled, sponsorGate() else { return }
         if task == nil { request() }
         await task?.value
     }
@@ -282,7 +294,7 @@ public final class PluginCloudSync: ObservableObject {
     }
 
     func synchronize() async throws {
-        guard enabled else { return }
+        guard enabled, sponsorGate() else { return }
         await manager.bootstrap()
         do {
             let identity = try await account()
@@ -415,6 +427,10 @@ public final class PluginCloudSync: ObservableObject {
     }
 
     public func stageUpdate(_ item: Pending) async throws -> StagedPlugin {
+        guard sponsorGate() else {
+            SponsorEntitlementManager.shared.requestGateUI(.iCloudSync)
+            throw CloudSyncEngine.CloudSyncError.unavailable
+        }
         let ticket = generation
         _ = try await account()
         guard let package = item.package else { throw PluginCloudError.changed }
