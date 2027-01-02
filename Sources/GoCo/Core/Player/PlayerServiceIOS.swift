@@ -9,6 +9,32 @@
         case lyrics, queue
     }
 
+    /// Pure gate policy for playback so unit tests can verify local vs
+    /// non-local decisions across all remote-config flag combinations.
+    enum SponsorPlaybackGate {
+        static func decision(
+            isLocal: Bool,
+            isDownloadedOrOffline: Bool,
+            canUsePlugins: Bool,
+            canPlayDownloadedPluginTracks: Bool
+        ) -> SponsorGateReason? {
+            if isLocal { return nil }
+            if isDownloadedOrOffline {
+                return canPlayDownloadedPluginTracks ? nil : .downloadedTrack
+            }
+            return canUsePlugins ? nil : .plugins
+        }
+
+        static func blockedMessage(for reason: SponsorGateReason) -> String {
+            switch reason {
+            case .downloadedTrack:
+                return String(localized: "赞助权益已到期或未解锁，暂无法播放已下载的在线曲目，本地导入音乐仍可免费播放")
+            default:
+                return String(localized: "赞助权益已到期或未解锁，暂无法使用插件与在线播放，本地导入音乐仍可免费播放")
+            }
+        }
+    }
+
     /// The playback engine: queue, shuffle/repeat, personal FM, URL resolution,
     /// lyrics and playback history, backed by the iOS streaming deck.
     /// High-frequency playback position, isolated so per-tick updates only
@@ -636,6 +662,12 @@
 
         func playQishuiScene(_ scene: QishuiListeningScene, provider: MusicProvider = .qishui) {
             guard pendingQishuiScene != scene else { return }
+            guard SponsorEntitlementManager.shared.canUsePlugins else {
+                pause()
+                ToastCenter.shared.show(SponsorPlaybackGate.blockedMessage(for: .plugins))
+                SponsorEntitlementManager.shared.requestGateUI(.plugins)
+                return
+            }
             pause()
             let outgoing = currentTrack
             let played = QishuiPlayedMedia(track: outgoing, position: progress)
@@ -675,6 +707,7 @@
         /// songs keep their own platform.
         private func prefersRankedPlatform(for track: Track) -> Bool {
             !track.isGoCoLocal && !isFMMode && source.qishuiFeed == nil && networkState.connected
+                && SponsorEntitlementManager.shared.canUsePlugins
                 && !DownloadManager.shared.isDownloaded(trackID: track.id)
         }
 
@@ -1339,6 +1372,12 @@
 
         /// - Parameter provider: the platform to roam; defaults to the active one.
         func startFM(provider: MusicProvider? = nil, qqScene: QQMusicRecommendationMode? = nil) {
+            if !usesOfflineQueue && !SponsorEntitlementManager.shared.canUsePlugins {
+                pause()
+                ToastCenter.shared.show(SponsorPlaybackGate.blockedMessage(for: .plugins))
+                SponsorEntitlementManager.shared.requestGateUI(.plugins)
+                return
+            }
             let context = MusicProviderContext.shared
             let provider = provider ?? context.current
             let switchesProvider = context.fmProvider != provider
@@ -1385,6 +1424,12 @@
             guard isFMMode, fmLoadID == nil else { return }
             if usesOfflineQueue {
                 advanceOffline()
+                return
+            }
+            guard SponsorEntitlementManager.shared.canUsePlugins else {
+                pause()
+                ToastCenter.shared.show(SponsorPlaybackGate.blockedMessage(for: .plugins))
+                SponsorEntitlementManager.shared.requestGateUI(.plugins)
                 return
             }
             if fmUpcoming.isEmpty {
@@ -1452,6 +1497,12 @@
         }
 
         private func loadMoreQishui(_ state: QishuiFeedState, userInitiated: Bool) {
+            guard SponsorEntitlementManager.shared.canUsePlugins else {
+                pause()
+                ToastCenter.shared.show(SponsorPlaybackGate.blockedMessage(for: .plugins))
+                SponsorEntitlementManager.shared.requestGateUI(.plugins)
+                return
+            }
             pause()
             qishuiFeedDrained = true
             isLoadingQishuiFeed = true
@@ -1551,12 +1602,6 @@
             itemRetryTask?.cancel()
             itemRetryTask = nil
             resetTelemetryTrackState(preservingSource: false)
-            isPlaying = true
-            lyricsCursor.activeIndex = nil
-            // Before the URL is even resolved: holds the bars still rather than
-            // letting them fall back to the decorative animation for the moment it
-            // takes to find out whether this source can be tapped.
-            AudioSpectrum.shared.beginPreparing()
             resolveGeneration += 1
             let generation = resolveGeneration
             if advancingAfterFailure {
@@ -1565,10 +1610,41 @@
                 consecutiveFailures = 0
             }
 
+            trackResolution?.task.cancel()
+            if !track.isGoCoLocal {
+                let sponsor = SponsorEntitlementManager.shared
+                if let localLease,
+                   let reason = SponsorPlaybackGate.decision(
+                       isLocal: false,
+                       isDownloadedOrOffline: true,
+                       canUsePlugins: sponsor.canUsePlugins,
+                       canPlayDownloadedPluginTracks: sponsor.canPlayDownloadedPluginTracks
+                   ) {
+                    Task { try? await OfflineStore.shared.release(localLease) }
+                    blockPlaybackForSponsor(reason: reason, generation: generation)
+                    return
+                }
+                if localLease == nil,
+                   !sponsor.canUsePlugins,
+                   !sponsor.canPlayDownloadedPluginTracks {
+                    let isOffline = usesOfflineQueue || DownloadManager.shared.isDownloaded(trackID: track.id)
+                    blockPlaybackForSponsor(
+                        reason: isOffline ? .downloadedTrack : .plugins,
+                        generation: generation
+                    )
+                    return
+                }
+            }
+
+            isPlaying = true
+            lyricsCursor.activeIndex = nil
+            // Before the URL is even resolved: holds the bars still rather than
+            // letting them fall back to the decorative animation for the moment it
+            // takes to find out whether this source can be tapped.
+            AudioSpectrum.shared.beginPreparing()
             NowPlayingManager.shared.updateMetadata(for: track, duration: track.duration)
             persistState()
 
-            trackResolution?.task.cancel()
             let resolution = Task {
                 defer {
                     if trackResolution?.generation == generation { trackResolution = nil }
@@ -1633,12 +1709,14 @@
                 }
             }
             let settings = SettingsManager.shared
+            let sponsor = SponsorEntitlementManager.shared
             // Resolve the real highest tier before choosing a local cache key. A
             // lower-tier prefetch must never silently override "always highest".
             // Qishui decrypts a whole file per request, so it is asked only once nothing local plays.
             var official: PlaybackSourceResolver.Official?
             if settings.prefersHighestQuality, networkState.connected,
-                track.platformSong?.source != .qishui
+                track.platformSong?.source != .qishui,
+                track.isGoCoLocal || sponsor.canUsePlugins
             {
                 official = await PlaybackSourceResolver.official(track)
                 guard generation == resolveGeneration else { return }
@@ -1647,6 +1725,7 @@
                 official?.data?.resolvedAudioQuality?.rawValue ?? official?.data?.level
                 ?? settings.preferredPlaybackQuality.rawValue
             let cacheEnabled = SettingsManager.shared.enableAudioCache && !skipsLocalCopies
+                && (track.isGoCoLocal || sponsor.canPlayDownloadedPluginTracks)
 
             // A downloaded copy beats the network, and is all there is without one.
             if !skipsLocalCopies,
@@ -1708,6 +1787,15 @@
 
             // Without a network, the cache is the last place to look.
             if usesOfflineQueue {
+                if let reason = SponsorPlaybackGate.decision(
+                    isLocal: track.isGoCoLocal,
+                    isDownloadedOrOffline: true,
+                    canUsePlugins: sponsor.canUsePlugins,
+                    canPlayDownloadedPluginTracks: sponsor.canPlayDownloadedPluginTracks
+                ) {
+                    blockPlaybackForSponsor(reason: reason, generation: generation)
+                    return
+                }
                 if cacheEnabled,
                     await loadFallbackCache(for: track, generation: generation, resumeAt: resumeAt)
                 {
@@ -1715,6 +1803,16 @@
                 }
                 guard generation == resolveGeneration else { return }
                 unavailableOffline(track, generation: generation)
+                return
+            }
+
+            if let reason = SponsorPlaybackGate.decision(
+                isLocal: track.isGoCoLocal,
+                isDownloadedOrOffline: false,
+                canUsePlugins: sponsor.canUsePlugins,
+                canPlayDownloadedPluginTracks: sponsor.canPlayDownloadedPluginTracks
+            ) {
+                blockPlaybackForSponsor(reason: reason, generation: generation)
                 return
             }
 
@@ -1905,6 +2003,15 @@
             guard isPlaying else {
                 clearEngine()
                 releaseCurrentPlaybackResources()
+                return
+            }
+            if let reason = SponsorPlaybackGate.decision(
+                isLocal: track.isGoCoLocal,
+                isDownloadedOrOffline: false,
+                canUsePlugins: SponsorEntitlementManager.shared.canUsePlugins,
+                canPlayDownloadedPluginTracks: SponsorEntitlementManager.shared.canPlayDownloadedPluginTracks
+            ) {
+                blockPlaybackForSponsor(reason: reason, generation: resolveGeneration)
                 return
             }
             if consecutiveFailures < 5 {
@@ -2159,6 +2266,7 @@
             itemRetryTask = Task { [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 if let reason, ConnectivityFailure.matches(reason),
+                    track.isGoCoLocal || SponsorEntitlementManager.shared.canPlayDownloadedPluginTracks,
                     let lease = await self.acquireOfflineLease(
                         for: track, generation: generation, anyQuality: true)
                 {
@@ -2175,6 +2283,15 @@
                 guard !Task.isCancelled, generation == self.resolveGeneration,
                     !requiresActivePlayback || self.isPlaying
                 else { return }
+                if let gateReason = SponsorPlaybackGate.decision(
+                    isLocal: track.isGoCoLocal,
+                    isDownloadedOrOffline: false,
+                    canUsePlugins: SponsorEntitlementManager.shared.canUsePlugins,
+                    canPlayDownloadedPluginTracks: SponsorEntitlementManager.shared.canPlayDownloadedPluginTracks
+                ) {
+                    self.blockPlaybackForSponsor(reason: gateReason, generation: generation)
+                    return
+                }
                 let official = PlaybackSourceResolver.Official(error: reason)
                 guard
                     let rest = await self.openResolvedSource(
@@ -2387,6 +2504,7 @@
                 lyricsLoadFailed = false
                 return
             }
+            guard SponsorEntitlementManager.shared.canUsePlugins else { return }
             do {
                 guard !usesOfflineQueue else { throw URLError(.notConnectedToInternet) }
                 let cacheHit: Bool
@@ -2622,10 +2740,34 @@
             return lease
         }
 
+        private func blockPlaybackForSponsor(reason: SponsorGateReason, generation: Int) {
+            guard generation == resolveGeneration else { return }
+            clearEngine()
+            releaseCurrentPlaybackResources()
+            isPlaying = false
+            isBuffering = false
+            pendingAutoAdvance = false
+            advancingAfterFailure = false
+            consecutiveFailures = 0
+            NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+            ToastCenter.shared.show(SponsorPlaybackGate.blockedMessage(for: reason))
+            SponsorEntitlementManager.shared.requestGateUI(reason)
+        }
+
         private func playOfflineFile(
             _ lease: OfflinePlaybackLease, for track: Track, generation: Int,
             resumeAt: TimeInterval = 0
         ) async {
+            if let reason = SponsorPlaybackGate.decision(
+                isLocal: track.isGoCoLocal,
+                isDownloadedOrOffline: true,
+                canUsePlugins: SponsorEntitlementManager.shared.canUsePlugins,
+                canPlayDownloadedPluginTracks: SponsorEntitlementManager.shared.canPlayDownloadedPluginTracks
+            ) {
+                try? await OfflineStore.shared.release(lease)
+                blockPlaybackForSponsor(reason: reason, generation: generation)
+                return
+            }
             servedQishuiQualityOption = nil
             telemetryDeliveryMode = "offline"
             servedQuality = AudioQualityCheck.localLevel(
@@ -2648,7 +2790,8 @@
             releaseCurrentPlaybackResources()
             itemRetryTask = Task { [weak self] in
                 guard let self, !Task.isCancelled else { return }
-                if let lease = await self.acquireOfflineLease(
+                if track.isGoCoLocal || SponsorEntitlementManager.shared.canPlayDownloadedPluginTracks,
+                   let lease = await self.acquireOfflineLease(
                     for: track, generation: recovery, anyQuality: true)
                 {
                     guard !Task.isCancelled, recovery == self.resolveGeneration else {
@@ -2699,6 +2842,14 @@
             let generation = resolveGeneration
             var candidates = nextCandidates()
             if excludingFailedCurrent { candidates.removeAll { $0.origin == .queue(currentIndex) } }
+            let blockedNonLocalCount: Int
+            if !SponsorEntitlementManager.shared.canPlayDownloadedPluginTracks {
+                let before = candidates.count
+                candidates.removeAll { !$0.track.isGoCoLocal }
+                blockedNonLocalCount = before - candidates.count
+            } else {
+                blockedNonLocalCount = 0
+            }
             clearEngine()
             releaseCurrentPlaybackResources()
             isPlaying = false
@@ -2719,9 +2870,16 @@
                 self.offlineScan = nil
                 guard let selected else {
                     self.pendingAutoAdvance = false
-                    self.offlineIssue = .init(kind: .emptyQueue, trackName: nil)
                     self.isBuffering = false
-                    NowPlayingManager.shared.updateElapsed(self.progress, rate: 0)
+                    if blockedNonLocalCount > 0 {
+                        self.offlineIssue = nil
+                        NowPlayingManager.shared.updateElapsed(self.progress, rate: 0)
+                        ToastCenter.shared.show(SponsorPlaybackGate.blockedMessage(for: .downloadedTrack))
+                        SponsorEntitlementManager.shared.requestGateUI(.downloadedTrack)
+                    } else {
+                        self.offlineIssue = .init(kind: .emptyQueue, trackName: nil)
+                        NowPlayingManager.shared.updateElapsed(self.progress, rate: 0)
+                    }
                     return
                 }
                 // The queue may have been edited while the scan ran.

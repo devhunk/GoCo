@@ -105,6 +105,42 @@ import os
 import UIKit
 import WatchConnectivity
 
+/// Pure gate policy for Watch account/CloudKit/track transfer operations.
+enum SponsorWatchGate {
+    static func trackTransferDecision(
+        isLocal: Bool,
+        canTransferLocalToWatch: Bool,
+        canUsePlugins: Bool,
+        canSyncWatchOnlineAccounts: Bool
+    ) -> SponsorGateReason? {
+        if isLocal {
+            return canTransferLocalToWatch ? nil : .watchLocalTransfer
+        }
+        if !canUsePlugins { return .plugins }
+        if !canSyncWatchOnlineAccounts { return .watchAccountSync }
+        return nil
+    }
+
+    static func canSyncAccounts(canSyncWatchOnlineAccounts: Bool) -> Bool {
+        canSyncWatchOnlineAccounts
+    }
+
+    static func canUseCloudKitSync(canUseICloudSync: Bool) -> Bool {
+        canUseICloudSync
+    }
+
+    static func blockedMessage(for reason: SponsorGateReason) -> String {
+        switch reason {
+        case .watchLocalTransfer:
+            return String(localized: "当前配置暂未开放本地音乐传输至 Apple Watch")
+        case .watchAccountSync:
+            return String(localized: "赞助权益未解锁，暂无法同步在线账户至 Apple Watch")
+        default:
+            return String(localized: "赞助权益未解锁，暂无法传输在线/插件曲目至 Apple Watch，本地导入音乐仍可传输")
+        }
+    }
+}
+
 public enum WatchTransferError: LocalizedError, Equatable {
     case networkUnavailable(String)
     case sourceUnavailable(String)
@@ -429,7 +465,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             )
             guard fingerprint != self.lastAutoSyncedAccountFingerprint else { return }
             do {
-                _ = try await self.syncAccountsToWatch(allowEmpty: true)
+                _ = try await self.syncAccountsToWatch(allowEmpty: true, userInitiated: false)
                 self.lastAutoSyncedAccountFingerprint = fingerprint
             } catch {
                 GoCoRunLog.debug(.sync, "跳过自动同步 reason=\(GoCoRunLog.describe(error))")
@@ -465,7 +501,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
 
         Task {
-            if CloudSyncEngine.shared.isEnabled, syncConfig.iCloudAutoSyncEnabled {
+            if CloudSyncEngine.shared.isEnabled,
+               SponsorEntitlementManager.shared.canUseICloudSync,
+               syncConfig.iCloudAutoSyncEnabled {
                 _ = await CloudSyncEngine.shared.checkAvailability()
                 if let remoteConfig = try? await CloudSyncEngine.shared.pullOfflineSyncConfig(),
                    remoteConfig.updatedAt > syncConfig.updatedAt {
@@ -697,8 +735,25 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     @discardableResult
     public func syncAccountsToWatch(
         transfer explicitTransfer: WatchAccountTransfer? = nil,
-        allowEmpty: Bool = false
+        allowEmpty: Bool = false,
+        userInitiated: Bool = true
     ) async throws -> (count: Int, confirmed: Bool) {
+        guard SponsorWatchGate.canSyncAccounts(
+            canSyncWatchOnlineAccounts: SponsorEntitlementManager.shared.canSyncWatchOnlineAccounts
+        ) else {
+            lastSyncError = SponsorWatchGate.blockedMessage(for: .watchAccountSync)
+            if userInitiated {
+                SponsorEntitlementManager.shared.requestGateUI(.watchAccountSync)
+            }
+            trackSyncResult(
+                type: "watch_accounts",
+                direction: "push",
+                outcome: "failed",
+                errorCategory: "sponsor_locked",
+                itemCount: 0
+            )
+            throw WatchAccountSender.SyncError.unavailable
+        }
         let transfer: WatchAccountTransfer
         do {
             transfer = try explicitTransfer ?? MusicAccountManager.shared.watchAccountTransfer(allowEmpty: allowEmpty)
@@ -732,7 +787,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
         // Mirror to iCloud Keychain + Private CloudKit when auto-sync is enabled
         // and the signing profile enables cloud sync. Coalesce concurrent pushes.
-        if CloudSyncEngine.shared.isEnabled, syncConfig.iCloudAutoSyncEnabled {
+        if CloudSyncEngine.shared.isEnabled,
+           SponsorEntitlementManager.shared.canUseICloudSync,
+           syncConfig.iCloudAutoSyncEnabled {
             enqueueCloudAccountPush(bundle)
         }
 
@@ -890,7 +947,9 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     public func pushSyncConfig(_ config: WatchOfflineSyncConfig) async {
         let config = config.withoutTelemetry
-        if CloudSyncEngine.shared.isEnabled, config.iCloudAutoSyncEnabled {
+        if CloudSyncEngine.shared.isEnabled,
+           SponsorEntitlementManager.shared.canUseICloudSync,
+           config.iCloudAutoSyncEnabled {
             try? await CloudSyncEngine.shared.pushOfflineSyncConfig(config)
             try? await CloudSyncEngine.shared.pushPinList(config.pinList)
         }
@@ -908,12 +967,14 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     // MARK: - Offline Audio Push (iPhone -> Watch via transferFile)
 
     private func enqueueCloudAccountPush(_ bundle: WatchAccountCloudPayload) {
+        guard SponsorEntitlementManager.shared.canUseICloudSync else { return }
         pendingCloudAccountBundle = bundle
         guard cloudAccountPushTask == nil else { return }
         cloudAccountPushTask = Task { @MainActor [weak self] in
             defer { self?.cloudAccountPushTask = nil }
             while let self, let next = self.pendingCloudAccountBundle {
                 self.pendingCloudAccountBundle = nil
+                guard SponsorEntitlementManager.shared.canUseICloudSync else { continue }
                 try? await CloudSyncEngine.shared.pushAccounts(next)
             }
         }
@@ -1128,12 +1189,23 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
     /// Enqueue one track or playlist for the watch. A request for a track
     /// already queued replaces it: the newest intent (higher priority or a
     /// newer version) wins without sending the file twice.
-    func enqueueTransfers(_ requests: [TransferRequest]) async {
+    func enqueueTransfers(_ requests: [TransferRequest], notifyOnGateBlock: Bool = true) async {
         let pinnedPlaylists = GoCoPinnedPlaylistCache.ids
+        let sponsor = SponsorEntitlementManager.shared
         var seen: Set<Int> = []
         var didMutateIntent = false
+        var blockedReason: SponsorGateReason?
         for request in requests {
             let canonical = request.track.resolvedForCurrentDevice()
+            if let reason = SponsorWatchGate.trackTransferDecision(
+                isLocal: canonical.isGoCoLocal,
+                canTransferLocalToWatch: sponsor.canTransferLocalToWatch,
+                canUsePlugins: sponsor.canUsePlugins,
+                canSyncWatchOnlineAccounts: sponsor.canSyncWatchOnlineAccounts
+            ) {
+                if blockedReason == nil { blockedReason = reason }
+                continue
+            }
             let localRecord: LocalTrackRecord? = canonical.isGoCoLocal
                 ? await LocalTrackLibrary.shared.record(for: canonical.id)
                 : nil
@@ -1213,6 +1285,15 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         }
         if didMutateIntent { persistPlaylistIntent() }
         persistTransferTasks()
+        if let blockedReason {
+            let message = SponsorWatchGate.blockedMessage(for: blockedReason)
+            lastSyncError = message
+            GoCoRunLog.info(.transfer, "赞助权益未解锁，已跳过受限曲目传输 reason=\(blockedReason.rawValue)")
+            if notifyOnGateBlock {
+                ToastCenter.shared.show(message)
+                sponsor.requestGateUI(blockedReason)
+            }
+        }
         drainTransferQueue()
     }
 
@@ -2096,8 +2177,15 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         let activeIDs = Set(activeFileTransfers.values.compactMap {
             WatchOfflineTransferManifest.fromTransferMetadata($0.file.metadata)?.track.id
         })
+        let sponsor = SponsorEntitlementManager.shared
         let ordered = transferTasks.ordered.filter { task in
-            !activeIDs.contains(task.trackID) && inFlightTasks[task.trackID] == nil
+            SponsorWatchGate.trackTransferDecision(
+                isLocal: task.track.isGoCoLocal,
+                canTransferLocalToWatch: sponsor.canTransferLocalToWatch,
+                canUsePlugins: sponsor.canUsePlugins,
+                canSyncWatchOnlineAccounts: sponsor.canSyncWatchOnlineAccounts
+            ) == nil
+                && !activeIDs.contains(task.trackID) && inFlightTasks[task.trackID] == nil
                 && !awaitingReceiptTasks.shouldSkip(
                     trackID: task.trackID,
                     assetHash: task.assetHash,
@@ -2346,6 +2434,12 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
             return try? WatchWireEnvelope.customUnblockResponse(response).encoded()
 
         case .syncRequest:
+            guard SponsorWatchGate.canSyncAccounts(
+                canSyncWatchOnlineAccounts: SponsorEntitlementManager.shared.canSyncWatchOnlineAccounts
+            ) else {
+                GoCoRunLog.info(.sync, "赞助权益未解锁，跳过响应手表账户同步请求")
+                return try? WatchWireEnvelope.ack(.init(accountCount: 0, saved: false)).encoded()
+            }
             pushPluginCatalog()
             do {
                 let transfer = try MusicAccountManager.shared.watchAccountTransfer(allowEmpty: false)

@@ -24,4 +24,6 @@ GOCO_FEEDBACK_ENDPOINT = https:/$()/feedback.goco.iodevo.com/v1/feedback
 GOCO_FEEDBACK_SIGNING_SECRET =
 GOCO_TELEMETRY_ENDPOINT =
 GOCO_TELEMETRY_SIGNING_SECRET =
+GOCO_SPONSOR_ENDPOINT = https:/$()/feedback.goco.iodevo.com/v1/sponsor
+GOCO_SPONSOR_PUBLIC_KEY =
 #include? "LocalSecrets.xcconfig"

@@ -8,6 +8,17 @@ import GoCoMusicKit
     import WatchKit
 #endif
 
+/// Pure gate policy for iCloud Drive sync.
+enum SponsorSyncGate {
+    static func decision(canUseICloudSync: Bool) -> SponsorGateReason? {
+        canUseICloudSync ? nil : .iCloudSync
+    }
+
+    static func shouldRequestGate(canUseICloudSync: Bool, userInitiated: Bool) -> Bool {
+        !canUseICloudSync && userInitiated
+    }
+}
+
 @MainActor
 final class SyncService: ObservableObject {
     static let shared = SyncService(defaults: .standard)
@@ -154,15 +165,27 @@ final class SyncService: ObservableObject {
                 Task { await self?.withdrawPublishedLoginAfterSignOut() }
             }.store(in: &subscriptions)
         guard enabled else { return }
+        guard SponsorEntitlementManager.shared.canUseICloudSync else {
+            GoCoRunLog.info(.sync, "赞助权益未解锁，跳过启动时 iCloud Drive 同步")
+            return
+        }
         if await disconnectChangedIdentity() { return }
-        do { _ = try await enable() } catch is CancellationError { return } catch {
+        do { _ = try await enable(userInitiated: false) } catch is CancellationError { return } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     /// Returns false when directory authorization is needed. The caller presents
     /// the platform picker directly, without a second confirmation screen.
-    func enable() async throws -> Bool {
+    func enable(userInitiated: Bool = true) async throws -> Bool {
+        guard SponsorEntitlementManager.shared.canUseICloudSync else {
+            errorMessage = String(localized: "赞助权益未解锁，暂无法使用 iCloud Drive 同步")
+            if SponsorSyncGate.shouldRequestGate(canUseICloudSync: false, userInitiated: userInitiated) {
+                SponsorEntitlementManager.shared.requestGateUI(.iCloudSync)
+            }
+            GoCoRunLog.info(.sync, "赞助权益未解锁，已阻止启用 iCloud 同步")
+            throw SyncError.unavailable
+        }
         let previousConnectionID = invalidateConnection()
         let activeConnectionID = connectionID
         do {
@@ -196,6 +219,12 @@ final class SyncService: ObservableObject {
     }
 
     func connect(to directory: URL) async {
+        guard SponsorEntitlementManager.shared.canUseICloudSync else {
+            errorMessage = String(localized: "赞助权益未解锁，暂无法使用 iCloud Drive 同步")
+            SponsorEntitlementManager.shared.requestGateUI(.iCloudSync)
+            GoCoRunLog.info(.sync, "赞助权益未解锁，已阻止连接同步目录")
+            return
+        }
         let previousConnectionID = invalidateConnection()
         let activeConnectionID = connectionID
         do {
@@ -366,6 +395,11 @@ final class SyncService: ObservableObject {
     }
 
     func resume(_ record: SyncRecord<PlaybackCheckpoint>) async throws {
+        guard SponsorEntitlementManager.shared.canUseICloudSync else {
+            errorMessage = String(localized: "赞助权益未解锁，暂无法使用 iCloud Drive 同步")
+            SponsorEntitlementManager.shared.requestGateUI(.iCloudSync)
+            throw SyncError.unavailable
+        }
         guard enabled, connected else { throw SyncError.unavailable }
         guard let checkpoint = record.payload else { throw SyncError.invalidRecord }
         guard let accountID = AccountStore.shared.authenticatedAccountID,
@@ -433,6 +467,7 @@ final class SyncService: ObservableObject {
         refreshing: Set<SyncRepository.Domain> = Set(SyncRepository.Domain.allCases),
         publishing: Set<SyncRepository.Domain> = Set(SyncRepository.Domain.allCases)
     ) async {
+        guard SponsorEntitlementManager.shared.canUseICloudSync else { return }
         guard enabled, connected else { return }
         pendingSyncRequest.formUnion(SyncRequest(refreshDomains: refreshing, publicationDomains: publishing))
         coalescingTask?.cancel()
@@ -441,6 +476,7 @@ final class SyncService: ObservableObject {
     }
 
     private func scheduleSync(_ request: SyncRequest) {
+        guard SponsorEntitlementManager.shared.canUseICloudSync else { return }
         guard enabled, connected else { return }
         pendingSyncRequest.formUnion(request)
         guard syncTask == nil, coalescingTask == nil else { return }
@@ -457,6 +493,7 @@ final class SyncService: ObservableObject {
     /// Reuses the active task, or starts one when the connection has pending work.
     @discardableResult
     private func ensureSyncTask() -> Task<Void, Never>? {
+        guard SponsorEntitlementManager.shared.canUseICloudSync else { return nil }
         guard enabled, connected, let revisionClock else { return nil }
         if let syncTask { return syncTask }
         guard !pendingSyncRequest.isEmpty else { return nil }
@@ -468,7 +505,8 @@ final class SyncService: ObservableObject {
                     self.syncTask = nil
                 }
             }
-            while self.enabled, self.connected, self.connectionID == activeConnectionID, !Task.isCancelled {
+            while self.enabled, self.connected, self.connectionID == activeConnectionID,
+                  SponsorEntitlementManager.shared.canUseICloudSync, !Task.isCancelled {
                 let currentRequest = self.pendingSyncRequest
                 self.pendingSyncRequest = SyncRequest()
                 let retryRequest = await self.synchronizeDomains(

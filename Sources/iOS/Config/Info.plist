@@ -151,5 +151,9 @@
     <string>$(GOCO_TELEMETRY_ENDPOINT)</string>
     <key>GoCoTelemetrySigningSecret</key>
     <string>$(GOCO_TELEMETRY_SIGNING_SECRET)</string>
+    <key>GoCoSponsorEndpoint</key>
+    <string>$(GOCO_SPONSOR_ENDPOINT)</string>
+    <key>GoCoSponsorPublicKey</key>
+    <string>$(GOCO_SPONSOR_PUBLIC_KEY)</string>
 </dict>
 </plist>
