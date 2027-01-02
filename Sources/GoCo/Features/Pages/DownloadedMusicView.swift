@@ -1,4 +1,5 @@
 #if os(iOS)
+import GoCoMusicKit
 import SwiftUI
 
 /// A music-library page, sharing the liked songs panel on iPad.
@@ -7,6 +8,7 @@ struct DownloadedMusicView: View {
     @State private var refreshGate = PanelRefreshGate()
     var collectionID: String?
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
     private let player = PlayerService.shared
     @Environment(\.openDestination) private var openDestination
     private var trackLayout = MusicLibraryTrackLayout()
@@ -26,6 +28,23 @@ struct DownloadedMusicView: View {
     private var collection: DownloadCollection? { downloads.collections.first { $0.id == collectionID } }
     private var tracks: [Track] { downloads.downloadedSongs(in: collectionID) }
     private var pendingCount: Int { downloads.pendingJobs.count }
+
+    private func hasLockedPluginTracks(in items: [Track]) -> Bool {
+        !sponsor.canPlayDownloadedPluginTracks && items.contains { !$0.isGoCoLocal }
+    }
+
+    private func playTracks(_ items: [Track]) {
+        if sponsor.canPlayDownloadedPluginTracks {
+            player.play(tracks: items, source: .none)
+            return
+        }
+        let localOnly = items.filter(\.isGoCoLocal)
+        if localOnly.isEmpty && !items.isEmpty {
+            sponsor.requestGateUI(.downloadedTrack)
+        } else {
+            player.play(tracks: localOnly, source: .none)
+        }
+    }
 
     var body: some View {
         let displayed = trackLayout.usesPanel ? sort.tracks(tracks, matching: filter) : tracks
@@ -47,9 +66,18 @@ struct DownloadedMusicView: View {
                                        }, downloadTaskCount: pendingCount, openDownloadTasks: {
                                            openDestination(.downloadTasks)
                                        }) {
-                        player.play(tracks: displayed, source: .none)
+                        playTracks(displayed)
                     }
                 } else { header(tracks: displayed) }
+
+                if hasLockedPluginTracks(in: displayed) {
+                    SponsorLockedCard(
+                        reason: .downloadedTrack,
+                        compact: true
+                    )
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .transition(.opacity)
+                }
 
                 if !downloads.isReady, downloads.errorMessage == nil {
                     MusicLibraryLoadingView()
@@ -76,6 +104,7 @@ struct DownloadedMusicView: View {
         }
         .loadingCrossfade(!downloads.isReady && downloads.errorMessage == nil)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: isSelecting)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sponsor.canPlayDownloadedPluginTracks)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: displayed.isEmpty)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: downloads.errorMessage != nil)
         .animation(reduceMotion ? nil : AppAnimation.quick, value: isRemoving)
@@ -223,7 +252,7 @@ struct DownloadedMusicView: View {
 
     private func playAllButton(tracks: [Track]) -> some View {
         Button {
-            player.play(tracks: tracks, source: .none)
+            playTracks(tracks)
         } label: {
             Label("播放全部", systemImage: "play.fill")
                 .font(Theme.Typography.body.weight(.semibold))

@@ -1,4 +1,5 @@
 #if os(iOS)
+import GoCoMusicKit
 import SwiftUI
 
 /// Product information, project links and notices, pushed from Settings.
@@ -14,6 +15,7 @@ struct AboutDetailView<LicensesRoute: Hashable>: View {
         var id: String { rawValue }
     }
     @State private var activeSheet: AboutSheet?
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let info = AppAboutInfo()
 
@@ -94,23 +96,25 @@ struct AboutDetailView<LicensesRoute: Hashable>: View {
                     .pageFormNavigationRow()
                     .accessibilityIdentifier("about.license")
 
-                    Button {
-                        activeSheet = .sponsor
-                    } label: {
-                        HStack {
-                            Label {
-                                Text("赞助支持")
-                                    .foregroundStyle(.primary)
-                            } icon: {
-                                Image(systemName: "heart.fill")
-                                    .foregroundStyle(.pink)
+                    if sponsor.shouldShowAboutSponsorEntry {
+                        Button {
+                            activeSheet = .sponsor
+                        } label: {
+                            HStack {
+                                Label {
+                                    Text("赞助支持")
+                                        .foregroundStyle(.primary)
+                                } icon: {
+                                    Image(systemName: "heart.fill")
+                                        .foregroundStyle(.pink)
+                                }
+                                Spacer(minLength: 8)
+                                DisclosureChevron()
                             }
-                            Spacer(minLength: 8)
-                            DisclosureChevron()
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
+                        .accessibilityIdentifier("about.sponsor")
                     }
-                    .accessibilityIdentifier("about.sponsor")
 
                     Button {
                         activeSheet = .disclaimer

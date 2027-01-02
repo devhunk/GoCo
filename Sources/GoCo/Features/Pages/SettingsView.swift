@@ -1,4 +1,5 @@
 #if os(iOS)
+import GoCoMusicKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -40,6 +41,7 @@ struct SettingsView: View {
         #if os(iOS)
         case storageSpace
         case watchSync
+        case sponsor
         #endif
     }
 
@@ -56,6 +58,7 @@ struct SettingsView: View {
     }
 
     @ObservedObject private var updateManager = AppUpdateManager.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
     @State private var manualCheckMessage: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -80,6 +83,20 @@ struct SettingsView: View {
     private var settingsForm: some View {
         Form {
             Group {
+                if let reminder = sponsor.reminderMessage {
+                    Section {
+                        NavigationLink(value: SettingsPage.sponsor) {
+                            SponsorReminderBanner(
+                                message: reminder,
+                                isWarning: sponsor.clockTampered || sponsor.status == .offlineExpired
+                            )
+                        }
+                        .pageFormNavigationRow()
+                        .accessibilityIdentifier("settings.sponsorReminder")
+                    }
+                    .transition(.opacity)
+                }
+
                 MusicAccountsSection(presentation: accountsPresentation)
                     .id(ScrollAnchor.top)
 
@@ -174,6 +191,23 @@ struct SettingsView: View {
                 }
 
                 Section("支持") {
+                    NavigationLink(value: SettingsPage.sponsor) {
+                        HStack(spacing: 12) {
+                            Label("赞助权益", systemImage: "checkmark.seal")
+                            Spacer(minLength: 8)
+                            Text(SponsorStatusPresentation.label(
+                                for: sponsor.status,
+                                daysRemaining: sponsor.daysRemaining,
+                                trialDays: max(1, sponsor.config.newUserTrialDays),
+                                clockTampered: sponsor.clockTampered
+                            ))
+                            .font(.subheadline)
+                            .foregroundStyle(SponsorStatusPresentation.color(for: sponsor.status, clockTampered: sponsor.clockTampered))
+                        }
+                    }
+                    .pageFormNavigationRow()
+                    .accessibilityIdentifier("settings.sponsor")
+
                     if usesSharedDestinations {
                         NavigationLink(value: Destination.feedback) {
                             Label("问题反馈", systemImage: "exclamationmark.bubble")
@@ -271,6 +305,8 @@ struct SettingsView: View {
             .pageFormRows()
         }
         .animation(reduceMotion ? nil : AppAnimation.standard, value: account.provider.isBuiltInNetease)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: sponsor.reminderMessage)
+        .animation(reduceMotion ? nil : AppAnimation.standard, value: sponsor.status)
         .animation(reduceMotion ? nil : AppAnimation.standard, value: updateManager.isChecking)
         .animation(reduceMotion ? nil : AppAnimation.standard, value: manualCheckMessage)
         .pageFormStyle()
@@ -346,6 +382,8 @@ struct SettingsView: View {
                 StorageSpaceContent(model: storageModel)
             case .watchSync:
                 WatchSyncSettingsView()
+            case .sponsor:
+                SponsorEntitlementView()
             #endif
             }
         }

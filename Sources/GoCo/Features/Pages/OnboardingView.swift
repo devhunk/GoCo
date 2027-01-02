@@ -1,4 +1,5 @@
 #if os(iOS)
+import GoCoMusicKit
 import SwiftUI
 
 struct OnboardingView: View {
@@ -21,6 +22,7 @@ struct OnboardingView: View {
     @ObservedObject private var account = AccountStore.shared
     @ObservedObject private var manager = MusicAccountManager.shared
     @ObservedObject private var pluginManager = PluginManager.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
     @StateObject private var pluginFlow = PluginInstallFlow()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -29,6 +31,9 @@ struct OnboardingView: View {
     @State private var isSavingLogin = false
     @State private var signedInMessage: String?
     @State private var didLoadPlugins = false
+    @State private var showSponsorSheet = false
+    @State private var isStartingTrial = false
+    @State private var trialError: String?
 
     private var resolvedSteps: [Step] {
         let resolved = steps ?? (mode == .firstLaunch ? [.disclaimer] + OnboardingGuidePolicy.reviewSteps : OnboardingGuidePolicy.reviewSteps)
@@ -102,6 +107,9 @@ struct OnboardingView: View {
         }
         .interactiveDismissDisabled(current == .disclaimer)
         .modifier(PluginInstallPresenter(flow: pluginFlow))
+        .sheet(isPresented: $showSponsorSheet) {
+            SponsorGateSheet(reason: .plugins)
+        }
         .onChange(of: account.isLoggedIn) { loggedIn in
             guard loggedIn, current == .signIn else { return }
             let name = account.profile?.nickname ?? account.provider.name
@@ -227,130 +235,221 @@ struct OnboardingView: View {
     private var pluginsPage: some View {
         GuideScaffold(
             icon: "puzzlepiece.extension.fill",
-            title: "安装音乐插件",
-            subtitle: "按需安装所需的音乐平台插件。安装前会请求确认权限，你可以查看后再决定是否启用。"
+            title: sponsor.canUsePlugins ? "安装音乐插件" : "本地音乐与在线插件",
+            subtitle: sponsor.canUsePlugins
+                ? "按需安装所需的音乐平台插件。安装前会请求确认权限，你可以查看后再决定是否启用。"
+                : "导入和播放本地音乐始终免费。如需使用在线音乐插件，可开启免费体验或输入激活码。"
         ) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(pluginManager.builtInIndex.name)
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Button {
-                        Task {
-                            await PluginManager.shared.bootstrap()
-                            await pluginManager.refreshIndexes()
-                        }
-                    } label: {
-                        ZStack {
-                            if pluginManager.isRefreshingIndex {
-                                ProgressView().controlSize(.small)
-                                    .transition(.opacity)
-                            } else {
-                                Label("刷新", systemImage: "arrow.clockwise")
-                                    .font(.caption)
-                                    .transition(.opacity)
-                            }
-                        }
-                        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: pluginManager.isRefreshingIndex)
+            if !sponsor.canUsePlugins {
+                VStack(spacing: 12) {
+                    GuideInfoCard(icon: "folder.badge.plus", color: .blue,
+                                  title: "本地音乐免费使用",
+                                  detail: "无需插件或激活码，即可在“资料库”中导入 iPhone 上的音频文件并播放。")
+                    GuideInfoCard(icon: "puzzlepiece.extension.fill", color: Theme.accent,
+                                  title: "在线插件需启用权益",
+                                  detail: "平台插件、在线搜索与跨设备云同步需启用赞助权益；已有数据与本地文件均不受影响。")
+                    if let trialError, !trialError.isEmpty {
+                        Text(trialError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .disabled(pluginManager.isRefreshingIndex || pluginFlow.isWorking)
-                    .accessibilityIdentifier("onboarding.plugins.refresh")
                 }
-
-                if pluginManager.isRefreshingIndex && pluginManager.builtInIndex.entries.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("正在加载插件源…").foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 12)
-                    .transition(.opacity)
-                } else if featuredPluginEntries.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(pluginManager.indexError.map { "无法载入插件源：\($0)" } ?? "暂时无法获取插件列表，请检查网络后重试。")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("重试") {
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(pluginManager.builtInIndex.name)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button {
                             Task {
                                 await PluginManager.shared.bootstrap()
                                 await pluginManager.refreshIndexes()
                             }
-                        }
-                        .font(.subheadline.weight(.medium))
-                    }
-                    .transition(.opacity)
-                } else {
-                    ForEach(featuredPluginEntries) { entry in
-                        let isSameVersion = pluginManager.plugin(entry.id)?.manifest.version == entry.version
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.name)
-                                    .font(.body.weight(.medium))
-                                if let description = entry.description, !description.isEmpty {
-                                    Text(description)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            Group {
-                                if isSameVersion {
-                                    Label("已安装", systemImage: "checkmark.circle.fill")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.green)
+                        } label: {
+                            ZStack {
+                                if pluginManager.isRefreshingIndex {
+                                    ProgressView().controlSize(.small)
                                         .transition(.opacity)
                                 } else {
-                                    Button(installedLabel(pluginID: entry.id)) {
-                                        pluginFlow.install(entry, from: pluginManager.builtInIndex)
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(Theme.accent)
-                                    .controlSize(.small)
-                                    .disabled(pluginFlow.isWorking || pluginManager.isRefreshingIndex)
-                                    .transition(.opacity)
+                                    Label("刷新", systemImage: "arrow.clockwise")
+                                        .font(.caption)
+                                        .transition(.opacity)
                                 }
                             }
-                            .contentCrossfade(on: isSameVersion)
+                            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: pluginManager.isRefreshingIndex)
                         }
-                        .padding(12)
-                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .accessibilityIdentifier("onboarding.plugin.\(entry.id)")
+                        .disabled(pluginManager.isRefreshingIndex || pluginFlow.isWorking)
+                        .accessibilityIdentifier("onboarding.plugins.refresh")
                     }
-                }
 
-                if pluginFlow.isWorking {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("正在读取插件…").font(.caption).foregroundStyle(.secondary)
+                    if pluginManager.isRefreshingIndex && pluginManager.builtInIndex.entries.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在加载插件源…").foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                        .transition(.opacity)
+                    } else if featuredPluginEntries.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(pluginManager.indexError.map { "无法载入插件源：\($0)" } ?? "暂时无法获取插件列表，请检查网络后重试。")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("重试") {
+                                Task {
+                                    await PluginManager.shared.bootstrap()
+                                    await pluginManager.refreshIndexes()
+                                }
+                            }
+                            .font(.subheadline.weight(.medium))
+                        }
+                        .transition(.opacity)
+                    } else {
+                        ForEach(featuredPluginEntries) { entry in
+                            let isSameVersion = pluginManager.plugin(entry.id)?.manifest.version == entry.version
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.name)
+                                        .font(.body.weight(.medium))
+                                    if let description = entry.description, !description.isEmpty {
+                                        Text(description)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                                Group {
+                                    if isSameVersion {
+                                        Label("已安装", systemImage: "checkmark.circle.fill")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.green)
+                                            .transition(.opacity)
+                                    } else {
+                                        Button(installedLabel(pluginID: entry.id)) {
+                                            pluginFlow.install(entry, from: pluginManager.builtInIndex)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(Theme.accent)
+                                        .controlSize(.small)
+                                        .disabled(pluginFlow.isWorking || pluginManager.isRefreshingIndex)
+                                        .transition(.opacity)
+                                    }
+                                }
+                                .contentCrossfade(on: isSameVersion)
+                            }
+                            .padding(12)
+                            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .accessibilityIdentifier("onboarding.plugin.\(entry.id)")
+                        }
                     }
-                    .transition(.opacity)
-                }
 
-                Text("如需添加自建插件源或更多插件，请打开插件管理。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    if pluginFlow.isWorking {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取插件…").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .transition(.opacity)
+                    }
+
+                    Text("如需添加自建插件源或更多插件，请打开插件管理。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .loadingCrossfade(pluginManager.isRefreshingIndex && pluginManager.builtInIndex.entries.isEmpty)
+                .contentCrossfade(on: featuredPluginEntries.isEmpty)
+                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: pluginFlow.isWorking)
             }
-            .loadingCrossfade(pluginManager.isRefreshingIndex && pluginManager.builtInIndex.entries.isEmpty)
-            .contentCrossfade(on: featuredPluginEntries.isEmpty)
-            .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: pluginFlow.isWorking)
         } footer: {
-            VStack(spacing: 10) {
-                primaryButton(isLastGuideStep ? "下一步" : "下一步：登录账户") { advance(from: .plugins) }
-                Button("管理全部插件") { openDestination(.plugins) }
+            if !sponsor.canUsePlugins {
+                VStack(spacing: 10) {
+                    if sponsor.canStartNewUserTrial {
+                        Button {
+                            startOnboardingTrial()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isStartingTrial {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(.white)
+                                }
+                                Text("开启 \(max(1, sponsor.config.newUserTrialDays)) 天免费体验")
+                                    .font(.body.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .disabled(isStartingTrial || sponsor.isRefreshing)
+                        .accessibilityIdentifier("onboarding.plugins.startTrial")
+
+                        Button("输入激活码") {
+                            showSponsorSheet = true
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityIdentifier("onboarding.plugins.redeem")
+                    } else {
+                        primaryButton("输入激活码") {
+                            showSponsorSheet = true
+                        }
+                    }
+
+                    Button("稍后，先听本地音乐") {
+                        openTab(.library)
+                    }
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.accent)
-                    .accessibilityIdentifier("onboarding.openPlugins")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("onboarding.plugins.localLater")
+                }
+            } else {
+                VStack(spacing: 10) {
+                    primaryButton(isLastGuideStep ? "下一步" : "下一步：登录账户") { advance(from: .plugins) }
+                    Button("管理全部插件") { openDestination(.plugins) }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityIdentifier("onboarding.openPlugins")
+                }
             }
         }
         .task {
-            guard !didLoadPlugins else { return }
+            guard sponsor.canUsePlugins, !didLoadPlugins else { return }
             didLoadPlugins = true
             await PluginManager.shared.bootstrap()
             if pluginManager.builtInIndex.entries.isEmpty {
                 await pluginManager.refreshIndexes()
+            }
+        }
+        .onChange(of: sponsor.canUsePlugins) { unlocked in
+            guard unlocked, !didLoadPlugins else { return }
+            didLoadPlugins = true
+            Task {
+                await PluginManager.shared.bootstrap()
+                if pluginManager.builtInIndex.entries.isEmpty {
+                    await pluginManager.refreshIndexes()
+                }
+            }
+        }
+    }
+
+    private func startOnboardingTrial() {
+        guard !isStartingTrial else { return }
+        AppHaptics.lightImpact()
+        trialError = nil
+        isStartingTrial = true
+        Task {
+            defer { isStartingTrial = false }
+            do {
+                try await sponsor.startNewUserTrial()
+                AppHaptics.notification(.success)
+                ToastCenter.shared.show("已开启 \(max(1, sponsor.config.newUserTrialDays)) 天免费体验")
+            } catch {
+                AppHaptics.notification(.error)
+                trialError = error.localizedDescription
             }
         }
     }

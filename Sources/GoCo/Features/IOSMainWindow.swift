@@ -1,4 +1,5 @@
 import Combine
+import GoCoMusicKit
 import SwiftUI
 
 #if os(iOS)
@@ -698,22 +699,23 @@ public struct IOSMainWindow: View {
         settings.appearance.colorScheme ?? systemColorScheme
     }
 
-    @State private var selectedTab: IOSTab = .home
-    @State private var visitedTabs: Set<IOSTab> = [.home]
+    @State private var selectedTab: IOSTab
+    @State private var visitedTabs: Set<IOSTab>
     @State private var warmedFluidRenderer = false
     /// The tab the iOS 16–25 tab stack is moved to. Only the push animates; the pages
     /// themselves change at once, so nothing inside them drifts.
-    @State private var pagerTab: IOSTab = .home
+    @State private var pagerTab: IOSTab
     /// The tabs being pushed out while the next is pushed in (iOS 16–25 tab stack).
     @State private var leavingTabs: Set<IOSTab> = []
     @State private var slideCount = 0
     /// The iOS 26 TabView's own selection. A plain `@State` binding, like the one 0.1.4
     /// gave it: with the computed `tabSelection` the Now Playing zoom lost the mini
     /// player as its source (see `iOS26TabInterface`).
-    @State private var nativeTab: IOSTab = .home
+    @State private var nativeTab: IOSTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLogin = false
+    @State private var sponsorGateReason: SponsorGateReason?
     @State private var isOnboardingPresented = false
     @AppStorage(Disclaimer.acceptedVersionKey) private var acceptedDisclaimer = 0
     @State private var didBootstrap = false
@@ -722,7 +724,13 @@ public struct IOSMainWindow: View {
     @State private var transferPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
 
-    public init() {}
+    public init() {
+        let initialTab: IOSTab = SponsorEntitlementManager.shared.shouldDefaultToLibraryTab ? .library : .home
+        _selectedTab = State(initialValue: initialTab)
+        _visitedTabs = State(initialValue: [initialTab])
+        _pagerTab = State(initialValue: initialTab)
+        _nativeTab = State(initialValue: initialTab)
+    }
 
     private static func applyWindowStyle(_ appearance: AppAppearance) {
         let style: UIUserInterfaceStyle = switch appearance {
@@ -769,6 +777,11 @@ public struct IOSMainWindow: View {
             }
             .task {
                 Task { await AppUpdateManager.shared.checkOnLaunch() }
+                Task {
+                    await SponsorEntitlementManager.shared.bootstrap(
+                        hasPreExistingPlugins: PluginManager.shared.hasPreExistingInstalledPlugins
+                    )
+                }
                 PluginInterface.shared.install()
                 await PluginManager.shared.bootstrap()
                 await DownloadManager.shared.start()
@@ -809,6 +822,16 @@ public struct IOSMainWindow: View {
             .onReceive(feedbackPushRouter.$pendingIssueNumber.compactMap { $0 }) { _ in
                 presentPendingFeedbackNotification()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .gocoSponsorGateRequested).receive(on: DispatchQueue.main)) { notification in
+                let raw = notification.object as? String
+                let reason = raw.flatMap(SponsorGateReason.init(rawValue:)) ?? .plugins
+                player.showNowPlaying = false
+                showLogin = false
+                sponsorGateReason = reason
+            }
+            .sheet(item: $sponsorGateReason) { reason in
+                SponsorGateSheet(reason: reason)
+            }
             .sheet(isPresented: $showLogin) {
                 LoginSheet()
                     .environmentObject(account)
@@ -833,7 +856,7 @@ public struct IOSMainWindow: View {
                                            onRequestSignIn: { openGuideDestination(.sidebar(.settings)) }))
             .modifier(
                 AppUpdateLaunchPresenter(
-                    isBlocked: showLogin || feedbackNotificationTicket != nil || player.showNowPlaying || isOnboardingPresented
+                    isBlocked: showLogin || sponsorGateReason != nil || feedbackNotificationTicket != nil || player.showNowPlaying || isOnboardingPresented
                 )
             )
             .modifier(PluginInterfaceHost())

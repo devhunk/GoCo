@@ -59,60 +59,88 @@ final class PluginInstallFlow: ObservableObject {
 
 struct PluginsView: View {
     @ObservedObject private var manager = PluginManager.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
     @StateObject private var flow = PluginInstallFlow()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Form {
-            if !manager.crashedPlugins.isEmpty {
+            if !sponsor.canUsePlugins {
                 Section {
-                    Label("上次启动插件时 App 意外退出，已暂停以下插件：\(manager.crashedPlugins.compactMap { manager.plugin($0)?.manifest.name.localized }.joined(separator: "、"))",
-                          systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                    SponsorLockedCard(reason: .plugins, compact: false)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 }
                 .transition(.opacity)
-            }
 
-            Section("已安装") {
-                if manager.plugins.isEmpty {
-                    Text("尚未安装插件")
-                        .foregroundStyle(.secondary)
-                        .transition(.opacity)
-                }
-                ForEach(manager.plugins) { plugin in
-                    NavigationLink {
-                        PluginDetailView(pluginID: plugin.id)
-                    } label: {
-                        PluginRow(plugin: plugin)
-                    }
-                }
-            }
-
-            builtInFeedSection
-
-            if CloudSyncEngine.shared.isEnabled {
-                PluginCloudSection(flow: flow)
-            }
-
-            if !manager.updates.isEmpty {
-                Section("可更新") {
-                    ForEach(manager.updates.values.sorted { $0.id < $1.id }) { entry in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.name)
-                                Text("\(manager.plugin(entry.id)?.manifest.version ?? "") → \(entry.version)")
-                                    .font(.footnote).foregroundStyle(.secondary)
+                if !manager.plugins.isEmpty {
+                    Section {
+                        ForEach(manager.plugins) { plugin in
+                            NavigationLink {
+                                PluginDetailView(pluginID: plugin.id)
+                            } label: {
+                                PluginRow(plugin: plugin)
                             }
-                            Spacer()
-                            Button("更新") { flow.install(entry, from: manager.builtInIndex) }
-                                .buttonStyle(.borderless)
-                                .disabled(flow.isWorking)
+                        }
+                    } header: {
+                        Text("已安装（只读）")
+                    } footer: {
+                        Text("已安装插件已安全保留，不会被删除；启用权益后可恢复使用。")
+                    }
+                    .transition(.opacity)
+                }
+            } else {
+                if !manager.crashedPlugins.isEmpty {
+                    Section {
+                        Label("上次启动插件时 App 意外退出，已暂停以下插件：\(manager.crashedPlugins.compactMap { manager.plugin($0)?.manifest.name.localized }.joined(separator: "、"))",
+                              systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                    }
+                    .transition(.opacity)
+                }
+
+                Section("已安装") {
+                    if manager.plugins.isEmpty {
+                        Text("尚未安装插件")
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
+                    }
+                    ForEach(manager.plugins) { plugin in
+                        NavigationLink {
+                            PluginDetailView(pluginID: plugin.id)
+                        } label: {
+                            PluginRow(plugin: plugin)
                         }
                     }
                 }
-                .transition(.opacity)
+
+                builtInFeedSection
+
+                if CloudSyncEngine.shared.isEnabled && sponsor.canUseICloudSync {
+                    PluginCloudSection(flow: flow)
+                }
+
+                if !manager.updates.isEmpty {
+                    Section("可更新") {
+                        ForEach(manager.updates.values.sorted { $0.id < $1.id }) { entry in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.name)
+                                    Text("\(manager.plugin(entry.id)?.manifest.version ?? "") → \(entry.version)")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("更新") { flow.install(entry, from: manager.builtInIndex) }
+                                    .buttonStyle(.borderless)
+                                    .disabled(flow.isWorking)
+                            }
+                        }
+                    }
+                    .transition(.opacity)
+                }
             }
         }
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sponsor.canUsePlugins)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.crashedPlugins.sorted())
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: manager.plugins.map(\.id))
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: CloudSyncEngine.shared.isEnabled)
@@ -122,11 +150,23 @@ struct PluginsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .modifier(PluginInstallPresenter(flow: flow))
-        .refreshable { await manager.refreshIndexes() }
+        .refreshable {
+            guard sponsor.canUsePlugins else { return }
+            await manager.refreshIndexes()
+        }
         .task {
             await PluginManager.shared.bootstrap()
+            guard sponsor.canUsePlugins else { return }
             await manager.refreshIndexes()
             await manager.checkUpdateURLs()
+        }
+        .onChange(of: sponsor.canUsePlugins) { unlocked in
+            guard unlocked else { return }
+            Task {
+                await PluginManager.shared.bootstrap()
+                await manager.refreshIndexes()
+                await manager.checkUpdateURLs()
+            }
         }
     }
 
@@ -533,6 +573,7 @@ struct PluginDetailView: View {
     let pluginID: String
     @StateObject private var flow = PluginInstallFlow()
     @ObservedObject private var manager = PluginManager.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
     @Environment(\.dismiss) private var dismiss
     private enum DetailConfirmation: String, Identifiable {
         case uninstall
@@ -560,19 +601,19 @@ struct PluginDetailView: View {
                         PluginStatusDot(plugin: plugin)
                         Text(plugin.isApproved ? statusTitle(manager.status(of: plugin.id)) : "未启用")
                         Spacer()
-                        if plugin.isApproved {
+                        if plugin.isApproved && sponsor.canUsePlugins {
                             Button("重新启动") { manager.restart(plugin.id) }
                                 .buttonStyle(.borderless)
                                 .disabled(plugin.manifest.sources.allSatisfy { manager.state(of: $0.id) == .disabled })
                         }
                     }
-                    if !plugin.isApproved {
+                    if !plugin.isApproved && sponsor.canUsePlugins {
                         Button { approval = plugin } label: {
                             Label(plugin.approvedDigest == nil ? "确认权限并启用…" : "插件内容已更改，重新确认…",
                                   systemImage: "checkmark.shield")
                         }
                     }
-                    if let update = manager.updates[plugin.id] {
+                    if sponsor.canUsePlugins, let update = manager.updates[plugin.id] {
                         Button { flow.install(update, from: nil) } label: {
                             Label("更新到 \(update.version)", systemImage: "arrow.down.circle")
                         }
@@ -680,7 +721,7 @@ struct PluginDetailView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                .disabled(!plugin.isApproved)
+                .disabled(!plugin.isApproved || !sponsor.canUsePlugins)
             }
         } header: {
             Text("平台与音源")

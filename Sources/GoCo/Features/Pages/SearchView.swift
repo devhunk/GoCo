@@ -1,3 +1,4 @@
+import GoCoMusicKit
 import SwiftUI
 
 @MainActor
@@ -413,6 +414,7 @@ struct SearchView: View {
     private var phoneLayout = PhonePageLayout()
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
     @EnvironmentObject private var account: AccountStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchText: String = ""
@@ -444,8 +446,9 @@ struct SearchView: View {
                                 ? String(localized: "浏览")
                                 : String(localized: "搜索：\(searchText)"))
         .onChange(of: mode.searchProviders) { session.platformsChanged(to: $0) }
-        .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText)") {
+        .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText):\(sponsor.canUsePlugins)") {
             searchKeywords = []
+            guard sponsor.canUsePlugins else { return }
             let provider = MusicProviderContext.shared.current
             let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard provider.supports(.searchSuggestions) else { return }
@@ -547,7 +550,7 @@ struct SearchView: View {
                         .aboveHorizontalScroller()
                 }
                 #endif
-                if MusicProviderContext.shared.current.supports(.searchSuggestions) {
+                if sponsor.canUsePlugins && MusicProviderContext.shared.current.supports(.searchSuggestions) {
                     keywordChips
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("searchKeywordChips")
@@ -556,7 +559,7 @@ struct SearchView: View {
                 }
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let aggregating = !mode.searchProviders.isEmpty
+                    let aggregating = sponsor.canUsePlugins && !mode.searchProviders.isEmpty
                     if aggregating {
                         let model = session.model(aggregating: aggregating)
                         scopePicker
@@ -569,6 +572,40 @@ struct SearchView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .contentCrossfade(on: session.scope)
+                    } else if !sponsor.canUsePlugins {
+                        #if os(iOS)
+                        let matched = localSearchRecords.filter {
+                            $0.track.name.localizedStandardContains(trimmed)
+                            || $0.track.artistNames.localizedStandardContains(trimmed)
+                        }
+                        VStack(alignment: .leading, spacing: Theme.Spacing.component) {
+                            if !matched.isEmpty {
+                                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                                    Text("本地音乐")
+                                        .font(Theme.Typography.sectionTitle.weight(.semibold))
+                                        .padding(.horizontal, phoneLayout.contentInset)
+                                    MusicTrackPanel(tracks: matched.map(\.track), showsLikeButton: false)
+                                }
+                            }
+                            SponsorLockedCard(
+                                reason: .plugins,
+                                title: "在线搜索需启用赞助权益",
+                                subtitle: matched.isEmpty
+                                    ? "未找到匹配的本地音乐。本地音乐搜索始终免费，启用权益后可搜索在线平台。"
+                                    : "已显示本地匹配结果。启用权益后可继续搜索在线平台。",
+                                compact: !matched.isEmpty
+                            )
+                            .padding(.horizontal, phoneLayout.contentInset)
+                        }
+                        .transition(.opacity)
+                        #else
+                        EmptyStateView(
+                            icon: "lock.shield",
+                            title: "在线搜索需启用赞助权益",
+                            subtitle: "本地音乐搜索始终免费，启用权益后可搜索在线平台。"
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                        #endif
                     } else {
                         #if os(iOS)
                         let matched = localSearchRecords.filter {
@@ -601,6 +638,25 @@ struct SearchView: View {
                         .frame(maxWidth: .infinity, minHeight: 280)
                         #endif
                     }
+                } else if !sponsor.canUsePlugins {
+                    #if os(iOS)
+                    SponsorLockedCard(
+                        reason: .plugins,
+                        title: "在线浏览与搜索需启用赞助权益",
+                        subtitle: "你可以直接搜索已导入的本地音乐；启用权益后可浏览排行榜、精选内容并跨平台搜索。",
+                        compact: false
+                    )
+                    .padding(.horizontal, phoneLayout.contentInset)
+                    .padding(.top, Theme.Spacing.small)
+                    .transition(.opacity)
+                    #else
+                    EmptyStateView(
+                        icon: "lock.shield",
+                        title: "在线浏览与搜索需启用赞助权益",
+                        subtitle: "启用权益后可浏览排行榜、精选内容并跨平台搜索。"
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 280)
+                    #endif
                 } else {
                     // 探索 has no separate 精选 page in any layout: browse here.
                     ExploreShelves()

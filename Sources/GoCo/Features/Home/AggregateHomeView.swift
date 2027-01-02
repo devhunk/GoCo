@@ -1,4 +1,5 @@
 #if os(iOS)
+import GoCoMusicKit
 import SwiftUI
 
 /// Recommendations of every enabled platform on one page.
@@ -10,6 +11,7 @@ struct AggregateHomeView: View {
     @ObservedObject private var mode = AggregateMode.shared
     @StateObject private var model = AggregateHomeModel.shared
     @ObservedObject private var accounts = MusicAccountManager.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
 
     private var providerKey: String {
         mode.browsingProviders.map { "\($0.rawValue):\(mode.userID(of: $0) ?? "")" }.joined(separator: "|")
@@ -30,7 +32,17 @@ struct AggregateHomeView: View {
             VStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
                 AppTabRootTitleHeader(pageGapBelow: HomeLayout.sectionSpacing + 8)
                 LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
-                    if mode.browsingProviders.isEmpty {
+                    if !sponsor.canUsePlugins {
+                        SponsorLockedCard(
+                            reason: .plugins,
+                            title: "在线推荐需启用赞助权益",
+                            subtitle: "本地音乐导入与播放始终免费。启用权益后可加载各平台每日推荐与精选内容。",
+                            compact: false
+                        )
+                        .padding(.horizontal, phoneLayout.contentInset)
+                        .padding(.top, Theme.Spacing.small)
+                        .transition(.opacity)
+                    } else if mode.browsingProviders.isEmpty {
                         emptyPage
                             .transition(.opacity)
                     } else {
@@ -44,6 +56,7 @@ struct AggregateHomeView: View {
                     }
                     PlayerClearanceSpacer()
                 }
+                .contentCrossfade(on: sponsor.canUsePlugins)
                 .contentCrossfade(on: mode.browsingProviders.isEmpty)
                 .contentCrossfade(on: sections.map(\.id))
             }
@@ -56,10 +69,20 @@ struct AggregateHomeView: View {
         .background(Theme.LikedMusic.background(colorScheme))
         .appTabRootNavigationTitle(String(localized: "主页"))
         .task(id: likedKey) {
+            guard sponsor.canUsePlugins else { return }
             for home in model.homes { await home.loadSuggestions(force: false) }
         }
-        .onChange(of: mode.browsingProviders) { _ in model.sync() }
+        .onChange(of: mode.browsingProviders) { _ in
+            guard sponsor.canUsePlugins else { return }
+            model.sync()
+        }
+        .onChange(of: sponsor.canUsePlugins) { unlocked in
+            guard unlocked else { return }
+            model.sync()
+            Task { await model.load(force: true) }
+        }
         .panelRefresh(key: "aggregate-home:\(providerKey)") { force in
+            guard sponsor.canUsePlugins else { return }
             async let library: Void = mode.refresh(force: force)
             await model.load(force: force)
             await library

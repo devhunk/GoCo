@@ -9,6 +9,7 @@ struct WatchSyncSettingsView: View {
     @ObservedObject private var account = AccountStore.shared
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var manager = MusicAccountManager.shared
+    @ObservedObject private var sponsor = SponsorEntitlementManager.shared
 
     @State private var isSyncingAccounts = false
     @State private var errorMessage: String?
@@ -57,13 +58,16 @@ struct WatchSyncSettingsView: View {
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: hasFailedTransfers)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: hasInFlightTransfers)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: cloud.isEnabled)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sponsor.canUseICloudSync)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sponsor.canSyncWatchOnlineAccounts)
+        .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: sponsor.canTransferLocalToWatch)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: bridge.lastSyncError)
         .animation(reduceMotion ? AppAnimation.quick : AppAnimation.standard, value: availablePlaylists.isEmpty)
         .navigationTitle("Apple Watch 同步")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             bridge.activate()
-            if cloud.isEnabled {
+            if cloud.isEnabled && sponsor.canUseICloudSync {
                 Task { _ = await cloud.checkAvailability() }
             }
         }
@@ -105,27 +109,47 @@ struct WatchSyncSettingsView: View {
     private var accountSyncSection: some View {
                 Section {
                     if cloud.isEnabled {
-                        Toggle(isOn: Binding(
-                            get: { bridge.syncConfig.iCloudAutoSyncEnabled },
-                            set: { enabled in
-                                AppHaptics.selection()
-                                bridge.updateSyncConfig { $0.iCloudAutoSyncEnabled = enabled }
+                        if sponsor.canUseICloudSync {
+                            Toggle(isOn: Binding(
+                                get: { bridge.syncConfig.iCloudAutoSyncEnabled },
+                                set: { enabled in
+                                    AppHaptics.selection()
+                                    bridge.updateSyncConfig { $0.iCloudAutoSyncEnabled = enabled }
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("iCloud 自动同步")
+                                    Text("通过 iCloud 同步账户、平台顺序与播放进度")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("iCloud 自动同步")
-                                Text("通过 iCloud 同步账户、平台顺序与播放进度")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                        } else {
+                            SponsorLockedCard(
+                                reason: .iCloudSync,
+                                title: "iCloud 自动同步已锁定",
+                                subtitle: "启用赞助权益后可通过 iCloud 自动同步账户、平台顺序与播放进度。已有云端数据不会被删除。",
+                                compact: true
+                            )
+                            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                         }
-                    } else {
+                    } else if sponsor.canSyncWatchOnlineAccounts {
                         Text("通过 WatchConnectivity 将账户凭据与插件目录同步至 Apple Watch。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
-                    if !manager.accounts.isEmpty {
+                    if !sponsor.canSyncWatchOnlineAccounts {
+                        SponsorLockedCard(
+                            reason: .watchAccountSync,
+                            title: "在线账户与插件目录同步已锁定",
+                            subtitle: sponsor.canTransferLocalToWatch
+                                ? "将本地音乐传输至 Apple Watch 仍可免费使用；同步在线账户与插件目录需启用赞助权益。"
+                                : "同步在线账户、插件目录及传输歌曲均需启用赞助权益。",
+                            compact: true
+                        )
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                    } else if !manager.accounts.isEmpty {
                         Button {
                             AppHaptics.lightImpact()
                             Task { await triggerManualAccountSync() }
@@ -146,81 +170,107 @@ struct WatchSyncSettingsView: View {
                 } header: {
                     Text("账户与插件")
                 } footer: {
-                    Text("已登录的账户凭据（不含 QQ 音乐刷新令牌）和插件目录将同步至 Apple Watch，以便手表直接访问在线服务与插件。")
+                    if sponsor.canTransferLocalToWatch {
+                        Text("将本地导入音乐传输至 Apple Watch 免费。在线账户凭据（不含 QQ 音乐刷新令牌）与插件目录同步至 Apple Watch 需启用赞助权益。")
+                    } else {
+                        Text("当前云控策略暂需启用赞助权益后同步账户、插件目录及传输歌曲。手表端已有曲目不会被删除。")
+                    }
                 }
     }
 
     private var offlineSelectionSection: some View {
         Section {
-            Toggle("同步“喜爱歌曲”", isOn: Binding(
-                get: { bridge.syncConfig.pinList.includeLiked },
-                set: { enabled in
-                    AppHaptics.selection()
-                    bridge.updateSyncConfig { $0.pinList.includeLiked = enabled }
-                }
-            ))
+            if sponsor.canUsePlugins {
+                Toggle("同步“喜爱歌曲”", isOn: Binding(
+                    get: { bridge.syncConfig.pinList.includeLiked },
+                    set: { enabled in
+                        AppHaptics.selection()
+                        bridge.updateSyncConfig { $0.pinList.includeLiked = enabled }
+                    }
+                ))
 
-            Toggle("同步“最近常听 Top 30”", isOn: Binding(
-                get: { bridge.syncConfig.pinList.includeRecentTop30 },
-                set: { enabled in
-                    AppHaptics.selection()
-                    bridge.updateSyncConfig { $0.pinList.includeRecentTop30 = enabled }
-                }
-            ))
+                Toggle("同步“最近常听 Top 30”", isOn: Binding(
+                    get: { bridge.syncConfig.pinList.includeRecentTop30 },
+                    set: { enabled in
+                        AppHaptics.selection()
+                        bridge.updateSyncConfig { $0.pinList.includeRecentTop30 = enabled }
+                    }
+                ))
 
-            if availablePlaylists.isEmpty {
-                Text("无可选播放列表。登录音乐账户后将在此显示。")
+                if availablePlaylists.isEmpty {
+                    Text("无可选播放列表。登录音乐账户后将在此显示。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(availablePlaylists, id: \.playlist.id) { entry in
+                        let isSelected = bridge.syncConfig.pinList.pinnedPlaylists.contains {
+                            $0.rawPlaylistID == Int64(entry.playlist.id)
+                        }
+                        Button {
+                            AppHaptics.selection()
+                            withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
+                                togglePinnedPlaylist(entry.playlist, provider: entry.provider)
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.playlist.name)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text("\(entry.provider.name) · \(entry.playlist.trackCount) 首")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                SelectionCheckmarkIcon(isSelected: isSelected, size: 20)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(sponsor.canTransferLocalToWatch
+                     ? "在线歌单自动同步需启用赞助权益；本地导入的音乐仍可免费传输至 Apple Watch。"
+                     : "在线歌单自动同步与歌曲传输当前需启用赞助权益。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else {
-                ForEach(availablePlaylists, id: \.playlist.id) { entry in
-                    let isSelected = bridge.syncConfig.pinList.pinnedPlaylists.contains {
-                        $0.rawPlaylistID == Int64(entry.playlist.id)
-                    }
-                    Button {
-                        AppHaptics.selection()
-                        withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
-                            togglePinnedPlaylist(entry.playlist, provider: entry.provider)
-                        }
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.playlist.name)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text("\(entry.provider.name) · \(entry.playlist.trackCount) 首")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            SelectionCheckmarkIcon(isSelected: isSelected, size: 20)
-                        }
-                    }
-                }
             }
 
-            Button {
-                AppHaptics.lightImpact()
-                bridge.startOfflineSyncPush()
-                ToastCenter.shared.show("已开始向 Apple Watch 传输离线歌曲")
-            } label: {
-                HStack {
-                    Label(bridge.isPushingOfflineTracks ? "正在准备离线歌曲…" : "立即传输离线歌曲至 Apple Watch",
-                          systemImage: "arrow.down.circle")
-                        .contentTransition(reduceMotion ? .identity : .opacity)
-                    Spacer()
-                    if bridge.isPushingOfflineTracks {
-                        ProgressView()
-                            .transition(.opacity)
+            if sponsor.canTransferLocalToWatch {
+                Button {
+                    AppHaptics.lightImpact()
+                    bridge.startOfflineSyncPush()
+                    ToastCenter.shared.show("已开始向 Apple Watch 传输离线歌曲")
+                } label: {
+                    HStack {
+                        Label(bridge.isPushingOfflineTracks ? "正在准备离线歌曲…" : "立即传输离线歌曲至 Apple Watch",
+                              systemImage: "arrow.down.circle")
+                            .contentTransition(reduceMotion ? .identity : .opacity)
+                        Spacer()
+                        if bridge.isPushingOfflineTracks {
+                            ProgressView()
+                                .transition(.opacity)
+                        }
                     }
+                    .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: bridge.isPushingOfflineTracks)
                 }
-                .animation(reduceMotion ? AppAnimation.quick : AppAnimation.quick, value: bridge.isPushingOfflineTracks)
+                .disabled(bridge.isPushingOfflineTracks || !bridge.isPaired || !bridge.isWatchAppInstalled)
+            } else {
+                Button {
+                    AppHaptics.lightImpact()
+                    sponsor.requestGateUI(.watchLocalTransfer)
+                } label: {
+                    Label("解锁手表歌曲传输", systemImage: "lock.fill")
+                        .foregroundStyle(Theme.accent)
+                }
             }
-            .disabled(bridge.isPushingOfflineTracks || !bridge.isPaired || !bridge.isWatchAppInstalled)
         } header: {
             Text("离线音乐同步")
         } footer: {
-            Text("默认优先使用更节省空间的音质，通过 WatchConnectivity 传输音频与歌词；Apple Watch 也可在无线局域网下独立在后台下载。")
+            if sponsor.canTransferLocalToWatch {
+                Text("本地导入音乐传输至 Apple Watch 免费。默认优先使用更节省空间的音质，通过 WatchConnectivity 传输音频与歌词。")
+            } else {
+                Text("当前云控策略暂需启用赞助权益后传输音乐至 Apple Watch，已有手表曲目不会被删除。")
+            }
         }
     }
 
@@ -393,6 +443,10 @@ struct WatchSyncSettingsView: View {
 
     @MainActor
     private func triggerManualAccountSync() async {
+        guard sponsor.canSyncWatchOnlineAccounts else {
+            sponsor.requestGateUI(.watchAccountSync)
+            return
+        }
         guard !isSyncingAccounts else { return }
         isSyncingAccounts = true
         defer { isSyncingAccounts = false }
