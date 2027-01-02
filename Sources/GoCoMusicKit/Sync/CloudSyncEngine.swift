@@ -82,6 +82,8 @@ public final class CloudSyncEngine: ObservableObject {
     /// no CloudKit container, and every entry point below is a no-op, so the
     /// process neither reads nor writes another product's cloud account data.
     public let isEnabled: Bool
+    private let sponsorGate: @MainActor () -> Bool
+    private var canSyncWithSponsorGate: Bool { isEnabled && sponsorGate() }
     private let cloudKitEnabled: Bool
     private let keychainStore: SynchronizableKeychainStore
     private let kvs: NSUbiquitousKeyValueStore?
@@ -110,10 +112,12 @@ public final class CloudSyncEngine: ObservableObject {
         cloudKitEnabled: Bool? = nil,
         useKVS: Bool = true,
         keychainService: String = GoCoIdentity.keychainService("icloud-sync"),
-        isEnabled: Bool = GoCoIdentity.cloudSyncEnabled
+        isEnabled: Bool = GoCoIdentity.cloudSyncEnabled,
+        sponsorGate: (@MainActor () -> Bool)? = nil
     ) {
         self.containerIdentifier = containerIdentifier
         self.isEnabled = isEnabled
+        self.sponsorGate = sponsorGate ?? { SponsorEntitlementManager.shared.canUseICloudSync }
         self.cloudKitEnabled = isEnabled && (cloudKitEnabled ?? Self.canUseCloudKitInCurrentProcess())
         self.keychainStore = SynchronizableKeychainStore(service: keychainService)
         self.kvs = (useKVS && self.isEnabled && Self.canUseKVSInCurrentProcess()) ? NSUbiquitousKeyValueStore.default : nil
@@ -137,7 +141,8 @@ public final class CloudSyncEngine: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.onRemoteChange?()
+                    guard let self, self.canSyncWithSponsorGate else { return }
+                    self.onRemoteChange?()
                 }
             }
         }
@@ -210,7 +215,7 @@ public final class CloudSyncEngine: ObservableObject {
 
     @discardableResult
     public func checkAvailability() async -> Bool {
-        guard isEnabled else {
+        guard canSyncWithSponsorGate else {
             isCloudAvailable = false
             return false
         }
@@ -244,7 +249,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func handleRemoteNotification(_ userInfo: [AnyHashable: Any]) async -> Bool {
-        guard isEnabled, cloudKitEnabled,
+        guard canSyncWithSponsorGate, cloudKitEnabled,
               let notification = CKNotification(fromRemoteNotificationDictionary: userInfo),
               notification.notificationType == .database else {
             return false
@@ -256,7 +261,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Account Credentials (Synchronizable Keychain + Private CloudKit)
 
     public func pushAccounts(_ payload: WatchAccountCloudPayload) async throws {
-        guard isEnabled else { throw CloudSyncError.unavailable }
+        guard canSyncWithSponsorGate else { throw CloudSyncError.unavailable }
         beginSyncOperation()
         defer { endSyncOperation() }
 
@@ -323,7 +328,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullAccounts(sanitizeForWatch: Bool = false) async throws -> WatchAccountCloudPayload? {
-        guard isEnabled else { return nil }
+        guard canSyncWithSponsorGate else { return nil }
         beginSyncOperation()
         defer { endSyncOperation() }
 
@@ -386,7 +391,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func clearSyncedAccounts() async {
-        guard isEnabled else { return }
+        guard canSyncWithSponsorGate else { return }
         keychainStore.delete(account: KeychainAccount.accountBundle)
         if await checkAvailability() {
             await deletePrivateRecord(name: RecordName.accountCredential)
@@ -396,7 +401,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Playback Checkpoint
 
     public func pushPlaybackCheckpoint(_ checkpoint: WatchPlaybackCheckpoint) async throws {
-        guard isEnabled else { return }
+        guard canSyncWithSponsorGate else { return }
         guard let data = try? encoder.encode(checkpoint) else {
             throw CloudSyncError.encodingFailed
         }
@@ -417,7 +422,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func clearPlaybackCheckpoint() async {
-        guard isEnabled else { return }
+        guard canSyncWithSponsorGate else { return }
         kvs?.removeObject(forKey: KVSKey.playbackCheckpoint)
         kvs?.synchronize()
         if await checkAvailability() {
@@ -426,7 +431,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullPlaybackCheckpoint() async throws -> WatchPlaybackCheckpoint? {
-        guard isEnabled else { return nil }
+        guard canSyncWithSponsorGate else { return nil }
         var candidates: [WatchPlaybackCheckpoint] = []
 
         if let data = kvs?.data(forKey: KVSKey.playbackCheckpoint),
@@ -449,7 +454,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Watch Pin List
 
     public func pushPinList(_ pinList: WatchPinList) async throws {
-        guard isEnabled else { return }
+        guard canSyncWithSponsorGate else { return }
         guard let data = try? encoder.encode(pinList) else {
             throw CloudSyncError.encodingFailed
         }
@@ -470,7 +475,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullPinList() async throws -> WatchPinList? {
-        guard isEnabled else { return nil }
+        guard canSyncWithSponsorGate else { return nil }
         var candidates: [WatchPinList] = []
 
         if let data = kvs?.data(forKey: KVSKey.watchPinList),
@@ -493,7 +498,7 @@ public final class CloudSyncEngine: ObservableObject {
     // MARK: - Watch Offline Sync Config
 
     public func pushOfflineSyncConfig(_ config: WatchOfflineSyncConfig) async throws {
-        guard isEnabled else { return }
+        guard canSyncWithSponsorGate else { return }
         guard let data = try? encoder.encode(config) else {
             TelemetryManager.shared.track(.syncResult, properties: [
                 "sync_type": .string("icloud_config"),
@@ -552,7 +557,7 @@ public final class CloudSyncEngine: ObservableObject {
     }
 
     public func pullOfflineSyncConfig() async throws -> WatchOfflineSyncConfig? {
-        guard isEnabled else { return nil }
+        guard canSyncWithSponsorGate else { return nil }
         var candidates: [WatchOfflineSyncConfig] = []
 
         if let data = kvs?.data(forKey: KVSKey.watchOfflineSyncConfig),
@@ -849,7 +854,7 @@ extension CloudSyncEngine: PluginCloudTransport {
     nonisolated private static let packageLimit = 70 * 1024 * 1024
 
     func pluginCloudAccount() async throws -> String {
-        guard let container = resolvedContainer(), await checkAvailability() else {
+        guard canSyncWithSponsorGate, let container = resolvedContainer(), await checkAvailability() else {
             throw CloudSyncError.unavailable
         }
         let user = try await container.userRecordID()
@@ -870,7 +875,7 @@ extension CloudSyncEngine: PluginCloudTransport {
     }
 
     func fetchPluginCatalog() async throws -> (data: Data, tag: String)? {
-        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        guard canSyncWithSponsorGate, let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
         let id = CKRecord.ID(recordName: RecordName.pluginCatalog)
         guard let record = try await pluginRecord(id, in: database) else { return nil }
         guard record.recordType == RecordType.pluginCatalog, let tag = record.recordChangeTag,
@@ -881,7 +886,7 @@ extension CloudSyncEngine: PluginCloudTransport {
     }
 
     func savePluginCatalog(_ data: Data, replacing tag: String?) async throws {
-        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        guard canSyncWithSponsorGate, let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
         guard !data.isEmpty, data.count <= Self.catalogLimit else {
             throw CloudSyncError.cloudKitFailed("插件目录为空或超过 800 KiB")
         }
@@ -931,7 +936,7 @@ extension CloudSyncEngine: PluginCloudTransport {
     }
 
     func fetchPluginPackage(_ digest: String) async throws -> Data {
-        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        guard canSyncWithSponsorGate, let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
         let id = try Self.packageID(digest)
         guard let record = try await pluginRecord(id, in: database), record.recordType == RecordType.pluginPackage,
               record["digest"] as? String == digest, let asset = record["package"] as? CKAsset,
@@ -940,7 +945,7 @@ extension CloudSyncEngine: PluginCloudTransport {
     }
 
     func deletePluginPackage(_ digest: String) async throws {
-        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        guard canSyncWithSponsorGate, let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
         let id = try Self.packageID(digest)
         try Task.checkCancellation()
         do {
@@ -956,7 +961,7 @@ extension CloudSyncEngine: PluginCloudTransport {
     }
 
     func storePluginPackage(_ data: Data, digest: String) async throws {
-        guard let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
+        guard canSyncWithSponsorGate, let database = resolvedContainer()?.privateCloudDatabase else { throw CloudSyncError.unavailable }
         let id = try Self.packageID(digest)
         try await Self.validatePluginPackage(data, digest: digest)
         if let existing = try await pluginRecord(id, in: database, keys: ["digest"]) {

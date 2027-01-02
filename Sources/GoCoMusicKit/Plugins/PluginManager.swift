@@ -96,6 +96,7 @@ public final class PluginManager: ObservableObject {
         case packageMismatch
         case download(String)
         case notFound
+        case sponsorRequired(String)
 
         public var errorDescription: String? {
             switch self {
@@ -107,6 +108,7 @@ public final class PluginManager: ObservableObject {
             case .packageMismatch: "插件标识、版本或已安装状态与预期不一致，请重新检查"
             case .download(let message): "下载失败：\(message)"
             case .notFound: "未找到此插件"
+            case .sponsorRequired(let message): message
             }
         }
     }
@@ -124,11 +126,23 @@ public final class PluginManager: ObservableObject {
     }
     @Published public private(set) var logs: [String: [LogEntry]] = [:]
     @Published public private(set) var crashedPlugins: Set<String> = []
+    public private(set) var hadPreExistingInstalledPluginsAtBootstrap = false
+
+    /// Returns whether pre-existing installed (non-development) plugins exist in memory or on disk.
+    public var hasPreExistingInstalledPlugins: Bool {
+        if hadPreExistingInstalledPluginsAtBootstrap { return true }
+        if plugins.contains(where: { !$0.isDevelopment }) { return true }
+        return Self.hasPreExistingPluginsOnDisk()
+    }
 
     private var runtimes: [String: PluginRuntime] = [:]
     private var adapters: [String: PluginPlatformAdapter] = [:]
     var onCatalogChange: ((String?) -> Void)?
     private var bootstrapTask: Task<Void, Never>?
+    private var bootstrapCompleted = false
+    private var developmentPluginsLoaded = false
+    private var entitlementCancellable: AnyCancellable?
+    private var lastCanUsePlugins: Bool
     #if os(iOS)
     private var memoryWarningObserver: NSObjectProtocol?
     #endif
@@ -143,6 +157,19 @@ public final class PluginManager: ObservableObject {
     }
 
     private init() {
+        let sponsor = SponsorEntitlementManager.shared
+        lastCanUsePlugins = sponsor.canUsePlugins
+        entitlementCancellable = Publishers.CombineLatest3(
+            sponsor.$status,
+            sponsor.$config,
+            sponsor.$clockTampered
+        )
+        .dropFirst()
+        .sink { [weak self] _, _, _ in
+            Task { @MainActor [weak self] in
+                self?.handleEntitlementChanged()
+            }
+        }
         #if os(iOS)
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -154,6 +181,49 @@ public final class PluginManager: ObservableObject {
             }
         }
         #endif
+    }
+
+    private var canUsePlugins: Bool {
+        SponsorEntitlementManager.shared.canUsePlugins
+    }
+
+    private func handleEntitlementChanged() {
+        let allowed = canUsePlugins
+        guard allowed != lastCanUsePlugins else { return }
+        lastCanUsePlugins = allowed
+        if !allowed {
+            // Stop active runtimes without deleting installed plugins, states, or accounts.
+            for id in Array(runtimes.keys) {
+                stop(id)
+            }
+            return
+        }
+        guard bootstrapCompleted else { return }
+        #if DEBUG
+        if !developmentPluginsLoaded {
+            loadDevelopmentPlugins()
+        }
+        #endif
+        for plugin in plugins where plugin.isApproved && !crashedPlugins.contains(plugin.id) && isInUse(plugin) && runtimes[plugin.id] == nil {
+            start(plugin.id)
+        }
+    }
+
+    private static func hasPreExistingPluginsOnDisk() -> Bool {
+        let registryURL = PluginDirectories.packages.appendingPathComponent(Self.registryFile)
+        if let data = try? Data(contentsOf: registryURL),
+           let registry = try? JSONDecoder().decode(Registry.self, from: data),
+           registry.plugins.contains(where: { !$0.isDevelopment }) {
+            return true
+        }
+        let children = (try? FileManager.default.contentsOfDirectory(
+            at: PluginDirectories.packages,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        return children.contains { url in
+            (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
     }
 
     private func handleMemoryWarning() {
@@ -171,16 +241,21 @@ public final class PluginManager: ObservableObject {
     public func bootstrap() async {
         if let bootstrapTask { return await bootstrapTask.value }
         let task = Task { @MainActor in
+            let diskHadPlugins = Self.hasPreExistingPluginsOnDisk()
             load()
-            #if DEBUG
-            loadDevelopmentPlugins()
-            #endif
+            hadPreExistingInstalledPluginsAtBootstrap = diskHadPlugins || plugins.contains(where: { !$0.isDevelopment })
             let crashed = Set(UserDefaults.standard.stringArray(forKey: Self.startingKey) ?? [])
             if !crashed.isEmpty {
                 crashedPlugins = crashed
                 UserDefaults.standard.removeObject(forKey: Self.startingKey)
                 record(crashed.sorted().joined(separator: "、"), level: "warn", plugin: "system")
             }
+            bootstrapCompleted = true
+            lastCanUsePlugins = canUsePlugins
+            guard canUsePlugins else { return }
+            #if DEBUG
+            loadDevelopmentPlugins()
+            #endif
             let starts = plugins.filter { $0.isApproved && !crashed.contains($0.id) && isInUse($0) }.compactMap { start($0.id) }
             for start in starts { await start.value }
         }
@@ -251,6 +326,7 @@ public final class PluginManager: ObservableObject {
     #if DEBUG
     /// Explicitly trusted, unpacked development folders live only for this run.
     private func loadDevelopmentPlugins() {
+        developmentPluginsLoaded = true
         let environment = ProcessInfo.processInfo.environment
         guard let path = [environment["GOCO_PLUGIN_DEV_DIR"]]
             .compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return }
@@ -300,6 +376,7 @@ public final class PluginManager: ObservableObject {
 
     @discardableResult
     public func start(_ id: String) -> Task<Void, Never>? {
+        guard canUsePlugins else { return nil }
         guard let plugin = plugin(id), plugin.isApproved, isInUse(plugin), runtimes[id] == nil else { return nil }
         var directory = PluginDirectories.package(id)
         #if DEBUG
@@ -453,6 +530,10 @@ public final class PluginManager: ObservableObject {
     // MARK: States
 
     public func setState(_ state: PluginSourceState, for source: String) {
+        if state != .disabled && !canUsePlugins {
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            return
+        }
         guard let plugin = owner(ofSource: source), plugin.isApproved, self.state(of: source) != state else { return }
         if state == .disabled { removeSource(source) } else { adapters[source]?.invalidate() }
         states[source] = state
@@ -479,6 +560,10 @@ public final class PluginManager: ObservableObject {
 
     @discardableResult
     public func approve(_ id: String, legacy: [String]) -> Task<Void, Never>? {
+        guard canUsePlugins else {
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            return nil
+        }
         guard let index = plugins.firstIndex(where: { $0.id == id && !$0.isDevelopment }) else { return nil }
         plugins[index].approvedDigest = plugins[index].digest
         plugins[index].legacyGrants = legacy.filter { plugins[index].manifest.legacy?[$0] != nil }
@@ -535,6 +620,10 @@ public final class PluginManager: ObservableObject {
 
     @discardableResult
     public func install(_ staged: StagedPlugin) throws -> InstalledPlugin {
+        guard canUsePlugins else {
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            throw InstallError.sponsorRequired("安装插件需要赞助权益")
+        }
         let id = staged.manifest.id
         let action = staged.replacing != nil ? "update" : "install"
         let previousVersion = staged.replacing?.manifest.version
@@ -622,6 +711,10 @@ public final class PluginManager: ObservableObject {
     }
 
     public func stage(fileAt url: URL) async throws -> StagedPlugin {
+        guard canUsePlugins else {
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            throw InstallError.sponsorRequired("导入插件需要赞助权益")
+        }
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
@@ -640,6 +733,10 @@ public final class PluginManager: ObservableObject {
     }
 
     public func stage(remote address: String, expectedSHA256: String? = nil, index: String? = nil) async throws -> StagedPlugin {
+        guard canUsePlugins else {
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            throw InstallError.sponsorRequired("下载插件需要赞助权益")
+        }
         guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https" else {
             throw InstallError.download("只支持 https 地址")
         }
@@ -660,9 +757,24 @@ public final class PluginManager: ObservableObject {
         configuration.timeoutIntervalForRequest = 30
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(from: url)
-        guard response.url?.scheme == "https", let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        var request = URLRequest(url: url)
+        if SponsorConfig.isBuiltInPluginFeedHost(url),
+           let authorization = await SponsorEntitlementManager.shared.authorizationHeaderForPluginFeed(url) {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await session.data(for: request)
+        guard response.url?.scheme == "https", let http = response as? HTTPURLResponse else {
             throw InstallError.download("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+        }
+        if (http.statusCode == 401 || http.statusCode == 403),
+           SponsorConfig.isBuiltInPluginFeedHost(url) {
+            let message = http.statusCode == 401
+                ? "访问内置插件包需要有效的赞助权益（HTTP 401）"
+                : "赞助权益已过期或无效，无法下载内置插件包（HTTP 403）"
+            throw InstallError.sponsorRequired(message)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw InstallError.download("HTTP \(http.statusCode)")
         }
         guard data.count <= PluginArchive.sizeLimit else { throw PluginArchive.Failure.tooLarge }
         return data
@@ -745,6 +857,7 @@ public final class PluginManager: ObservableObject {
             case .packageMismatch: return "package_mismatch"
             case .download: return "network"
             case .notFound: return "not_found"
+            case .sponsorRequired: return "sponsor_required"
             }
         }
         return "other"
@@ -776,6 +889,10 @@ public final class PluginManager: ObservableObject {
     // MARK: Indexes and updates
 
     public func addIndex(_ address: String) async throws {
+        guard canUsePlugins else {
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            throw InstallError.sponsorRequired("访问内置插件源需要赞助权益")
+        }
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed == PluginIndex.builtInURLString else {
             throw InstallError.download("仅支持内置插件源")
@@ -809,6 +926,11 @@ public final class PluginManager: ObservableObject {
     }
 
     public func refreshIndexes() async {
+        guard canUsePlugins else {
+            indexError = "浏览或刷新插件源需要赞助权益"
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            return
+        }
         guard !isRefreshingIndex else { return }
         isRefreshingIndex = true
         defer { isRefreshingIndex = false }
@@ -829,6 +951,10 @@ public final class PluginManager: ObservableObject {
     }
 
     public func installFromBuiltInFeed(pluginID: String) async throws -> InstalledPlugin {
+        guard canUsePlugins else {
+            SponsorEntitlementManager.shared.requestGateUI(.plugins)
+            throw InstallError.sponsorRequired("安装内置插件需要赞助权益")
+        }
         await bootstrap()
         var feed = builtInIndex
         var entry = feed.entries.first(where: { $0.id == pluginID })
@@ -869,6 +995,7 @@ public final class PluginManager: ObservableObject {
     }
 
     public func checkUpdateURLs() async {
+        guard canUsePlugins else { return }
         struct Offer: Decodable { var version: String; var url: String; var sha256: String? }
         for plugin in plugins where !plugin.isDevelopment && updates[plugin.id] == nil {
             guard let address = plugin.manifest.updateURL, let url = URL(string: address), url.scheme == "https",

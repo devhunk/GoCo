@@ -188,12 +188,14 @@ public struct PluginIndex: Codable, Identifiable, Hashable, Sendable {
     public enum FetchError: LocalizedError, Sendable {
         case invalidScheme
         case http(Int)
+        case sponsorRequired(Int, String)
         case tooLarge
 
         public var errorDescription: String? {
             switch self {
             case .invalidScheme: "只支持 https 地址"
             case .http(let code): "下载失败：HTTP \(code)"
+            case .sponsorRequired(_, let message): message
             case .tooLarge: "插件源索引文件过大"
             }
         }
@@ -228,11 +230,20 @@ public struct PluginIndex: Codable, Identifiable, Hashable, Sendable {
         configuration.timeoutIntervalForRequest = 30
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await session.data(for: await makeRequest(for: url))
         guard response.url?.scheme?.lowercased() == "https",
-              let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode) else {
+              let http = response as? HTTPURLResponse else {
             throw FetchError.http((response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        if (http.statusCode == 401 || http.statusCode == 403),
+           SponsorConfig.isBuiltInPluginFeedHost(url) {
+            let message = http.statusCode == 401
+                ? "访问内置插件源需要有效的赞助权益（HTTP 401）"
+                : "赞助权益已过期或无效，无法访问内置插件源（HTTP 403）"
+            throw FetchError.sponsorRequired(http.statusCode, message)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw FetchError.http(http.statusCode)
         }
         guard data.count <= maxIndexBytes else {
             throw FetchError.tooLarge
@@ -248,5 +259,14 @@ public struct PluginIndex: Codable, Identifiable, Hashable, Sendable {
             entries: document.plugins,
             fetchedAt: Date()
         )
+    }
+
+    private static func makeRequest(for url: URL) async -> URLRequest {
+        var request = URLRequest(url: url)
+        if SponsorConfig.isBuiltInPluginFeedHost(url),
+           let authorization = await SponsorEntitlementManager.shared.authorizationHeaderForPluginFeed(url) {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        return request
     }
 }
