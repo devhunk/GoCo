@@ -7,6 +7,7 @@ import worker from "./worker.js";
 import {
   DEFAULT_SPONSOR_CONFIG,
   SPONSOR_CONFIG_KV_KEY,
+  base64UrlToBytes,
   bytesToBase64Url,
   generateRedeemCode,
   importSponsorPrivateKey,
@@ -206,6 +207,27 @@ describe("GoCo sponsor Ed25519 crypto & fixed vectors", () => {
     assert.equal((await verifySponsorToken(tamperedSig, [pubB64Url])).ok, false);
     const tamperedPayload = `${bytesToBase64Url(Buffer.from(JSON.stringify({ ...leasePayload, exp: 9999999999 })))}.${s}`;
     assert.equal((await verifySponsorToken(tamperedPayload, [pubB64Url])).ok, false);
+
+    // Reject non-canonical trailing padding bits (86-char Ed25519 sig has 4 unused bits; 3-char value has 2)
+    const b64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const lastSigIdx = b64UrlAlphabet.indexOf(s.slice(-1));
+    assert.equal(lastSigIdx & 0x0f, 0);
+    const nonCanonicalSig = `${s.slice(0, -1)}${b64UrlAlphabet[lastSigIdx | 0x01]}`;
+    assert.equal(base64UrlToBytes(nonCanonicalSig), null);
+    assert.deepEqual(await verifySponsorToken(`${p}.${nonCanonicalSig}`, [pubB64Url]), {
+      ok: false,
+      reason: "invalid_signature_encoding",
+    });
+    const twoByteEncoded = bytesToBase64Url(new Uint8Array([0x01, 0x02]));
+    const lastTwoByteIdx = b64UrlAlphabet.indexOf(twoByteEncoded.slice(-1));
+    assert.equal(lastTwoByteIdx & 0x03, 0);
+    const nonCanonicalTwoByte = `${twoByteEncoded.slice(0, -1)}${b64UrlAlphabet[lastTwoByteIdx | 0x01]}`;
+    assert.equal(base64UrlToBytes(nonCanonicalTwoByte), null);
+    // Also explicitly reject an 86-char zeroed-tail signature with final 'A' flipped to 'B'
+    const zeroTail = `${"A".repeat(85)}A`;
+    const zeroTailNonCanonical = `${"A".repeat(85)}B`;
+    assert.equal(base64UrlToBytes(zeroTail)?.length, 64);
+    assert.equal(base64UrlToBytes(zeroTailNonCanonical), null);
   });
 
   it("generates and normalizes de-confused Base32 redeem codes", () => {

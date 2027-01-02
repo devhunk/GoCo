@@ -524,6 +524,20 @@ describe("goco-plugin-feed sponsor lease auth", () => {
     assert.equal(badSig.status, 401);
     assert.equal(badSig.headers.get("cache-control"), "private, no-store");
 
+    // Non-canonical trailing padding bits on 86-char Ed25519 signature -> 401
+    const b64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const lastSigIdx = b64UrlAlphabet.indexOf(validLease.slice(-1));
+    assert.equal(lastSigIdx & 0x0f, 0);
+    const nonCanonicalLease = `${validLease.slice(0, -1)}${b64UrlAlphabet[lastSigIdx | 0x01]}`;
+    const nonCanonicalRes = await worker.fetch(
+      new Request("https://plugins.iodevo.com/index.json", {
+        headers: { Authorization: `Bearer ${nonCanonicalLease}` },
+      }),
+      env,
+    );
+    assert.equal(nonCanonicalRes.status, 401);
+    assert.equal(nonCanonicalRes.headers.get("cache-control"), "private, no-store");
+
     // Expired lease -> 403
     const expired = await signTestLease({ lease_exp: Math.floor(Date.now() / 1000) - 60 });
     const expRes = await worker.fetch(

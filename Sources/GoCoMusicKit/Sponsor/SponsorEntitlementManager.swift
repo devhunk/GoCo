@@ -206,7 +206,8 @@ public final class SponsorEntitlementManager: ObservableObject {
                 deviceName: info.name,
                 osVersion: info.osVersion,
                 appVersion: info.appVersion,
-                replaceDeviceID: replaceDeviceID
+                replaceDeviceID: replaceDeviceID,
+                sessionToken: identity.loadSession()?.sessionToken
             )
             try applyActivationResponse(response, deviceID: deviceID, markTrialClaimed: false)
         } catch let SponsorAPIError.deviceLimitReached(maxDevices, devices, message) {

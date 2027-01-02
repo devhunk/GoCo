@@ -161,7 +161,8 @@ public protocol SponsorAPIClientProtocol: Sendable {
         deviceName: String,
         osVersion: String,
         appVersion: String,
-        replaceDeviceID: String?
+        replaceDeviceID: String?,
+        sessionToken: String?
     ) async throws -> SponsorRedeemResponse
     func refresh(
         sessionToken: String,
@@ -229,7 +230,8 @@ public final class SponsorAPIClient: SponsorAPIClientProtocol, @unchecked Sendab
         deviceName: String,
         osVersion: String,
         appVersion: String,
-        replaceDeviceID: String?
+        replaceDeviceID: String?,
+        sessionToken: String? = nil
     ) async throws -> SponsorRedeemResponse {
         var payload: [String: Any] = [
             "code": code,
@@ -244,7 +246,7 @@ public final class SponsorAPIClient: SponsorAPIClientProtocol, @unchecked Sendab
             path: "redeem",
             method: "POST",
             deviceID: deviceID,
-            sessionToken: nil,
+            sessionToken: sessionToken,
             body: try JSONSerialization.data(withJSONObject: payload)
         )
     }

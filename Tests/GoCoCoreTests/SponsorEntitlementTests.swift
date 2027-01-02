@@ -95,6 +95,7 @@ private final class MockSponsorAPIClient: SponsorAPIClientProtocol, @unchecked S
     var legacyGraceCalls = 0
     var startTrialCalls = 0
     var refreshCalls = 0
+    var capturedRedeemSessionTokens: [String?] = []
 
     func fetchConfig(deviceID: String) async throws -> SponsorConfigResponse {
         guard let configHandler else { throw SponsorAPIError.network("unconfigured") }
@@ -107,8 +108,10 @@ private final class MockSponsorAPIClient: SponsorAPIClientProtocol, @unchecked S
         deviceName: String,
         osVersion: String,
         appVersion: String,
-        replaceDeviceID: String?
+        replaceDeviceID: String?,
+        sessionToken: String?
     ) async throws -> SponsorRedeemResponse {
+        capturedRedeemSessionTokens.append(sessionToken)
         guard let redeemHandler else { throw SponsorAPIError.network("unconfigured") }
         return try await redeemHandler(code, deviceID, replaceDeviceID)
     }
@@ -790,5 +793,143 @@ struct SponsorEntitlementTests {
             _ = try await manager.installFromBuiltInFeed(pluginID: "demo")
         }
         #endif
+    }
+
+    @Test @MainActor func redeemSendsStoredSessionTokenForRenewalStacking() async throws {
+        let baseDate = Date(timeIntervalSince1970: 1_767_360_000)
+        let iat = Int64(baseDate.timeIntervalSince1970)
+        let keychain = InMemorySponsorKeychain()
+        let identity = SponsorDeviceIdentity(storage: keychain)
+        let devID = identity.deviceID()
+        let existingSession = SponsorSession(subscriberID: "GC-ACTIVE", sessionToken: "sess_existing_123")
+        identity.saveSession(existingSession)
+
+        let api = MockSponsorAPIClient()
+        let stackedLease = try SponsorTestSigner.makeLeaseToken(
+            sub: "GC-ACTIVE",
+            dev: devID,
+            plan: "subscription",
+            iat: iat,
+            exp: iat + 60 * 86_400,
+            leaseExp: iat + 7 * 86_400
+        )
+        api.redeemHandler = { _, _, _ in
+            SponsorRedeemResponse(
+                ok: true,
+                subscriberID: "GC-ACTIVE",
+                sessionToken: "sess_existing_123",
+                planType: "subscription",
+                expiresAt: Date(timeIntervalSince1970: TimeInterval(iat + 60 * 86_400)),
+                maxDevices: 3,
+                revoked: false,
+                leaseToken: stackedLease,
+                devices: [],
+                configToken: nil
+            )
+        }
+
+        let manager = SponsorEntitlementManager(
+            apiClient: api,
+            identity: identity,
+            cacheStore: InMemorySponsorStateStore(),
+            publicKeyProvider: { SponsorTestSigner.publicKeyHex },
+            now: { baseDate }
+        )
+
+        try await manager.redeem(code: "GOCO-RENE-WALL-2345")
+        #expect(api.capturedRedeemSessionTokens == ["sess_existing_123"])
+
+        // Verify SponsorAPIClient sends Authorization: Bearer <session_token> on the wire
+        final class RedeemStubURLProtocol: URLProtocol {
+            private static let lock = NSLock()
+            nonisolated(unsafe) private static var handlers: [String: (URLRequest) -> (HTTPURLResponse, Data)] = [:]
+
+            static func register(prefix: String, handler: @escaping (URLRequest) -> (HTTPURLResponse, Data)) {
+                lock.withLock { handlers[prefix] = handler }
+            }
+
+            static func unregister(prefix: String) {
+                _ = lock.withLock { handlers.removeValue(forKey: prefix) }
+            }
+
+            override class func canInit(with request: URLRequest) -> Bool {
+                guard let url = request.url else { return false }
+                return lock.withLock { handlers.keys.contains(where: { url.absoluteString.hasPrefix($0) }) }
+            }
+
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                guard let url = request.url,
+                      let handler = Self.lock.withLock({
+                          Self.handlers.first(where: { url.absoluteString.hasPrefix($0.key) })?.value
+                      })
+                else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                let (response, data) = handler(request)
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+        }
+
+        let baseURL = URL(string: "https://sponsor.test/\(UUID().uuidString)/v1/sponsor")!
+        let prefix = baseURL.absoluteString
+        let authLock = NSLock()
+        var capturedAuthHeaders: [String?] = []
+        let responseBody = try JSONSerialization.data(withJSONObject: [
+            "ok": true,
+            "subscriber_id": "GC-ACTIVE",
+            "session_token": "sess_existing_123",
+            "plan_type": "subscription",
+            "expires_at": iat + 60 * 86_400,
+            "max_devices": 3,
+            "revoked": false,
+            "lease_token": stackedLease,
+            "devices": [],
+        ])
+        RedeemStubURLProtocol.register(prefix: prefix) { request in
+            authLock.withLock {
+                capturedAuthHeaders.append(request.value(forHTTPHeaderField: "Authorization"))
+            }
+            let http = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (http, responseBody)
+        }
+        defer { RedeemStubURLProtocol.unregister(prefix: prefix) }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [RedeemStubURLProtocol.self]
+        let urlSession = URLSession(configuration: sessionConfig)
+        defer { urlSession.finishTasksAndInvalidate() }
+        let client = SponsorAPIClient(baseURLProvider: { baseURL }, session: urlSession)
+
+        _ = try await client.redeem(
+            code: "GOCO-RENE-WALL-2345",
+            deviceID: devID,
+            deviceName: "Test",
+            osVersion: "iOS 18",
+            appVersion: "1.0",
+            replaceDeviceID: nil,
+            sessionToken: "sess_existing_123"
+        )
+        _ = try await client.redeem(
+            code: "GOCO-FRSH-CODE-2345",
+            deviceID: devID,
+            deviceName: "Test",
+            osVersion: "iOS 18",
+            appVersion: "1.0",
+            replaceDeviceID: nil
+        )
+        let headers = authLock.withLock { capturedAuthHeaders }
+        #expect(headers == ["Bearer sess_existing_123", nil])
     }
 }

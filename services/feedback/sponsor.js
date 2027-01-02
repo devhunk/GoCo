@@ -170,6 +170,7 @@ export function base64UrlToBytes(input) {
     for (let i = 0; i < binary.length; i += 1) {
       out[i] = binary.charCodeAt(i);
     }
+    if (bytesToBase64Url(out) !== input) return null;
     return out;
   } catch {
     return null;

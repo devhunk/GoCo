@@ -45,6 +45,13 @@ function decodeBase64Flexible(input) {
   }
 }
 
+function bytesToBase64Url(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = "";
+  for (let i = 0; i < arr.length; i += 1) binary += String.fromCharCode(arr[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 function base64UrlToBytes(input) {
   if (typeof input !== "string" || !input || !/^[A-Za-z0-9_-]+$/.test(input)) return null;
   if (input.length % 4 === 1) return null;
@@ -53,6 +60,7 @@ function base64UrlToBytes(input) {
     const binary = atob(padded);
     const out = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    if (bytesToBase64Url(out) !== input) return null;
     return out;
   } catch {
     return null;

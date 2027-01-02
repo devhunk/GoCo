@@ -68,7 +68,8 @@ private final class StubSponsorAPIClient: SponsorAPIClientProtocol, @unchecked S
         deviceName: String,
         osVersion: String,
         appVersion: String,
-        replaceDeviceID: String?
+        replaceDeviceID: String?,
+        sessionToken: String?
     ) async throws -> SponsorRedeemResponse {
         throw SponsorAPIError.server("unused")
     }
