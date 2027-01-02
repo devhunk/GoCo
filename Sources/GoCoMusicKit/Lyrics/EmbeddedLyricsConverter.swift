@@ -358,7 +358,7 @@ public enum EmbeddedLyricsConverter {
                 fractionMs = Int(fractionString) ?? 0
             default:
                 if let value = Double("0.\(fractionString)") {
-                    fractionMs = Int((value * 1_000).rounded())
+                    fractionMs = SafeNumericConversion.roundedNonNegativeInt(value * 1_000)
                 } else {
                     fractionMs = 0
                 }
@@ -367,7 +367,17 @@ public enum EmbeddedLyricsConverter {
             fractionMs = 0
         }
 
-        return minutes * 60_000 + seconds * 1_000 + fractionMs
+        let (minuteMs, minOverflow) = Int64(minutes).multipliedReportingOverflow(by: 60_000)
+        let (secondMs, secOverflow) = Int64(seconds).multipliedReportingOverflow(by: 1_000)
+        if minOverflow || secOverflow {
+            return SafeNumericConversion.maxInt32CompatibleValue
+        }
+        let total = minuteMs.addingReportingOverflow(secondMs)
+        let withFraction = total.partialValue.addingReportingOverflow(Int64(fractionMs))
+        if total.overflow || withFraction.overflow {
+            return SafeNumericConversion.maxInt32CompatibleValue
+        }
+        return Int(min(max(withFraction.partialValue, 0), Int64(SafeNumericConversion.maxInt32CompatibleValue)))
     }
 
     private static func formatLRCTimestamp(milliseconds: Int) -> String {

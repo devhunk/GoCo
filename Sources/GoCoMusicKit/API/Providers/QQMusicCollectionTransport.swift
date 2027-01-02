@@ -73,7 +73,7 @@ import Security
 
      public func webArtistCall(_ method: String, params: [String: Any], credential: QQMusicCollectionCredential,
                        webCookie: String, legacyToken: Int, isCurrent: () -> Bool) async throws -> [String: Any] {
-        let owner: Any = credential.id.count < 14 ? (Int(credential.id) ?? 0) as Any : credential.id
+        let owner: Any = credential.id.count < 14 ? (Int64(credential.id) ?? 0) as Any : credential.id
         let comm: [String: Any] = [
             "cv": 4747474, "ct": 24, "format": "json", "inCharset": "utf-8", "outCharset": "utf-8",
             "notice": 0, "platform": "yqq.json", "needNewCode": 1, "uin": owner,
@@ -239,8 +239,16 @@ import Security
 
     private struct QimeiClockError: Error { let serverTime: Date }
 
+    static func qimeiTimestamps(for date: Date) -> (seconds: Int64, milliseconds: Int64) {
+        let seconds = SafeNumericConversion.int64Seconds(from: date)
+        let (ms, overflow) = seconds.multipliedReportingOverflow(by: 1_000)
+        let milliseconds = overflow ? SafeNumericConversion.int64Milliseconds(from: date) : ms
+        return (seconds, milliseconds)
+    }
+
     private static func fetchQIMEI(_ session: URLSession, device: inout Device, at date: Date) async throws {
-        let timestamp = Int(date.timeIntervalSince1970)
+        let timestamps = qimeiTimestamps(for: date)
+        let timestamp = timestamps.seconds
         let appKey = "0AND0HD6FE4HY80F"
         let key = randomHex(16)
         let nonce = randomHex(16)
@@ -289,7 +297,7 @@ import Security
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "app": 0, "os": 1, "qimeiParams": [
                 "key": wrappedKey, "params": params, "time": String(timestamp), "nonce": nonce,
-                "sign": md5(wrappedKey + params + String(timestamp * 1000) + nonce + "ZdJqM15EeO2zWc08" + extra),
+                "sign": md5(wrappedKey + params + String(timestamps.milliseconds) + nonce + "ZdJqM15EeO2zWc08" + extra),
                 "extra": extra
             ]
         ])

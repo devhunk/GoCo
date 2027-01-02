@@ -502,11 +502,11 @@ public final class BilibiliMusicAPI {
             let pageObject = pages.indices.contains(targetIndex) ? pages[targetIndex] : pages[0]
             if let cid = Self.int64(pageObject["cid"]) { resolved.cid = cid }
             let durationSec = Self.int(pageObject["duration"]) ?? Self.int(data["duration"]) ?? 0
-            return (resolved, durationSec * 1000)
+            return (resolved, SafeNumericConversion.milliseconds(fromSeconds: Double(durationSec)))
         }
         if let cid = Self.int64(data["cid"]) { resolved.cid = cid }
         let durationSec = Self.int(data["duration"]) ?? 0
-        return (resolved, durationSec * 1000)
+        return (resolved, SafeNumericConversion.milliseconds(fromSeconds: Double(durationSec)))
     }
 
     private func playStreams(reference: BilibiliTrackReference) async throws -> [AudioStream] {
@@ -571,7 +571,7 @@ public final class BilibiliMusicAPI {
                 videoURLs: video.urls,
                 audioURLs: audio?.urls ?? [],
                 headers: headers,
-                durationMS: detail.durationMS > 0 ? detail.durationMS : dashDurationMS * 1000,
+                durationMS: detail.durationMS > 0 ? detail.durationMS : SafeNumericConversion.milliseconds(fromSeconds: Double(dashDurationMS)),
                 qualityTitle: Self.videoQualityTitle(id: video.id),
                 isMuxed: false,
                 cid: detail.reference.cid

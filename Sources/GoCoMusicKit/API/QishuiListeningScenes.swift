@@ -97,8 +97,10 @@ import Foundation
         }
         guard let id = trackID, !id.isEmpty else { return nil }
         self.id = id
-        duration = Int(max(0, track.duration))
-        milliseconds = Int(min(position, max(0, track.duration)) * 1000)
+        let safeDuration = track.duration.isFinite ? max(0, track.duration) : 0
+        let safePosition = position.isFinite ? min(position, safeDuration) : 0
+        duration = SafeNumericConversion.nonNegativeInt(safeDuration)
+        milliseconds = SafeNumericConversion.milliseconds(fromSeconds: safePosition)
     }
 
      public var payload: [String: Any] {

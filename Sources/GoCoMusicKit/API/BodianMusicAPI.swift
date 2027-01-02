@@ -543,8 +543,8 @@ import Foundation
         let bitrate = Self.int(audio["bitrate"]) ?? 0
         // The server falls back silently; report what it actually served.
         let served: AudioQuality = format == "flac" ? .lossless : bitrate >= 320 ? .exhigh : .standard
-        return PlaybackResource(url: address, format: format, bitrate: bitrate * 1000, quality: served,
-                                durationMS: (Self.int(audio["duration"]) ?? 0) * 1000)
+        return PlaybackResource(url: address, format: format, bitrate: SafeNumericConversion.nonNegativeInt(Double(bitrate) * 1_000), quality: served,
+                                durationMS: SafeNumericConversion.milliseconds(fromSeconds: Double(Self.int(audio["duration"]) ?? 0)))
     }
 
     // MARK: Lyrics

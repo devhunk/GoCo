@@ -25,7 +25,7 @@ import zlib
     private static let maxDecompressedBytes = 4 * 1_024 * 1_024
 
     static func decompressZlib(_ data: Data, maxOutputBytes: Int = maxDecompressedBytes) -> Data? {
-        guard maxOutputBytes >= 0, data.count <= Int(uInt.max) else { return nil }
+        guard maxOutputBytes >= 0, uInt(exactly: data.count) != nil else { return nil }
         var stream = z_stream()
         let initialization = zlib.inflateInit_(
             &stream,

@@ -951,7 +951,7 @@ import WebKit
         let milliseconds = releaseDate < 10_000_000_000 ? releaseDate * 1000 : releaseDate
         return .init(id: string(object["id"]), name: string(object["name"]), artistName: artists.joined(separator: " / "),
                      coverURL: URL(string: image), source: .qishui, trackCount: numericInt(object["count_tracks"]),
-                     releaseDateMS: milliseconds > 0 && milliseconds < Double(Int.max) ? Int(milliseconds) : nil)
+                     releaseDateMS: milliseconds.isFinite && milliseconds > 0 && milliseconds < Double(Int.max) ? Int(milliseconds) : nil)
     }
 
      public func artistDetail(_ id: String) async throws -> (ProviderArtist?, [ProviderSong]) {
