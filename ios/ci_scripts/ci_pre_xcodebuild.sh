@@ -32,16 +32,22 @@ raw_secret="${GOCO_FEEDBACK_SIGNING_SECRET:-${FEEDBACK_SIGNING_SECRET:-}}"
 raw_endpoint="${GOCO_FEEDBACK_ENDPOINT:-}"
 raw_telemetry_secret="${GOCO_TELEMETRY_SIGNING_SECRET:-}"
 raw_telemetry_endpoint="${GOCO_TELEMETRY_ENDPOINT:-}"
+raw_sponsor_public_key="${GOCO_SPONSOR_PUBLIC_KEY:-}"
+raw_sponsor_endpoint="${GOCO_SPONSOR_ENDPOINT:-}"
 trim_edges "$raw_secret"; secret="$REPLY"
 trim_edges "$raw_endpoint"; endpoint="$REPLY"
 trim_edges "$raw_telemetry_secret"; telemetry_secret="$REPLY"
 trim_edges "$raw_telemetry_endpoint"; telemetry_endpoint="$REPLY"
+trim_edges "$raw_sponsor_public_key"; sponsor_public_key="$REPLY"
+trim_edges "$raw_sponsor_endpoint"; sponsor_endpoint="$REPLY"
 
 if [[ -n "$secret" ]]; then
   validate_xcconfig_value "GOCO_FEEDBACK_SIGNING_SECRET" "$secret"
   validate_xcconfig_value "GOCO_FEEDBACK_ENDPOINT" "$endpoint"
   validate_xcconfig_value "GOCO_TELEMETRY_SIGNING_SECRET" "$telemetry_secret"
   validate_xcconfig_value "GOCO_TELEMETRY_ENDPOINT" "$telemetry_endpoint"
+  validate_xcconfig_value "GOCO_SPONSOR_PUBLIC_KEY" "$sponsor_public_key"
+  validate_xcconfig_value "GOCO_SPONSOR_ENDPOINT" "$sponsor_endpoint"
   escape_xcconfig_value "$secret"; escaped_secret="$REPLY"
   mkdir -p "${repo_root}/Config"
   (
@@ -60,6 +66,14 @@ if [[ -n "$secret" ]]; then
       if [[ -n "$telemetry_endpoint" ]]; then
         escape_xcconfig_value "$telemetry_endpoint"; escaped_telemetry_endpoint="$REPLY"
         print -r -- "GOCO_TELEMETRY_ENDPOINT = ${escaped_telemetry_endpoint}"
+      fi
+      if [[ -n "$sponsor_public_key" ]]; then
+        escape_xcconfig_value "$sponsor_public_key"; escaped_sponsor_public_key="$REPLY"
+        print -r -- "GOCO_SPONSOR_PUBLIC_KEY = ${escaped_sponsor_public_key}"
+      fi
+      if [[ -n "$sponsor_endpoint" ]]; then
+        escape_xcconfig_value "$sponsor_endpoint"; escaped_sponsor_endpoint="$REPLY"
+        print -r -- "GOCO_SPONSOR_ENDPOINT = ${escaped_sponsor_endpoint}"
       fi
     } > "$secrets_file"
   )

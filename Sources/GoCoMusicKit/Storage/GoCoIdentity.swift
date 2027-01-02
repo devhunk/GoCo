@@ -192,14 +192,18 @@ public enum GoCoIdentity {
             ?? derivedSponsorEndpointURL(from: feedbackEndpointURL)
     }
 
+    /// Default Ed25519 public key (raw 32-byte key in base64url) matching the production
+    /// `goco-feedback` Worker signing key. Overridable via `GOCO_SPONSOR_PUBLIC_KEY`.
+    public static let defaultSponsorPublicKey = "jBQtOeSlpXvyhTeM6RoBXjYFjkjrVBfpmnXRdh8Muyw"
+
     /// Ed25519 public key (raw 32-byte key in base64url, base64, or 64-hex) used to verify
     /// signed sponsor lease tokens and cloud config tokens.
     public static var sponsorPublicKey: String? {
-        guard let raw = configuredString("GOCO_SPONSOR_PUBLIC_KEY") ?? configuredString("GoCoSponsorPublicKey"),
-              !raw.contains("$(") else {
-            return nil
+        if let raw = configuredString("GOCO_SPONSOR_PUBLIC_KEY") ?? configuredString("GoCoSponsorPublicKey"),
+           !raw.contains("$(") {
+            return raw
         }
-        return raw
+        return defaultSponsorPublicKey
     }
 
     /// Optional build-time HMAC signing secret for feedback requests.
