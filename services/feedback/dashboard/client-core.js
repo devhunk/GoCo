@@ -46,6 +46,18 @@ export const CLIENT_CORE_JS = String.raw`
     drawerAbort: null,
     pendingVersion: "",
     pendingInstallDrawer: "",
+    sponsorSubtab: "config",
+    sponsorSeq: 0,
+    sponsorOverviewData: null,
+    sponsorConfigData: null,
+    sponsorCodesData: null,
+    sponsorSubscribersData: null,
+    sponsorCodesOffset: 0,
+    sponsorCodesLimit: 50,
+    sponsorCodesTotal: 0,
+    sponsorSubsOffset: 0,
+    sponsorSubsLimit: 50,
+    sponsorSubsTotal: 0,
   };
 
   const METRIC_META = {
@@ -409,6 +421,7 @@ export const CLIENT_CORE_JS = String.raw`
       if (channel && channel !== "prod") params.set("channel", channel);
       if (version && version !== "all") params.set("version", version);
       if (state.view === "inspect" && state.subtab && state.subtab !== "events") params.set("subtab", state.subtab);
+      if (state.view === "sponsor" && state.sponsorSubtab && state.sponsorSubtab !== "config") params.set("sponsor_tab", state.sponsorSubtab);
       if (state.view === "stability" && state.selectedFeature) params.set("feature", state.selectedFeature);
       if (state.view === "users") {
         if (state.geoMode && state.geoMode !== "installs") params.set("geo_mode", state.geoMode);
@@ -424,7 +437,9 @@ export const CLIENT_CORE_JS = String.raw`
     try {
       const params = new URLSearchParams(location.search);
       const v = params.get("view");
-      if (v && ["overview", "releases", "stability", "users", "inspect"].includes(v)) state.view = v;
+      if (v && ["overview", "releases", "stability", "users", "inspect", "sponsor"].includes(v)) state.view = v;
+      const spTab = params.get("sponsor_tab");
+      if (spTab && ["config", "generate", "codes", "subscribers"].includes(spTab)) state.sponsorSubtab = spTab;
       const days = params.get("days");
       if (days && ["7", "14", "30", "90", "365"].includes(days)) $("filter-days").value = days;
       const platform = params.get("platform");

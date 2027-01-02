@@ -765,7 +765,7 @@ function buildSessionCookie(value, maxAge, isHttps) {
   return parts.join("; ");
 }
 
-async function authenticateAdmin(request, env, nowSeconds) {
+export async function authenticateAdmin(request, env, nowSeconds) {
   const dashboardPassword = getTelemetryDashboardPassword(env);
   const apiToken = getTelemetryAdminToken(env);
   const dedicatedPassword = getSecret(env?.TELEMETRY_DASHBOARD_PASSWORD);

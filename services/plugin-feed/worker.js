@@ -15,6 +15,225 @@ export const DEFAULT_ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   "codeload.github.com",
 ]);
 
+const SPONSOR_CONFIG_KV_KEY = "goco:sponsor:config";
+const SPONSOR_CONFIG_CACHE_MS = 30 * 1000;
+const HEX_64_RE = /^[0-9a-f]{64}$/i;
+const ED25519_SPKI_PREFIX = new Uint8Array([
+  0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+]);
+const VALID_PLANS = new Set(["subscription", "trial", "legacy_grace"]);
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+const sponsorConfigCacheByKv = new WeakMap();
+const sponsorPubKeyCache = new Map();
+
+function decodeBase64Flexible(input) {
+  const compact = String(input || "").replace(/\s+/g, "");
+  if (!compact) return null;
+  const normalized = compact.replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) return null;
+  const noPad = normalized.replace(/=+$/, "");
+  if (noPad.length % 4 === 1) return null;
+  const padded = noPad + "=".repeat((4 - (noPad.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function base64UrlToBytes(input) {
+  if (typeof input !== "string" || !input || !/^[A-Za-z0-9_-]+$/.test(input)) return null;
+  if (input.length % 4 === 1) return null;
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function concatBytes(prefix, body) {
+  const out = new Uint8Array(prefix.length + body.length);
+  out.set(prefix, 0);
+  out.set(body, prefix.length);
+  return out;
+}
+
+async function importSponsorPublicKeyCached(rawKey) {
+  const trimmed = typeof rawKey === "string" ? rawKey.trim() : "";
+  if (!trimmed) return null;
+  if (sponsorPubKeyCache.has(trimmed)) return sponsorPubKeyCache.get(trimmed);
+
+  let spkiBytes = null;
+  if (trimmed.includes("BEGIN PUBLIC KEY")) {
+    const inner = trimmed
+      .replace(/-----BEGIN PUBLIC KEY-----/g, "")
+      .replace(/-----END PUBLIC KEY-----/g, "")
+      .replace(/\\n/g, "");
+    spkiBytes = decodeBase64Flexible(inner);
+  } else if (HEX_64_RE.test(trimmed)) {
+    spkiBytes = concatBytes(ED25519_SPKI_PREFIX, hexToBytes(trimmed));
+  } else {
+    const decoded = decodeBase64Flexible(trimmed);
+    if (!decoded) return null;
+    if (decoded.length === 32) spkiBytes = concatBytes(ED25519_SPKI_PREFIX, decoded);
+    else if (decoded.length === 44) spkiBytes = decoded;
+  }
+  if (!spkiBytes) return null;
+
+  try {
+    const key = await crypto.subtle.importKey("spki", spkiBytes, { name: "Ed25519" }, false, ["verify"]);
+    sponsorPubKeyCache.set(trimmed, key);
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+async function shouldEnforceSponsorAuth(env) {
+  const kv = env?.SPONSOR_CONFIG_KV;
+  const fallback = String(env?.REQUIRE_SPONSOR_TOKEN || "").trim().toLowerCase() === "true";
+  if (!kv || typeof kv.get !== "function") return fallback;
+
+  const nowMs = Date.now();
+  const cached = sponsorConfigCacheByKv.get(kv);
+  if (cached && cached.expiresAt > nowMs) {
+    return cached.enforced;
+  }
+
+  let enforced = fallback;
+  try {
+    const raw = await kv.get(SPONSOR_CONFIG_KV_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const cfg = parsed && typeof parsed.config === "object" ? parsed.config : parsed;
+      if (cfg && typeof cfg === "object") {
+        enforced =
+          cfg.plugin_feed_require_token === true &&
+          cfg.gate_enabled === true &&
+          cfg.gate_plugins_enabled === true;
+      }
+    }
+  } catch {
+    enforced = fallback;
+  }
+
+  sponsorConfigCacheByKv.set(kv, { enforced, expiresAt: nowMs + SPONSOR_CONFIG_CACHE_MS });
+  return enforced;
+}
+
+async function verifyLeaseRequest(request, env) {
+  const keys = (
+    await Promise.all([
+      importSponsorPublicKeyCached(env?.SPONSOR_ED25519_PUBLIC_KEY),
+      importSponsorPublicKeyCached(env?.SPONSOR_ED25519_PUBLIC_KEY_PREV),
+    ])
+  ).filter(Boolean);
+  if (keys.length === 0) {
+    return { ok: false, status: 503, error: "sponsor verification unconfigured" };
+  }
+
+  const authHeader = request.headers.get("Authorization") || "";
+  const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+  if (!match) {
+    return { ok: false, status: 401, error: "sponsor token required" };
+  }
+  const token = match[1];
+  const parts = token.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { ok: false, status: 401, error: "invalid sponsor token" };
+  }
+  const [payloadB64, sigB64] = parts;
+  const sigBytes = base64UrlToBytes(sigB64);
+  const payloadBytes = base64UrlToBytes(payloadB64);
+  if (!sigBytes || sigBytes.length !== 64 || !payloadBytes) {
+    return { ok: false, status: 401, error: "invalid sponsor token" };
+  }
+
+  const signedData = textEncoder.encode(payloadB64);
+  let valid = false;
+  for (const key of keys) {
+    try {
+      if (await crypto.subtle.verify({ name: "Ed25519" }, key, sigBytes, signedData)) {
+        valid = true;
+        break;
+      }
+    } catch {
+      // try next key
+    }
+  }
+  if (!valid) {
+    return { ok: false, status: 401, error: "invalid sponsor token signature" };
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(textDecoder.decode(payloadBytes));
+  } catch {
+    return { ok: false, status: 401, error: "invalid sponsor token payload" };
+  }
+
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    payload.ver !== 1 ||
+    payload.kind !== "lease" ||
+    typeof payload.sub !== "string" ||
+    !payload.sub ||
+    typeof payload.dev !== "string" ||
+    !HEX_64_RE.test(payload.dev) ||
+    !VALID_PLANS.has(payload.plan) ||
+    typeof payload.iat !== "number" ||
+    typeof payload.exp !== "number" ||
+    typeof payload.lease_exp !== "number"
+  ) {
+    return { ok: false, status: 401, error: "invalid sponsor token claims" };
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (payload.exp <= nowSeconds || payload.lease_exp <= nowSeconds) {
+    return { ok: false, status: 403, error: "sponsor token expired" };
+  }
+
+  return { ok: true, payload };
+}
+
+function withPrivateNoStore(response) {
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", "private, no-store");
+  headers.set("vary", "Authorization");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function isProtectedFeedPath(pathname) {
+  return (
+    pathname === "/index.json" ||
+    pathname === "/mirror/index.json" ||
+    pathname === "/custom/index.json" ||
+    pathname === "/raw/index.json" ||
+    pathname.startsWith("/pkg/")
+  );
+}
+
 const PERSONAL_INDEX = {
   name: "GoCo插件源",
   plugins: [],
@@ -418,9 +637,23 @@ export default {
     }
 
     const publicBase = getPublicBaseURL(env);
+    const protectedPath = isProtectedFeedPath(url.pathname);
+    let authEnforced = false;
+
+    if (protectedPath) {
+      authEnforced = await shouldEnforceSponsorAuth(env);
+      if (authEnforced) {
+        const authResult = await verifyLeaseRequest(request, env);
+        if (!authResult.ok) {
+          return withPrivateNoStore(json({ error: authResult.error }, authResult.status, "private, no-store"));
+        }
+      }
+    }
+
+    const finalize = (res) => (authEnforced ? withPrivateNoStore(res) : res);
 
     if (url.pathname.startsWith("/pkg/")) {
-      return handlePackageProxy(request, url.pathname, env);
+      return finalize(await handlePackageProxy(request, url.pathname, env));
     }
 
     if (url.pathname === "/index.json" || url.pathname === "/mirror/index.json") {
@@ -432,11 +665,11 @@ export default {
             plugins: rewritePlugins(document.plugins, publicBase, env),
           },
           200,
-          "public, max-age=300",
+          authEnforced ? "private, no-store" : "public, max-age=300",
         );
-        return request.method === "HEAD" ? new Response(null, response) : response;
+        return finalize(request.method === "HEAD" ? new Response(null, response) : response);
       } catch {
-        return json({ error: "failed to load plugin index" }, 502, "no-store");
+        return finalize(json({ error: "failed to load plugin index" }, 502, "no-store"));
       }
     }
 
@@ -449,11 +682,11 @@ export default {
             plugins: document.plugins,
           },
           200,
-          "public, max-age=300",
+          authEnforced ? "private, no-store" : "public, max-age=300",
         );
-        return request.method === "HEAD" ? new Response(null, response) : response;
+        return finalize(request.method === "HEAD" ? new Response(null, response) : response);
       } catch {
-        return json({ error: "failed to load plugin index" }, 502, "no-store");
+        return finalize(json({ error: "failed to load plugin index" }, 502, "no-store"));
       }
     }
 
@@ -464,9 +697,14 @@ export default {
           plugins: rewritePlugins(PERSONAL_INDEX.plugins, publicBase, env),
         },
         200,
-        "public, max-age=60",
+        authEnforced ? "private, no-store" : "public, max-age=60",
       );
-      return request.method === "HEAD" ? new Response(null, response) : response;
+      return finalize(request.method === "HEAD" ? new Response(null, response) : response);
+    }
+
+    if (url.pathname === "/health") {
+      const res = json({ ok: true }, 200, "no-store");
+      return request.method === "HEAD" ? new Response(null, res) : res;
     }
 
     return json(

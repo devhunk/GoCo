@@ -362,6 +362,25 @@ npx wrangler secret put TELEMETRY_DASHBOARD_PASSWORD
 npx wrangler secret put TELEMETRY_ADMIN_TOKEN
 ```
 
+### 7.1 赞助权益云控与激活码（D1 + Ed25519）
+
+新增迁移 `migrations/0002_sponsor.sql`，配置 `SPONSOR_ED25519_PRIVATE_KEY`（32 字节原始 seed 的 64-hex/base64/base64url，或 PKCS#8 PEM）用于签发无状态 `lease_token` 与 `config_token`（格式 `<payload_b64url>.<sig_b64url>`，对 `UTF8(payload_b64url)` 签名）。
+
+- 客户端接口（除 `/config` 外需携带 `X-GoCo-Sponsor-Device-ID: <64-hex>`）：
+  - `GET /v1/sponsor/config`
+  - `POST /v1/sponsor/redeem`（激活码 `GOCO-XXXX-XXXX-XXXX`，DB 仅存 SHA-256 与末四位；15 分钟内失败 10 次触发 429 锁定 15 分钟）
+  - `POST /v1/sponsor/refresh`
+  - `POST /v1/sponsor/trial/start` 与 `POST /v1/sponsor/trial/legacy-grace`（单设备互斥）
+  - `GET /v1/sponsor/devices`、`DELETE /v1/sponsor/devices/:device_id`
+- 管理接口（复用 `authenticateAdmin`）：`/v1/admin/sponsor/{overview,config,codes/generate,codes,codes/:id/revoke,subscribers,subscribers/:id/extend,subscribers/:id/devices/unbind,subscribers/:id/revoke}`；更新云控配置时同步写入 `RATE_LIMIT_KV` 键 `goco:sponsor:config`。
+- 管理看板 `/admin/telemetry` 内置「赞助管理」页签（云控中心 / 发码工作台 / 激活码库 / 订阅与设备）。
+
+```bash
+cd services/feedback
+npx wrangler d1 migrations apply goco-telemetry --remote
+npx wrangler secret put SPONSOR_ED25519_PRIVATE_KEY
+```
+
 ### 8. 本地测试与发布
 
 ```bash

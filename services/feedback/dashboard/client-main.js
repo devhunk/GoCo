@@ -8,6 +8,8 @@ export const CLIENT_MAIN_JS = String.raw`
     document.querySelectorAll(".view-panel").forEach(function (panel) {
       panel.classList.toggle("active", panel.getAttribute("data-panel") === view);
     });
+    const filterBar = document.querySelector(".filter-bar");
+    if (filterBar) filterBar.classList.toggle("hidden", view === "sponsor");
     syncUrlFromState();
 
     if (!state.authenticated) return;
@@ -23,6 +25,9 @@ export const CLIENT_MAIN_JS = String.raw`
     }
     if (view === "inspect") {
       setSubtab(state.subtab);
+    }
+    if (view === "sponsor") {
+      setSponsorSubtab(state.sponsorSubtab);
     }
   }
 
@@ -307,7 +312,10 @@ export const CLIENT_MAIN_JS = String.raw`
     showAuth(false);
   });
 
-  $("refresh-btn").addEventListener("click", onGlobalFilterChange);
+  $("refresh-btn").addEventListener("click", function () {
+    if (state.view === "sponsor") loadSponsor().catch(showSponsorErr);
+    else onGlobalFilterChange();
+  });
 
   ["filter-days", "filter-platform", "filter-channel", "filter-version"].forEach(function (id) {
     $(id).addEventListener("change", onGlobalFilterChange);
@@ -452,7 +460,10 @@ export const CLIENT_MAIN_JS = String.raw`
   document.querySelectorAll(".view-panel").forEach(function (panel) {
     panel.classList.toggle("active", panel.getAttribute("data-panel") === state.view);
   });
+  const bootFilterBar = document.querySelector(".filter-bar");
+  if (bootFilterBar) bootFilterBar.classList.toggle("hidden", state.view === "sponsor");
   if (state.authenticated) {
+    if (state.view === "sponsor") setSponsorSubtab(state.sponsorSubtab);
     loadAll();
   } else {
     $("status-text").textContent = "等待登录";
