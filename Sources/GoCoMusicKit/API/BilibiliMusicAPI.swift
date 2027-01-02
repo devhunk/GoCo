@@ -228,13 +228,14 @@ public final class BilibiliMusicAPI {
     public var isLoggedIn: Bool { Self.validSession(credentials) }
 
     public init(
-        configuration: URLSessionConfiguration = .ephemeral,
+        configuration: URLSessionConfiguration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 15, resourceTimeout: 30),
         persistsSession: Bool = false,
         now: @escaping () -> Date = Date.init
     ) {
         configuration.timeoutIntervalForRequest = 15
         configuration.urlCache = nil
         configuration.httpShouldSetCookies = false
+        GoCoURLSession.applyWatchConnectivityPolicy(to: configuration, resourceTimeout: 30)
         self.session = URLSession(configuration: configuration)
         self.persistsSession = persistsSession
         self.now = now

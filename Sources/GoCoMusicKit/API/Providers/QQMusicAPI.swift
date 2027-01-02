@@ -34,11 +34,12 @@ import Foundation
 
      public init(configuration: URLSessionConfiguration? = nil, authentication: QQMusicAuth? = nil) {
         self.authentication = authentication
-        let config = configuration ?? URLSessionConfiguration.ephemeral
+        let config = configuration ?? GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 20, resourceTimeout: 30)
         config.timeoutIntervalForRequest = 20
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.httpCookieStorage = nil
+        GoCoURLSession.applyWatchConnectivityPolicy(to: config, resourceTimeout: 30)
         session = URLSession(configuration: config)
         collections = QQMusicCollectionTransport(configuration: config, persistDevice: configuration == nil)
     }

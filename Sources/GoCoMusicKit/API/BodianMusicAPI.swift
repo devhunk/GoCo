@@ -73,11 +73,12 @@ import Foundation
      public var avatarURL: String? { credentials["avatar"].flatMap { $0.isEmpty ? nil : $0 } }
      public var isLoggedIn: Bool { Self.validSession(credentials) }
 
-     public init(configuration: URLSessionConfiguration = .ephemeral, persistsSession: Bool = false,
+     public init(configuration: URLSessionConfiguration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 15, resourceTimeout: 30), persistsSession: Bool = false,
          deviceID: String? = nil, now: @escaping () -> Date = Date.init) {
         configuration.timeoutIntervalForRequest = 15
         configuration.urlCache = nil
         configuration.httpShouldSetCookies = false
+        GoCoURLSession.applyWatchConnectivityPolicy(to: configuration, resourceTimeout: 30)
         session = URLSession(configuration: configuration)
         self.persistsSession = persistsSession
         self.now = now

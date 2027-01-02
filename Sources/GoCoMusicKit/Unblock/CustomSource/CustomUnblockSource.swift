@@ -268,7 +268,7 @@ import Foundation
     // MARK: - Stream check
 
     private static let probeSession: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
+        let configuration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 6, resourceTimeout: 15)
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 6

@@ -89,7 +89,7 @@ import WebKit
     }
 
 #if canImport(WebKit)
-     public init(configuration: URLSessionConfiguration = .ephemeral, persistsSession: Bool = false, now: @escaping () -> Date = Date.init, usesSignedPassport: Bool = true, verificationHandler: VerificationHandler? = nil, diagnostics: Bool = false, signerURL: URL? = nil) {
+     public init(configuration: URLSessionConfiguration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 20, resourceTimeout: 30), persistsSession: Bool = false, now: @escaping () -> Date = Date.init, usesSignedPassport: Bool = true, verificationHandler: VerificationHandler? = nil, diagnostics: Bool = false, signerURL: URL? = nil) {
         self.persistsSession = persistsSession
         self.now = now
         self.watchSignerURL = signerURL
@@ -102,7 +102,7 @@ import WebKit
         }
     }
 #else
-     public init(configuration: URLSessionConfiguration = .ephemeral, persistsSession: Bool = false, now: @escaping () -> Date = Date.init, signerURL: URL? = nil) {
+     public init(configuration: URLSessionConfiguration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 20, resourceTimeout: 30), persistsSession: Bool = false, now: @escaping () -> Date = Date.init, signerURL: URL? = nil) {
         self.persistsSession = persistsSession
         self.now = now
         self.watchSignerURL = signerURL
@@ -119,6 +119,7 @@ import WebKit
         // Manual cookies prevent requests made while validating another account
         // from replacing the active account's session.
         configuration.httpShouldSetCookies = false
+        GoCoURLSession.applyWatchConnectivityPolicy(to: configuration, resourceTimeout: 30)
         return URLSession(configuration: configuration)
     }
 

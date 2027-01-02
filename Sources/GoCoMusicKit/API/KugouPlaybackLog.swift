@@ -57,11 +57,12 @@ import zlib
               credentials["token"]?.isEmpty == false, Self.clean(device.model), device.model.count <= 128,
               device.system.range(of: #"^\d+(\.\d+)*$"#, options: .regularExpression) != nil,
               (1...65535).contains(device.width), (1...65535).contains(device.height) else { throw Failure.invalidIdentity }
-        let config = configuration ?? .ephemeral
+        let config = configuration ?? GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 15, resourceTimeout: 30)
         config.timeoutIntervalForRequest = 15
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.httpCookieAcceptPolicy = .never
+        GoCoURLSession.applyWatchConnectivityPolicy(to: config, resourceTimeout: 30)
         session = URLSession(configuration: config)
     }
 
