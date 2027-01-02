@@ -44,6 +44,11 @@ struct WatchFeedbackView: View {
             }
 
             Section {
+                if let errorMessage = model.lastRefreshError, !model.tickets.isEmpty {
+                    Text(errorMessage)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
                 if model.tickets.isEmpty {
                     Text(model.isRefreshing ? "正在刷新…" : "暂无反馈记录")
                         .font(.caption)

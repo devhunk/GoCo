@@ -223,11 +223,55 @@ struct PluginSecurityTests {
             "data:text/html,hi",
             "/relative/path",
             "",
+            "http://127.0.0.1.evil.com/callback",
+            "http://localhost.evil.com/callback",
+            "http://127.0.0.2/callback",
+            "http://192.168.1.1/callback",
+            "http://user@127.0.0.1/callback",
         ] {
             #expect(throws: (any Error).self) {
                 try PluginRuntime.validateWebSession(url: allowed, finishURLPrefixes: [badPrefix], manifest: manifest)
             }
         }
+        let loopbackStart = try #require(URL(string: "http://127.0.0.1:8888/login"))
+        #expect(throws: (any Error).self) {
+            try PluginRuntime.validateWebSession(url: loopbackStart, finishURLPrefixes: [], manifest: manifest)
+        }
+        try PluginRuntime.validateWebSession(
+            url: allowed,
+            finishURLPrefixes: [
+                "http://127.0.0.1:8888/callback",
+                "http://127.0.0.1/callback",
+                "http://127.0.0.1:",
+                "http://[::1]:8888/callback",
+                "http://localhost:8888/callback",
+            ],
+            manifest: manifest
+        )
+    }
+
+    @Test func webSessionMatchesFinishURLWithoutHostOrPortSpoofing() throws {
+        let start = try #require(URL(string: "https://api.example.com/login"))
+        let request = PluginWebSessionRequest(
+            url: start,
+            finishURLPrefixes: [
+                "http://127.0.0.1:8888/callback",
+                "http://127.0.0.1:",
+                "http://[::1]:8888/callback",
+                "myapp://oauth/callback",
+            ]
+        )
+        #expect(request.matchesFinishURL(try #require(URL(string: "http://127.0.0.1:8888/callback?code=abc"))))
+        #expect(request.matchesFinishURL(try #require(URL(string: "http://127.0.0.1:54321/callback"))))
+        #expect(request.matchesFinishURL(try #require(URL(string: "http://[::1]:8888/callback?code=abc"))))
+        #expect(request.matchesFinishURL(try #require(URL(string: "myapp://oauth/callback?code=xyz"))))
+
+        let hostPrefixRequest = PluginWebSessionRequest(url: start, finishURLPrefixes: ["http://127.0.0.1"])
+        #expect(!hostPrefixRequest.matchesFinishURL(try #require(URL(string: "http://127.0.0.1.evil.com/callback"))))
+
+        let portPrefixRequest = PluginWebSessionRequest(url: start, finishURLPrefixes: ["http://127.0.0.1:8888"])
+        #expect(!portPrefixRequest.matchesFinishURL(try #require(URL(string: "http://127.0.0.1:88880/callback"))))
+        #expect(portPrefixRequest.matchesFinishURL(try #require(URL(string: "http://127.0.0.1:8888/callback"))))
     }
 
     @Test func multipartSanitizesControlAndQuoteCharacters() throws {

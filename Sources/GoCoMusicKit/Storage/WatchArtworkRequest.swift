@@ -35,7 +35,7 @@ public struct WatchArtworkRequest: Equatable, Sendable {
         return url.imageSourceURL
     }
 
-    public func image(session: URLSession = .shared) async -> CGImage? {
+    public func image(session: URLSession = GoCoURLSession.sharedForeground) async -> CGImage? {
         guard !Task.isCancelled, maxPixelSize > 0 else { return nil }
         if let storedFile, storedFile.isFileURL,
            let source = CGImageSourceCreateWithURL(storedFile as CFURL, nil),

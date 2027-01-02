@@ -9,10 +9,14 @@ public struct URLSessionFeedbackTransport: FeedbackTransport {
     private let session: URLSession
 
     public init() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 20
+        let configuration = GoCoURLSession.makeEphemeralConfiguration(
+            requestTimeout: 20,
+            resourceTimeout: 30
+        )
+        #if !os(watchOS)
         configuration.timeoutIntervalForResource = 30
         configuration.waitsForConnectivity = false
+        #endif
         self.session = URLSession(configuration: configuration)
     }
 
@@ -636,11 +640,23 @@ public final class FeedbackService: @unchecked Sendable {
     }
 
     public func refreshAllTickets() async {
+        _ = await refreshAllTicketsReportingError()
+    }
+
+    public func refreshAllTicketsReportingError() async -> Error? {
         let tickets = FeedbackTicketStore.loadTickets(directory: ticketDirectory)
+        var firstError: Error?
         for ticket in tickets {
             guard !Task.isCancelled else { break }
-            _ = try? await fetchStatus(ticket: ticket)
+            do {
+                _ = try await fetchStatus(ticket: ticket)
+            } catch is CancellationError {
+                break
+            } catch {
+                if firstError == nil { firstError = error }
+            }
         }
+        return firstError
     }
 
     public func refreshTicketsOnLaunch() async {
@@ -790,22 +806,38 @@ public final class FeedbackService: @unchecked Sendable {
     }
 
     private func sendTicketRequest(_ request: URLRequest) async throws -> Data {
+        let startedAt = Date()
+        let host = request.url?.host ?? "-"
+        let path = request.url?.path ?? "-"
         let data: Data
         let response: URLResponse
         do {
             (data, response) = try await transport.send(request)
         } catch let urlError as URLError where Self.isNetworkUnavailable(urlError) {
+            GoCoRunLog.warning(
+                .network,
+                "反馈接口网络异常 host=\(host) path=\(path) code=\(urlError.errorCode) \(GoCoRunLog.describe(urlError)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+            )
             throw FeedbackSubmissionError.networkUnavailable
         } catch {
+            GoCoRunLog.warning(
+                .network,
+                "反馈接口请求失败 host=\(host) path=\(path) \(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+            )
             throw FeedbackSubmissionError.networkUnavailable
         }
         guard let http = response as? HTTPURLResponse else {
+            GoCoRunLog.warning(.network, "反馈接口响应无效（非 HTTP） host=\(host) path=\(path)")
             throw FeedbackSubmissionError.invalidResponse
         }
         if (200...299).contains(http.statusCode) {
             return data
         }
         let message = Self.parseErrorMessage(from: data)
+        GoCoRunLog.warning(
+            .network,
+            "反馈接口 HTTP 失败 host=\(host) path=\(path) status=\(http.statusCode) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))"
+        )
         if http.statusCode == 429 {
             let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }

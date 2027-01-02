@@ -585,7 +585,7 @@ import WebKit
      public var isActive = false
 
     private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
+        let configuration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 30, resourceTimeout: 45)
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpCookieStorage = nil

@@ -206,10 +206,8 @@ final class PluginWebSession: NSObject, ObservableObject, Identifiable, WKNaviga
     // MARK: WKNavigationDelegate
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
-        let address = navigationAction.request.url?.absoluteString ?? ""
-        let reached = request.finishURLPrefixes.contains { !$0.isEmpty && address.hasPrefix($0) }
-        if reached {
-            complete(at: address)
+        if let url = navigationAction.request.url, request.matchesFinishURL(url) {
+            complete(at: url.absoluteString)
             return .cancel
         }
         guard let url = navigationAction.request.url, url.scheme == "https", let host = url.host,

@@ -28,7 +28,7 @@ import Foundation
             URLQueryItem(name: "state", value: "STATE"),
             URLQueryItem(name: "href", value: "https://y.qq.com/mediastyle/music_v17/src/css/popup_wechat.css#wechat_redirect")
         ]
-        let session = URLSession(configuration: .ephemeral)
+        let session = URLSession(configuration: GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 20, resourceTimeout: 30))
         defer { session.invalidateAndCancel() }
         let page = try await get(session, url.url!)
         let text = String(decoding: page, as: UTF8.self)
@@ -102,7 +102,7 @@ import Foundation
         let id = qr.id
         let ttl = qr.expiresAt.timeIntervalSinceNow
         guard ttl > 0 else { throw expired }
-        let session = URLSession(configuration: .ephemeral, delegate: ProviderNoRedirectDelegate(), delegateQueue: nil)
+        let session = URLSession(configuration: GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 20, resourceTimeout: 30), delegate: ProviderNoRedirectDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var path = "/ws/handshake"
         for redirect in 0...3 {

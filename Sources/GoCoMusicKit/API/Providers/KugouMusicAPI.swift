@@ -36,12 +36,12 @@ import CommonCrypto
         self.authentication = authentication
         self.playbackCredentials = playbackCredentials
         self.playlistCredentials = playlistCredentials
-        let config = configuration ?? URLSessionConfiguration.ephemeral
+        let config = configuration ?? GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 18, resourceTimeout: 30)
         config.timeoutIntervalForRequest = 18
-        config.httpShouldSetCookies = false
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.httpCookieStorage = nil
+        GoCoURLSession.applyWatchConnectivityPolicy(to: config, resourceTimeout: 30)
         session = URLSession(configuration: config)
     }
 

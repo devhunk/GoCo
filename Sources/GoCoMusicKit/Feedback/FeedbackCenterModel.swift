@@ -99,10 +99,12 @@ public final class FeedbackCenterModel: ObservableObject {
         isRefreshing = true
         lastRefreshError = nil
         defer { isRefreshing = false }
-        await service.refreshAllTickets()
+        let error = await service.refreshAllTicketsReportingError()
         reload()
         if tickets.isEmpty {
             lastRefreshError = "当前没有可刷新的反馈记录"
+        } else if let error {
+            lastRefreshError = error.localizedDescription
         }
     }
 

@@ -38,11 +38,12 @@ import os
 
      public init(persistsSession: Bool = true, configuration: URLSessionConfiguration? = nil) {
         self.persistsSession = persistsSession
-        let config = configuration ?? URLSessionConfiguration.ephemeral
+        let config = configuration ?? GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 20, resourceTimeout: 30)
         config.timeoutIntervalForRequest = 20
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.httpCookieStorage = nil
+        GoCoURLSession.applyWatchConnectivityPolicy(to: config, resourceTimeout: 30)
         session = URLSession(configuration: config, delegate: redirectBlocker, delegateQueue: nil)
         if persistsSession { defaults.removeObject(forKey: legacyVIPKey) }
         if persistsSession, let saved = defaults.dictionary(forKey: cookieKey) as? [String: String], !saved.isEmpty {

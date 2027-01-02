@@ -140,7 +140,7 @@ public enum BilibiliDanmakuCodec {
 /// Fetches and decodes the danmaku feed for one video page.
 public enum BilibiliDanmakuClient {
     private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
+        let configuration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 15, resourceTimeout: 30)
         configuration.timeoutIntervalForRequest = 15
         configuration.urlCache = nil
         configuration.httpShouldSetCookies = false

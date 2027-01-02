@@ -166,7 +166,7 @@ enum AMLLLyricsAPI {
             request.setValue("GoCo/1.0", forHTTPHeaderField: "User-Agent")
             request.setValue("application/ttml+xml, application/xml;q=0.9, text/xml;q=0.8", forHTTPHeaderField: "Accept")
             do {
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await GoCoURLSession.sharedForeground.data(for: request)
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                       let text = String(data: data, encoding: .utf8), text.contains("<tt") else { continue }
@@ -301,7 +301,7 @@ actor AMLLLyricsIndex {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
             request.httpShouldHandleCookies = false
             request.setValue("GoCo/1.0", forHTTPHeaderField: "User-Agent")
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
+            guard let (data, response) = try? await GoCoURLSession.sharedForeground.data(for: request),
                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { continue }
             if let entries = await shared.store(String(decoding: data, as: UTF8.self)) { return entries }
         }

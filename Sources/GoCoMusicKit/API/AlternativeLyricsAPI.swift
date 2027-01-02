@@ -369,7 +369,7 @@ extension LyricsSource {
         let path = components.url?.path ?? "-"
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await GoCoURLSession.sharedForeground.data(for: request)
         } catch {
             if !(error is CancellationError) && (error as? URLError)?.code != .cancelled {
                 GoCoRunLog.warning(.lyrics, "歌词请求出错 host=\(host) path=\(path) reason=\(GoCoRunLog.describe(error)) elapsedMs=\(GoCoRunLog.elapsedMS(since: startedAt))")

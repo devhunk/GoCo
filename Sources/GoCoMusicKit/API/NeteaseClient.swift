@@ -100,6 +100,7 @@ import os.log
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.timeoutIntervalForRequest = 15
+        GoCoURLSession.applyWatchConnectivityPolicy(to: config, resourceTimeout: 30)
         session = URLSession(configuration: config)
 
         guard persistsCookies else { cookieFileURL = nil; return }

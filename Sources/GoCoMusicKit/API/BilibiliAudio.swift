@@ -39,7 +39,7 @@ public enum BilibiliAudio {
     private static let redirectDelegate = MediaRedirectDelegate()
 
     private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
+        let configuration = GoCoURLSession.makeEphemeralConfiguration(requestTimeout: 20, resourceTimeout: 120)
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 120
         configuration.httpCookieStorage = nil

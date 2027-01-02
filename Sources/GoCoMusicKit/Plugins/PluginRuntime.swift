@@ -90,6 +90,28 @@ public struct PluginWebSessionRequest: Sendable {
         self.cookies = cookies
         self.finishButton = finishButton
     }
+
+    public func matchesFinishURL(_ url: URL) -> Bool {
+        let address = url.absoluteString
+        return finishURLPrefixes.contains { prefix in
+            guard !prefix.isEmpty, address.hasPrefix(prefix) else { return false }
+            guard let prefixURL = URL(string: prefix),
+                  let prefixScheme = prefixURL.scheme?.lowercased(),
+                  prefixScheme == "http" || prefixScheme == "https" else {
+                return true
+            }
+            guard url.scheme?.lowercased() == prefixScheme,
+                  let prefixHost = prefixURL.host?.lowercased(),
+                  let urlHost = url.host?.lowercased(),
+                  urlHost == prefixHost else {
+                return false
+            }
+            if let prefixPort = prefixURL.port, url.port != prefixPort {
+                return false
+            }
+            return true
+        }
+    }
 }
 
 public struct PluginWebSessionResult: Sendable {
@@ -955,6 +977,11 @@ final class PluginRuntime: @unchecked Sendable {
         }
     }
 
+    static func isLoopbackHost(_ host: String) -> Bool {
+        let lower = host.lowercased()
+        return lower == "127.0.0.1" || lower == "localhost" || lower == "::1" || lower == "[::1]"
+    }
+
     static func validateWebSession(url: URL, finishURLPrefixes: [String], manifest: PluginManifest) throws {
         guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else {
             throw HostFailure("invalid-argument", "openWebSession needs an https url")
@@ -962,7 +989,7 @@ final class PluginRuntime: @unchecked Sendable {
         guard manifest.allows(host: host) else {
             throw HostFailure("permission-denied", "Host \(host) is not listed in plugin.json hosts")
         }
-        let blockedSchemes: Set<String> = ["http", "javascript", "data", "file", "about", "blob", "vbscript"]
+        let blockedSchemes: Set<String> = ["javascript", "data", "file", "about", "blob", "vbscript"]
         for prefix in finishURLPrefixes {
             guard let prefixURL = URL(string: prefix), let scheme = prefixURL.scheme?.lowercased(), !scheme.isEmpty else {
                 throw HostFailure("invalid-argument", "Invalid finish urlPrefix")
@@ -971,11 +998,17 @@ final class PluginRuntime: @unchecked Sendable {
                 guard let prefixHost = prefixURL.host, !prefixHost.isEmpty else {
                     throw HostFailure("invalid-argument", "Invalid finish urlPrefix")
                 }
-                guard manifest.allows(host: prefixHost) else {
+                guard manifest.allows(host: prefixHost) || isLoopbackHost(prefixHost) else {
                     throw HostFailure("permission-denied", "Host \(prefixHost) is not listed in plugin.json hosts")
                 }
+            } else if scheme == "http" {
+                guard let prefixHost = prefixURL.host, !prefixHost.isEmpty,
+                      isLoopbackHost(prefixHost),
+                      prefixURL.user == nil, prefixURL.password == nil else {
+                    throw HostFailure("invalid-argument", "finishURLPrefixes must use https, loopback http, or a custom callback scheme")
+                }
             } else if blockedSchemes.contains(scheme) {
-                throw HostFailure("invalid-argument", "finishURLPrefixes must use https or a custom callback scheme")
+                throw HostFailure("invalid-argument", "finishURLPrefixes must use https, loopback http, or a custom callback scheme")
             }
         }
     }

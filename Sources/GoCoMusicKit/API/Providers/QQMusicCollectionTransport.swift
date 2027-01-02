@@ -48,7 +48,9 @@ import Security
         } else {
             device = Device()
         }
-        session = URLSession(configuration: configuration, delegate: ProviderNoRedirectDelegate(), delegateQueue: nil)
+        let config = (configuration.copy() as? URLSessionConfiguration) ?? configuration
+        GoCoURLSession.applyWatchConnectivityPolicy(to: config, resourceTimeout: 30)
+        session = URLSession(configuration: config, delegate: ProviderNoRedirectDelegate(), delegateQueue: nil)
     }
 
     deinit {
