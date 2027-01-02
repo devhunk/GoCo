@@ -5,6 +5,7 @@ import { CLIENT_CORE_JS } from "./dashboard/client-core.js";
 import { CLIENT_CHARTS_JS } from "./dashboard/client-charts.js";
 import { CLIENT_DRAWER_JS } from "./dashboard/client-drawer.js";
 import { CLIENT_VIEWS_JS } from "./dashboard/client-views.js";
+import { CLIENT_SPONSOR_JS } from "./dashboard/client-sponsor.js";
 import { CLIENT_MAIN_JS } from "./dashboard/client-main.js";
 
 function bytesToHex(bytes) {
@@ -71,6 +72,7 @@ ${coreJs}
 ${CLIENT_CHARTS_JS}
 ${CLIENT_DRAWER_JS}
 ${CLIENT_VIEWS_JS}
+${CLIENT_SPONSOR_JS}
 ${CLIENT_MAIN_JS}
 })();
 </script>

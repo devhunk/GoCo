@@ -416,3 +416,186 @@ describe("goco-plugin-feed worker", () => {
     assert.equal(res.status, 405);
   });
 });
+
+// Ed25519 sponsor lease token enforcement tests (uses RFC 8032 TV1 seed matching sponsor.test.mjs)
+const SPONSOR_SEED_HEX = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+const SPONSOR_PUB_B64URL = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";
+
+async function importTestPrivateKey(seedHex = SPONSOR_SEED_HEX) {
+  const prefix = new Uint8Array([
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+  ]);
+  const seed = new Uint8Array(seedHex.match(/../g).map((h) => Number.parseInt(h, 16)));
+  const der = new Uint8Array(prefix.length + seed.length);
+  der.set(prefix, 0);
+  der.set(seed, prefix.length);
+  return crypto.subtle.importKey("pkcs8", der, { name: "Ed25519" }, false, ["sign"]);
+}
+
+function toB64Url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function signTestLease(overrides = {}, privKey = null) {
+  const key = privKey || (await importTestPrivateKey());
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    ver: 1,
+    kind: "lease",
+    sub: "GC-8F3K2A",
+    dev: "a".repeat(64),
+    plan: "subscription",
+    iat: now - 10,
+    exp: now + 86400,
+    lease_exp: now + 3600,
+    ...overrides,
+  };
+  const payloadB64 = toB64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await crypto.subtle.sign({ name: "Ed25519" }, key, new TextEncoder().encode(payloadB64)),
+  );
+  return `${payloadB64}.${toB64Url(sig)}`;
+}
+
+function makeSponsorKV(configObj) {
+  let getCount = 0;
+  return {
+    getCount: () => getCount,
+    async get(key) {
+      getCount += 1;
+      if (key !== "goco:sponsor:config") return null;
+      return configObj ? JSON.stringify({ version: 2, config: configObj }) : null;
+    },
+  };
+}
+
+describe("goco-plugin-feed sponsor lease auth", () => {
+  it("enforces Bearer Ed25519 lease on all protected routes and sets Cache-Control: private, no-store", async () => {
+    mockFetch([
+      [INDEX_URL, () => makeIndexResponse()],
+      [SAMPLE_INDEX.plugins[0].url, () => new Response(SAMPLE_PKG_BYTES, { status: 200 })],
+    ]);
+
+    const kv = makeSponsorKV({
+      gate_enabled: true,
+      gate_plugins_enabled: true,
+      plugin_feed_require_token: true,
+    });
+    const env = {
+      SPONSOR_CONFIG_KV: kv,
+      SPONSOR_ED25519_PUBLIC_KEY: SPONSOR_PUB_B64URL,
+    };
+
+    const protectedPaths = [
+      "/index.json",
+      "/mirror/index.json",
+      "/custom/index.json",
+      "/raw/index.json",
+      "/pkg/demo-plugin/1.2.3.codaplugin",
+    ];
+
+    // Missing token -> 401
+    for (const path of protectedPaths) {
+      const res = await worker.fetch(new Request(`https://plugins.iodevo.com${path}`), env);
+      assert.equal(res.status, 401, path);
+      assert.equal(res.headers.get("cache-control"), "private, no-store");
+    }
+
+    // KV was read once and cached for 30s across subsequent calls
+    assert.equal(kv.getCount(), 1);
+
+    // Health and root remain open
+    const health = await worker.fetch(new Request("https://plugins.iodevo.com/health"), env);
+    assert.equal(health.status, 200);
+    const root = await worker.fetch(new Request("https://plugins.iodevo.com/"), env);
+    assert.equal(root.status, 200);
+
+    // Invalid signature -> 401
+    const validLease = await signTestLease();
+    const tampered = `${validLease.slice(0, -1)}${validLease.endsWith("A") ? "B" : "A"}`;
+    const badSig = await worker.fetch(
+      new Request("https://plugins.iodevo.com/index.json", {
+        headers: { Authorization: `Bearer ${tampered}` },
+      }),
+      env,
+    );
+    assert.equal(badSig.status, 401);
+    assert.equal(badSig.headers.get("cache-control"), "private, no-store");
+
+    // Expired lease -> 403
+    const expired = await signTestLease({ lease_exp: Math.floor(Date.now() / 1000) - 60 });
+    const expRes = await worker.fetch(
+      new Request("https://plugins.iodevo.com/index.json", {
+        headers: { Authorization: `Bearer ${expired}` },
+      }),
+      env,
+    );
+    assert.equal(expRes.status, 403);
+    assert.equal(expRes.headers.get("cache-control"), "private, no-store");
+
+    // Valid lease succeeds with private, no-store on both index and immutable pkg path
+    for (const path of protectedPaths) {
+      const ok = await worker.fetch(
+        new Request(`https://plugins.iodevo.com${path}`, {
+          headers: { Authorization: `Bearer ${validLease}` },
+        }),
+        env,
+      );
+      assert.equal(ok.status, 200, path);
+      assert.equal(ok.headers.get("cache-control"), "private, no-store", path);
+      assert.equal(ok.headers.get("vary"), "Authorization", path);
+    }
+  });
+
+  it("supports env fallback REQUIRE_SPONSOR_TOKEN, gate overrides, key rotation, and fail-closed 503", async () => {
+    mockFetch([[INDEX_URL, () => makeIndexResponse()]]);
+
+    // Gate disabled in KV overrides plugin_feed_require_token
+    const openKv = makeSponsorKV({
+      gate_enabled: false,
+      gate_plugins_enabled: true,
+      plugin_feed_require_token: true,
+    });
+    const openRes = await worker.fetch(new Request("https://plugins.iodevo.com/index.json"), {
+      SPONSOR_CONFIG_KV: openKv,
+      REQUIRE_SPONSOR_TOKEN: "true",
+    });
+    assert.equal(openRes.status, 200);
+    assert.equal(openRes.headers.get("cache-control"), "public, max-age=300");
+
+    // Fallback env when KV missing
+    const fallbackRes = await worker.fetch(new Request("https://plugins.iodevo.com/index.json"), {
+      REQUIRE_SPONSOR_TOKEN: "true",
+      SPONSOR_ED25519_PUBLIC_KEY: SPONSOR_PUB_B64URL,
+    });
+    assert.equal(fallbackRes.status, 401);
+
+    // Fail-closed 503 when auth required but no pubkey configured
+    const unconf = await worker.fetch(
+      new Request("https://plugins.iodevo.com/index.json", {
+        headers: { Authorization: "Bearer a.b" },
+      }),
+      { REQUIRE_SPONSOR_TOKEN: "true" },
+    );
+    assert.equal(unconf.status, 503);
+
+    // Key rotation via SPONSOR_ED25519_PUBLIC_KEY_PREV
+    const rotatedPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const newSpkiRaw = new Uint8Array(await crypto.subtle.exportKey("raw", rotatedPair.publicKey));
+    const oldLease = await signTestLease();
+    const rotRes = await worker.fetch(
+      new Request("https://plugins.iodevo.com/index.json", {
+        headers: { Authorization: `Bearer ${oldLease}` },
+      }),
+      {
+        REQUIRE_SPONSOR_TOKEN: "true",
+        SPONSOR_ED25519_PUBLIC_KEY: toB64Url(newSpkiRaw),
+        SPONSOR_ED25519_PUBLIC_KEY_PREV: SPONSOR_PUB_B64URL,
+      },
+    );
+    assert.equal(rotRes.status, 200);
+    assert.equal(rotRes.headers.get("cache-control"), "private, no-store");
+  });
+});

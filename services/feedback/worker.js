@@ -2,6 +2,7 @@ import { handleFeedbackTicketRequest } from "./ticket-feedback.js";
 import { handlePushRequest } from "./push-notifications.js";
 import { deleteLogAttachment, handleLogAttachmentRequest, storeLogAttachment } from "./log-attachment.js";
 import { handleAppUpdateRequest } from "./app-updates.js";
+import { handleSponsorRequest } from "./sponsor.js";
 import {
   TELEMETRY_RATE_LIMIT_INSTALL_HOURLY,
   TELEMETRY_RATE_LIMIT_IP_DAILY,
@@ -1257,6 +1258,9 @@ export default {
 
     const telemetryResponse = await handleTelemetryRequest(request, env);
     if (telemetryResponse) return telemetryResponse;
+
+    const sponsorResponse = await handleSponsorRequest(request, env);
+    if (sponsorResponse) return sponsorResponse;
 
     if (url.pathname !== "/v1/feedback") {
       return jsonResponse({ ok: false, error: "接口不存在" }, 404);

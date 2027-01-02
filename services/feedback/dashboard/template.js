@@ -52,6 +52,12 @@ export function buildDashboardHtml({ authenticated = false } = {}) {
           <span>排查中心</span>
         </span>
       </button>
+      <button type="button" class="nav-tab" role="tab" id="tab-sponsor" aria-controls="view-sponsor" aria-selected="false" data-view="sponsor">
+        <span class="nav-tab-inner">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l7.1-1.01L12 2z"/></svg>
+          <span>赞助管理</span>
+        </span>
+      </button>
     </nav>
 
     <div class="sidebar-foot">
@@ -467,6 +473,175 @@ export function buildDashboardHtml({ authenticated = false } = {}) {
               <div class="pager-btns">
                 <button id="ip-prev" type="button" class="btn secondary small">上一页</button>
                 <button id="ip-next" type="button" class="btn secondary small">下一页</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 6: Sponsor Management -->
+      <section id="view-sponsor" class="view-panel" role="tabpanel" aria-labelledby="tab-sponsor" data-panel="sponsor">
+        <div class="view-stack">
+          <div class="page-head">
+            <div>
+              <h1>赞助管理</h1>
+              <p>云控功能闸门、批量发码、激活码库与订阅设备管理。</p>
+            </div>
+            <div class="segmented" role="tablist" aria-label="赞助管理模块">
+              <button type="button" class="sponsor-subtab active" data-sponsor-tab="config" role="tab" aria-selected="true">云控中心</button>
+              <button type="button" class="sponsor-subtab" data-sponsor-tab="generate" role="tab" aria-selected="false">发码工作台</button>
+              <button type="button" class="sponsor-subtab" data-sponsor-tab="codes" role="tab" aria-selected="false">激活码库</button>
+              <button type="button" class="sponsor-subtab" data-sponsor-tab="subscribers" role="tab" aria-selected="false">订阅与设备</button>
+            </div>
+          </div>
+
+          <div id="sponsor-notice" class="hidden" role="status"></div>
+
+          <!-- Sub-panel 1: Cloud Config -->
+          <div id="sponsor-panel-config" class="view-stack">
+            <div id="sponsor-kpi-grid" class="sponsor-kpi-grid"></div>
+            <div class="card panel-pad">
+              <div class="section-head">
+                <div>
+                  <h2>云控开关与策略</h2>
+                  <p id="sponsor-config-meta" class="section-desc">加载中…</p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button id="sp-cfg-reload-btn" type="button" class="btn secondary small">重新加载</button>
+                  <button id="sp-cfg-save-btn" type="button" class="btn small">保存并发布</button>
+                </div>
+              </div>
+              <div id="sponsor-config-form-body" class="sponsor-config-body">
+                <div class="skeleton">进入此视图后加载云控配置</div>
+              </div>
+            </div>
+            <div class="card panel-pad">
+              <div class="section-head">
+                <div>
+                  <h2>最近管理操作</h2>
+                  <p class="section-desc">仅记录操作摘要，不保存激活码明文或会话令牌</p>
+                </div>
+              </div>
+              <div id="sponsor-audit-list" class="sponsor-audit-list"></div>
+            </div>
+          </div>
+
+          <!-- Sub-panel 2: Code Generator -->
+          <div id="sponsor-panel-generate" class="view-stack hidden">
+            <div class="card panel-pad">
+              <div class="section-head">
+                <div>
+                  <h2>批量生成激活码</h2>
+                  <p class="section-desc">数据库仅保存 SHA-256 哈希与末四位，明文仅在生成瞬间返回一次。</p>
+                </div>
+              </div>
+              <div class="sponsor-preset-row">
+                <div class="segmented" role="group" aria-label="快捷时长">
+                  <button type="button" class="active" data-gen-preset="30">30 天</button>
+                  <button type="button" data-gen-preset="90">90 天</button>
+                  <button type="button" data-gen-preset="365">365 天</button>
+                  <button type="button" data-gen-preset="custom">自定义</button>
+                </div>
+              </div>
+              <div class="sponsor-field-grid">
+                <label class="sponsor-field">
+                  <span class="field-label">时长（天，1–3650）</span>
+                  <input id="sp-gen-days" type="number" class="sponsor-input" min="1" max="3650" value="30">
+                </label>
+                <label class="sponsor-field">
+                  <span class="field-label">数量（1–50）</span>
+                  <input id="sp-gen-count" type="number" class="sponsor-input" min="1" max="50" value="1">
+                </label>
+                <label class="sponsor-field">
+                  <span class="field-label">批次标签（可选）</span>
+                  <input id="sp-gen-batch" type="text" class="sponsor-input" maxlength="64" placeholder="如 2027-01-爱发电">
+                </label>
+                <label class="sponsor-field">
+                  <span class="field-label">备注（可选）</span>
+                  <input id="sp-gen-note" type="text" class="sponsor-input" maxlength="200" placeholder="发放渠道或用途说明">
+                </label>
+              </div>
+              <div style="margin-top:14px">
+                <button id="sp-gen-submit" type="button" class="btn">生成激活码</button>
+              </div>
+            </div>
+
+            <div id="sp-gen-result-card" class="card panel-pad hidden">
+              <div class="section-head">
+                <div>
+                  <h2>本次生成结果（请立即复制）</h2>
+                  <p id="sp-gen-summary" class="section-desc"></p>
+                </div>
+                <button id="sp-gen-copy" type="button" class="btn secondary small">复制全部</button>
+              </div>
+              <textarea id="sp-gen-output" class="sponsor-code-sheet" readonly rows="8"></textarea>
+            </div>
+          </div>
+
+          <!-- Sub-panel 3: Code Library -->
+          <div id="sponsor-panel-codes" class="card hidden">
+            <div class="toolbar">
+              <select id="sp-codes-status" aria-label="激活码状态">
+                <option value="all" selected>全部状态</option>
+                <option value="unused">未使用</option>
+                <option value="redeemed">已兑换</option>
+                <option value="revoked">已作废</option>
+              </select>
+              <input id="sp-codes-q" type="text" placeholder="搜索末四位 / 批次 / 备注 / 订阅ID" aria-label="搜索激活码" style="width:260px">
+              <button id="sp-codes-apply" type="button" class="btn secondary small">筛选</button>
+              <span id="sp-codes-total" class="table-meta">-</span>
+            </div>
+            <div class="table-scroll">
+              <table aria-label="激活码库">
+                <thead>
+                  <tr>
+                    <th scope="col">激活码</th>
+                    <th scope="col" class="num">时长</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">批次</th>
+                    <th scope="col">备注</th>
+                    <th scope="col">创建 / 兑换记录</th>
+                    <th scope="col" style="width:80px">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="sp-codes-body"><tr><td colspan="7" class="skeleton">切换至此页后加载激活码库</td></tr></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <span id="sp-codes-summary">0 枚</span>
+              <div class="pager-btns">
+                <button id="sp-codes-prev" type="button" class="btn secondary small">上一页</button>
+                <button id="sp-codes-next" type="button" class="btn secondary small">下一页</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-panel 4: Subscribers & Devices -->
+          <div id="sponsor-panel-subscribers" class="view-stack hidden">
+            <div class="card">
+              <div class="toolbar">
+                <select id="sp-subs-status" aria-label="订阅状态">
+                  <option value="all" selected>全部订阅</option>
+                  <option value="active">有效中</option>
+                  <option value="expired">已到期</option>
+                  <option value="revoked">已停用</option>
+                  <option value="subscription">赞助订阅</option>
+                  <option value="trial">新用户试用</option>
+                  <option value="legacy_grace">老用户过渡</option>
+                </select>
+                <input id="sp-subs-q" type="text" placeholder="搜索 GC-ID / 备注 / 设备 ID 或名称" aria-label="搜索订阅" style="width:280px">
+                <button id="sp-subs-apply" type="button" class="btn secondary small">搜索</button>
+                <span id="sp-subs-total" class="table-meta">-</span>
+              </div>
+            </div>
+            <div id="sp-subs-list" class="sponsor-subs-list">
+              <div class="card panel-pad"><div class="skeleton">切换至此页后加载订阅列表</div></div>
+            </div>
+            <div class="card pager">
+              <span id="sp-subs-summary">0 条</span>
+              <div class="pager-btns">
+                <button id="sp-subs-prev" type="button" class="btn secondary small">上一页</button>
+                <button id="sp-subs-next" type="button" class="btn secondary small">下一页</button>
               </div>
             </div>
           </div>

@@ -10,5 +10,11 @@
   },
   "vars": {
     "PUBLIC_BASE_URL": "https://plugins.iodevo.com"
-  }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "SPONSOR_CONFIG_KV",
+      "id": "566ec189144a432095eca3fb89eb0827"
+    }
+  ]
 }
