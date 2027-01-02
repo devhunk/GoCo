@@ -99,7 +99,10 @@ struct AggregateLibrarySections: View {
         let error = mode.libraries[provider]?.error
         return VStack(alignment: .leading, spacing: sectionSpacing) {
             PlatformSectionHeader(provider: provider, count: items.count,
-                                  onCreate: provider.supports(.playlistCreation) ? { creatingFor = provider } : nil) {
+                                  onCreate: provider.supports(.playlistCreation) ? {
+                                      AppHaptics.lightImpact()
+                                      creatingFor = provider
+                                  } : nil) {
                 openDestination(.platformPlaylists(provider))
             }
             .padding(.horizontal, insetsHeaders ? Theme.Layout.contentInset : 0)

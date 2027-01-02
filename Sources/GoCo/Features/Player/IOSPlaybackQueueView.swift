@@ -35,6 +35,7 @@ struct IOSInlinePlaybackQueueView: View {
                         .listRowBackground(Color.clear)
                 }
                 .onMove { offsets, destination in
+                    AppHaptics.selection()
                     if player.moveUpcoming(from: offsets, to: destination, matching: rows.map { $0.track.id }) {
                         rows.move(fromOffsets: offsets, toOffset: destination)
                     } else {
@@ -102,6 +103,7 @@ struct IOSInlinePlaybackQueueView: View {
 
     private func inlineRow(_ track: Track, upcomingIndex: Int) -> some View {
         Button {
+            AppHaptics.lightImpact()
             player.jumpToUpcoming(at: upcomingIndex, matching: track.id)
         } label: {
             HStack(spacing: Theme.Spacing.control) {
@@ -124,6 +126,7 @@ struct IOSInlinePlaybackQueueView: View {
         .buttonStyle(.rowPress)
         .contextMenu {
             Button(role: .destructive) {
+                AppHaptics.selection()
                 player.removeUpcoming(at: upcomingIndex, matching: track.id)
             } label: {
                 Label("从待播清单移除", systemImage: "minus.circle")
@@ -142,6 +145,7 @@ struct IOSInlinePlaybackQueueView: View {
     }
 
     private func moveRow(at index: Int, to destination: Int) {
+        AppHaptics.selection()
         let offsets = IndexSet(integer: index)
         if player.moveUpcoming(from: offsets, to: destination, matching: rows.map { $0.track.id }) {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {

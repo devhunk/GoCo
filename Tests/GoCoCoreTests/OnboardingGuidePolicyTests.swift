@@ -71,9 +71,9 @@ struct OnboardingGuidePolicyTests {
 
     @Test func reviewStepsExcludeDisclaimer() {
         #expect(!OnboardingGuidePolicy.reviewSteps.contains(.disclaimer))
-        #expect(OnboardingGuidePolicy.reviewSteps.count == 6)
+        #expect(OnboardingGuidePolicy.reviewSteps.count == 7)
         #expect(OnboardingGuidePolicy.reviewSteps == [
-            .welcome, .plugins, .signIn, .explore, .transfer, .library,
+            .welcome, .plugins, .signIn, .explore, .transfer, .feedback, .library,
         ])
     }
 

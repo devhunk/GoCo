@@ -89,9 +89,11 @@ struct SettingsView: View {
                             Text(appearance.displayName).tag(appearance)
                         }
                     }
+                    .onChange(of: settings.appearance) { _ in AppHaptics.selection() }
                     if UIDevice.current.userInterfaceIdiom == .phone {
                         Toggle("触感反馈", isOn: $hapticsEnabled)
                             .accessibilityIdentifier("settings.haptics")
+                            .onChange(of: hapticsEnabled) { _ in AppHaptics.selection() }
                     }
                     Toggle(isOn: $settings.keepNowPlayingAwake) {
                         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
@@ -103,6 +105,7 @@ struct SettingsView: View {
                     }
                     .accessibilityLabel("播放页常亮")
                     .accessibilityHint("防止屏幕在播放页自动锁定")
+                    .onChange(of: settings.keepNowPlayingAwake) { _ in AppHaptics.selection() }
                     Toggle(isOn: $settings.mixWithOtherApps) {
                         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                             Text("允许与其他应用同时播放")
@@ -113,6 +116,7 @@ struct SettingsView: View {
                     }
                     .accessibilityLabel("允许与其他应用同时播放")
                     .accessibilityHint("允许与其他 App 同时播放音频")
+                    .onChange(of: settings.mixWithOtherApps) { _ in AppHaptics.selection() }
                 }
 
                 Section("音乐与同步") {
@@ -185,6 +189,7 @@ struct SettingsView: View {
                     }
 
                     Button {
+                        AppHaptics.lightImpact()
                         manualCheckMessage = nil
                         Task {
                             let outcome = await updateManager.checkManually()
@@ -240,6 +245,7 @@ struct SettingsView: View {
                     }
 
                     Button {
+                        AppHaptics.lightImpact()
                         activeSheet = .guide
                     } label: {
                         Label("使用指南", systemImage: "sparkles.rectangle.stack")

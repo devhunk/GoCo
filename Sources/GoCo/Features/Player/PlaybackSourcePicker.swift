@@ -55,7 +55,10 @@ struct PlaybackSourcePicker: View {
                     Text("根据当前网络使用对应音质。更改当前网络的音质将无缝切换正在播放的歌曲；切换网络仅影响下一首歌曲。优先请求目标音质，若音源仅支持较低音质则自动降级播放，失败时保持原音质。")
                 }
                 Section {
-                    Toggle("播放时自动选择", isOn: $settings.autoPreferSource)
+                    Toggle("播放时自动选择", isOn: Binding(
+                        get: { settings.autoPreferSource },
+                        set: { settings.autoPreferSource = $0; AppHaptics.selection() }
+                    ))
                     Button { if let best { apply(best) } } label: {
                         SourceOptionLabel(title: String(localized: "切换至最佳音源"), detail: bestDescription,
                                           isLoading: isComparing, isAvailable: best != nil && !isPlaying(best))
@@ -141,6 +144,7 @@ struct PlaybackSourcePicker: View {
     }
 
     private func setQuality(_ level: PlaybackQualityLevel, cellular: Bool) {
+        AppHaptics.selection()
         let isActive = (network.kind == .cellular) == cellular
         if isActive {
             Task {
@@ -371,6 +375,7 @@ struct PlaybackSourcePicker: View {
 
     private func choose(_ choice: PlaybackSourceChoice) {
         guard isCurrentTrack else { return }
+        AppHaptics.lightImpact()
         Task { await player.switchSource(to: choice) }
     }
 }

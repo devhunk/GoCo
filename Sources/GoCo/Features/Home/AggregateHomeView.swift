@@ -187,6 +187,7 @@ private struct AggregateFeatureCard: View {
     }
 
     private func play() {
+        AppHaptics.lightImpact()
         switch feature.action {
         case .fm(let provider): player.startFM(provider: provider)
         case .qqScene: player.startFM(provider: .qq, qqScene: .guessYouLike)

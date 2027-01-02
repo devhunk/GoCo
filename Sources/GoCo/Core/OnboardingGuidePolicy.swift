@@ -7,6 +7,7 @@ public enum OnboardingStepKind: Equatable, Sendable, CaseIterable {
     case signIn
     case explore
     case transfer
+    case feedback
     case library
 }
 
@@ -16,7 +17,7 @@ public enum OnboardingGuidePolicy {
     public static let legacyCompletedKey = "onboarding.completed"
 
     public static let reviewSteps: [OnboardingStepKind] = [
-        .welcome, .plugins, .signIn, .explore, .transfer, .library,
+        .welcome, .plugins, .signIn, .explore, .transfer, .feedback, .library,
     ]
 
     public static func automaticSteps(

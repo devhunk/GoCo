@@ -432,6 +432,9 @@ struct SearchView: View {
     var body: some View {
         searchPage
         .onSubmit(of: .search) {
+            #if os(iOS)
+            AppHaptics.selection()
+            #endif
             session.setQuery(searchText)
         }
         .onChange(of: searchText) { newValue in
@@ -630,7 +633,12 @@ struct SearchView: View {
             ScenePreservingScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(searchKeywords, id: \.self) { keyword in
-                        Button { applyKeyword(keyword) } label: {
+                        Button {
+                            #if os(iOS)
+                            AppHaptics.lightImpact()
+                            #endif
+                            applyKeyword(keyword)
+                        } label: {
                             Text(keyword).frame(minWidth: 52)
                         }
                         .buttonStyle(.bordered)
@@ -668,6 +676,11 @@ struct SearchView: View {
         .labelsHidden()
         .padding(.horizontal, Theme.Layout.contentInset)
         .accessibilityIdentifier("searchScopePicker")
+        .onChange(of: session.scope) { _ in
+            #if os(iOS)
+            AppHaptics.selection()
+            #endif
+        }
     }
 }
 
@@ -683,6 +696,11 @@ private struct SearchTabPicker: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .padding(.horizontal, Theme.Layout.contentInset)
+        .onChange(of: model.tab) { _ in
+            #if os(iOS)
+            AppHaptics.selection()
+            #endif
+        }
     }
 }
 

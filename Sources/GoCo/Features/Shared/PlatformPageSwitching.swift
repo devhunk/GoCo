@@ -43,7 +43,12 @@ struct PlatformPageMenu: View {
             Menu {
                 ForEach(providers) { provider in
                     let missing = pages.isMissing(page, on: provider)
-                    Button { open(provider) } label: {
+                    Button {
+                        #if os(iOS)
+                        AppHaptics.selection()
+                        #endif
+                        open(provider)
+                    } label: {
                         if provider == page.provider {
                             Label(provider.name, systemImage: "checkmark")
                         } else {

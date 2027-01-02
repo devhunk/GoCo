@@ -325,6 +325,7 @@ struct LibraryView: View {
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(recent) { record in
                     Button {
+                        AppHaptics.lightImpact()
                         PlayerService.shared.play(tracks: recent.map(\.track), source: .none, startAt: record.track)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
@@ -435,6 +436,7 @@ struct LibraryView: View {
                     ForEach(localRecords.prefix(5)) { record in
                         HStack(spacing: Theme.Spacing.control) {
                             Button {
+                                AppHaptics.lightImpact()
                                 let tracks = localRecords.map(\.track)
                                 PlayerService.shared.play(tracks: tracks, source: .none, startAt: record.track)
                             } label: {
@@ -454,6 +456,7 @@ struct LibraryView: View {
                             .buttonStyle(.rowPress)
 
                             Button {
+                                AppHaptics.lightImpact()
                                 Task {
                                     await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
                                     ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))

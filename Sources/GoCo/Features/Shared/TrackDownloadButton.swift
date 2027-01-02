@@ -57,9 +57,19 @@ struct TrackDownloadButton: View {
         .contextMenu {
             if let jobID = state.jobID, let status {
                 if [.queued, .resolving, .downloading, .waitingNetwork].contains(status) {
-                    Button("暂停下载") { Task { await downloads.pause(jobID) } }
+                    Button("暂停下载") {
+                        #if os(iOS)
+                        AppHaptics.lightImpact()
+                        #endif
+                        Task { await downloads.pause(jobID) }
+                    }
                 }
-                Button("取消下载") { Task { await downloads.cancel(jobID) } }
+                Button("取消下载") {
+                    #if os(iOS)
+                    AppHaptics.lightImpact()
+                    #endif
+                    Task { await downloads.cancel(jobID) }
+                }
             } else if isDownloaded {
                 Button("移除下载", role: .destructive) { confirmRemoval = true }
             }
@@ -69,6 +79,9 @@ struct TrackDownloadButton: View {
     private func activate() {
         guard !isSubmitting, !isRemoving else { return }
         if let jobID = state.jobID {
+            #if os(iOS)
+            AppHaptics.lightImpact()
+            #endif
             isSubmitting = true
             Task {
                 defer { isSubmitting = false }
@@ -83,10 +96,16 @@ struct TrackDownloadButton: View {
 
     private func removeDownload() {
         guard !isRemoving else { return }
+        #if os(iOS)
+        AppHaptics.lightImpact()
+        #endif
         isRemoving = true
         Task {
             defer { isRemoving = false }
             let succeeded = await downloads.deleteLocalAudio(trackIDs: [track.id])
+            #if os(iOS)
+            await MainActor.run { AppHaptics.notification(succeeded ? .success : .error) }
+            #endif
             if !succeeded { ToastCenter.shared.show(String(localized: "部分下载未能移除，请重试")) }
         }
     }

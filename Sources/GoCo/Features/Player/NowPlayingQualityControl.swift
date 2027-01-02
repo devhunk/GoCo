@@ -149,6 +149,7 @@ struct NowPlayingQualityControl: View {
                 },
                 set: { selected in
                     guard selected else { return }
+                    AppHaptics.selection()
                     Task { await player.switchAudioQuality(to: option.quality, alwaysHighest: false) }
                 }
             ))
@@ -163,6 +164,7 @@ struct NowPlayingQualityControl: View {
         Toggle("始终使用最高音质", isOn: Binding(
             get: { settings.prefersHighestQuality },
             set: { selected in
+                AppHaptics.selection()
                 Task {
                     await player.switchAudioQuality(
                         to: selected ? nil : .hires,

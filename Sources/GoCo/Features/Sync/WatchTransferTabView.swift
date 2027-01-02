@@ -246,6 +246,7 @@ struct WatchTransferTabView: View {
             if bridge.isPaired && bridge.isWatchAppInstalled {
                 Button {
                     guard !isCleaningWatchCache else { return }
+                    AppHaptics.lightImpact()
                     isCleaningWatchCache = true
                     Task {
                         defer { isCleaningWatchCache = false }
@@ -295,6 +296,7 @@ struct WatchTransferTabView: View {
                                 .contentTransition(reduceMotion ? .identity : .numericText())
                                 .animation(reduceMotion ? nil : AppAnimation.quick, value: Int(item.progress * 100))
                             Button {
+                                AppHaptics.lightImpact()
                                 bridge.cancelTransfer(id: item.id)
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -330,6 +332,7 @@ struct WatchTransferTabView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Button {
+                            AppHaptics.lightImpact()
                             bridge.cancelQueuedTransfers(trackIDs: [task.trackID])
                         } label: {
                             Image(systemName: "xmark.circle")
@@ -360,6 +363,7 @@ struct WatchTransferTabView: View {
                         }
                         Spacer()
                         Button("重试") {
+                            AppHaptics.lightImpact()
                             bridge.retryFailedTransfers(trackIDs: [failure.trackID])
                         }
                         .font(.caption.weight(.semibold))
@@ -370,6 +374,7 @@ struct WatchTransferTabView: View {
                 }
 
                 Button {
+                    AppHaptics.lightImpact()
                     bridge.retryFailedTransfers()
                 } label: {
                     Label("全部重试（\(failures.count) 首）", systemImage: "arrow.clockwise")
@@ -404,6 +409,7 @@ struct WatchTransferTabView: View {
                 ForEach(localRecords) { record in
                     HStack(spacing: 12) {
                         Button {
+                            AppHaptics.lightImpact()
                             let tracks = localRecords.map(\.track)
                             PlayerService.shared.play(tracks: tracks, source: .none, startAt: record.track)
                         } label: {
@@ -423,6 +429,7 @@ struct WatchTransferTabView: View {
                         .buttonStyle(.rowPress)
 
                         Button {
+                            AppHaptics.lightImpact()
                             Task {
                                 await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
                                 ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))
@@ -449,6 +456,7 @@ struct WatchTransferTabView: View {
                 Spacer()
                 if !localRecords.isEmpty {
                     Button("全部传输") {
+                        AppHaptics.lightImpact()
                         let tracks = localRecords.map(\.track)
                         Task {
                             await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
@@ -489,6 +497,7 @@ struct WatchTransferTabView: View {
                         Spacer()
                         Button {
                             guard pushingPlaylistIDs.insert(playlist.id).inserted else { return }
+                            AppHaptics.lightImpact()
                             Task {
                                 defer { pushingPlaylistIDs.remove(playlist.id) }
                                 await WatchCompanionBridge.shared.pushPlaylistToWatch(playlist, includeAudio: true)
@@ -614,24 +623,30 @@ struct WatchTransferTabView: View {
     }
 
     private func deleteLocalTrack(_ record: LocalTrackRecord) async {
+        AppHaptics.lightImpact()
         do {
             try await LocalTrackLibrary.shared.remove(trackID: record.track.id)
             WatchCompanionBridge.shared.cancelQueuedTransfers(trackIDs: [record.track.id])
             NotificationCenter.default.post(name: .gocoLocalLibraryDidChange, object: nil)
             await reloadData()
+            AppHaptics.notification(.success)
         } catch {
+            AppHaptics.notification(.error)
             importError = error.localizedDescription
         }
     }
 
     private func deleteWatchPlaylist(_ playlist: GoCoPlaylist) async {
+        AppHaptics.lightImpact()
         guard await GoCoPlaylistStore.shared.delete(id: playlist.id) else {
+            AppHaptics.notification(.error)
             showPlaylistDeleteError = true
             return
         }
         WatchCompanionBridge.shared.cancelQueuedTransfers(playlistID: playlist.id)
         WatchCompanionBridge.shared.sendPlaylistDeletion(playlistID: playlist.id)
         await reloadData()
+        AppHaptics.notification(.success)
     }
 
     private func reloadData() async {

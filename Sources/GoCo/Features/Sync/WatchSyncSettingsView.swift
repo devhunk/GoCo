@@ -108,6 +108,7 @@ struct WatchSyncSettingsView: View {
                         Toggle(isOn: Binding(
                             get: { bridge.syncConfig.iCloudAutoSyncEnabled },
                             set: { enabled in
+                                AppHaptics.selection()
                                 bridge.updateSyncConfig { $0.iCloudAutoSyncEnabled = enabled }
                             }
                         )) {
@@ -126,6 +127,7 @@ struct WatchSyncSettingsView: View {
 
                     if !manager.accounts.isEmpty {
                         Button {
+                            AppHaptics.lightImpact()
                             Task { await triggerManualAccountSync() }
                         } label: {
                             HStack {
@@ -153,6 +155,7 @@ struct WatchSyncSettingsView: View {
             Toggle("同步“喜爱歌曲”", isOn: Binding(
                 get: { bridge.syncConfig.pinList.includeLiked },
                 set: { enabled in
+                    AppHaptics.selection()
                     bridge.updateSyncConfig { $0.pinList.includeLiked = enabled }
                 }
             ))
@@ -160,6 +163,7 @@ struct WatchSyncSettingsView: View {
             Toggle("同步“最近常听 Top 30”", isOn: Binding(
                 get: { bridge.syncConfig.pinList.includeRecentTop30 },
                 set: { enabled in
+                    AppHaptics.selection()
                     bridge.updateSyncConfig { $0.pinList.includeRecentTop30 = enabled }
                 }
             ))
@@ -174,6 +178,7 @@ struct WatchSyncSettingsView: View {
                         $0.rawPlaylistID == Int64(entry.playlist.id)
                     }
                     Button {
+                        AppHaptics.selection()
                         withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
                             togglePinnedPlaylist(entry.playlist, provider: entry.provider)
                         }
@@ -195,6 +200,7 @@ struct WatchSyncSettingsView: View {
             }
 
             Button {
+                AppHaptics.lightImpact()
                 bridge.startOfflineSyncPush()
                 ToastCenter.shared.show("已开始向 Apple Watch 传输离线歌曲")
             } label: {
@@ -223,6 +229,7 @@ struct WatchSyncSettingsView: View {
             Picker("手表离线缓存上限", selection: Binding(
                 get: { bridge.syncConfig.storageLimit },
                 set: { limit in
+                    AppHaptics.selection()
                     bridge.updateSyncConfig { $0.storageLimit = limit }
                 }
             )) {
@@ -234,6 +241,7 @@ struct WatchSyncSettingsView: View {
             Picker("离线同步音质", selection: Binding(
                 get: { bridge.syncConfig.qualityPolicy.offlineDownloadQuality },
                 set: { quality in
+                    AppHaptics.selection()
                     bridge.updateSyncConfig { $0.qualityPolicy.offlineDownloadQuality = quality }
                 }
             )) {
@@ -245,6 +253,7 @@ struct WatchSyncSettingsView: View {
             Picker("传输音频格式", selection: Binding(
                 get: { bridge.syncConfig.qualityPolicy.transferEncoding },
                 set: { encoding in
+                    AppHaptics.selection()
                     bridge.updateSyncConfig { $0.qualityPolicy.transferEncoding = encoding }
                 }
             )) {
@@ -259,6 +268,7 @@ struct WatchSyncSettingsView: View {
             Picker("手表播放模式", selection: Binding(
                 get: { bridge.syncConfig.playbackMode },
                 set: { mode in
+                    AppHaptics.selection()
                     bridge.updateSyncConfig { $0.playbackMode = mode }
                 }
             )) {
@@ -298,6 +308,7 @@ struct WatchSyncSettingsView: View {
                                 .modifier(PlayerSymbolTransition(symbol: symbol))
                         } else {
                             Button(role: .destructive) {
+                                AppHaptics.lightImpact()
                                 bridge.cancelTransfer(id: item.id)
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -330,11 +341,13 @@ struct WatchSyncSettingsView: View {
 
             if hasFailedTransfers {
                 Button("重试失败的传输", systemImage: "arrow.clockwise") {
+                    AppHaptics.lightImpact()
                     bridge.retryFailedTransfers()
                 }
             }
             if hasInFlightTransfers {
                 Button("取消全部传输", systemImage: "xmark.circle", role: .destructive) {
+                    AppHaptics.lightImpact()
                     bridge.cancelAllTransfers()
                 }
             }
@@ -378,6 +391,7 @@ struct WatchSyncSettingsView: View {
         }
     }
 
+    @MainActor
     private func triggerManualAccountSync() async {
         guard !isSyncingAccounts else { return }
         isSyncingAccounts = true
@@ -386,6 +400,7 @@ struct WatchSyncSettingsView: View {
             let result = try await bridge.syncAccountsToWatch()
             ToastCenter.shared.show(result.confirmed ? "Apple Watch 已保存 \(result.count) 个平台账户" : "已排队同步 \(result.count) 个平台账户，等待 Apple Watch 接收")
         } catch {
+            AppHaptics.notification(.error)
             errorMessage = error.localizedDescription
         }
     }

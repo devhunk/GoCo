@@ -87,6 +87,8 @@ struct OnboardingView: View {
                         explorePage
                     case .transfer:
                         transferPage
+                    case .feedback:
+                        feedbackPage
                     case .library:
                         libraryPage
                     }
@@ -490,7 +492,36 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - 6. Library & finish
+    // MARK: - 6. Feedback
+
+    private var feedbackPage: some View {
+        GuideScaffold(
+            icon: "exclamationmark.bubble.fill",
+            title: "反馈助手",
+            subtitle: "遇到问题或有功能建议时，可通过“问题反馈”提交给开发者，并在应用内追踪处理进度。"
+        ) {
+            VStack(spacing: 12) {
+                GuideInfoCard(icon: "square.and.pencil", color: .blue,
+                              title: "新建反馈",
+                              detail: "在“设置”>“支持”>“问题反馈”中轻点“新建反馈”，选择问题类型、勾选常见现象并填写详细描述，也可补充标题与预期表现。")
+                GuideInfoCard(icon: "doc.text.fill", color: .orange,
+                              title: "附带运行日志",
+                              detail: "提交时默认附带运行日志与应用版本信息，方便开发者定位问题；请勿在反馈中填写密码、验证码或密钥。")
+                GuideInfoCard(icon: "bell.badge.fill", color: .purple,
+                              title: "追踪进度与开发者回复",
+                              detail: "在“我的反馈”中查看处理进度、评论与关联提交，开启通知后可在回复或解决时收到提醒；开发者的定向留言也可在应用内直接回答。")
+            }
+        } footer: {
+            VStack(spacing: 10) {
+                primaryButton("前往问题反馈") { openDestination(.feedback) }
+                Button("继续") { advance(from: .feedback) }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.accent)
+            }
+        }
+    }
+
+    // MARK: - 7. Library & finish
 
     private var libraryPage: some View {
         GuideScaffold(

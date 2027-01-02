@@ -51,6 +51,7 @@ struct CurrentPlaybackDeviceButton: View {
             // The simulator exposes MPMediaControls, but its remote route UI
             // can fail to launch and never invoke the dismissal handler.
             Button {
+                AppHaptics.lightImpact()
                 showsSimulatorRouteNotice = true
             } label: {
                 Color.clear.contentShape(Rectangle())
@@ -180,11 +181,15 @@ private struct AnchoredAirPlayPicker: UIViewRepresentable {
             }
         }
 
-        @objc func pressDown() { onPressChange(true) }
+        @objc func pressDown() {
+            Task { @MainActor in AppHaptics.lightImpact() }
+            onPressChange(true)
+        }
         @objc func pressUp() { onPressChange(false) }
 
         @objc func showPicker(_ sender: UIButton) {
             guard controls == nil, let picker, picker.window != nil else { return }
+            Task { @MainActor in AppHaptics.lightImpact() }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 showFallback(in: picker)
                 return

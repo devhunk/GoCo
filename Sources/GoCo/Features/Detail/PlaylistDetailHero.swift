@@ -314,6 +314,7 @@ struct PlaylistPrimaryActions<More: View>: View {
         HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
             if showsSaveButton {
                 Button(action: {
+                    AppHaptics.selection()
                     saveBounceTrigger &+= 1
                     onToggleSaved()
                 }) {
@@ -350,7 +351,10 @@ struct PlaylistPrimaryActions<More: View>: View {
                 .fixedSize()
                 #endif
 
-            Button(action: onPlayAll) {
+            Button(action: {
+                AppHaptics.lightImpact()
+                onPlayAll()
+            }) {
                 Group {
                     if let primaryIcon {
                         Label(primaryTitle, systemImage: primaryIcon)

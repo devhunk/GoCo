@@ -50,7 +50,12 @@ struct CustomSourceSections: View {
     private func candidateRow(_ row: DownloadSourceSearch.Row, platform: DownloadSourceSearch.Platform) -> some View {
         let requested = CustomSourcePin.quality(token: row.pin.token)
         let found: DownloadCandidateResult.Found? = if case .found(let value)? = row.result { value } else { nil }
-        return Button { if let found { action(row.pin, found) } } label: {
+        return Button {
+            #if os(iOS)
+            AppHaptics.lightImpact()
+            #endif
+            if let found { action(row.pin, found) }
+        } label: {
             SourceOptionLabel(title: "\(platform.name) · \(requested.displayName)",
                               detail: Self.detail(row.result, requested: requested),
                               isLoading: row.result == nil, isAvailable: found != nil,

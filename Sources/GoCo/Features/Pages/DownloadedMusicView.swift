@@ -103,6 +103,7 @@ struct DownloadedMusicView: View {
                             selectedIDs = []
                             isSelecting.toggle()
                         }
+                        AppHaptics.selection()
                     }
                     .disabled(isRemoving || (!isSelecting && displayed.isEmpty))
                     .accessibilityIdentifier("select-downloads")
@@ -158,10 +159,12 @@ struct DownloadedMusicView: View {
     private func removeSelection() {
         let ids = pendingRemoval
         guard !ids.isEmpty else { return }
+        AppHaptics.lightImpact()
         isRemoving = true
         Task {
             defer { isRemoving = false }
             let succeeded = await downloads.deleteLocalAudio(trackIDs: ids)
+            await MainActor.run { AppHaptics.notification(succeeded ? .success : .error) }
             selectedIDs.subtract(ids)
             pendingRemoval = []
             if !succeeded { ToastCenter.shared.show(String(localized: "部分已下载歌曲未能移除，请重试")) }
@@ -259,6 +262,7 @@ struct DownloadTasksView: View {
                         .animation(reduceMotion ? nil : AppAnimation.quick, value: downloads.pendingJobs.count)
                     Spacer()
                     taskButton("全部暂停", icon: "pause.fill", enabled: downloads.pendingJobs.contains { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
+                        AppHaptics.lightImpact()
                         Task { await downloads.pauseAll() }
                     }
                     taskButton("取消未完成", icon: "xmark", enabled: !downloads.pendingJobs.isEmpty) {
@@ -291,6 +295,7 @@ struct DownloadTasksView: View {
         .task { await downloads.start() }
         .alert("要取消未完成的下载吗？", isPresented: $confirmCancelAll) {
             Button("取消下载", role: .destructive) {
+                AppHaptics.lightImpact()
                 Task { await downloads.cancelAll() }
             }
             Button("保留任务", role: .cancel) {}
@@ -334,10 +339,16 @@ private struct DownloadTaskRow: View {
                     }
                     Spacer(minLength: 8)
                     if [.queued, .resolving, .downloading].contains(job.status) {
-                        control("pause.fill", title: "暂停下载") { Task { await manager.pause(job.id) } }
+                        control("pause.fill", title: "暂停下载") {
+                            AppHaptics.lightImpact()
+                            Task { await manager.pause(job.id) }
+                        }
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
                     }
-                    control("xmark", title: "取消下载") { Task { await manager.cancel(job.id) } }
+                    control("xmark", title: "取消下载") {
+                        AppHaptics.lightImpact()
+                        Task { await manager.cancel(job.id) }
+                    }
                 }
                 let value = progress.values[job.id]
                 let received = value?.received ?? job.receivedBytes
@@ -400,20 +411,34 @@ struct TrackDownloadActions: View {
 
     @ViewBuilder private var downloadBody: some View {
         if let job, job.status == .complete {
-            Button(role: .destructive) { Task { await downloads.deleteLocalAudio(trackID: track.id) } } label: {
+            Button(role: .destructive) { removeDownload(trackID: track.id) } label: {
                 actionLabel("移除下载", systemImage: "trash")
             }
         } else if let job {
             if [.queued, .resolving, .downloading, .waitingNetwork].contains(job.status) {
-                Button { Task { await downloads.pause(job.id) } } label: { actionLabel("暂停下载", systemImage: "pause") }
+                Button {
+                    AppHaptics.lightImpact()
+                    Task { await downloads.pause(job.id) }
+                } label: { actionLabel("暂停下载", systemImage: "pause") }
             }
-            Button(role: .destructive) { Task { await downloads.cancel(job.id) } } label: {
+            Button(role: .destructive) {
+                AppHaptics.lightImpact()
+                Task { await downloads.cancel(job.id) }
+            } label: {
                 actionLabel("取消下载", systemImage: "xmark")
             }
         } else if downloads.downloadedTrackIDs.contains(track.id) {
-            Button(role: .destructive) { Task { await downloads.deleteLocalAudio(trackID: track.id) } } label: {
+            Button(role: .destructive) { removeDownload(trackID: track.id) } label: {
                 actionLabel("移除下载", systemImage: "trash")
             }
+        }
+    }
+
+    private func removeDownload(trackID: Int) {
+        AppHaptics.lightImpact()
+        Task {
+            let succeeded = await downloads.deleteLocalAudio(trackIDs: [trackID])
+            await MainActor.run { AppHaptics.notification(succeeded ? .success : .error) }
         }
     }
 
@@ -518,11 +543,13 @@ struct DownloadCollectionButton: View {
     private var auxiliaryActions: some View {
         if collectionJobs.contains(where: { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
             Button("暂停下载") {
+                AppHaptics.lightImpact()
                 Task { await downloads.pauseCollection(owner) }
             }
         }
         if !collectionJobs.isEmpty && !menuPresentation {
             Button("停止下载") {
+                AppHaptics.lightImpact()
                 Task { await downloads.cancelCollection(owner) }
             }
         }
@@ -534,6 +561,7 @@ struct DownloadCollectionButton: View {
     private func activate() {
         guard !isSubmitting, !isRemoving else { return }
         if !collectionJobs.isEmpty || isActive {
+            AppHaptics.lightImpact()
             isSubmitting = true
             Task {
                 defer { isSubmitting = false }
@@ -553,10 +581,12 @@ struct DownloadCollectionButton: View {
     private func removeDownloads() {
         let ids = pendingRemoval
         guard !ids.isEmpty, !isRemoving else { return }
+        AppHaptics.lightImpact()
         isRemoving = true
         Task {
             defer { isRemoving = false }
             let succeeded = await downloads.deleteLocalAudio(trackIDs: ids)
+            await MainActor.run { AppHaptics.notification(succeeded ? .success : .error) }
             pendingRemoval = []
             if !succeeded { ToastCenter.shared.show(String(localized: "部分已下载歌曲未能移除，请重试")) }
         }

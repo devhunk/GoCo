@@ -157,30 +157,40 @@ struct PlaylistDetailView: View {
     private func renamePlaylist() {
         guard !isRenaming, !isDeleting, isOwnPlaylist, !isLikedPlaylist else { return }
         let name = playlistName
+        AppHaptics.lightImpact()
         isRenaming = true
-        Task {
+        Task { @MainActor in
             defer { isRenaming = false }
             do {
                 let verified = try await MusicProviderContext.scope(provider) {
                     try await PlatformMusicAPI.shared.renamePlaylist(id: playlistID, name: name)
                 }
                 model.detail?.name = verified
+                AppHaptics.notification(.success)
                 ToastCenter.shared.show("已重命名播放列表")
-            } catch { ToastCenter.shared.show(error.localizedDescription) }
+            } catch {
+                AppHaptics.notification(.error)
+                ToastCenter.shared.show(error.localizedDescription)
+            }
         }
     }
 
     private func deletePlaylist() {
         guard !isDeleting, isOwnPlaylist, !isLikedPlaylist else { return }
+        AppHaptics.lightImpact()
         isDeleting = true
-        Task {
+        Task { @MainActor in
             defer { isDeleting = false }
             do {
                 try await NeteaseAPI.deletePlaylist(id: playlistID)
                 await account.refreshLibrary()
+                AppHaptics.notification(.success)
                 ToastCenter.shared.show("已删除播放列表")
                 if let onDeleted { onDeleted() } else { dismiss() }
-            } catch { ToastCenter.shared.show("删除失败：\(error.localizedDescription)") }
+            } catch {
+                AppHaptics.notification(.error)
+                ToastCenter.shared.show("删除失败：\(error.localizedDescription)")
+            }
         }
     }
 
@@ -382,6 +392,7 @@ struct PlaylistDetailView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                .onChange(of: model.sortOrder) { _ in AppHaptics.selection() }
             } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }
             DownloadCollectionButton(tracks: model.tracks, owner: "playlist:\(playlistID)", name: detail.name,
                                      enabled: model.canDownloadAll, menuPresentation: true)
@@ -389,6 +400,7 @@ struct PlaylistDetailView: View {
             Button("将整个播放列表传输至 Apple Watch", systemImage: "applewatch") {
                 let tracks = model.tracks
                 let name = detail.name
+                AppHaptics.lightImpact()
                 Task {
                     await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
                     ToastCenter.shared.show(String(localized: "已将“\(name)”加入 Apple Watch 传输队列"))

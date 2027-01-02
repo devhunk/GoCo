@@ -319,13 +319,19 @@ struct TrackRow: View {
 
     private func playSelectedTrack() {
         if needsNetwork { ToastCenter.shared.show(String(localized: "此歌曲需要联网播放")) }
-        else if isPlayable { onPlay() }
+        else if isPlayable {
+            AppHaptics.lightImpact()
+            onPlay()
+        }
     }
 
     @ViewBuilder
     private var artwork: some View {
         #if os(iOS)
-        Button(action: onPlay) {
+        Button {
+            AppHaptics.lightImpact()
+            onPlay()
+        } label: {
             artworkImage
         }
         .buttonStyle(PressableButtonStyle(pressScale: 0.92))
@@ -565,16 +571,21 @@ struct TrackRow: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        Button("播放") { onPlay() }
+        Button("播放") {
+            AppHaptics.lightImpact()
+            onPlay()
+        }
         TrackDownloadActions(track: track)
         #if os(iOS)
         Button("传输至 Apple Watch", systemImage: "applewatch") {
             Task {
                 await WatchCompanionBridge.shared.enqueueTracksForWatch([track])
+                await MainActor.run { AppHaptics.lightImpact() }
                 ToastCenter.shared.show(String(localized: "已将“\(track.name)”加入 Apple Watch 传输队列"))
             }
         }
         Button("添加到 Apple Watch 播放列表…", systemImage: "text.badge.plus") {
+            AppHaptics.lightImpact()
             TrackRowSheetPresenter.shared.sheet = .watchPlaylist(track)
         }
         #endif
@@ -585,7 +596,10 @@ struct TrackRow: View {
         if versions.count > 1 {
             Menu("播放平台") {
                 ForEach(versions, id: \.provider) { version in
-                    Button(version.provider.name) { player.play(tracks: [version.item], source: .none) }
+                    Button(version.provider.name) {
+                        AppHaptics.lightImpact()
+                        player.play(tracks: [version.item], source: .none)
+                    }
                 }
             }
         }
@@ -601,6 +615,7 @@ struct TrackRow: View {
         }
         if account.provider(for: track).supports(.playlistTrackAddition) {
         Button("添加到播放列表…") {
+            AppHaptics.lightImpact()
             #if os(macOS)
             AddToPlaylistPresenter.shared.track = track
             #else
@@ -609,7 +624,10 @@ struct TrackRow: View {
         }
         }
         if let onDeleteFromCloud, track.provider.canDeleteCloudMusic {
-            Button("从云盘中删除", role: .destructive) { onDeleteFromCloud(track) }
+            Button("从云盘中删除", role: .destructive) {
+                AppHaptics.lightImpact()
+                onDeleteFromCloud(track)
+            }
         }
         if let pid = removableFromPlaylistID {
             Button("从播放列表中移除", role: .destructive) {
@@ -648,17 +666,20 @@ struct TrackRow: View {
         Divider()
         if track.album.id != 0 {
             Button("查看专辑") {
+                AppHaptics.selection()
                 openDestination(.album(track.album.id))
             }
         }
         ForEach(track.artists.filter { $0.id != 0 && !$0.name.isEmpty }.prefix(3)) { artist in
             Button("查看艺人：\(artist.name)") {
+                AppHaptics.selection()
                 openDestination(.artist(artist.id))
             }
         }
         if !track.isGoCoLocal, let url = track.musicShareURL {
             Divider()
             Button("拷贝链接") {
+                AppHaptics.lightImpact()
                 Platform.copyToPasteboard(string: url.absoluteString)
                 ToastCenter.shared.show(String(localized: "已拷贝链接"))
             }

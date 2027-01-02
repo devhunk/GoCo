@@ -123,6 +123,7 @@ struct FMView: View {
                             .transition(.opacity)
                     } else {
                         Button {
+                            AppHaptics.lightImpact()
                             player.startFM()
                         } label: {
                             Label("开始漫游", systemImage: "wave.3.right")

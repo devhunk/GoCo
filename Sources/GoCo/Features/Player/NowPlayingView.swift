@@ -1197,7 +1197,10 @@ struct NowPlayingView: View {
     private func iPadPanelButton(_ icon: String, label: String, selected: Bool,
                                  customIcon: Image? = nil,
                                  action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            AppHaptics.selection()
+            action()
+        } label: {
             Group {
                 if let customIcon {
                     customIcon.resizable()
@@ -1660,6 +1663,7 @@ private struct NowPlayingTrackInfoRow: View {
 
     private func addToPlaylistButton(for track: Track) -> some View {
         Button {
+            AppHaptics.lightImpact()
             if let onAddToPlaylist { onAddToPlaylist() }
             else { showAddToPlaylist = true }
         } label: {
@@ -1830,6 +1834,7 @@ struct NowPlayingTrackMoreMenu: View {
         #if os(iOS)
         Divider()
         Button {
+            AppHaptics.lightImpact()
             showsGoCoPlaylistSheet = true
         } label: {
             Label("添加到 GoCo 播放列表", systemImage: "music.note.list")
@@ -1864,6 +1869,7 @@ struct NowPlayingTrackMoreMenu: View {
     private var bilibiliVideoButton: some View {
         if let reference = track.platformSong?.bilibili {
             Button {
+                AppHaptics.lightImpact()
                 player.pause()
                 let presentation = BilibiliVideoPresentation(reference: reference, title: track.name)
                 // Presenting from a menu action needs the menu to finish
@@ -1882,6 +1888,7 @@ struct NowPlayingTrackMoreMenu: View {
 
     private var playbackSourceButton: some View {
         Button {
+            AppHaptics.lightImpact()
             #if os(macOS)
             showsMorePopover = false
             #endif
@@ -1900,6 +1907,7 @@ struct NowPlayingTrackMoreMenu: View {
             Divider()
         }
         Button {
+            AppHaptics.lightImpact()
             Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
             ToastCenter.shared.show(String(localized: "已拷贝链接"))
             #if os(macOS)
@@ -1912,6 +1920,7 @@ struct NowPlayingTrackMoreMenu: View {
         #if os(iOS)
         Divider()
         Button {
+            AppHaptics.lightImpact()
             showsGoCoPlaylistSheet = true
         } label: {
             Label("添加到 GoCo 播放列表", systemImage: "music.note.list")
@@ -1948,7 +1957,10 @@ struct NowPlayingTrackMoreMenu: View {
                 Label(player.queueOrder.controlHelp, systemImage: player.queueOrder.symbolName)
             }
             #else
-            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in player.toggleShuffle() })) {
+            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in
+                AppHaptics.selection()
+                player.toggleShuffle()
+            })) {
                 Label("随机播放", systemImage: "shuffle")
             }
             #endif
@@ -1959,6 +1971,7 @@ struct NowPlayingTrackMoreMenu: View {
         }
         #if os(iOS)
         Button {
+            AppHaptics.selection()
             player.activePanel = player.activePanel == .queue ? nil : .queue
         } label: {
             Label("待播清单", systemImage: "list.bullet")
@@ -2022,6 +2035,7 @@ struct NowPlayingTrackMoreMenu: View {
     private var lyricsTimingButtons: some View {
         ControlGroup {
             Button {
+                AppHaptics.selection()
                 player.adjustLyricsTiming(by: -2)
             } label: {
                 lyricsTimingLabel("-0.2s", image: "LyricsTimingEarlier")
@@ -2029,6 +2043,7 @@ struct NowPlayingTrackMoreMenu: View {
             .accessibilityLabel("歌词延后 0.2 秒")
 
             Button {
+                AppHaptics.selection()
                 player.setLyricsTiming(steps: 0)
             } label: {
                 lyricsTimingLabel("还原", image: "LyricsTimingReset")
@@ -2036,6 +2051,7 @@ struct NowPlayingTrackMoreMenu: View {
             .accessibilityLabel("还原歌词时间")
 
             Button {
+                AppHaptics.selection()
                 player.adjustLyricsTiming(by: 2)
             } label: {
                 lyricsTimingLabel("+0.2s", image: "LyricsTimingLater")
@@ -2285,6 +2301,7 @@ private struct PlaybackPlatformMenu: View {
                 ForEach(providers) { provider in
                     let missing = platforms.isMissing(track, on: provider)
                     Button {
+                        AppHaptics.lightImpact()
                         Task { await platforms.switchCurrent(track, to: provider, player: player) }
                     } label: {
                         if provider == track.provider {
@@ -2322,6 +2339,7 @@ private struct LyricsSourceMenu: View {
         Menu {
             ForEach(sources) { source in
                 Button {
+                    AppHaptics.selection()
                     Task { await player.selectLyricsSource(source) }
                 } label: {
                     if source == player.lyricsSource {

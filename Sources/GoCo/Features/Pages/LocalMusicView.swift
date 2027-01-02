@@ -129,9 +129,11 @@ struct LocalMusicView: View {
                             Text(order.label).tag(order)
                         }
                     }
+                    .onChange(of: sortOrder) { _ in AppHaptics.selection() }
                     if !records.isEmpty {
                         Divider()
                         Button {
+                            AppHaptics.lightImpact()
                             let tracks = records.map(\.track)
                             Task {
                                 await WatchCompanionBridge.shared.enqueueTracksForWatch(tracks)
@@ -194,6 +196,7 @@ struct LocalMusicView: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             HStack(spacing: Theme.Spacing.control) {
                 Button {
+                    AppHaptics.lightImpact()
                     PlayerService.shared.play(tracks: filteredRecords.map(\.track), source: .none)
                 } label: {
                     Label("播放全部", systemImage: "play.fill")
@@ -206,6 +209,7 @@ struct LocalMusicView: View {
                 .clipShape(Capsule())
 
                 Button {
+                    AppHaptics.lightImpact()
                     PlayerService.shared.play(tracks: filteredRecords.map(\.track).shuffled(), source: .none)
                 } label: {
                     Label("随机播放", systemImage: "shuffle")
@@ -233,6 +237,7 @@ struct LocalMusicView: View {
     private func trackRow(_ record: LocalTrackRecord) -> some View {
         HStack(spacing: Theme.Spacing.control) {
             Button {
+                AppHaptics.lightImpact()
                 PlayerService.shared.play(tracks: filteredRecords.map(\.track), source: .none, startAt: record.track)
             } label: {
                 HStack(spacing: Theme.Spacing.control) {
@@ -257,6 +262,7 @@ struct LocalMusicView: View {
             .buttonStyle(.rowPress)
 
             Button {
+                AppHaptics.lightImpact()
                 Task {
                     await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
                     ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))
@@ -277,11 +283,13 @@ struct LocalMusicView: View {
         }
         .contextMenu {
             Button {
+                AppHaptics.lightImpact()
                 PlayerService.shared.play(tracks: filteredRecords.map(\.track), source: .none, startAt: record.track)
             } label: {
                 Label("播放", systemImage: "play.fill")
             }
             Button {
+                AppHaptics.lightImpact()
                 Task {
                     await WatchCompanionBridge.shared.enqueueTracksForWatch([record.track])
                     ToastCenter.shared.show(String(localized: "已将“\(record.track.name)”加入 Apple Watch 传输队列"))
@@ -353,11 +361,14 @@ struct LocalMusicView: View {
     }
 
     private func deleteTrack(_ record: LocalTrackRecord) async {
+        AppHaptics.lightImpact()
         do {
             try await LocalTrackLibrary.shared.remove(trackID: record.track.id)
             WatchCompanionBridge.shared.cancelQueuedTransfers(trackIDs: [record.track.id])
             await reload()
+            AppHaptics.notification(.success)
         } catch {
+            AppHaptics.notification(.error)
             importError = error.localizedDescription
         }
     }

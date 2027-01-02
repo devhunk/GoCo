@@ -21,12 +21,14 @@ struct SleepTimerMenu: View {
 
             ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
                 Button(String(localized: "\(minutes) 分钟")) {
+                    AppHaptics.selection()
                     sleepTimer.schedule(afterMinutes: minutes)
                 }
                 .disabled(!player.hasCurrentTrack)
             }
 
             Button {
+                AppHaptics.selection()
                 sleepTimer.scheduleAtEndOfCurrentTrack()
             } label: {
                 Label("当前歌曲结束时停止", systemImage: "music.note")
@@ -36,6 +38,7 @@ struct SleepTimerMenu: View {
             if sleepTimer.state.isActive {
                 Divider()
                 Button("取消睡眠定时", role: .destructive) {
+                    AppHaptics.selection()
                     sleepTimer.cancel()
                 }
             }
