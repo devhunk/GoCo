@@ -53,7 +53,7 @@ import Foundation
             self.lyrics = lyrics
             lyricsRevision = revision
             lines = lyrics?.synchronizedLines ?? []
-            indicesByID = Dictionary(uniqueKeysWithValues: lines.enumerated().map { ($0.element.id, $0.offset) })
+            indicesByID = Dictionary(lines.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { existing, _ in existing })
         }
         // The engine reports whole render blocks, so samples jitter around the
         // true position. Snapping to each one stutters the wipe and can bounce

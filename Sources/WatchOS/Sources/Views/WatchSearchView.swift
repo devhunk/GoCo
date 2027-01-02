@@ -232,7 +232,7 @@ struct WatchAggregatedSearchView: View {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
                 results = tracks
             }
-            let latencyMs = max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
+            let latencyMs = SafeNumericConversion.roundedNonNegativeInt(Date().timeIntervalSince(startedAt) * 1_000)
             let failedCount = provider == nil ? catalog.searchFailedProviders.count : 0
             trackSearchExecuted(
                 resultStatus: tracks.isEmpty ? "empty" : "hit",
@@ -246,7 +246,7 @@ struct WatchAggregatedSearchView: View {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 errorMessage = error.localizedDescription
             }
-            let latencyMs = max(0, Int((Date().timeIntervalSince(startedAt) * 1_000).rounded()))
+            let latencyMs = SafeNumericConversion.roundedNonNegativeInt(Date().timeIntervalSince(startedAt) * 1_000)
             trackSearchExecuted(
                 resultStatus: "error",
                 failedProviderCount: provider == nil ? max(catalog.searchFailedProviders.count, 1) : 1,

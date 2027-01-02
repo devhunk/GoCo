@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import GoCoCore
 @testable import GoCoMusicKit
@@ -223,6 +224,43 @@ struct IOS16StabilityRegressionTests {
         let after = await GoCoRunLog.read()
         #expect(after.count >= before.count)
         #expect(after.contains("RAM="))
+    }
+
+    @Test @MainActor func runOnMainActorCompatExecutesSynchronouslyAndReturnsValue() {
+        var events: [String] = []
+        let value = runOnMainActorCompat {
+            #expect(Thread.isMainThread)
+            events.append("inside")
+            return 42
+        }
+        events.append("after")
+        #expect(value == 42)
+        #expect(events == ["inside", "after"])
+    }
+
+    @Test @MainActor func compatOnGeometryChangeSignatureIsAvailable() {
+        let view = Color.clear.compatOnGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { _ in }
+        _ = AnyView(view)
+    }
+
+    @Test @MainActor func exploreCategoryModelHandlesDuplicateSourcesWithoutTrapping() async throws {
+        let duplicate = ExploreCategory.Source(provider: .netease, feed: .netease("华语"))
+        let category = ExploreCategory(title: "重复来源测试", sources: [duplicate, duplicate])
+        var fetchCount = 0
+        let sample = try JSONDecoder().decode(
+            PlaylistSummary.self,
+            from: Data(#"{"id":101,"name":"歌单"}"#.utf8)
+        )
+        let model = ExploreCategoryModel { _, _ in
+            fetchCount += 1
+            return .init(playlists: [sample], next: nil)
+        }
+        await model.refresh(category, force: true)
+        #expect(fetchCount >= 1)
+        #expect(model.items.map(\.id) == [101])
+        #expect(model.errorMessage == nil)
     }
 }
 

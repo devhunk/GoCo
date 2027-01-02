@@ -92,7 +92,7 @@ public final class IOSCrashDiagnostics: NSObject {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated {
+                runOnMainActorCompat {
                     self?.recordSessionState("terminated")
                     GoCoRunLog.flush()
                 }
@@ -104,7 +104,7 @@ public final class IOSCrashDiagnostics: NSObject {
                 object: nil,
                 queue: .main
             ) { _ in
-                MainActor.assumeIsolated {
+                runOnMainActorCompat {
                     let footprintMB = Self.currentFootprintMB()
                     let headroomMB = Double(os_proc_available_memory()) / 1_048_576.0
                     let transfers = WatchCompanionBridge.shared.transfers.filter { !$0.isFinished }.count

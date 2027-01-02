@@ -360,7 +360,8 @@ import Foundation
                     throw UnblockMiss.noStream(String(localized: "音频服务器没有返回数据"))
                 }
                 let elapsed = (clock.now - start).components
-                return max(1, Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000))
+                let ms = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds / 1_000_000_000_000_000)
+                return max(1, SafeNumericConversion.nonNegativeInt(ms))
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

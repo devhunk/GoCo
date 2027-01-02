@@ -2828,7 +2828,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
         sendPlaylistManifest(manifest)
         guard includeAudio else { return }
         let records = await LocalTrackLibrary.shared.all()
-        let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let requests = refreshed.members.compactMap { member -> TransferRequest? in
             if let record = byID[member.trackID] {
                 if catchUp {
@@ -2895,7 +2895,7 @@ public final class WatchCompanionBridge: NSObject, ObservableObject {
 
     private func refreshedPlaylist(_ playlist: GoCoPlaylist) async -> GoCoPlaylist {
         let records = await LocalTrackLibrary.shared.all()
-        let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var refreshed = playlist
         refreshed.members = GoCoPlaylistStore.refreshedMembers(playlist.members, records: byID)
         // The manifest must name the same version the audio transfer does.

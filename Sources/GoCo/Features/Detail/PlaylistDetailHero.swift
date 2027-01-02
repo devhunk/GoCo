@@ -228,7 +228,7 @@ private struct LegacyAvailableWidthReader: ViewModifier {
         if #available(iOS 17.0, *) {
             content
         } else {
-            content.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            content.compatOnGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 if width > 0 { availableWidth = width }
             }
         }

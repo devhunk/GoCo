@@ -488,7 +488,7 @@ public final class PluginPlatformAdapter {
                 "type": local?.pathExtension ?? value["format"]?.string ?? "mp3",
                 "level": value["quality"]?.string ?? level,
                 "code": url == nil ? 404 : 200,
-                "time": PluginModels.durationMS(value["durationMs"]) ?? Int(song.duration * 1000),
+                "time": PluginModels.durationMS(value["durationMs"]) ?? SafeNumericConversion.milliseconds(fromSeconds: song.duration),
             ]
             result.append(try PlatformMusicAPI.decode(SongURLData.self, object))
         }

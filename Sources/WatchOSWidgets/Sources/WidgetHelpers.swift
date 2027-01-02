@@ -46,7 +46,7 @@ enum WatchWidgetArtworkLoader {
 extension WatchNowPlayingSnapshot {
     /// Live `ProgressView(timerInterval:)` range when actively playing, avoiding per-second timeline reloads.
     func timerInterval(referenceDate: Date = Date()) -> ClosedRange<Date>? {
-        guard isPlaying, duration > 1 else { return nil }
+        guard isPlaying, duration.isFinite, duration > 1, elapsed.isFinite else { return nil }
         let safeElapsed = min(max(elapsed, 0), duration)
         let start = updatedAt.addingTimeInterval(-safeElapsed)
         let end = start.addingTimeInterval(duration)
@@ -55,12 +55,13 @@ extension WatchNowPlayingSnapshot {
     }
 
     var clampedProgress: Double {
-        guard duration > 0 else { return 0 }
+        guard duration.isFinite, duration > 0, elapsed.isFinite else { return 0 }
         return min(max(elapsed / duration, 0), 1)
     }
 
     var accentColor: Color {
-        guard let rgb = artworkRGB, rgb.count >= 3 else {
+        guard let rgb = artworkRGB, rgb.count >= 3,
+              rgb[0].isFinite, rgb[1].isFinite, rgb[2].isFinite else {
             return WatchWidgetPalette.accent
         }
         return Color(
@@ -102,7 +103,7 @@ extension WatchNowPlayingSnapshot {
 }
 
 func formatWidgetDuration(_ seconds: TimeInterval) -> String {
-    let total = max(0, Int(seconds.rounded()))
+    let total = SafeNumericConversion.roundedNonNegativeInt(seconds)
     return String(format: "%d:%02d", total / 60, total % 60)
 }
 

@@ -373,7 +373,7 @@ private final class CoverFlowMotion {
         self.onStep = onStep
         #if os(iOS)
         let proxy = DisplayLinkProxy { [weak self] link in
-            MainActor.assumeIsolated {
+            runOnMainActorCompat {
                 guard let self else {
                     link.invalidate()
                     return
@@ -386,7 +386,7 @@ private final class CoverFlowMotion {
         displayLink = link
         #else
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
+            runOnMainActorCompat {
                 guard let self else {
                     timer.invalidate()
                     return

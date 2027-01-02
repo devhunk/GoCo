@@ -1315,7 +1315,7 @@ import Foundation
                 // tells the caller this one song failed, not the whole batch.
                 // Optionals stay out of the literal so JSONSerialization cannot
                 // see an Optional and throw where a song merely failed.
-                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? Int(item.duration * 1000),
+                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? SafeNumericConversion.milliseconds(fromSeconds: item.duration),
                                              "code": resource == nil ? 404 : 200, "br": resource?.bitrate ?? 0,
                                              "size": resource?.size ?? 0]
                 object["url"] = resource?.url
@@ -1334,7 +1334,7 @@ import Foundation
                     resource = nil
                 }
                 try MusicProviderContext.shared.check(ticket)
-                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? Int(item.duration * 1000),
+                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? SafeNumericConversion.milliseconds(fromSeconds: item.duration),
                                              "code": resource == nil ? 404 : 200, "br": resource?.bitrate ?? 0]
                 object["url"] = resource?.url
                 object["type"] = resource?.format
@@ -1350,7 +1350,7 @@ import Foundation
                     resource = nil
                 }
                 try MusicProviderContext.shared.check(ticket)
-                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? Int(item.duration * 1000),
+                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? SafeNumericConversion.milliseconds(fromSeconds: item.duration),
                                              "code": resource == nil ? 404 : 200, "br": resource?.bitrate ?? 0]
                 object["url"] = resource?.url
                 object["type"] = resource?.format
@@ -1376,7 +1376,7 @@ import Foundation
             try MusicProviderContext.shared.check(ticket)
             // A single song reports why it was refused; a batch keeps going.
             if url == nil, ids.count == 1, let refusal { throw refusal }
-            var object: [String: Any] = ["id": id, "time": Int(item.duration * 1000), "code": url == nil ? 404 : 200]
+            var object: [String: Any] = ["id": id, "time": SafeNumericConversion.milliseconds(fromSeconds: item.duration), "code": url == nil ? 404 : 200]
             object["url"] = url
             object["level"] = actualLevel
             result.append(try Self.decode(SongURLData.self, object))

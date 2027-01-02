@@ -132,7 +132,7 @@ public struct GoCoPlaybackActivityState: Codable, Hashable, Sendable {
 
     /// Quantizes transfer progress to 5% buckets so ActivityKit update budgets are respected.
     public var transferProgressBucket: Int {
-        Int((transferProgress * 20).rounded(.down))
+        SafeNumericConversion.clampedInt((transferProgress * 20).rounded(.down))
     }
 
     /// Structural equality excluding `elapsed` and `updatedAt` so progress ticks never spam updates.
@@ -146,7 +146,7 @@ public struct GoCoPlaybackActivityState: Codable, Hashable, Sendable {
             && isPlaying == other.isPlaying
             && isFavorite == other.isFavorite
             && isBuffering == other.isBuffering
-            && Int(duration.rounded()) == Int(other.duration.rounded())
+            && SafeNumericConversion.roundedInt(duration) == SafeNumericConversion.roundedInt(other.duration)
             && artworkFilename == other.artworkFilename
             && artworkRGB == other.artworkRGB
             && transferActiveCount == other.transferActiveCount

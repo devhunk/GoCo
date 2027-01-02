@@ -191,11 +191,11 @@ struct WatchQueueOutputView: View {
                         Label("iPhone 音量", systemImage: "speaker.wave.2")
                             .font(.caption2)
                         Spacer()
-                        Text("\(Int((coordinator.remoteVolume * 100).rounded()))%")
+                        Text("\(SafeNumericConversion.roundedNonNegativeInt(Double(coordinator.remoteVolume) * 100))%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(WatchTheme.secondaryText)
                             .contentTransition(reduceMotion ? .opacity : .numericText())
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: Int((coordinator.remoteVolume * 100).rounded()))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: SafeNumericConversion.roundedNonNegativeInt(Double(coordinator.remoteVolume) * 100))
                     }
                     Slider(
                         value: Binding(

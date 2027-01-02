@@ -21,7 +21,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        userId = try c.decode(Int.self, forKey: .userId)
+        userId = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .userId) {
+            PlatformMusicAPI.watchIdentifier(key: "user:\($0)")
+        }
         nickname = (try? c.decode(String.self, forKey: .nickname)) ?? ""
         avatarUrl = try? c.decode(String.self, forKey: .avatarUrl)
         backgroundUrl = try? c.decode(String.self, forKey: .backgroundUrl)
@@ -71,7 +73,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchPlaylistIdentifier($0)
+        }
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         coverURL = PlaylistCoverSource.firstValid([
             try? c.decode(String.self, forKey: .coverImgUrl),
@@ -119,6 +123,19 @@ private func clampedPlayCount(_ raw: Double) -> Int {
         self.lr = lr
         self.ratio = ratio
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, lr, ratio
+    }
+
+     public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchIdentifier(key: "netease:song:\($0)")
+        }
+        lr = try c.decodeIfPresent(Int.self, forKey: .lr)
+        ratio = try c.decodeIfPresent(Double.self, forKey: .ratio)
+    }
 }
 
  public struct PlaylistDetail: Codable, Hashable {
@@ -144,7 +161,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchPlaylistIdentifier($0)
+        }
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         coverImgUrl = try? c.decode(String.self, forKey: .coverImgUrl)
         creator = try? c.decode(PlaylistCreator.self, forKey: .creator)
@@ -214,7 +233,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchIdentifier(key: "album:\($0)")
+        }
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         picUrl = (try? c.decode(String.self, forKey: .picUrl))
             ?? (try? c.decode(String.self, forKey: .cover))
@@ -266,7 +287,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchIdentifier(key: "album:\($0)")
+        }
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         picUrl = try? c.decode(String.self, forKey: .picUrl)
         artist = try? c.decode(ArtistSummary.self, forKey: .artist)
@@ -294,7 +317,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchIdentifier(key: "artist:\($0)")
+        }
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         picUrl = (try? c.decode(String.self, forKey: .picUrl))
             ?? (try? c.decode(String.self, forKey: .cover))
@@ -324,7 +349,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchPlaylistIdentifier($0)
+        }
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         coverImgUrl = try? c.decode(String.self, forKey: .coverImgUrl)
         updateFrequency = try? c.decode(String.self, forKey: .updateFrequency)
@@ -383,7 +410,9 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        id = try SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchIdentifier(key: "netease:song:\($0)")
+        }
         url = try? c.decode(String.self, forKey: .url)
         br = (try? c.decode(Int.self, forKey: .br)) ?? 0
         size = (try? c.decode(Int.self, forKey: .size)) ?? 0
@@ -416,7 +445,7 @@ private func clampedPlayCount(_ raw: Double) -> Int {
     }
 
     private struct PrivateCloud: Decodable {
-        let songId: Int?
+        let songId: Int64?
         let song: String?
         let artist: String?
         let fileSize: Int?
@@ -426,8 +455,13 @@ private func clampedPlayCount(_ raw: Double) -> Int {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let nested = try? c.decode(PrivateCloud.self, forKey: .privateCloud)
         simpleSong = try? c.decode(Track.self, forKey: .simpleSong)
-        songId = (try? c.decode(Int.self, forKey: .songId))
-            ?? nested?.songId ?? simpleSong?.id ?? 0
+        let decodedSongID = try? SafeNumericConversion.decodeCompatibleID(from: c, forKey: .songId) {
+            PlatformMusicAPI.watchIdentifier(key: "netease:song:\($0)")
+        }
+        let decodedNestedSongID = nested?.songId.map { raw in
+            SafeNumericConversion.mapInt64ID(raw) { PlatformMusicAPI.watchIdentifier(key: "netease:song:\($0)") }
+        }
+        songId = decodedSongID ?? decodedNestedSongID ?? simpleSong?.id ?? 0
         songName = (try? c.decode(String.self, forKey: .songName))
             ?? nested?.song ?? simpleSong?.name
         artist = (try? c.decode(String.self, forKey: .artist)) ?? nested?.artist
@@ -465,7 +499,7 @@ private func clampedPlayCount(_ raw: Double) -> Int {
 
      public init(song: Track, playedAt: Date) { self.song = song; self.playedAt = playedAt }
 
-     public var id: String { "\(song.id)-\(Int64(playedAt.timeIntervalSince1970 * 1_000))" }
+     public var id: String { "\(song.id)-\(SafeNumericConversion.int64Milliseconds(from: playedAt))" }
 
     private enum CodingKeys: String, CodingKey {
         case data, playTime, resourceType
@@ -475,9 +509,11 @@ private func clampedPlayCount(_ raw: Double) -> Int {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         song = try c.decode(Track.self, forKey: .data)
 
-        let rawTime = (try? c.decode(Double.self, forKey: .playTime))
-            ?? Double((try? c.decode(String.self, forKey: .playTime)) ?? "")
-            ?? 0
+        let numericTime = try? c.decode(Double.self, forKey: .playTime)
+        let stringTime = (try? c.decode(String.self, forKey: .playTime)).flatMap(Double.init)
+        let rawTime = [numericTime, stringTime]
+            .compactMap { $0 }
+            .first { $0.isFinite } ?? 0
         // The API returns milliseconds, while tolerating seconds for older responses.
         playedAt = Date(timeIntervalSince1970: rawTime > 10_000_000_000 ? rawTime / 1_000 : rawTime)
     }
@@ -514,7 +550,7 @@ private func clampedPlayCount(_ raw: Double) -> Int {
     }
 
      public static func duration(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded())
+        let total = SafeNumericConversion.roundedInt(seconds)
         // The player's time labels redraw 30 times a second; avoid `String(format:)`.
         guard total >= 0 else { return String(format: "%d:%02d", total / 60, total % 60) }
         let secs = total % 60
@@ -522,7 +558,7 @@ private func clampedPlayCount(_ raw: Double) -> Int {
     }
 
      public static func longDuration(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds)
+        let total = SafeNumericConversion.clampedInt(seconds)
         if total >= 3600 {
             return String(localized: "\(total / 3600) 小时 \((total % 3600) / 60) 分钟")
         }

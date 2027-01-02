@@ -629,7 +629,7 @@ private struct WatchNowPlayingControlsPage: View {
                             .foregroundStyle(WatchTheme.secondaryText)
                             .monospacedDigit()
                             .contentTransition((reduceMotion || isLuminanceReduced) ? .opacity : .numericText())
-                            .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.15), value: Int(coordinator.elapsed))
+                            .animation((reduceMotion || isLuminanceReduced) ? nil : .easeInOut(duration: 0.15), value: SafeNumericConversion.nonNegativeInt(coordinator.elapsed))
                     }
                     .accessibilityElement(children: .combine)
                 }

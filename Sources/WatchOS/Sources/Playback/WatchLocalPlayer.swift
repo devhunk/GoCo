@@ -1678,7 +1678,7 @@ final class WatchLocalPlayer: ObservableObject, WatchPlaybackEngine {
         let reportedSeconds = (completed && duration > 0)
             ? duration
             : (elapsed > 0 ? elapsed : duration)
-        let durationMs = max(0, Int((reportedSeconds * 1_000).rounded()))
+        let durationMs = SafeNumericConversion.milliseconds(fromSeconds: reportedSeconds)
         var properties: [String: TelemetryValue] = [
             "source_platform": .string(active.sourcePlatform),
             "delivery_mode": .string(active.deliveryMode),

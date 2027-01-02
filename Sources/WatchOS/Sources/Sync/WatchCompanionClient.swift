@@ -1114,7 +1114,7 @@ public final class WatchCompanionClient: NSObject, ObservableObject {
                 properties["size_bucket"] = .string(TelemetryBuckets.bytes(manifest.byteCount))
             }
             if manifest.duration.isFinite, manifest.duration > 0 {
-                let durationMs = Int((manifest.duration * 1_000).rounded())
+                let durationMs = SafeNumericConversion.milliseconds(fromSeconds: manifest.duration)
                 properties["duration_bucket"] = .string(TelemetryBuckets.duration(ms: durationMs))
             }
         }

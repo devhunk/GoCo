@@ -1932,7 +1932,7 @@ import CommonCrypto
                 URLQueryItem(name: "hash", value: hash.uppercased()),
                 URLQueryItem(name: "album_audio_id", value: albumAudioID ?? "0"),
                 URLQueryItem(name: "keyword", value: keyword),
-                URLQueryItem(name: "duration", value: "\(Int(duration * 1000))"),
+                URLQueryItem(name: "duration", value: "\(SafeNumericConversion.milliseconds(fromSeconds: duration))"),
                 URLQueryItem(name: "lrctxt", value: "1"),
             ]
             guard let json = try? await getJSON(search.url!, ua: androidUA) else { continue }

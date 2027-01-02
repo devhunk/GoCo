@@ -307,7 +307,7 @@ private struct NowPlayingRectangularView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("播放进度")
             .accessibilityValue("正在播放，总时长 \(formatWidgetDuration(snapshot.duration))")
-        } else if snapshot.duration > 0 {
+        } else if snapshot.duration.isFinite, snapshot.duration > 0 {
             HStack(spacing: 5) {
                 ProgressView(value: snapshot.clampedProgress, total: 1)
                     .progressViewStyle(.linear)
@@ -320,7 +320,7 @@ private struct NowPlayingRectangularView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("播放进度")
-            .accessibilityValue("已暂停，进度 \(Int((snapshot.clampedProgress * 100).rounded()))%")
+            .accessibilityValue("已暂停，进度 \(SafeNumericConversion.roundedNonNegativeInt(snapshot.clampedProgress * 100))%")
         }
     }
 
@@ -374,7 +374,7 @@ private struct NowPlayingCircularView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(snapshot.accessibilitySummary)
-            .accessibilityValue(snapshot.duration > 0 ? "进度 \(Int((snapshot.clampedProgress * 100).rounded()))%" : "")
+            .accessibilityValue(snapshot.duration.isFinite && snapshot.duration > 0 ? "进度 \(SafeNumericConversion.roundedNonNegativeInt(snapshot.clampedProgress * 100))%" : "")
         } else {
             ZStack {
                 AccessoryWidgetBackground()

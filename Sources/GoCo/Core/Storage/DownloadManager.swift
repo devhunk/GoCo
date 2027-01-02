@@ -1052,9 +1052,11 @@ final class DownloadManager: ObservableObject {
         let requestID = UUID()
         libraryScanID = requestID
         libraryMergedTrackIDs = []
-        let completedAtStart = Dictionary(uniqueKeysWithValues: catalog.jobs.filter {
-            $0.status == .complete
-        }.map { ($0.id, (assetID: $0.assetID, attempt: $0.attempt)) })
+        let completedAtStart = Dictionary(
+            catalog.jobs.filter { $0.status == .complete }
+                .map { ($0.id, (assetID: $0.assetID, attempt: $0.attempt)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let available: [OfflineAudioRecord]
         do { available = try await store.availableRecords(accountScope: scope) }
         catch { return }

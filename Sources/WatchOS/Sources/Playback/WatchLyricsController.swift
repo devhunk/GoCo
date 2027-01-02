@@ -231,7 +231,7 @@ final class WatchLyricsController: ObservableObject {
     }
 
     private static func elapsedMs(since start: Date) -> Int {
-        max(0, Int((Date().timeIntervalSince(start) * 1_000).rounded()))
+        SafeNumericConversion.roundedNonNegativeInt(Date().timeIntervalSince(start) * 1_000)
     }
 
     private static func resolvedLyricSource(for provider: MusicProvider, isPlugin: Bool) -> String {

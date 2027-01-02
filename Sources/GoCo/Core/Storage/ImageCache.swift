@@ -307,7 +307,7 @@ actor ImageCache {
     nonisolated static var preferredHeroArtworkPixels: Int {
         #if os(iOS)
         let isPhone = Thread.isMainThread
-            ? MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .phone }
+            ? runOnMainActorCompat { UIDevice.current.userInterfaceIdiom == .phone }
             : false
         if ProcessInfo.processInfo.physicalMemory <= 3_500_000_000 {
             return 768

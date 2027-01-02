@@ -354,7 +354,7 @@ public enum GoCoRunLog {
     }
 
     public static func elapsedMS(since start: Date) -> Int {
-        max(0, Int(Date().timeIntervalSince(start) * 1_000))
+        SafeNumericConversion.nonNegativeInt(Date().timeIntervalSince(start) * 1_000)
     }
 
     public static func read() async -> String {

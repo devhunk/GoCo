@@ -15,7 +15,7 @@ private func providerQuality(_ quality: AudioQuality) -> ProviderAudioQuality {
 private func candidates(_ songs: [ProviderSong]) -> [UnblockCandidate<ProviderSong>] {
     songs.map {
         UnblockCandidate(title: $0.name, artist: $0.artists, album: $0.album,
-                         durationMS: Int($0.duration * 1000), payload: $0)
+                         durationMS: SafeNumericConversion.milliseconds(fromSeconds: $0.duration), payload: $0)
     }
 }
 

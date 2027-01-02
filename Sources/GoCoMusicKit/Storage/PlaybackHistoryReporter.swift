@@ -40,7 +40,7 @@ import UIKit
         guard trackID > 0,
               let account = client.authenticationFingerprint else { return nil }
         if activeAccount != account { activeSessions.removeAll(); activeAccount = account }
-        let length = duration.isFinite ? Int(min(max(duration, 0), Double(Int.max / 2))) : 0
+        let length = SafeNumericConversion.nonNegativeInt(duration)
         let song = NeteasePlaybackLog.Song(id: trackID, sourceID: sourceID, duration: length, quality: quality, fee: fee, bitrate: bitrate)
         let session = Session(trackID: trackID, sourceID: sourceID, account: account, song: song, startedAt: .now)
         activeSessions.insert(session.id)
@@ -56,7 +56,7 @@ import UIKit
         let elapsed = playbackTime.isFinite ? max(0, playbackTime) : 0
         let time = completed ? length : (length > 0 ? min(elapsed, length) : elapsed)
         // Clamp before converting to Int, including malformed remote durations.
-        let seconds = Int(min(time, Double(Int.max / 2)))
+        let seconds = SafeNumericConversion.nonNegativeInt(time)
         // No duration event for a selection that never actually played.
         guard seconds > 0 else { return }
         enqueue(session, event: .finish, seconds: seconds) { [upload] _ in

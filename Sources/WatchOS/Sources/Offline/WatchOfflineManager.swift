@@ -135,7 +135,7 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
               let manifest = try? await store.playlist(id: playlistID),
               manifest.version == version,
               readiness.map(\.member) == manifest.members else { return nil }
-        let stored = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let stored = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         return readiness.compactMap { entry in
             let member = entry.member
             guard entry.isReady, let item = stored[member.trackID],
@@ -205,11 +205,14 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
             hasLoadedState = true
             if items != loadedItems {
                 items = loadedItems
-                itemIndices = Dictionary(uniqueKeysWithValues: loadedItems.indices.map { (loadedItems[$0].id, $0) })
+                itemIndices = Dictionary(
+                    loadedItems.indices.map { (loadedItems[$0].id, $0) },
+                    uniquingKeysWith: { existing, _ in existing }
+                )
                 usedBytes = loadedItems.reduce(0) { $0 + $1.byteCount }
             }
             if playlists != loadedPlaylists { playlists = loadedPlaylists }
-            let statuses = Dictionary(uniqueKeysWithValues: loadedStatuses.map { ($0.playlistID, $0) })
+            let statuses = Dictionary(loadedStatuses.map { ($0.playlistID, $0) }, uniquingKeysWith: { existing, _ in existing })
             playlistStatusesByID = statuses
         } catch {
             // Preserve previous snapshot on transient storage read errors.
@@ -443,9 +446,10 @@ public final class WatchOfflineManager: NSObject, ObservableObject {
         // Every playable item is listed, even one stored without a hash: the
         // iPhone reads absence as "not on the watch", so it must not omit a
         // file the user can play. `""` stands for "stored, version unknown".
-        let hashes = Dictionary(uniqueKeysWithValues: items.map { item in
-            (item.id, item.assetHash ?? "")
-        })
+        let hashes = Dictionary(
+            items.map { item in (item.id, item.assetHash ?? "") },
+            uniquingKeysWith: { existing, _ in existing }
+        )
         let used = items.reduce(Int64(0)) { $0 + $1.byteCount }
         let available = Self.availableStorageBytes()
         let summaries = items.map { item in

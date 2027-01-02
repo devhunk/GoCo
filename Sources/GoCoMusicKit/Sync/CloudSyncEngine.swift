@@ -116,7 +116,7 @@ public final class CloudSyncEngine: ObservableObject {
         self.isEnabled = isEnabled
         self.cloudKitEnabled = isEnabled && (cloudKitEnabled ?? Self.canUseCloudKitInCurrentProcess())
         self.keychainStore = SynchronizableKeychainStore(service: keychainService)
-        self.kvs = (useKVS && isEnabled) ? NSUbiquitousKeyValueStore.default : nil
+        self.kvs = (useKVS && self.isEnabled && Self.canUseKVSInCurrentProcess()) ? NSUbiquitousKeyValueStore.default : nil
 
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
@@ -604,27 +604,135 @@ public final class CloudSyncEngine: ObservableObject {
 
     // MARK: - Private CloudKit Helpers
 
-    private static func canUseCloudKitInCurrentProcess() -> Bool {
+    nonisolated static var defaultAllowsMissingProfileWithoutReceipt: Bool {
+        #if targetEnvironment(simulator) || os(macOS)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    nonisolated private static func canUseCloudKitInCurrentProcess(bundle: Bundle = .main) -> Bool {
+        canUseCloudKit(
+            environment: ProcessInfo.processInfo.environment,
+            configuredContainerID: bundle.object(forInfoDictionaryKey: "GoCoCloudContainerIdentifier") as? String,
+            provisioningProfileData: embeddedProvisioningProfileData(in: bundle),
+            receiptURL: bundle.appStoreReceiptURL
+        )
+    }
+
+    nonisolated private static func canUseKVSInCurrentProcess(bundle: Bundle = .main) -> Bool {
+        canUseKVS(
+            environment: ProcessInfo.processInfo.environment,
+            provisioningProfileData: embeddedProvisioningProfileData(in: bundle),
+            receiptURL: bundle.appStoreReceiptURL
+        )
+    }
+
+    nonisolated static func canUseCloudKit(
+        environment: [String: String],
+        configuredContainerID: String?,
+        provisioningProfileData: Data?,
+        receiptURL: URL?,
+        receiptFileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        allowsMissingProfileWithoutReceipt: Bool = CloudSyncEngine.defaultAllowsMissingProfileWithoutReceipt
+    ) -> Bool {
         // Unsigned test hosts (e.g. `swift test`) throw an uncatchable NSException if
         // CKContainer(identifier:) is invoked without an iCloud container entitlement.
-        let env = ProcessInfo.processInfo.environment
-        if env["XCTestConfigurationFilePath"] != nil || env["SWIFT_TESTING"] != nil {
+        if isTestHostProcess(environment: environment) {
             return false
         }
-        guard let configured = Bundle.main.object(forInfoDictionaryKey: "GoCoCloudContainerIdentifier") as? String else {
+        guard let containerID = configuredContainerID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !containerID.isEmpty else {
             return false
         }
-        let containerID = configured.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !containerID.isEmpty else { return false }
-        // On device builds with embedded provisioning profiles (e.g. free team or AltStore),
-        // verify the profile grants iCloud container access before instantiating CKContainer.
-        if let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-           let raw = try? Data(contentsOf: profileURL),
-           let text = String(data: raw, encoding: .isoLatin1) {
-            return text.contains("com.apple.developer.icloud-container-identifiers")
-                && text.contains(containerID)
+        // CKContainer(identifier:) raises an uncatchable NSException without matching
+        // CloudKit entitlements, so validate embedded profiles when present.
+        if let provisioningProfileData {
+            let entitlements = entitlements(fromProvisioningProfile: provisioningProfileData)
+            return cloudKitContainerGranted(in: entitlements, containerID: containerID)
         }
-        return true
+        if allowsMissingProfileWithoutReceipt {
+            return true
+        }
+        // Apple strips embedded.mobileprovision from App Store and TestFlight binaries,
+        // while unsigned/sideloaded IPAs lack both the profile and a store receipt.
+        return hasAppStoreOrTestFlightReceipt(receiptURL: receiptURL, fileExists: receiptFileExists)
+    }
+
+    nonisolated static func canUseKVS(
+        environment: [String: String],
+        provisioningProfileData: Data?,
+        receiptURL: URL?,
+        receiptFileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        allowsMissingProfileWithoutReceipt: Bool = CloudSyncEngine.defaultAllowsMissingProfileWithoutReceipt
+    ) -> Bool {
+        if isTestHostProcess(environment: environment) {
+            return false
+        }
+        if let provisioningProfileData {
+            let entitlements = entitlements(fromProvisioningProfile: provisioningProfileData)
+            return kvsEntitlementGranted(in: entitlements)
+        }
+        if allowsMissingProfileWithoutReceipt {
+            return true
+        }
+        return hasAppStoreOrTestFlightReceipt(receiptURL: receiptURL, fileExists: receiptFileExists)
+    }
+
+    nonisolated private static func isTestHostProcess(environment: [String: String]) -> Bool {
+        environment["XCTestConfigurationFilePath"] != nil || environment["SWIFT_TESTING"] != nil
+    }
+
+    nonisolated private static func hasAppStoreOrTestFlightReceipt(
+        receiptURL: URL?,
+        fileExists: (String) -> Bool
+    ) -> Bool {
+        let channel = FeedbackEnvironmentCollector.resolveReceiptChannel(
+            receiptURL: receiptURL,
+            fileExists: fileExists
+        )
+        return channel == "appstore" || channel == "testflight"
+    }
+
+    nonisolated private static func embeddedProvisioningProfileData(in bundle: Bundle) -> Data? {
+        guard let profileURL = bundle.url(forResource: "embedded", withExtension: "mobileprovision") else {
+            return nil
+        }
+        // Treat an existing but unreadable profile as fail-closed instead of missing.
+        return (try? Data(contentsOf: profileURL)) ?? Data()
+    }
+
+    nonisolated private static func entitlements(fromProvisioningProfile raw: Data) -> [String: Any]? {
+        guard let text = String(data: raw, encoding: .isoLatin1),
+              let start = text.range(of: "<plist"),
+              let end = text.range(of: "</plist>") else { return nil }
+        let slice = String(text[start.lowerBound..<end.upperBound])
+        guard let data = slice.data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let dictionary = plist as? [String: Any] else { return nil }
+        return dictionary["Entitlements"] as? [String: Any]
+    }
+
+    nonisolated static func cloudKitContainerGranted(in entitlements: [String: Any]?, containerID: String) -> Bool {
+        let trimmedContainerID = containerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedContainerID.isEmpty,
+              let services = entitlements?["com.apple.developer.icloud-services"] as? [String],
+              services.contains(where: { $0 == "CloudKit" || $0 == "*" }),
+              let identifiers = entitlements?["com.apple.developer.icloud-container-identifiers"] as? [String],
+              !identifiers.isEmpty else { return false }
+        if identifiers.contains(trimmedContainerID) { return true }
+        return identifiers.contains { pattern in
+            guard pattern.hasSuffix("*") else { return false }
+            return trimmedContainerID.hasPrefix(String(pattern.dropLast()))
+        }
+    }
+
+    nonisolated static func kvsEntitlementGranted(in entitlements: [String: Any]?) -> Bool {
+        guard let identifier = entitlements?["com.apple.developer.ubiquity-kvstore-identifier"] as? String else {
+            return false
+        }
+        return !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func resolvedContainer() -> CKContainer? {

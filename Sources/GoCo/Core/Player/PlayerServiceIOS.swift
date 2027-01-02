@@ -301,7 +301,7 @@
                     forName: AVAudioSession.interruptionNotification,
                     object: AVAudioSession.sharedInstance(), queue: .main
                 ) { [weak self] note in
-                    MainActor.assumeIsolated {
+                    runOnMainActorCompat {
                         self?.handleAudioInterruption(note)
                     }
                 }
@@ -309,7 +309,7 @@
                 NotificationCenter.default.addObserver(
                     forName: UIApplication.willTerminateNotification, object: nil, queue: .main
                 ) { [weak self] _ in
-                    MainActor.assumeIsolated {
+                    runOnMainActorCompat {
                         guard let self else { return }
                         self.kugouReporter.finish(
                             position: self.engine.currentPlaybackTime ?? self.progress,
@@ -320,7 +320,7 @@
                     forName: AVAudioSession.routeChangeNotification,
                     object: AVAudioSession.sharedInstance(), queue: .main
                 ) { [weak self] note in
-                    MainActor.assumeIsolated {
+                    runOnMainActorCompat {
                         guard let self,
                             let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey]
                                 as? UInt,
@@ -336,7 +336,7 @@
                     forName: AVAudioSession.mediaServicesWereLostNotification,
                     object: nil, queue: .main
                 ) { [weak self] _ in
-                    MainActor.assumeIsolated {
+                    runOnMainActorCompat {
                         self?.handleMediaServicesLost()
                     }
                 }
@@ -344,7 +344,7 @@
                     forName: AVAudioSession.mediaServicesWereResetNotification,
                     object: nil, queue: .main
                 ) { [weak self] _ in
-                    MainActor.assumeIsolated {
+                    runOnMainActorCompat {
                         self?.handleMediaServicesReset()
                     }
                 }

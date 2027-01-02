@@ -793,7 +793,7 @@ final class SpectrumBarsView: PlatformView {
         MainWindowVisibility.shared.$isVisible.removeDuplicates().map { _ in }
             .merge(with: PlayerService.shared.$showNowPlaying.removeDuplicates().map { _ in })
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in MainActor.assumeIsolated { self?.updateTimerState() } }
+            .sink { [weak self] in runOnMainActorCompat { self?.updateTimerState() } }
             .store(in: &observers)
     }
 
@@ -895,7 +895,7 @@ final class SpectrumBarsView: PlatformView {
         startedAt = CACurrentMediaTime()
         // Common mode so the bars keep moving while a list is being scrolled.
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+            runOnMainActorCompat { self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer

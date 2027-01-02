@@ -1494,7 +1494,7 @@ enum NativeTabPush {
             self.deadline = CACurrentMediaTime() + 0.25
             stopDisplayLink()
             let proxy = DisplayLinkProxy { [weak self] link in
-                MainActor.assumeIsolated {
+                runOnMainActorCompat {
                     guard let self else {
                         link.invalidate()
                         return

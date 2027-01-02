@@ -124,7 +124,7 @@ import WatchKit
         sample(position: position, advancing: false)
         self.active = nil
         guard active.queuedStart, binding() == active.binding else { return }
-        let milliseconds = Int(min(active.accumulator.seconds * 1000, Double(Int.max / 2)))
+        let milliseconds = SafeNumericConversion.nonNegativeInt(active.accumulator.seconds * 1_000)
         guard milliseconds > 0 else { return }
         enqueue(active) { [weak self] in
             do {
@@ -231,7 +231,8 @@ import WatchKit
         #if os(iOS)
         let screen = UIScreen.main
         let device = KugouPlaybackLogClient.Device(model: UIDevice.current.model, system: UIDevice.current.systemVersion,
-            width: Int(screen.bounds.width * screen.scale), height: Int(screen.bounds.height * screen.scale))
+            width: SafeNumericConversion.nonNegativeInt(Double(screen.bounds.width * screen.scale)),
+            height: SafeNumericConversion.nonNegativeInt(Double(screen.bounds.height * screen.scale)))
         #elseif os(macOS)
         let screen = NSScreen.main
         let scale = screen?.backingScaleFactor ?? 1
@@ -240,7 +241,8 @@ import WatchKit
         #elseif os(watchOS)
         let watch = WKInterfaceDevice.current()
         let device = KugouPlaybackLogClient.Device(model: watch.model, system: watch.systemVersion,
-            width: Int(watch.screenBounds.width * watch.screenScale), height: Int(watch.screenBounds.height * watch.screenScale))
+            width: SafeNumericConversion.nonNegativeInt(Double(watch.screenBounds.width * watch.screenScale)),
+            height: SafeNumericConversion.nonNegativeInt(Double(watch.screenBounds.height * watch.screenScale)))
         #else
         let device = KugouPlaybackLogClient.Device(model: "Apple", system: "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)",
             width: 390, height: 844)

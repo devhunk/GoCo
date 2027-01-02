@@ -99,11 +99,11 @@ final class FilePicker: ObservableObject {
         init(onFinish: @escaping @MainActor ([URL]?) -> Void) { self.onFinish = onFinish }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            MainActor.assumeIsolated { onFinish(urls) }
+            runOnMainActorCompat { onFinish(urls) }
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            MainActor.assumeIsolated { onFinish(nil) }
+            runOnMainActorCompat { onFinish(nil) }
         }
     }
     #endif

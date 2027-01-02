@@ -306,7 +306,7 @@ struct WatchTrackRowView: View {
         if isCurrent { parts.append("正在播放") }
         if isOffline { parts.append("已下载") }
         else if let downloadProgress {
-            parts.append("正在下载 \(Int(downloadProgress * 100))%")
+            parts.append("正在下载 \(SafeNumericConversion.nonNegativeInt(downloadProgress * 100))%")
         }
         return parts.joined(separator: "，")
     }

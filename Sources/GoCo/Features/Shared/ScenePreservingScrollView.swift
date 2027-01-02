@@ -421,7 +421,7 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
 
     private static func recordScrollActivity() {
         if Thread.isMainThread {
-            MainActor.assumeIsolated { ScrollActivity.recordScroll() }
+            runOnMainActorCompat { ScrollActivity.recordScroll() }
         } else {
             Task { @MainActor in ScrollActivity.recordScroll() }
         }

@@ -146,7 +146,7 @@ private final class MixCloudsView: PlatformView {
             .merge(with: PlayerService.shared.$showNowPlaying.removeDuplicates().map { _ in },
                    NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { _ in })
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in MainActor.assumeIsolated { self?.updateFlow() } }
+            .sink { [weak self] in runOnMainActorCompat { self?.updateFlow() } }
             .store(in: &observers)
     }
 

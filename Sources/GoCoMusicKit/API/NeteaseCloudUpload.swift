@@ -180,7 +180,7 @@ private struct CloudUploadToken: Decodable {
                         size: snapshot.1, md5: snapshot.2, title: values[.commonKeyTitle] ?? fallback,
                         artist: values[.commonKeyArtist] ?? String(localized: "未知艺人"),
                         album: values[.commonKeyAlbumName] ?? String(localized: "未知专辑"),
-                        durationMS: duration.isFinite && duration > 0 ? Int(duration * 1000) : 0,
+                        durationMS: SafeNumericConversion.milliseconds(fromSeconds: duration),
                         taggedArtist: values[.commonKeyArtist])
         } catch {
             try? FileManager.default.removeItem(at: directory)

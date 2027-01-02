@@ -210,7 +210,7 @@ public final class TelemetryManager: ObservableObject {
         guard let sessionID = activeSessionID, let startedAt = sessionStartedAt else {
             return
         }
-        let durationMs = max(0, Int((nowProvider().timeIntervalSince(startedAt) * 1_000).rounded()))
+        let durationMs = SafeNumericConversion.roundedNonNegativeInt(nowProvider().timeIntervalSince(startedAt) * 1_000)
         let tracks = sessionTracksStarted
         let errors = sessionPlaybackErrors
         activeSessionID = nil

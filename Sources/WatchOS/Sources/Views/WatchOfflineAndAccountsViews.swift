@@ -178,11 +178,11 @@ struct WatchOfflineManagementView: View {
                             .font(.caption2)
                             .lineLimit(1)
                         Spacer()
-                        Text("\(Int((progress * 100).rounded()))%")
+                        Text("\(SafeNumericConversion.nonNegativeInt((progress * 100).rounded()))%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(WatchTheme.accent)
                             .contentTransition(reduceMotion ? .opacity : .numericText())
-                            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: Int((progress * 100).rounded()))
+                            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: SafeNumericConversion.nonNegativeInt((progress * 100).rounded()))
                     }
                     ProgressView(value: progress)
                         .tint(WatchTheme.accent)

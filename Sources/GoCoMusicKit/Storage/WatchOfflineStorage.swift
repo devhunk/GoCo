@@ -651,7 +651,7 @@ public actor WatchOfflineStore {
     public func playlistReadiness(playlistID: Int) throws -> [WatchPlaylistMemberReadiness]? {
         guard let playlist = try playlist(id: playlistID) else { return nil }
         let items = try playableItems()
-        let stored = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let stored = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         return playlist.members.map { member in
             guard let item = stored[member.trackID] else {
                 return WatchPlaylistMemberReadiness(member: member, isReady: false)
@@ -670,7 +670,7 @@ public actor WatchOfflineStore {
 
     public func playlistStatuses() throws -> [WatchPlaylistStatus] {
         let playlists = try playlists()
-        let stored = Dictionary(uniqueKeysWithValues: try playableItems().map { ($0.id, $0) })
+        let stored = Dictionary(try playableItems().map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         return playlists.compactMap { playlist in
             let readiness = playlist.members.map { member -> WatchPlaylistMemberReadiness in
                 guard let item = stored[member.trackID] else {

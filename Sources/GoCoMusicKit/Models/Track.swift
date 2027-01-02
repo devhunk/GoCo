@@ -11,7 +11,9 @@ import Foundation
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = (try? c.decode(Int.self, forKey: .id)) ?? 0
+        id = (try? SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchIdentifier(key: "artist:\($0)")
+        }) ?? 0
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
     }
 }
@@ -29,7 +31,9 @@ import Foundation
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = (try? c.decode(Int.self, forKey: .id)) ?? 0
+        id = (try? SafeNumericConversion.decodeCompatibleID(from: c, forKey: .id) {
+            PlatformMusicAPI.watchIdentifier(key: "album:\($0)")
+        }) ?? 0
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         picUrl = try? c.decode(String.self, forKey: .picUrl)
     }
@@ -80,7 +84,7 @@ import Foundation
         watchIdentityKey = nil
         self.artists = artists
         self.album = album
-        durationMS = Int(song.duration * 1000)
+        durationMS = SafeNumericConversion.milliseconds(fromSeconds: song.duration)
         alias = []
         transNames = []
         fee = song.fee == 0 ? 0 : 1
@@ -102,7 +106,7 @@ import Foundation
         self.watchIdentityKey = watchIdentityKey
         self.artists = artists
         self.album = album
-        durationMS = max(0, Int(duration * 1000))
+        durationMS = SafeNumericConversion.milliseconds(fromSeconds: duration)
         alias = []
         transNames = []
         fee = 0
@@ -116,10 +120,28 @@ import Foundation
 
      public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(Int.self, forKey: .id)
+        let rawID = try c.decode(Int64.self, forKey: .id)
+        let decodedPlatformSong = try c.decodeIfPresent(ProviderSong.self, forKey: .platformSong)
+        let decodedWatchIdentityKey = try c.decodeIfPresent(String.self, forKey: .watchIdentityKey)
+        platformSong = decodedPlatformSong
+        if let exact = Int(exactly: rawID) {
+            id = exact
+            watchIdentityKey = decodedWatchIdentityKey
+        } else if let decodedWatchIdentityKey {
+            watchIdentityKey = decodedWatchIdentityKey
+            id = PlatformMusicAPI.watchIdentifier(key: decodedWatchIdentityKey)
+        } else if let decodedPlatformSong {
+            watchIdentityKey = nil
+            id = PlatformMusicAPI.watchIdentifier(key: PlatformMusicAPI.songIdentityKey(decodedPlatformSong))
+        } else if rawID > 0 {
+            let key = "netease:song:\(rawID)"
+            watchIdentityKey = key
+            id = PlatformMusicAPI.watchIdentifier(key: key)
+        } else {
+            watchIdentityKey = nil
+            id = PlatformMusicAPI.watchIdentifier(key: "track:\(rawID)")
+        }
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
-        platformSong = try c.decodeIfPresent(ProviderSong.self, forKey: .platformSong)
-        watchIdentityKey = try c.decodeIfPresent(String.self, forKey: .watchIdentityKey)
         let kugouRefs = platformSong.flatMap { $0.source == .kugou ? PlatformMusicAPI.kugouReferences($0) : nil }
         artists = kugouRefs?.0 ?? (try? c.decode([ArtistRef].self, forKey: .ar))
             ?? (try? c.decode([ArtistRef].self, forKey: .artists)) ?? []

@@ -576,7 +576,7 @@ import Foundation
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard let head = line.firstMatch(of: #/^\[(\d+):(\d+(?:\.\d+)?)\]/#),
                   let minutes = Int(head.output.1), let seconds = Double(head.output.2) else { continue }
-            let start = minutes * 60_000 + Int((seconds * 1000).rounded())
+            let start = SafeNumericConversion.roundedNonNegativeInt(Double(minutes) * 60_000 + seconds * 1_000)
             let body = String(line[head.range.upperBound...])
             let words = body.matches(of: #/<(-?\d+),(-?\d+)>([^<]*)/#)
             let plain = words.isEmpty ? body : words.map { String($0.output.3) }.joined()
