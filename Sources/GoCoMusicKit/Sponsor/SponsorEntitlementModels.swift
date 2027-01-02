@@ -339,7 +339,11 @@ public enum SponsorTokenVerifier {
         if remainder > 0 {
             base64 += String(repeating: "=", count: 4 - remainder)
         }
-        return Data(base64Encoded: base64)
+        guard let decoded = Data(base64Encoded: base64),
+              encodeBase64URL(decoded) == string else {
+            return nil
+        }
+        return decoded
     }
 
     /// Accepts a 32-byte raw Ed25519 public key encoded as 64-hex, Base64URL, or standard Base64.

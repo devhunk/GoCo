@@ -323,9 +323,9 @@ struct SponsorEntitlementTests {
             )
         }
 
-        // Tampered signature rejected
-        let lastChar = parts[1].last == "A" ? "B" : "A"
-        let tamperedSig = String(parts[1].dropLast()) + lastChar
+        // Tampered signature rejected (mutate a character inside the decoded 64-byte signature)
+        let firstSigChar = parts[1].first == "A" ? "B" : "A"
+        let tamperedSig = firstSigChar + String(parts[1].dropFirst())
         #expect(throws: SponsorTokenError.invalidSignature) {
             _ = try SponsorTokenVerifier.verifyLease(
                 "\(parts[0]).\(tamperedSig)",
@@ -333,6 +333,27 @@ struct SponsorEntitlementTests {
                 expectedDeviceID: dev
             )
         }
+
+        // Non-canonical trailing padding bits rejected (86-char Ed25519 sig has 4 unused bits; 3-char value has 2)
+        let b64urlAlphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        let lastSigChar = try #require(parts[1].last)
+        let lastSigIndex = try #require(b64urlAlphabet.firstIndex(of: lastSigChar))
+        #expect((lastSigIndex & 0x0F) == 0)
+        let nonCanonicalSig = String(parts[1].dropLast()) + String(b64urlAlphabet[lastSigIndex | 0x01])
+        #expect(SponsorTokenVerifier.decodeBase64URL(nonCanonicalSig) == nil)
+        #expect(throws: SponsorTokenError.invalidBase64URL) {
+            _ = try SponsorTokenVerifier.verifyLease(
+                "\(parts[0]).\(nonCanonicalSig)",
+                publicKey: SponsorTestSigner.publicKeyHex,
+                expectedDeviceID: dev
+            )
+        }
+        let twoByteEncoded = SponsorTokenVerifier.encodeBase64URL(Data([0x01, 0x02]))
+        let lastTwoByteChar = try #require(twoByteEncoded.last)
+        let lastTwoByteIndex = try #require(b64urlAlphabet.firstIndex(of: lastTwoByteChar))
+        #expect((lastTwoByteIndex & 0x03) == 0)
+        let nonCanonicalTwoByte = String(twoByteEncoded.dropLast()) + String(b64urlAlphabet[lastTwoByteIndex | 0x01])
+        #expect(SponsorTokenVerifier.decodeBase64URL(nonCanonicalTwoByte) == nil)
 
         // Missing key & malformed tokens rejected
         #expect(throws: SponsorTokenError.missingPublicKey) {
