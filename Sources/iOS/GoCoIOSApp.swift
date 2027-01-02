@@ -28,6 +28,12 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         IOSCrashDiagnostics.shared.activate()
         installTelemetryLifecycleObservers()
         LocalAudioTagBootstrap.install()
+        let hasPreExistingPlugins = PluginManager.shared.hasPreExistingInstalledPlugins
+        Task { @MainActor in
+            await SponsorEntitlementManager.shared.bootstrap(
+                hasPreExistingPlugins: hasPreExistingPlugins
+            )
+        }
         PluginInterfaceBootstrap.install()
         WatchCompanionBridge.shared.activate()
         PlaybackLiveActivityController.shared.activate()
@@ -46,6 +52,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
             ) { _ in
                 Task { @MainActor in
                     TelemetryManager.shared.recordForeground()
+                    await SponsorEntitlementManager.shared.handleForeground()
                 }
             }
         )
